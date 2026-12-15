@@ -1550,3 +1550,154 @@ body {
     left: -52px;
   }
 }
+
+/* ====================================================================
+   ФИКС РАЗМЕРА, ПРОЗРАЧНОСТИ И ЗОН НАЖАТИЯ НА ТЕЛЕФОНЕ
+   ==================================================================== */
+@media (max-width: 920px), (pointer: coarse) {
+  #touch-controls {
+    bottom: 12px !important;
+    left: 10px !important;
+    right: 10px !important;
+  }
+
+  .joystick-zone {
+    width: 92px !important;
+    height: 92px !important;
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
+  }
+
+  .joystick-zone.active {
+    opacity: 1;
+  }
+
+  .joy-base {
+    width: 84px !important;
+    height: 84px !important;
+  }
+
+  .joy-knob {
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .joy-label {
+    font-size: 7.5px !important;
+    bottom: 4px !important;
+  }
+
+  .joy-actions .ability-btn {
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px !important;
+    opacity: 0.92;
+  }
+
+  .joy-actions .ability-btn .svg-icon {
+    width: 15px !important;
+    height: 15px !important;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 7px !important;
+  }
+
+  /* Бомба — сверху над правым джойстиком */
+  .joy-actions #btn-ab-bomb {
+    top: -46px !important;
+    right: 16px !important;
+  }
+
+  /* Эстус — слева сверху от правого джойстика */
+  .joy-actions #btn-ab-estus {
+    top: -10px !important;
+    left: -46px !important;
+  }
+
+  /* Перекат — слева снизу от правого джойстика */
+  .joy-actions #btn-ab-roll {
+    bottom: 2px !important;
+    left: -50px !important;
+  }
+}
+
+/* ====================================================================
+   ДУГИ СПОСОБНОСТЕЙ ВОКРУГ ОБОИХ ДЖОЙСТИКОВ (МОБИЛЬНАЯ РАСКЛАДКА)
+   ==================================================================== */
+#joy-move {
+  position: relative;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  /* Нижняя панель больше не нужна на телефоне — все кнопки у джойстиков */
+  #hud-bottom {
+    display: none !important;
+  }
+
+  #boss-bar-wrap {
+    bottom: 14px !important;
+    width: min(60vw, 380px) !important;
+  }
+
+  /* 3 кнопки дугой вокруг левого джойстика (ДВИЖ.): Бомба, Карман, Эстус */
+  .joy-actions-left #btn-ab-bomb {
+    top: -48px !important;
+    left: 10px !important;
+    right: auto !important;
+    border-color: #ff758f;
+  }
+
+  .joy-actions-left #btn-ab-usable {
+    top: -16px !important;
+    right: -44px !important;
+    left: auto !important;
+    border-color: #c77dff;
+  }
+
+  .joy-actions-left #btn-ab-estus {
+    top: auto !important;
+    bottom: 4px !important;
+    right: -52px !important;
+    left: auto !important;
+    border-color: #4cc9f0;
+  }
+
+  .joy-actions .ability-cost {
+    top: 2px;
+    right: 6px;
+    font-size: 7.5px;
+  }
+
+  .joy-actions .ability-lvl {
+    bottom: 2px;
+    right: 6px;
+    font-size: 7px;
+  }
+
+  /* 4 кнопки дугой вокруг правого джойстика (ОГОНЬ): 3 способности + Перекат в самом низу */
+  .joy-actions-right #btn-ab-slot-0 {
+    top: -50px !important;
+    right: 6px !important;
+    left: auto !important;
+  }
+
+  .joy-actions-right #btn-ab-slot-1 {
+    top: -36px !important;
+    left: -32px !important;
+    right: auto !important;
+  }
+
+  .joy-actions-right #btn-ab-slot-2 {
+    top: 8px !important;
+    left: -54px !important;
+    right: auto !important;
+  }
+
+  .joy-actions-right #btn-ab-roll {
+    bottom: -4px !important;
+    left: -44px !important;
+    right: auto !important;
+    border-color: #ff595e;
+  }
+}

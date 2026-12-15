@@ -1040,6 +1040,14 @@
       e.preventDefault();
     }
     keys[e.code] = true;
+    const shootActions = ["shootUp", "shootDown", "shootLeft", "shootRight"];
+    for (const act of shootActions) {
+      if (e.code === keybinds[act]) {
+        const idx = shootKeyStack.indexOf(act);
+        if (idx !== -1) shootKeyStack.splice(idx, 1);
+        shootKeyStack.push(act);
+      }
+    }
 
     if (e.code === "KeyM") toggleMute();
 
@@ -1085,11 +1093,27 @@
 
   window.addEventListener("keyup", (e) => {
     keys[e.code] = false;
+    const shootActions = ["shootUp", "shootDown", "shootLeft", "shootRight"];
+    for (const act of shootActions) {
+      if (e.code === keybinds[act]) {
+        const idx = shootKeyStack.indexOf(act);
+        if (idx !== -1) shootKeyStack.splice(idx, 1);
+      }
+    }
     if (e.code === keybinds.restart) rHoldLocked = false;
   });
 
-  // Виртуальные аналоговые джойстики (мультитач + мышь для теста)
+  // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака
   const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false };
+  const shootKeyStack = [];
+
+  function snapTo4Way(x, y) {
+    if (x === 0 && y === 0) return { x: 0, y: 0 };
+    if (Math.abs(x) >= Math.abs(y)) {
+      return { x: x > 0 ? 1 : -1, y: 0 };
+    }
+    return { x: 0, y: y > 0 ? 1 : -1 };
+  }
 
   function getMoveInput() {
     let mx =
@@ -1106,20 +1130,26 @@
   }
 
   function getShootInput() {
-    let sx =
-      (isActionDown("shootRight") ? 1 : 0) -
-      (isActionDown("shootLeft") ? 1 : 0);
-    let sy =
-      (isActionDown("shootDown") ? 1 : 0) -
-      (isActionDown("shootUp") ? 1 : 0);
-    if (sx === 0 && sy === 0) {
-      sx = touchInput.sx;
-      sy = touchInput.sy;
+    // Строго 4 стороны на клавиатуре (приоритет последней нажатой стрелке)
+    for (let i = shootKeyStack.length - 1; i >= 0; i--) {
+      const act = shootKeyStack[i];
+      if (!isActionDown(act)) continue;
+      if (act === "shootRight") return { sx: 1, sy: 0 };
+      if (act === "shootLeft") return { sx: -1, sy: 0 };
+      if (act === "shootDown") return { sx: 0, sy: 1 };
+      if (act === "shootUp") return { sx: 0, sy: -1 };
     }
-    return { sx, sy };
+    if (isActionDown("shootRight")) return { sx: 1, sy: 0 };
+    if (isActionDown("shootLeft")) return { sx: -1, sy: 0 };
+    if (isActionDown("shootDown")) return { sx: 0, sy: 1 };
+    if (isActionDown("shootUp")) return { sx: 0, sy: -1 };
+
+    // Строго 4 стороны на правом джойстике
+    const snapped = snapTo4Way(touchInput.sx, touchInput.sy);
+    return { sx: snapped.x, sy: snapped.y };
   }
 
-  function bindJoystick(zoneId, knobId, axisX, axisY) {
+  function bindJoystick(zoneId, knobId, axisX, axisY, snap4 = false) {
     const zone = document.getElementById(zoneId);
     const knob = document.getElementById(knobId);
     if (!zone || !knob) return;
@@ -1147,6 +1177,10 @@
       if (norm < deadzone) {
         touchInput[axisX] = 0;
         touchInput[axisY] = 0;
+      } else if (snap4) {
+        const s4 = snapTo4Way(dx, dy);
+        touchInput[axisX] = s4.x;
+        touchInput[axisY] = s4.y;
       } else {
         touchInput[axisX] = Math.cos(angle) * norm;
         touchInput[axisY] = Math.sin(angle) * norm;
@@ -1165,6 +1199,7 @@
     zone.addEventListener(
       "touchstart",
       (ev) => {
+        if (ev.target && ev.target.closest("button")) return;
         ev.preventDefault();
         if (activeTouchId !== null) return;
         const t = ev.changedTouches[0];
@@ -1204,6 +1239,7 @@
     zone.addEventListener("touchcancel", onTouchEnd, { passive: false });
 
     zone.addEventListener("mousedown", (ev) => {
+      if (ev.target && ev.target.closest("button")) return;
       ev.preventDefault();
       mouseDown = true;
       zone.classList.add("active");
@@ -1218,8 +1254,8 @@
     });
   }
 
-  bindJoystick("joy-move", "joy-move-knob", "mx", "my");
-  bindJoystick("joy-shoot", "joy-shoot-knob", "sx", "sy");
+  bindJoystick("joy-move", "joy-move-knob", "mx", "my", false);
+  bindJoystick("joy-shoot", "joy-shoot-knob", "sx", "sy", true);
 
   // ====================================================================
   // 5. ПОИСК ПУТИ (BFS FLOW FIELD + LINE OF SIGHT ИЗ 5-Й ВЕРСИИ)
@@ -12343,69 +12379,34 @@
       sfx.coin();
     });
 
-  document
-    .getElementById("btn-ab-slot-0")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.castAbilitySlot(0),
+  function bindActionButton(id, fn) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let lastTouch = 0;
+    el.addEventListener(
+      "touchstart",
+      (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        lastTouch = performance.now();
+        if (gameState === STATE.PLAYING && window.game) fn();
+      },
+      { passive: false },
     );
-  document
-    .getElementById("btn-ab-slot-1")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.castAbilitySlot(1),
-    );
-  document
-    .getElementById("btn-ab-slot-2")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.castAbilitySlot(2),
-    );
-  document
-    .getElementById("btn-ab-usable")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.usePocketItem(),
-    );
-  document
-    .getElementById("btn-ab-estus")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.tryEstus(),
-    );
-  document
-    .getElementById("btn-ab-roll")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.tryRoll(),
-    );
-  document
-    .getElementById("btn-ab-bomb")
-    .addEventListener(
-      "click",
-      () =>
-        gameState === STATE.PLAYING &&
-        window.game &&
-        window.game.placeBomb(),
-    );
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (performance.now() - lastTouch < 400) return;
+      if (gameState === STATE.PLAYING && window.game) fn();
+    });
+  }
+
+  bindActionButton("btn-ab-slot-0", () => window.game.castAbilitySlot(0));
+  bindActionButton("btn-ab-slot-1", () => window.game.castAbilitySlot(1));
+  bindActionButton("btn-ab-slot-2", () => window.game.castAbilitySlot(2));
+  bindActionButton("btn-ab-usable", () => window.game.usePocketItem());
+  bindActionButton("btn-ab-estus", () => window.game.tryEstus());
+  bindActionButton("btn-ab-roll", () => window.game.tryRoll());
+  bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
   // Клик по автомату реролла на холсте в магазине
   canvas.addEventListener("click", (ev) => {
@@ -12476,35 +12477,67 @@
     const hudBottom = document.getElementById("hud-bottom");
     const abilityBar = hudBottom?.querySelector(".ability-bar");
     const controlsMini = document.querySelector(".controls-mini");
+    const joyMove = document.getElementById("joy-move");
     const joyShoot = document.getElementById("joy-shoot");
+    const btnSlot0 = document.getElementById("btn-ab-slot-0");
+    const btnSlot1 = document.getElementById("btn-ab-slot-1");
+    const btnSlot2 = document.getElementById("btn-ab-slot-2");
+    const btnUsable = document.getElementById("btn-ab-usable");
     const btnEstus = document.getElementById("btn-ab-estus");
     const btnRoll = document.getElementById("btn-ab-roll");
     const btnBomb = document.getElementById("btn-ab-bomb");
 
-    if (!hudTop || !hudBottom || !abilityBar || !controlsMini || !joyShoot)
+    if (
+      !hudTop ||
+      !hudBottom ||
+      !abilityBar ||
+      !controlsMini ||
+      !joyMove ||
+      !joyShoot
+    )
       return;
 
-    let joyActions = joyShoot.querySelector(".joy-actions");
-    if (!joyActions) {
-      joyActions = document.createElement("div");
-      joyActions.className = "joy-actions";
-      joyShoot.appendChild(joyActions);
+    let joyActionsLeft = joyMove.querySelector(".joy-actions-left");
+    if (!joyActionsLeft) {
+      joyActionsLeft = document.createElement("div");
+      joyActionsLeft.className = "joy-actions joy-actions-left";
+      joyMove.appendChild(joyActionsLeft);
+    }
+
+    let joyActionsRight = joyShoot.querySelector(".joy-actions-right");
+    if (!joyActionsRight) {
+      joyActionsRight = document.createElement("div");
+      joyActionsRight.className = "joy-actions joy-actions-right";
+      joyShoot.appendChild(joyActionsRight);
     }
 
     if (mobile) {
       if (controlsMini.parentElement !== hudTop && hudRight) {
         hudTop.insertBefore(controlsMini, hudRight);
       }
-      [btnEstus, btnRoll, btnBomb].forEach((btn) => {
-        if (btn && btn.parentElement !== joyActions) {
-          joyActions.appendChild(btn);
+      [btnBomb, btnUsable, btnEstus].forEach((btn) => {
+        if (btn && btn.parentElement !== joyActionsLeft) {
+          joyActionsLeft.appendChild(btn);
+        }
+      });
+      [btnSlot0, btnSlot1, btnSlot2, btnRoll].forEach((btn) => {
+        if (btn && btn.parentElement !== joyActionsRight) {
+          joyActionsRight.appendChild(btn);
         }
       });
     } else {
       if (controlsMini.parentElement !== hudBottom) {
         hudBottom.appendChild(controlsMini);
       }
-      [btnEstus, btnRoll, btnBomb].forEach((btn) => {
+      [
+        btnSlot0,
+        btnSlot1,
+        btnSlot2,
+        btnUsable,
+        btnEstus,
+        btnRoll,
+        btnBomb,
+      ].forEach((btn) => {
         if (btn && btn.parentElement !== abilityBar) {
           abilityBar.appendChild(btn);
         }
