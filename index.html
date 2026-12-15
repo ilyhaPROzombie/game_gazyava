@@ -280,29 +280,19 @@
         </div>
       </div>
 
-      <!-- Сенсорное управление -->
+      <!-- Сенсорное управление (виртуальные джойстики) -->
       <div id="touch-controls">
-        <div class="dpad" aria-label="Движение">
-          <div></div>
-          <button class="dpad-btn" data-key="KeyW">▲</button>
-          <div></div>
-          <button class="dpad-btn" data-key="KeyA">◀</button>
-          <div></div>
-          <button class="dpad-btn" data-key="KeyD">▶</button>
-          <div></div>
-          <button class="dpad-btn" data-key="KeyS">▼</button>
-          <div></div>
+        <div class="joystick-zone" id="joy-move" aria-label="Джойстик движения">
+          <div class="joy-base">
+            <div class="joy-knob" id="joy-move-knob"></div>
+            <span class="joy-label">ДВИЖ.</span>
+          </div>
         </div>
-        <div class="dpad" aria-label="Стрельба">
-          <div></div>
-          <button class="dpad-btn" data-key="ArrowUp">↑</button>
-          <div></div>
-          <button class="dpad-btn" data-key="ArrowLeft">←</button>
-          <div></div>
-          <button class="dpad-btn" data-key="ArrowRight">→</button>
-          <div></div>
-          <button class="dpad-btn" data-key="ArrowDown">↓</button>
-          <div></div>
+        <div class="joystick-zone" id="joy-shoot" aria-label="Джойстик стрельбы">
+          <div class="joy-base joy-shoot-base">
+            <div class="joy-knob joy-shoot-knob" id="joy-shoot-knob"></div>
+            <span class="joy-label">ОГОНЬ</span>
+          </div>
         </div>
       </div>
     </div>

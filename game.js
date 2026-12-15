@@ -1088,23 +1088,138 @@
     if (e.code === keybinds.restart) rHoldLocked = false;
   });
 
-  document.querySelectorAll(".dpad-btn").forEach((btn) => {
-    const code = btn.dataset.key;
-    const press = (ev) => {
-      ev.preventDefault();
-      keys[code] = true;
+  // Виртуальные аналоговые джойстики (мультитач + мышь для теста)
+  const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false };
+
+  function getMoveInput() {
+    let mx =
+      (isActionDown("moveRight") ? 1 : 0) -
+      (isActionDown("moveLeft") ? 1 : 0);
+    let my =
+      (isActionDown("moveDown") ? 1 : 0) -
+      (isActionDown("moveUp") ? 1 : 0);
+    if (mx === 0 && my === 0) {
+      mx = touchInput.mx;
+      my = touchInput.my;
+    }
+    return { mx, my };
+  }
+
+  function getShootInput() {
+    let sx =
+      (isActionDown("shootRight") ? 1 : 0) -
+      (isActionDown("shootLeft") ? 1 : 0);
+    let sy =
+      (isActionDown("shootDown") ? 1 : 0) -
+      (isActionDown("shootUp") ? 1 : 0);
+    if (sx === 0 && sy === 0) {
+      sx = touchInput.sx;
+      sy = touchInput.sy;
+    }
+    return { sx, sy };
+  }
+
+  function bindJoystick(zoneId, knobId, axisX, axisY) {
+    const zone = document.getElementById(zoneId);
+    const knob = document.getElementById(knobId);
+    if (!zone || !knob) return;
+
+    let activeTouchId = null;
+    let mouseDown = false;
+    const deadzone = 0.16;
+
+    const updateStick = (clientX, clientY) => {
+      const rect = zone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.34;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const clampedDist = Math.min(dist, maxR);
+      const angle = Math.atan2(dy, dx);
+      const kx = Math.cos(angle) * clampedDist;
+      const ky = Math.sin(angle) * clampedDist;
+
+      knob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
+
+      const norm = clampedDist / maxR;
+      if (norm < deadzone) {
+        touchInput[axisX] = 0;
+        touchInput[axisY] = 0;
+      } else {
+        touchInput[axisX] = Math.cos(angle) * norm;
+        touchInput[axisY] = Math.sin(angle) * norm;
+      }
     };
-    const release = (ev) => {
-      ev.preventDefault();
-      keys[code] = false;
+
+    const resetStick = () => {
+      activeTouchId = null;
+      mouseDown = false;
+      zone.classList.remove("active");
+      knob.style.transform = "translate(0px, 0px)";
+      touchInput[axisX] = 0;
+      touchInput[axisY] = 0;
     };
-    btn.addEventListener("touchstart", press, { passive: false });
-    btn.addEventListener("touchend", release, { passive: false });
-    btn.addEventListener("touchcancel", release, { passive: false });
-    btn.addEventListener("mousedown", press);
-    btn.addEventListener("mouseup", release);
-    btn.addEventListener("mouseleave", release);
-  });
+
+    zone.addEventListener(
+      "touchstart",
+      (ev) => {
+        ev.preventDefault();
+        if (activeTouchId !== null) return;
+        const t = ev.changedTouches[0];
+        if (!t) return;
+        activeTouchId = t.identifier;
+        zone.classList.add("active");
+        updateStick(t.clientX, t.clientY);
+      },
+      { passive: false },
+    );
+
+    zone.addEventListener(
+      "touchmove",
+      (ev) => {
+        ev.preventDefault();
+        if (activeTouchId === null) return;
+        for (const t of ev.changedTouches) {
+          if (t.identifier === activeTouchId) {
+            updateStick(t.clientX, t.clientY);
+            break;
+          }
+        }
+      },
+      { passive: false },
+    );
+
+    const onTouchEnd = (ev) => {
+      if (activeTouchId === null) return;
+      for (const t of ev.changedTouches) {
+        if (t.identifier === activeTouchId) {
+          resetStick();
+          break;
+        }
+      }
+    };
+    zone.addEventListener("touchend", onTouchEnd, { passive: false });
+    zone.addEventListener("touchcancel", onTouchEnd, { passive: false });
+
+    zone.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      mouseDown = true;
+      zone.classList.add("active");
+      updateStick(ev.clientX, ev.clientY);
+    });
+    window.addEventListener("mousemove", (ev) => {
+      if (!mouseDown) return;
+      updateStick(ev.clientX, ev.clientY);
+    });
+    window.addEventListener("mouseup", () => {
+      if (mouseDown) resetStick();
+    });
+  }
+
+  bindJoystick("joy-move", "joy-move-knob", "mx", "my");
+  bindJoystick("joy-shoot", "joy-shoot-knob", "sx", "sy");
 
   // ====================================================================
   // 5. ПОИСК ПУТИ (BFS FLOW FIELD + LINE OF SIGHT ИЗ 5-Й ВЕРСИИ)
@@ -3040,25 +3155,17 @@
       const dc = this.conn.dataChannel;
       if (dc && dc.bufferedAmount > 32768) return;
 
-      const mx =
-        (isActionDown("moveRight") ? 1 : 0) -
-        (isActionDown("moveLeft") ? 1 : 0);
-      const my =
-        (isActionDown("moveDown") ? 1 : 0) -
-        (isActionDown("moveUp") ? 1 : 0);
-      const sx =
-        (isActionDown("shootRight") ? 1 : 0) -
-        (isActionDown("shootLeft") ? 1 : 0);
-      const sy =
-        (isActionDown("shootDown") ? 1 : 0) -
-        (isActionDown("shootUp") ? 1 : 0);
+      const { mx, my } = getMoveInput();
+      const { sx, sy } = getShootInput();
+      const rollNow = isActionDown("roll") || touchInput.roll;
+      touchInput.roll = false;
       this.conn.send({
         type: "input",
         mx,
         my,
         sx,
         sy,
-        roll: isActionDown("roll"),
+        roll: rollNow,
       });
     }
 
@@ -8727,15 +8834,14 @@
     }
 
     tryRoll() {
+      if (this.netRole === "client") {
+        touchInput.roll = true;
+        return;
+      }
       if (this.player.isGhost) return;
       const p = this.player;
       if (p.rollTimer > 0 || p.rollCd > 0 || p.stamina < 28) return;
-      let dx =
-        (isActionDown("moveRight") ? 1 : 0) -
-        (isActionDown("moveLeft") ? 1 : 0);
-      let dy =
-        (isActionDown("moveDown") ? 1 : 0) -
-        (isActionDown("moveUp") ? 1 : 0);
+      let { mx: dx, my: dy } = getMoveInput();
       if (dx === 0 && dy === 0) {
         dx = p.faceX;
         dy = p.faceY;
@@ -9148,12 +9254,7 @@
         p.vx = p.rollDx * p.speed * 2.15;
         p.vy = p.rollDy * p.speed * 2.15;
       } else {
-        const mx =
-          (isActionDown("moveRight") ? 1 : 0) -
-          (isActionDown("moveLeft") ? 1 : 0);
-        const my =
-          (isActionDown("moveDown") ? 1 : 0) -
-          (isActionDown("moveUp") ? 1 : 0);
+        const { mx, my } = getMoveInput();
         const mlen = Math.hypot(mx, my);
         const haste =
           (p.hasteTimer > 0 ? 1.45 : 1) *
@@ -9190,12 +9291,7 @@
       }
 
       // Стрельба слезами или зарядка Brimstone
-      const sx =
-        (isActionDown("shootRight") ? 1 : 0) -
-        (isActionDown("shootLeft") ? 1 : 0);
-      const sy =
-        (isActionDown("shootDown") ? 1 : 0) -
-        (isActionDown("shootUp") ? 1 : 0);
+      const { sx, sy } = getShootInput();
       if (sx !== 0 || sy !== 0) {
         const slen = Math.hypot(sx, sy);
         p.faceX = sx / slen;

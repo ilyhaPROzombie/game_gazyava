@@ -1224,3 +1224,229 @@ body {
   filter: grayscale(0.4);
 }
 
+/* ====================================================================
+   МОБИЛЬНЫЙ АДАПТИВ И ВИРТУАЛЬНЫЕ ДЖОЙСТИКИ
+   ==================================================================== */
+#game-shell,
+#canvas-wrap,
+#game-canvas,
+#canvas-3d {
+  touch-action: none;
+}
+
+#touch-controls {
+  display: none;
+  position: fixed;
+  bottom: 66px;
+  left: 16px;
+  right: 16px;
+  width: auto;
+  justify-content: space-between;
+  align-items: flex-end;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.joystick-zone {
+  width: 126px;
+  height: 126px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joy-base {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(28, 22, 24, 0.42) 0%,
+    rgba(14, 10, 14, 0.72) 100%
+  );
+  border: 2px solid rgba(255, 209, 102, 0.48);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.55),
+    inset 0 0 14px rgba(255, 209, 102, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joy-shoot-base {
+  border-color: rgba(116, 199, 255, 0.52);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.55),
+    inset 0 0 14px rgba(116, 199, 255, 0.14);
+}
+
+.joy-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffd166, #b36b00);
+  border: 2px solid #fff3b0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+  transform: translate(0px, 0px);
+  transition: transform 0.04s linear;
+  pointer-events: none;
+}
+
+.joy-shoot-knob {
+  background: radial-gradient(circle at 35% 35%, #90e0ef, #1d4e89);
+  border-color: #caf0f8;
+}
+
+.joystick-zone.active .joy-base {
+  border-color: rgba(255, 209, 102, 0.9);
+  background: rgba(28, 22, 24, 0.6);
+}
+
+.joystick-zone.active .joy-shoot-base {
+  border-color: rgba(116, 199, 255, 0.95);
+}
+
+.joy-label {
+  position: absolute;
+  bottom: 6px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: rgba(248, 239, 226, 0.55);
+  pointer-events: none;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  #touch-controls {
+    display: flex !important;
+  }
+
+  #canvas-wrap {
+    max-height: none !important;
+    height: 100vh !important;
+  }
+
+  #hud-top {
+    top: 6px;
+    width: 98vw;
+    padding: 5px 8px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+
+  .hud-left {
+    min-width: 120px;
+    gap: 3px;
+  }
+
+  .svg-icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  .stat-bar-wrap {
+    width: 68px;
+    height: 10px;
+  }
+
+  .stat-bar-label {
+    font-size: 7.5px;
+  }
+
+  .hud-resources {
+    gap: 4px;
+    font-size: 0.72rem;
+  }
+
+  .res-pill {
+    padding: 2px 6px;
+    gap: 3px;
+  }
+
+  #hud-floor-name {
+    font-size: 0.78rem;
+  }
+
+  #hud-buffs {
+    font-size: 0.65rem;
+  }
+
+  #minimap {
+    width: 72px;
+    height: 48px;
+  }
+
+  #hud-bottom {
+    bottom: 6px;
+    max-width: 98vw;
+    padding: 4px 6px;
+    gap: 6px;
+    border-radius: 12px;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+
+  .ability-bar {
+    gap: 4px;
+  }
+
+  .ability-btn {
+    min-width: 48px;
+    height: 40px;
+    padding: 2px 4px;
+    border-radius: 8px;
+  }
+
+  .ability-key {
+    display: none;
+  }
+
+  .ability-name {
+    font-size: 8.5px;
+  }
+
+  .mini-btn {
+    padding: 5px 7px;
+    font-size: 0.7rem;
+  }
+
+  #boss-bar-wrap {
+    bottom: 58px !important;
+    width: min(76vw, 420px) !important;
+  }
+
+  #banner {
+    top: 68px;
+  }
+
+  .parchment {
+    padding: 14px 14px;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) {
+  /* Альбомная ориентация на телефоне */
+  #touch-controls {
+    bottom: 54px;
+    left: 12px;
+    right: 12px;
+  }
+
+  .joystick-zone {
+    width: 104px;
+    height: 104px;
+  }
+
+  .joy-base {
+    width: 94px;
+    height: 94px;
+  }
+
+  .joy-knob {
+    width: 40px;
+    height: 40px;
+  }
+}
