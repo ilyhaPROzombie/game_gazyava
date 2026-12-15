@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Подземелье Слёз — Isaac × Dark Souls × Dota 2</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="game-shell">
+      <!-- Верхний HUD -->
+      <div id="hud-top">
+        <div class="hud-left">
+          <div id="hud-hearts" class="hearts-row"></div>
+          <div class="bars-row">
+            <div class="stat-bar-wrap" title="Выносливость (Перекат Space)">
+              <div
+                id="bar-stamina"
+                class="stat-bar-fill bar-stamina"
+                style="width: 100%"
+              ></div>
+              <span class="stat-bar-label">ВЫНОСЛ.</span>
+            </div>
+            <div class="stat-bar-wrap" title="Мана (Способности 1/2/3)">
+              <div
+                id="bar-mana"
+                class="stat-bar-fill bar-mana"
+                style="width: 100%"
+              ></div>
+              <span class="stat-bar-label">МАНА</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-resources">
+          <span class="res-pill" title="Фляга с Эстусом (Q)">
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path
+                d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
+                fill="#ffb703"
+                stroke="#fff3b0"
+                stroke-width="1.6"
+              />
+              <rect x="8" y="2" width="8" height="2.5" rx="1" fill="#d97706" />
+            </svg>
+            <span id="hud-estus">3/3</span>
+          </span>
+          <span class="res-pill" title="Золотые монеты (Магазин)">
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <circle
+                cx="12"
+                cy="12"
+                r="9.5"
+                fill="#f4b400"
+                stroke="#ffe57f"
+                stroke-width="2"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="6"
+                fill="none"
+                stroke="#b37400"
+                stroke-width="1.5"
+              />
+              <text
+                x="12"
+                y="16"
+                text-anchor="middle"
+                font-size="11"
+                font-weight="800"
+                fill="#7c4d00"
+              >
+                $
+              </text>
+            </svg>
+            <span id="hud-coins">4</span>
+          </span>
+          <span
+            class="res-pill"
+            title="Бомбы (E) — взрывают камни, реролл-машину и секретные стены!"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <circle
+                cx="11"
+                cy="14"
+                r="7.5"
+                fill="#3a3d4f"
+                stroke="#9aa0b8"
+                stroke-width="1.5"
+              />
+              <path
+                d="M15 8l3-4"
+                stroke="#ffd166"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <circle cx="19" cy="4" r="2.2" fill="#ff595e" />
+            </svg>
+            <span id="hud-bombs">3</span>
+          </span>
+          <span
+            class="res-pill"
+            title="Уровень душ (открывает и улучшает способности!)"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path
+                d="M12 2c3 4 6 6.5 6 11a6 6 0 1 1-12 0c0-3 1.5-5.5 3-7.5 0 2 1 3 2 3.5C11 6.5 11.5 4 12 2z"
+                fill="#ff9f1c"
+                stroke="#ffe066"
+                stroke-width="1.3"
+              />
+            </svg>
+            <span
+              >Ур.<span id="hud-level">1</span> (<span id="hud-souls">0/30</span
+              >)</span
+            >
+          </span>
+        </div>
+
+        <div class="hud-right">
+          <div class="floor-info">
+            <div id="hud-floor-name">Подвал I</div>
+            <div id="hud-buffs"></div>
+          </div>
+          <canvas id="minimap" width="102" height="68"></canvas>
+        </div>
+      </div>
+
+      <!-- Игровой холст -->
+      <div id="canvas-wrap">
+        <div id="canvas-3d"></div>
+        <canvas id="game-canvas" width="960" height="600"></canvas>
+        <div id="banner">
+          <div id="banner-title">ПОДЗЕМЕЛЬЕ СЛЁЗ</div>
+          <div id="banner-sub">...</div>
+        </div>
+        <div id="boss-bar-wrap">
+          <div id="boss-name">Босс</div>
+          <div id="boss-hp-track">
+            <div id="boss-hp-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Нижняя панель способностей -->
+      <div id="hud-bottom">
+        <div class="ability-bar">
+          <button
+            class="ability-btn"
+            id="btn-ab-slot-0"
+            title="Способность 1 (Клавиша 1)"
+          >
+            <span class="ability-key">1</span>
+            <span class="ability-cost" id="cost-slot-0"></span>
+            <svg class="svg-icon" id="icon-slot-0" viewBox="0 0 24 24"></svg>
+            <span class="ability-name" id="name-slot-0">Пусто</span>
+            <span class="ability-lvl" id="lvl-slot-0"></span>
+            <div class="ability-cd" id="cd-slot-0"></div>
+          </button>
+          <button
+            class="ability-btn"
+            id="btn-ab-slot-1"
+            title="Способность 2 (Клавиша 2)"
+          >
+            <span class="ability-key">2</span>
+            <span class="ability-cost" id="cost-slot-1"></span>
+            <svg class="svg-icon" id="icon-slot-1" viewBox="0 0 24 24"></svg>
+            <span class="ability-name" id="name-slot-1">Пусто</span>
+            <span class="ability-lvl" id="lvl-slot-1"></span>
+            <div class="ability-cd" id="cd-slot-1"></div>
+          </button>
+          <button
+            class="ability-btn"
+            id="btn-ab-slot-2"
+            title="Способность 3 (Клавиша 3)"
+          >
+            <span class="ability-key">3</span>
+            <span class="ability-cost" id="cost-slot-2"></span>
+            <svg class="svg-icon" id="icon-slot-2" viewBox="0 0 24 24"></svg>
+            <span class="ability-name" id="name-slot-2">Пусто</span>
+            <span class="ability-lvl" id="lvl-slot-2"></span>
+            <div class="ability-cd" id="cd-slot-2"></div>
+          </button>
+          <button
+            class="ability-btn usable-slot empty"
+            id="btn-ab-usable"
+            title="Карманный предмет из магазина (F)"
+          >
+            <span class="ability-key">F</span>
+            <svg class="svg-icon" id="icon-usable" viewBox="0 0 24 24"></svg>
+            <span class="ability-name" id="name-usable">Карман</span>
+          </button>
+          <button
+            class="ability-btn"
+            id="btn-ab-estus"
+            title="Фляга с Эстусом — лечение (Q)"
+          >
+            <span class="ability-key">Q</span>
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path
+                d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
+                fill="#ffb703"
+                stroke="#fff3b0"
+                stroke-width="1.4"
+              />
+            </svg>
+            <span class="ability-name">Эстус</span>
+          </button>
+          <button
+            class="ability-btn"
+            id="btn-ab-roll"
+            title="Перекат с неуязвимостью (Space)"
+          >
+            <span class="ability-key">SPC</span>
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path
+                d="M4 12a8 8 0 1 1 3 6.3"
+                fill="none"
+                stroke="#6ee787"
+                stroke-width="2.4"
+                stroke-linecap="round"
+              />
+              <path
+                d="M4 17v-5h5"
+                fill="none"
+                stroke="#6ee787"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="ability-name">Перекат</span>
+            <div class="ability-cd" id="cd-roll"></div>
+          </button>
+          <button
+            class="ability-btn"
+            id="btn-ab-bomb"
+            title="Бомба (E) — взрывает врагов, камни и секретные стены!"
+          >
+            <span class="ability-key">E</span>
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <circle
+                cx="11"
+                cy="14"
+                r="7"
+                fill="#525770"
+                stroke="#cbd5e1"
+                stroke-width="1.4"
+              />
+              <path d="M15 8l3-4" stroke="#ffd166" stroke-width="2" />
+              <circle cx="19" cy="4" r="2.2" fill="#ff595e" />
+            </svg>
+            <span class="ability-name">Бомба</span>
+          </button>
+        </div>
+
+        <div class="controls-mini">
+          <button class="mini-btn" id="btn-menu-open">Меню</button>
+          <button class="mini-btn" id="btn-mute">Звук: ВКЛ</button>
+          <button class="mini-btn" id="btn-pause">Пауза</button>
+          <button
+            class="mini-btn"
+            id="btn-fullscreen"
+            title="Во весь экран (Fullscreen)"
+          >
+            ⛶
+          </button>
+        </div>
+      </div>
+
+      <!-- Сенсорное управление -->
+      <div id="touch-controls">
+        <div class="dpad" aria-label="Движение">
+          <div></div>
+          <button class="dpad-btn" data-key="KeyW">▲</button>
+          <div></div>
+          <button class="dpad-btn" data-key="KeyA">◀</button>
+          <div></div>
+          <button class="dpad-btn" data-key="KeyD">▶</button>
+          <div></div>
+          <button class="dpad-btn" data-key="KeyS">▼</button>
+          <div></div>
+        </div>
+        <div class="dpad" aria-label="Стрельба">
+          <div></div>
+          <button class="dpad-btn" data-key="ArrowUp">↑</button>
+          <div></div>
+          <button class="dpad-btn" data-key="ArrowLeft">←</button>
+          <div></div>
+          <button class="dpad-btn" data-key="ArrowRight">→</button>
+          <div></div>
+          <button class="dpad-btn" data-key="ArrowDown">↓</button>
+          <div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ГЛАВНОЕ МЕНЮ И ВЫБОР ПЕРСОНАЖА -->
+    <div id="start-screen" class="overlay">
+      <div class="parchment menu-wide">
+        <h1>ПОДЗЕМЕЛЬЕ СЛЁЗ</h1>
+        <div class="subtitle">
+          The Binding of Isaac × Dark Souls × Dota 2 — Выбери героя и спустись в
+          бездну
+        </div>
+
+        <div class="char-grid" id="char-grid"></div>
+
+        <div class="menu-footer-grid">
+          <div class="info-box">
+            <h3>Управление и Секреты</h3>
+            <div>
+              <b>WASD</b> — Движение • <b>Стрелки ↑↓←→</b> — Стрельба / Заряд
+              Brimstone
+            </div>
+            <div>
+              <b>Space</b> — Перекат • <b>Q</b> — Эстус • <b>E</b> — Бомба •
+              <b>F</b> — Карман
+            </div>
+            <div>
+              <b>1 / 2 / 3</b> — Способности • <b>G</b> — Реролл в магазине •
+              <b>Удерж. R</b> — Рестарт
+            </div>
+            <div style="margin-top: 4px; color: #6b2b1a">
+              <b>Совет:</b> Повышай уровень душ, чтобы открывать, улучшать или
+              заменять способности!
+            </div>
+          </div>
+          <div class="info-box">
+            <h3>Финальные Боссы и Концовки</h3>
+            <div>
+              После 4-го этажа откроются порталы к
+              <b>4 уникальным финальным боссам</b>!
+            </div>
+            <div class="endings-chips" id="menu-endings-chips"></div>
+          </div>
+        </div>
+
+        <button id="btn-start" class="btn">Начать забег</button>
+        <button
+          id="btn-open-mp"
+          class="btn"
+          style="
+            background: linear-gradient(180deg, #2d6a4f, #1b4332);
+            border-color: #081c15;
+            box-shadow: 0 4px 0 #081c15;
+          "
+        >
+          Онлайн-кооператив (по сети)
+        </button>
+        <button id="btn-open-controls" class="btn btn-secondary">
+          Настроить управление
+        </button>
+      </div>
+    </div>
+
+    <!-- Экран онлайн-мультиплеера (PeerJS до 4 игроков) -->
+    <div id="mp-screen" class="overlay hidden">
+      <div class="parchment">
+        <h2>ОНЛАЙН-КООПЕРАТИВ (ДО 4 ИГРОКОВ)</h2>
+        <div class="subtitle">
+          Выбери героя в главном меню, затем создай комнату или введи ID друга
+        </div>
+
+        <div class="mp-box">
+          <div style="font-weight: 800; margin-bottom: 4px">
+            Создать комнату (Хост)
+          </div>
+          <div id="mp-room-code" class="mp-code">— — — —</div>
+          <button id="btn-mp-host" class="btn">Создать комнату</button>
+          <button id="btn-mp-copy" class="btn btn-secondary hidden">
+            Скопировать ID комнаты
+          </button>
+        </div>
+
+        <div id="mp-lobby-wrap" class="mp-box hidden">
+          <div style="font-weight: 800; margin-bottom: 4px">
+            Игроки в лобби (<span id="mp-lobby-count">1</span>/4)
+          </div>
+          <div id="mp-lobby-list" class="mp-lobby-list"></div>
+          <button
+            id="btn-mp-start-game"
+            class="btn hidden"
+            style="
+              background: linear-gradient(180deg, #2d6a4f, #1b4332);
+              border-color: #081c15;
+              box-shadow: 0 4px 0 #081c15;
+            "
+            disabled
+          >
+            Начать забег (ждём игроков...)
+          </button>
+        </div>
+
+        <div id="mp-join-box" class="mp-box">
+          <div style="font-weight: 800; margin-bottom: 6px">
+            Подключиться к другу (Клиент)
+          </div>
+          <input
+            id="mp-room-input"
+            class="mp-input"
+            placeholder="ВВЕДИ ID (НАПР. TEARS-4821)"
+            maxlength="24"
+          />
+          <button
+            id="btn-mp-join"
+            class="btn"
+            style="
+              background: linear-gradient(180deg, #1d4e89, #0f2c52);
+              border-color: #07172b;
+              box-shadow: 0 4px 0 #07172b;
+            "
+          >
+            Подключиться
+          </button>
+        </div>
+
+        <div id="mp-status">Ожидание действия...</div>
+        <button id="btn-mp-close" class="btn btn-secondary">
+          Назад в меню
+        </button>
+      </div>
+    </div>
+
+    <!-- Экран паузы -->
+    <div id="pause-screen" class="overlay hidden">
+      <div class="parchment">
+        <h2>Пауза</h2>
+        <div class="subtitle">Подземелье замерло в ожидании...</div>
+        <button id="btn-resume" class="btn">Продолжить (Esc)</button>
+        <button id="btn-pause-controls" class="btn btn-secondary">
+          Настроить управление
+        </button>
+        <button id="btn-pause-restart" class="btn btn-secondary">
+          Начать заново (удерж. R)
+        </button>
+        <button id="btn-pause-menu" class="btn btn-secondary">
+          В главное меню
+        </button>
+      </div>
+    </div>
+
+    <!-- Экран настройки управления -->
+    <div id="controls-screen" class="overlay hidden">
+      <div class="parchment menu-wide">
+        <h2>Настройка управления</h2>
+        <div class="subtitle">
+          Нажми на клавишу, затем нажми новую кнопку на клавиатуре (Esc —
+          отмена)
+        </div>
+        <div class="controls-grid" id="controls-grid"></div>
+        <button id="btn-controls-reset" class="btn btn-secondary">
+          Сбросить по умолчанию
+        </button>
+        <button id="btn-controls-close" class="btn">Готово</button>
+      </div>
+    </div>
+
+    <!-- Экран выбора способности при повышении уровня -->
+    <div id="levelup-screen" class="overlay hidden">
+      <div class="parchment menu-wide">
+        <div class="ending-badge" id="levelup-badge">ПОВЫШЕНИЕ УРОВНЯ</div>
+        <h2>ВЫБЕРИ УСИЛЕНИЕ ДУШ</h2>
+        <div class="subtitle" id="levelup-sub">
+          Ты получил +Урон, +Выносливость и +Ману. Получи, улучши или замени
+          способность:
+        </div>
+        <div class="levelup-grid" id="levelup-grid"></div>
+      </div>
+    </div>
+
+    <!-- Экран смерти -->
+    <div id="death-screen" class="overlay hidden">
+      <div class="parchment">
+        <h2 class="ds-died-title">ВЫ ПОГИБЛИ</h2>
+        <div class="subtitle" id="death-cause">
+          Тьма поглотила твои слёзы...
+        </div>
+        <div class="death-stats">
+          <div><b>Герой:</b> <span id="death-char">Айзек</span></div>
+          <div><b>Этаж:</b> <span id="death-floor">Подвал I</span></div>
+          <div><b>Уровень душ:</b> <span id="death-level">1</span></div>
+          <div><b>Собрано предметов:</b> <span id="death-items">0</span></div>
+          <div><b>Побеждено врагов:</b> <span id="death-kills">0</span></div>
+          <div><b>Секретных комнат:</b> <span id="death-secrets">0</span></div>
+        </div>
+
+        <!-- Онлайн-лобби реванша без разрыва сессии -->
+        <div id="mp-death-panel" class="mp-death-panel hidden">
+          <div id="mp-ready-list" class="mp-ready-list"></div>
+
+          <button id="btn-mp-ready" class="btn btn-ready">
+            Готов к новому забегу
+          </button>
+          <button id="btn-mp-change-hero" class="btn btn-secondary">
+            Сменить героя
+          </button>
+          <div id="mp-death-chars" class="mp-death-chars hidden"></div>
+        </div>
+
+        <button id="btn-restart" class="btn">
+          Попробовать снова (удерж. R)
+        </button>
+        <button id="btn-death-menu" class="btn btn-secondary">
+          Выбрать другого героя
+        </button>
+      </div>
+    </div>
+
+    <!-- Экран победы -->
+    <div id="victory-screen" class="overlay hidden">
+      <div class="parchment">
+        <div id="victory-badge" class="ending-badge">КОНЦОВКА I</div>
+        <h2 id="victory-title" class="victory-title">ПОБЕДА</h2>
+        <div id="victory-lore" class="ending-lore">...</div>
+        <div class="death-stats">
+          <div><b>Герой:</b> <span id="victory-char">Айзек</span></div>
+          <div><b>Уровень душ:</b> <span id="victory-level">1</span></div>
+          <div><b>Собрано предметов:</b> <span id="victory-items">0</span></div>
+          <div>
+            <b>Открыто концовок:</b> <span id="victory-unlocked">1 / 4</span>
+          </div>
+        </div>
+        <button id="btn-victory-restart" class="btn">Новый забег</button>
+        <button id="btn-ng-plus" class="btn btn-secondary">
+          Новая игра+ (Этаж V+)
+        </button>
+        <button id="btn-victory-menu" class="btn btn-secondary">
+          В главное меню
+        </button>
+      </div>
+    </div>
+
+    <!-- Плавное затухание при удержании R -->
+    <div id="restart-fade">
+      <div id="restart-fade-text">ПЕРЕЗАПУСК ЗАБЕГА...</div>
+      <div id="restart-fade-bar"><div id="restart-fade-fill"></div></div>
+    </div>
+
+    <script src="game.js"></script>
+  </body>
+</html>
