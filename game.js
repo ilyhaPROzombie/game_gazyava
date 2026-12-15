@@ -1117,6 +1117,11 @@
   let touchMapOpen = false;
   let touchItemsOpen = false;
   let itemsExpandRect = null;
+  let itemsModalRect = null;
+  let itemsCloseRect = null;
+  let itemsScrollY = 0;
+  let itemsMaxScrollY = 0;
+  const itemsDrag = { active: false, startY: 0, lastY: 0, moved: false };
   const shootKeyStack = [];
 
   function snapTo4Way(x, y) {
@@ -11913,15 +11918,23 @@
       ctx.rect(px + 4, startY, panelW - 8, listH);
       ctx.clip();
 
+      const totalRows = Math.ceil(ownedList.length / cols);
+      const contentH = totalRows * cellH;
+      itemsMaxScrollY = Math.max(0, contentH - listH);
+      itemsScrollY = clamp(itemsScrollY, 0, itemsMaxScrollY);
+      itemsModalRect = { x: px, y: py, w: panelW, h: panelH };
+
       const iconSz = mob ? 16 : 22;
       const textOff = mob ? 24 : 32;
-      const maxTextW = cellW - textOff - 6;
+      const scrollPad = itemsMaxScrollY > 0 ? 10 : 0;
+      const maxTextW = cellW - textOff - 6 - (scrollPad / cols);
 
       ownedList.forEach((it, idx) => {
         const col = idx % cols;
         const row = Math.floor(idx / cols);
         const ix = startX + col * cellW;
-        const iy = startY + row * cellH;
+        const iy = startY + row * cellH - itemsScrollY;
+        if (iy + cellH < startY || iy > startY + listH) return;
 
         drawItemIcon(
           ctx,
@@ -11970,6 +11983,36 @@
       });
       ctx.restore();
 
+      // Полоса прокрутки справа, если предметы не помещаются по высоте
+      if (itemsMaxScrollY > 0) {
+        const sbW = 4;
+        const sbX = px + panelW - sbW - 4;
+        const sbY = startY + 2;
+        const sbH = listH - 4;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+        ctx.fillRect(sbX, sbY, sbW, sbH);
+        const thumbH = Math.max(22, (listH / (listH + itemsMaxScrollY)) * sbH);
+        const thumbY = sbY + (itemsScrollY / itemsMaxScrollY) * (sbH - thumbH);
+        ctx.fillStyle = "#ffd166";
+        ctx.fillRect(sbX, thumbY, sbW, thumbH);
+      }
+
+      // Кнопка закрытия ✕ в правом верхнем углу окна
+      const cSz = mob ? 20 : 24;
+      const cX = px + panelW - cSz - 4;
+      const cY = py + 3;
+      itemsCloseRect = { x: cX - 4, y: cY - 4, w: cSz + 8, h: cSz + 8 };
+      ctx.fillStyle = "rgba(255, 89, 94, 0.22)";
+      ctx.strokeStyle = "#ff595e";
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(cX, cY, cSz, cSz);
+      ctx.strokeRect(cX, cY, cSz, cSz);
+      ctx.fillStyle = "#ffccd5";
+      ctx.font = mob ? "800 11px Rubik, sans-serif" : "800 13px Rubik, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("✕", cX + cSz / 2, cY + cSz / 2 + 0.5);
+
       ctx.font = mob
         ? "600 9px Rubik, sans-serif"
         : "600 11px Rubik, sans-serif";
@@ -11977,7 +12020,9 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.fillText(
-        "Нажми в любое место, чтобы закрыть",
+        itemsMaxScrollY > 0
+          ? "Листай список вверх/вниз • Тап снаружи или ✕ чтобы закрыть"
+          : "Нажми снаружи или ✕, чтобы закрыть",
         W / 2,
         py + panelH - (mob ? 6 : 9),
       );
@@ -12645,10 +12690,83 @@
   bindActionButton("btn-ab-roll", () => window.game.tryRoll());
   bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
+  // Скролл списка собранных предметов пальцем и колесом мыши
+  canvas.addEventListener(
+    "touchstart",
+    (ev) => {
+      if (!touchItemsOpen) return;
+      const t = ev.changedTouches[0];
+      if (!t) return;
+      itemsDrag.active = true;
+      itemsDrag.startY = t.clientY;
+      itemsDrag.lastY = t.clientY;
+      itemsDrag.moved = false;
+    },
+    { passive: true },
+  );
+
+  canvas.addEventListener(
+    "touchmove",
+    (ev) => {
+      if (!touchItemsOpen || !itemsDrag.active) return;
+      const t = ev.changedTouches[0];
+      if (!t) return;
+      const dy = t.clientY - itemsDrag.lastY;
+      itemsDrag.lastY = t.clientY;
+      if (Math.abs(t.clientY - itemsDrag.startY) > 6) {
+        itemsDrag.moved = true;
+      }
+      if (itemsMaxScrollY > 0) {
+        itemsScrollY = clamp(itemsScrollY - dy, 0, itemsMaxScrollY);
+        ev.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
+  canvas.addEventListener(
+    "touchend",
+    () => {
+      if (itemsDrag.active) itemsDrag.active = false;
+    },
+    { passive: true },
+  );
+
+  canvas.addEventListener(
+    "wheel",
+    (ev) => {
+      if (!touchItemsOpen || itemsMaxScrollY <= 0) return;
+      ev.preventDefault();
+      itemsScrollY = clamp(itemsScrollY + ev.deltaY * 0.5, 0, itemsMaxScrollY);
+    },
+    { passive: false },
+  );
+
   // Клик по холсту: закрытие открытых окон, кнопка ▼ предметов или реролл в магазине
   canvas.addEventListener("click", (ev) => {
     if (touchItemsOpen) {
-      touchItemsOpen = false;
+      if (itemsDrag.moved) {
+        itemsDrag.moved = false;
+        return;
+      }
+      const cx = ev.clientX;
+      const cy = ev.clientY;
+      const hitClose =
+        itemsCloseRect &&
+        cx >= itemsCloseRect.x &&
+        cx <= itemsCloseRect.x + itemsCloseRect.w &&
+        cy >= itemsCloseRect.y &&
+        cy <= itemsCloseRect.y + itemsCloseRect.h;
+      const insideModal =
+        itemsModalRect &&
+        cx >= itemsModalRect.x &&
+        cx <= itemsModalRect.x + itemsModalRect.w &&
+        cy >= itemsModalRect.y &&
+        cy <= itemsModalRect.y + itemsModalRect.h;
+      if (hitClose || !insideModal) {
+        touchItemsOpen = false;
+        itemsScrollY = 0;
+      }
       return;
     }
     if (touchMapOpen) {
@@ -12665,6 +12783,7 @@
         cy <= itemsExpandRect.y + itemsExpandRect.h
       ) {
         touchItemsOpen = true;
+        itemsScrollY = 0;
         return;
       }
     }
