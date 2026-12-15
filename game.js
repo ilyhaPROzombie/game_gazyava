@@ -11543,20 +11543,23 @@
         });
       }
 
-      const sx = 14,
-        sy = 215,
-        rowH = 26,
-        boxW = 98;
+      const mobile = isMobileLayout();
+      const sx = mobile ? 10 : 14,
+        sy = mobile ? 76 : 215,
+        rowH = mobile ? 20 : 26,
+        boxW = mobile ? 86 : 98;
       ctx.fillStyle = "rgba(12, 8, 12, 0.72)";
       ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
       ctx.lineWidth = 1.5;
-      ctx.fillRect(sx, sy - 8, boxW, stats.length * rowH + 14);
-      ctx.strokeRect(sx, sy - 8, boxW, stats.length * rowH + 14);
+      ctx.fillRect(sx, sy - 8, boxW, stats.length * rowH + 12);
+      ctx.strokeRect(sx, sy - 8, boxW, stats.length * rowH + 12);
 
-      ctx.font = "700 13px Rubik, sans-serif";
+      ctx.font = mobile
+        ? "700 11px Rubik, sans-serif"
+        : "700 13px Rubik, sans-serif";
       ctx.textBaseline = "middle";
       stats.forEach((st, idx) => {
-        const y = sy + idx * rowH + 10;
+        const y = sy + idx * rowH + (mobile ? 7 : 10);
         ctx.textAlign = "left";
         ctx.fillStyle = st.col;
         ctx.fillText(st.lbl, sx + 10, y);
@@ -12459,10 +12462,63 @@
     requestAnimationFrame(gameLoop);
   }
 
+  function isMobileLayout() {
+    return (
+      window.innerWidth <= 920 ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches)
+    );
+  }
+
+  function syncMobileLayout() {
+    const mobile = isMobileLayout();
+    const hudTop = document.getElementById("hud-top");
+    const hudRight = hudTop?.querySelector(".hud-right");
+    const hudBottom = document.getElementById("hud-bottom");
+    const abilityBar = hudBottom?.querySelector(".ability-bar");
+    const controlsMini = document.querySelector(".controls-mini");
+    const joyShoot = document.getElementById("joy-shoot");
+    const btnEstus = document.getElementById("btn-ab-estus");
+    const btnRoll = document.getElementById("btn-ab-roll");
+    const btnBomb = document.getElementById("btn-ab-bomb");
+
+    if (!hudTop || !hudBottom || !abilityBar || !controlsMini || !joyShoot)
+      return;
+
+    let joyActions = joyShoot.querySelector(".joy-actions");
+    if (!joyActions) {
+      joyActions = document.createElement("div");
+      joyActions.className = "joy-actions";
+      joyShoot.appendChild(joyActions);
+    }
+
+    if (mobile) {
+      if (controlsMini.parentElement !== hudTop && hudRight) {
+        hudTop.insertBefore(controlsMini, hudRight);
+      }
+      [btnEstus, btnRoll, btnBomb].forEach((btn) => {
+        if (btn && btn.parentElement !== joyActions) {
+          joyActions.appendChild(btn);
+        }
+      });
+    } else {
+      if (controlsMini.parentElement !== hudBottom) {
+        hudBottom.appendChild(controlsMini);
+      }
+      [btnEstus, btnRoll, btnBomb].forEach((btn) => {
+        if (btn && btn.parentElement !== abilityBar) {
+          abilityBar.appendChild(btn);
+        }
+      });
+    }
+  }
+
+  window.addEventListener("resize", syncMobileLayout);
+
   window.onload = function () {
     buildCharacterSelector();
     updateAbilityKeyLabels();
     renderMenuEndings();
+    syncMobileLayout();
     window.game = new Game(selectedCharId);
     lastTime = performance.now();
     requestAnimationFrame(gameLoop);

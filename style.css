@@ -1450,3 +1450,103 @@ body {
     height: 40px;
   }
 }
+
+/* ====================================================================
+   КАСТОМНАЯ РАСКЛАДКА МОБИЛЬНОГО ИНТЕРФЕЙСА (ПО СХЕМЕ)
+   ==================================================================== */
+#joy-shoot {
+  position: relative;
+}
+
+.joy-actions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 26;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  #hud-top .controls-mini {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  #hud-top .mini-btn {
+    padding: 4px 6px;
+    font-size: 0.68rem;
+    border-radius: 7px;
+    white-space: nowrap;
+  }
+
+  #hud-bottom {
+    justify-content: center;
+    padding: 4px 8px;
+  }
+
+  /* Круглые кнопки Эстус / Перекат / Бомба дугой вокруг правого джойстика */
+  .joy-actions .ability-btn {
+    position: absolute;
+    pointer-events: auto;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    padding: 2px;
+    border-radius: 50%;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.72);
+    background: linear-gradient(180deg, rgba(47, 35, 33, 0.94), rgba(22, 16, 18, 0.96));
+  }
+
+  .joy-actions .ability-btn .svg-icon {
+    width: 17px;
+    height: 17px;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 7.5px;
+    margin-top: 1px;
+  }
+
+  /* Бомба — сверху над правым джойстиком */
+  .joy-actions #btn-ab-bomb {
+    top: -54px;
+    right: 26px;
+    border-color: #ff758f;
+  }
+
+  /* Эстус — слева сверху от правого джойстика */
+  .joy-actions #btn-ab-estus {
+    top: -10px;
+    left: -52px;
+    border-color: #4cc9f0;
+  }
+
+  /* Перекат — слева снизу от правого джойстика */
+  .joy-actions #btn-ab-roll {
+    bottom: 6px;
+    left: -60px;
+    border-color: #ff595e;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) {
+  .joy-actions .ability-btn {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+  }
+
+  .joy-actions #btn-ab-bomb {
+    top: -46px;
+    right: 20px;
+  }
+
+  .joy-actions #btn-ab-estus {
+    top: -8px;
+    left: -46px;
+  }
+
+  .joy-actions #btn-ab-roll {
+    bottom: 2px;
+    left: -52px;
+  }
+}
