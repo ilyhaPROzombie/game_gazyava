@@ -1115,6 +1115,8 @@
   // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака
   const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false };
   let touchMapOpen = false;
+  let touchItemsOpen = false;
+  let itemsExpandRect = null;
   const shootKeyStack = [];
 
   function snapTo4Way(x, y) {
@@ -11522,6 +11524,7 @@
       this.renderIsaacHUD();
       this.renderItemPreview();
       if (isActionDown("map") || touchMapOpen) this.renderFullMap();
+      if (touchItemsOpen) this.renderFullItemsModal();
       this.renderMinimap();
     }
 
@@ -11593,33 +11596,65 @@
       }
 
       const mobile = isMobileLayout();
-      const sx = mobile ? 8 : 14,
-        sy = mobile ? 52 : 215,
-        rowH = mobile ? 14 : 26,
-        boxW = mobile ? 68 : 98,
-        padX = mobile ? 6 : 10,
-        padY = mobile ? 5 : 8;
-      ctx.fillStyle = "rgba(12, 8, 12, 0.74)";
-      ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
-      ctx.lineWidth = mobile ? 1 : 1.5;
-      ctx.fillRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
-      ctx.strokeRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
+      if (mobile) {
+        // Компактные статы в 2 столбца — никогда не наползают на кнопку Бомбы
+        const colsS = 2;
+        const rowsS = Math.ceil(stats.length / colsS);
+        const colW = 62;
+        const rowH = 14;
+        const sx = 8,
+          sy = 48;
+        const boxW = colsS * colW + 10;
+        const boxH = rowsS * rowH + 8;
 
-      ctx.font = mobile
-        ? "700 9.5px Rubik, sans-serif"
-        : "700 13px Rubik, sans-serif";
-      ctx.textBaseline = "middle";
-      stats.forEach((st, idx) => {
-        const y = sy + idx * rowH + (mobile ? 5 : 10);
-        ctx.textAlign = "left";
-        ctx.fillStyle = st.col;
-        ctx.fillText(st.lbl, sx + padX, y);
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#f8efe2";
-        ctx.fillText(st.val, sx + boxW - padX, y);
-      });
+        ctx.fillStyle = "rgba(12, 8, 12, 0.76)";
+        ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(sx, sy, boxW, boxH);
+        ctx.strokeRect(sx, sy, boxW, boxH);
+
+        ctx.font = "700 9px Rubik, sans-serif";
+        ctx.textBaseline = "middle";
+        stats.forEach((st, idx) => {
+          const cIdx = idx % colsS;
+          const rIdx = Math.floor(idx / colsS);
+          const cx = sx + 5 + cIdx * colW;
+          const cy = sy + 4 + rIdx * rowH + rowH / 2;
+          ctx.textAlign = "left";
+          ctx.fillStyle = st.col;
+          ctx.fillText(st.lbl, cx, cy);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#f8efe2";
+          ctx.fillText(st.val, cx + colW - 6, cy);
+        });
+      } else {
+        const sx = 14,
+          sy = 215,
+          rowH = 26,
+          boxW = 98,
+          padX = 10,
+          padY = 8;
+        ctx.fillStyle = "rgba(12, 8, 12, 0.74)";
+        ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
+        ctx.strokeRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
+
+        ctx.font = "700 13px Rubik, sans-serif";
+        ctx.textBaseline = "middle";
+        stats.forEach((st, idx) => {
+          const y = sy + idx * rowH + 10;
+          ctx.textAlign = "left";
+          ctx.fillStyle = st.col;
+          ctx.fillText(st.lbl, sx + padX, y);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#f8efe2";
+          ctx.fillText(st.val, sx + boxW - padX, y);
+        });
+      }
 
       // --- ПРАВАЯ ПАНЕЛЬ СОБРАННЫХ ПРЕДМЕТОВ ---
+      itemsExpandRect = null;
       const myItems =
         this.netRole === "client"
           ? p.ownedItems || new Set()
@@ -11629,28 +11664,35 @@
         .filter(Boolean);
 
       if (ownedList.length > 0) {
-        const cols = mobile ? Math.min(6, ownedList.length) : 2;
-        const cell = mobile ? 20 : 32;
-        const iconSz = mobile ? 15 : 24;
-        const visible = ownedList.slice(mobile ? -12 : -16);
-        const rows = Math.ceil(visible.length / cols);
-        const startX = window.innerWidth - cols * cell - (mobile ? 10 : 18);
-        const startY = mobile ? 50 : 110;
+        const cols = mobile ? 4 : 2;
+        const maxRows = mobile ? 2 : 8;
+        const maxSlots = cols * maxRows;
+        const hasMore = mobile && ownedList.length > maxSlots;
+        const cell = mobile ? 22 : 32;
+        const iconSz = mobile ? 16 : 24;
+        const visible = hasMore
+          ? ownedList.slice(0, maxSlots - 1)
+          : ownedList.slice(-maxSlots);
+        const totalCells = hasMore ? maxSlots : visible.length;
+        const usedCols = Math.min(cols, totalCells);
+        const rows = Math.ceil(totalCells / cols);
+        const startX = window.innerWidth - usedCols * cell - (mobile ? 10 : 18);
+        const startY = mobile ? 48 : 110;
         const bPad = mobile ? 4 : 6;
 
-        ctx.fillStyle = "rgba(12, 8, 12, 0.74)";
+        ctx.fillStyle = "rgba(12, 8, 12, 0.76)";
         ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
         ctx.lineWidth = mobile ? 1 : 1.5;
         ctx.fillRect(
           startX - bPad,
           startY - bPad,
-          cols * cell + bPad * 2,
+          usedCols * cell + bPad * 2,
           rows * cell + bPad * 2,
         );
         ctx.strokeRect(
           startX - bPad,
           startY - bPad,
-          cols * cell + bPad * 2,
+          usedCols * cell + bPad * 2,
           rows * cell + bPad * 2,
         );
 
@@ -11661,6 +11703,27 @@
           const iy = startY + row * cell + cell / 2;
           drawItemIcon(ctx, it.icon, it.color, ix, iy, iconSz);
         });
+
+        // Если на телефоне предметов больше 2 строк — кнопка со стрелочкой для открытия на весь экран
+        if (hasMore) {
+          const btnIdx = maxSlots - 1;
+          const bCol = btnIdx % cols;
+          const bRow = Math.floor(btnIdx / cols);
+          const bx = startX + bCol * cell + 1;
+          const by = startY + bRow * cell + 1;
+          const bs = cell - 2;
+          ctx.fillStyle = "rgba(255, 209, 102, 0.22)";
+          ctx.strokeStyle = "#ffd166";
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(bx, by, bs, bs);
+          ctx.strokeRect(bx, by, bs, bs);
+          ctx.fillStyle = "#ffd166";
+          ctx.font = "800 11px Rubik, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("▼", bx + bs / 2, by + bs / 2 + 0.5);
+          itemsExpandRect = { x: bx - 4, y: by - 4, w: bs + 8, h: bs + 8 };
+        }
       }
       ctx.restore();
     }
@@ -11712,15 +11775,22 @@
 
       // Перенос длинного описания на строки
       const mobPrev = isMobileLayout();
+      const descFont = mobPrev ? "600 10px Rubik, sans-serif" : "600 12px Rubik, sans-serif";
+      const titleFont = mobPrev ? "800 11px Rubik, sans-serif" : "800 13px Rubik, sans-serif";
+      const tagFont = mobPrev ? "700 8px Rubik, sans-serif" : "700 9.5px Rubik, sans-serif";
+      const lineH = mobPrev ? 13 : 16;
+      const boxW = mobPrev ? 210 : 292;
+      const pad = mobPrev ? 10 : 14;
+      const maxW = boxW - pad * 2;
+
       ctx.save();
-      ctx.font = mobPrev ? "600 10px Rubik" : "600 12px Rubik";
-      const maxW = mobPrev ? 190 : 248;
+      ctx.font = descFont;
       const words = preview.desc.split(" ");
       const lines = [];
       let line = "";
       for (const w of words) {
         const test = line ? `${line} ${w}` : w;
-        if (ctx.measureText(test).width > maxW) {
+        if (ctx.measureText(test).width > maxW && line) {
           lines.push(line);
           line = w;
         } else {
@@ -11729,87 +11799,162 @@
       }
       if (line) lines.push(line);
 
-      const boxX = mobPrev ? 84 : 14,
-        boxY = mobPrev ? 48 : 82;
-      const boxW = mobPrev ? 220 : 292;
-      const boxH = (mobPrev ? 42 : 54) + lines.length * (mobPrev ? 13 : 16);
+      const headerH = mobPrev ? 34 : 46;
+      const boxH = headerH + lines.length * lineH + (mobPrev ? 8 : 10);
+      const boxX = mobPrev ? Math.round((window.innerWidth - boxW) / 2) : 14;
+      const boxY = mobPrev ? 48 : 82;
 
-      ctx.fillStyle = "rgba(14, 10, 14, 0.9)";
+      ctx.fillStyle = "rgba(14, 10, 14, 0.92)";
       ctx.strokeStyle = preview.color || "#ffd166";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = mobPrev ? 1.5 : 2;
       ctx.fillRect(boxX, boxY, boxW, boxH);
       ctx.strokeRect(boxX, boxY, boxW, boxH);
 
       // Иконка предмета
+      const iconX = boxX + (mobPrev ? 18 : 22);
+      const iconY = boxY + (mobPrev ? 18 : 26);
       if (preview.icon) {
         drawItemIcon(
           ctx,
           preview.icon,
           preview.color,
-          boxX + 22,
-          boxY + 26,
-          26,
+          iconX,
+          iconY,
+          mobPrev ? 19 : 26,
         );
       } else {
         ctx.fillStyle = preview.color;
         ctx.beginPath();
-        ctx.arc(boxX + 22, boxY + 26, 10, 0, Math.PI * 2);
+        ctx.arc(iconX, iconY, mobPrev ? 7 : 10, 0, Math.PI * 2);
         ctx.fill();
       }
 
       // Заголовок и цена
+      const textX = boxX + (mobPrev ? 33 : 42);
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.font = "800 13px Rubik";
+      ctx.font = titleFont;
       ctx.fillStyle = preview.color || "#ffd166";
-      ctx.fillText(preview.name, boxX + 42, boxY + 10);
+      ctx.fillText(preview.name, textX, boxY + (mobPrev ? 7 : 10));
 
-      ctx.font = "700 9.5px Rubik";
+      ctx.font = tagFont;
       ctx.fillStyle = "#bcaaa4";
       const subTag =
         preview.price > 0
           ? `${preview.tag} • ${preview.price}$`
           : preview.tag;
-      ctx.fillText(subTag, boxX + 42, boxY + 27);
+      ctx.fillText(subTag, textX, boxY + (mobPrev ? 20 : 27));
 
       // Описание / статы
-      ctx.font = "600 12px Rubik";
+      ctx.font = descFont;
       ctx.fillStyle = "#f8efe2";
       lines.forEach((ln, idx) => {
-        ctx.fillText(ln, boxX + 14, boxY + 46 + idx * 16);
+        ctx.fillText(ln, boxX + pad, boxY + headerH + idx * lineH);
       });
       ctx.restore();
     }
 
-    // Большая карта этажа при удержании Tab
+    // Полноэкранный список всех собранных предметов (по кнопке ▼ на телефоне)
+    renderFullItemsModal() {
+      const p = this.getLocalPlayer();
+      const myItems =
+        this.netRole === "client"
+          ? p.ownedItems || new Set()
+          : this.ownedItems;
+      const ownedList = Array.from(myItems)
+        .map((id) => ITEMS_DB.find((it) => it.id === id))
+        .filter(Boolean);
+
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const panelW = Math.min(W * 0.88, 660);
+      const panelH = Math.min(H * 0.82, 340);
+      const px = (W - panelW) / 2;
+      const py = Math.max(44, (H - panelH) / 2);
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 6, 10, 0.72)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "rgba(14, 10, 16, 0.96)";
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2;
+      ctx.fillRect(px, py, panelW, panelH);
+      ctx.strokeRect(px, py, panelW, panelH);
+
+      ctx.font = "800 14px Georgia";
+      ctx.fillStyle = "#ffd166";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`СОБРАННЫЕ ПРЕДМЕТЫ (${ownedList.length})`, W / 2, py + 20);
+
+      const cols = Math.max(2, Math.floor((panelW - 24) / 145));
+      const cellW = (panelW - 24) / cols;
+      const cellH = 38;
+      const startX = px + 12;
+      const startY = py + 36;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px + 6, startY, panelW - 12, panelH - 60);
+      ctx.clip();
+
+      ownedList.forEach((it, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const ix = startX + col * cellW;
+        const iy = startY + row * cellH;
+        drawItemIcon(ctx, it.icon, it.color, ix + 14, iy + 18, 20);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.font = "700 10px Rubik, sans-serif";
+        ctx.fillStyle = it.color || "#ffd166";
+        ctx.fillText(it.name, ix + 28, iy + 5);
+        ctx.font = "400 8.5px Rubik, sans-serif";
+        ctx.fillStyle = "#d8c3a5";
+        const shortDesc = it.desc.length > 26 ? it.desc.slice(0, 25) + "…" : it.desc;
+        ctx.fillText(shortDesc, ix + 28, iy + 18);
+      });
+      ctx.restore();
+
+      ctx.font = "600 10px Rubik, sans-serif";
+      ctx.fillStyle = "#d8c3a5";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText("Нажми в любое место, чтобы закрыть", W / 2, py + panelH - 9);
+      ctx.restore();
+    }
+
+    // Большая карта этажа при удержании Tab или по кнопке карты
     renderFullMap() {
       const cur = this.currentRoom;
       if (!cur) return;
 
       const W = window.innerWidth;
       const H = window.innerHeight;
+      const mobMap = isMobileLayout();
 
       ctx.save();
-      const panelW = Math.min(W * 0.72, 740);
-      const panelH = Math.min(H * 0.68, 480);
+      const panelW = mobMap ? Math.min(W * 0.62, 460) : Math.min(W * 0.72, 740);
+      const panelH = mobMap ? Math.min(H * 0.66, 240) : Math.min(H * 0.68, 480);
       const px = (W - panelW) / 2;
-      const py = (H - panelH) / 2;
+      const py = mobMap ? Math.max(48, (H - panelH) / 2) : (H - panelH) / 2;
 
       // Фон и рамка панели
-      ctx.fillStyle = "rgba(12, 9, 14, 0.9)";
+      ctx.fillStyle = "rgba(12, 9, 14, 0.92)";
       ctx.strokeStyle = "#ffd166";
-      ctx.lineWidth = 3;
+      ctx.lineWidth = mobMap ? 2 : 3;
       ctx.fillRect(px, py, panelW, panelH);
       ctx.strokeRect(px, py, panelW, panelH);
 
       // Заголовок
-      ctx.font = "800 18px Georgia";
+      ctx.font = mobMap ? "800 13px Georgia" : "800 18px Georgia";
       ctx.fillStyle = "#ffd166";
       ctx.textAlign = "center";
       ctx.fillText(
         `КАРТА: ${this.getFloorTitle().toUpperCase()}`,
         W / 2,
-        py + 32,
+        py + (mobMap ? 20 : 32),
       );
 
       // Собираем все видимые комнаты и находим их центр
@@ -11839,14 +11984,14 @@
       const midGy = (minGy + maxGy) / 2;
       const cx = W / 2;
       const cy = py + panelH / 2 + 4;
-      const rw = 56,
-        rh = 38,
-        gap = 12;
+      const rw = mobMap ? 32 : 56,
+        rh = mobMap ? 22 : 38,
+        gap = mobMap ? 7 : 12;
 
       // Обрезка по внутренней области, чтобы комнаты не налезали на текст
       ctx.save();
       ctx.beginPath();
-      ctx.rect(px + 8, py + 44, panelW - 16, panelH - 78);
+      ctx.rect(px + 8, py + (mobMap ? 28 : 44), panelW - 16, panelH - (mobMap ? 50 : 78));
       ctx.clip();
 
       // Связи между открытыми комнатами
@@ -11907,16 +12052,16 @@
       ctx.restore();
 
       // Легенда внизу карты
-      ctx.font = "600 13px Rubik";
+      ctx.font = mobMap ? "600 9px Rubik, sans-serif" : "600 13px Rubik, sans-serif";
       ctx.fillStyle = "#d8c3a5";
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.fillText(
-        isMobileLayout()
-          ? "★ Сокровище • $ Магазин • ? Секретка • BOSS Босс • Нажми на карту чтобы закрыть"
+        mobMap
+          ? "★ Сокровище • $ Магазин • ? Секретка • BOSS Босс • Тап чтобы закрыть"
           : "★ Сокровище  •  $ Магазин  •  ? Секретка  •  BOSS Босс  •  Отпусти Tab чтобы закрыть",
         W / 2,
-        py + panelH - 14,
+        py + panelH - (mobMap ? 8 : 14),
       );
       ctx.restore();
     }
@@ -12391,7 +12536,6 @@
   }
 
   document.getElementById("btn-map")?.addEventListener("click", toggleTouchMap);
-  document.getElementById("minimap")?.addEventListener("click", toggleTouchMap);
 
   // Кнопки настройки управления
   document
@@ -12442,11 +12586,28 @@
   bindActionButton("btn-ab-roll", () => window.game.tryRoll());
   bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
-  // Клик по холсту: закрытие открытой карты или реролл в магазине
+  // Клик по холсту: закрытие открытых окон, кнопка ▼ предметов или реролл в магазине
   canvas.addEventListener("click", (ev) => {
+    if (touchItemsOpen) {
+      touchItemsOpen = false;
+      return;
+    }
     if (touchMapOpen) {
       toggleTouchMap(ev);
       return;
+    }
+    if (itemsExpandRect) {
+      const cx = ev.clientX;
+      const cy = ev.clientY;
+      if (
+        cx >= itemsExpandRect.x &&
+        cx <= itemsExpandRect.x + itemsExpandRect.w &&
+        cy >= itemsExpandRect.y &&
+        cy <= itemsExpandRect.y + itemsExpandRect.h
+      ) {
+        touchItemsOpen = true;
+        return;
+      }
     }
     if (gameState !== STATE.PLAYING || !window.game) return;
     const room = window.game.currentRoom;

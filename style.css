@@ -1729,9 +1729,6 @@ body {
   opacity: 0.85;
 }
 
-#minimap {
-  cursor: pointer;
-}
 
 @media (max-width: 920px), (pointer: coarse) {
   /* Компактный верхний HUD */
