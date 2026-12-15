@@ -11854,7 +11854,7 @@
       ctx.restore();
     }
 
-    // Полноэкранный список всех собранных предметов (по кнопке ▼ на телефоне)
+    // Адаптивный список всех собранных предметов (по кнопке ▼ на телефоне)
     renderFullItemsModal() {
       const p = this.getLocalPlayer();
       const myItems =
@@ -11867,10 +11867,15 @@
 
       const W = window.innerWidth;
       const H = window.innerHeight;
-      const panelW = Math.min(W * 0.88, 660);
-      const panelH = Math.min(H * 0.82, 340);
-      const px = (W - panelW) / 2;
-      const py = Math.max(44, (H - panelH) / 2);
+      const mob = isMobileLayout();
+
+      // Окно помещается строго между левыми и правыми кнопками управления и ниже верхнего HUD
+      const panelW = mob ? Math.min(W * 0.6, 460) : Math.min(W * 0.72, 680);
+      const panelH = mob ? Math.min(H - 58, 276) : Math.min(H * 0.74, 420);
+      const px = Math.round((W - panelW) / 2);
+      const py = mob
+        ? Math.max(48, Math.round((H - panelH) / 2 + 12))
+        : Math.round((H - panelH) / 2);
 
       ctx.save();
       ctx.fillStyle = "rgba(8, 6, 10, 0.72)";
@@ -11878,50 +11883,104 @@
 
       ctx.fillStyle = "rgba(14, 10, 16, 0.96)";
       ctx.strokeStyle = "#ffd166";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = mob ? 1.8 : 2.5;
       ctx.fillRect(px, py, panelW, panelH);
       ctx.strokeRect(px, py, panelW, panelH);
 
-      ctx.font = "800 14px Georgia";
+      const headerH = mob ? 26 : 36;
+      const footerH = mob ? 18 : 24;
+
+      ctx.font = mob ? "800 11.5px Georgia" : "800 15px Georgia";
       ctx.fillStyle = "#ffd166";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`СОБРАННЫЕ ПРЕДМЕТЫ (${ownedList.length})`, W / 2, py + 20);
+      ctx.fillText(
+        `СОБРАННЫЕ ПРЕДМЕТЫ (${ownedList.length})`,
+        W / 2,
+        py + headerH / 2 + 1,
+      );
 
-      const cols = Math.max(2, Math.floor((panelW - 24) / 145));
-      const cellW = (panelW - 24) / cols;
-      const cellH = 38;
-      const startX = px + 12;
-      const startY = py + 36;
+      const padX = mob ? 8 : 14;
+      const cols = mob ? 2 : 3;
+      const cellW = (panelW - padX * 2) / cols;
+      const cellH = mob ? 38 : 46;
+      const startX = px + padX;
+      const startY = py + headerH + 2;
+      const listH = panelH - headerH - footerH - 4;
 
       ctx.save();
       ctx.beginPath();
-      ctx.rect(px + 6, startY, panelW - 12, panelH - 60);
+      ctx.rect(px + 4, startY, panelW - 8, listH);
       ctx.clip();
+
+      const iconSz = mob ? 16 : 22;
+      const textOff = mob ? 24 : 32;
+      const maxTextW = cellW - textOff - 6;
 
       ownedList.forEach((it, idx) => {
         const col = idx % cols;
         const row = Math.floor(idx / cols);
         const ix = startX + col * cellW;
         const iy = startY + row * cellH;
-        drawItemIcon(ctx, it.icon, it.color, ix + 14, iy + 18, 20);
+
+        drawItemIcon(
+          ctx,
+          it.icon,
+          it.color,
+          ix + (mob ? 11 : 15),
+          iy + cellH / 2 - 2,
+          iconSz,
+        );
+
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.font = "700 10px Rubik, sans-serif";
+        ctx.font = mob
+          ? "700 9.5px Rubik, sans-serif"
+          : "700 11px Rubik, sans-serif";
         ctx.fillStyle = it.color || "#ffd166";
-        ctx.fillText(it.name, ix + 28, iy + 5);
-        ctx.font = "400 8.5px Rubik, sans-serif";
+        ctx.fillText(it.name, ix + textOff, iy + 3);
+
+        // Аккуратный перенос описания до 2 строк без обрезки на полслове
+        ctx.font = mob
+          ? "400 8px Rubik, sans-serif"
+          : "400 9.5px Rubik, sans-serif";
         ctx.fillStyle = "#d8c3a5";
-        const shortDesc = it.desc.length > 26 ? it.desc.slice(0, 25) + "…" : it.desc;
-        ctx.fillText(shortDesc, ix + 28, iy + 18);
+        const words = it.desc.split(" ");
+        let l1 = "";
+        let l2 = "";
+        for (const w of words) {
+          if (!l2) {
+            const t1 = l1 ? `${l1} ${w}` : w;
+            if (ctx.measureText(t1).width <= maxTextW || !l1) {
+              l1 = t1;
+            } else {
+              l2 = w;
+            }
+          } else {
+            const t2 = `${l2} ${w}`;
+            if (ctx.measureText(t2).width <= maxTextW - 8) {
+              l2 = t2;
+            } else if (!l2.endsWith("…")) {
+              l2 += "…";
+            }
+          }
+        }
+        ctx.fillText(l1, ix + textOff, iy + (mob ? 14 : 17));
+        if (l2) ctx.fillText(l2, ix + textOff, iy + (mob ? 23 : 28));
       });
       ctx.restore();
 
-      ctx.font = "600 10px Rubik, sans-serif";
+      ctx.font = mob
+        ? "600 9px Rubik, sans-serif"
+        : "600 11px Rubik, sans-serif";
       ctx.fillStyle = "#d8c3a5";
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
-      ctx.fillText("Нажми в любое место, чтобы закрыть", W / 2, py + panelH - 9);
+      ctx.fillText(
+        "Нажми в любое место, чтобы закрыть",
+        W / 2,
+        py + panelH - (mob ? 6 : 9),
+      );
       ctx.restore();
     }
 
