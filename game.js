@@ -195,10 +195,19 @@
     },
   };
 
+  const ICON_SOUND_ON =
+    '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/></svg>';
+  const ICON_SOUND_OFF =
+    '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="#9e8f8a"/><path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="#ff595e" stroke-width="2.2" stroke-linecap="round"/></svg>';
+
   function toggleMute() {
     muted = !muted;
     const btn = document.getElementById("btn-mute");
-    if (btn) btn.textContent = muted ? "Звук: ВЫКЛ" : "Звук: ВКЛ";
+    if (btn) {
+      btn.innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
+      btn.title = muted ? "Звук: ВЫКЛ" : "Звук: ВКЛ";
+      btn.classList.toggle("is-muted", muted);
+    }
   }
 
   // ====================================================================
@@ -1105,6 +1114,7 @@
 
   // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака
   const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false };
+  let touchMapOpen = false;
   const shootKeyStack = [];
 
   function snapTo4Way(x, y) {
@@ -11487,6 +11497,7 @@
       this.renderEnemyHealthBars();
       this.renderBrimChargeBar();
 
+      const mobileView = isMobileLayout();
       for (const ft of this.floatingTexts) {
         const pos = this.renderer3d
           ? this.renderer3d.projectTo2D(ft.x, ft.y, 32)
@@ -11494,12 +11505,14 @@
 
         ctx.save();
         ctx.globalAlpha = clamp(ft.life * 1.4, 0, 1);
-        ctx.font = "800 20px Rubik, sans-serif";
+        ctx.font = mobileView
+          ? "800 13px Rubik, sans-serif"
+          : "800 20px Rubik, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
         ctx.strokeStyle = "#120a0d";
-        ctx.lineWidth = 4.5;
+        ctx.lineWidth = mobileView ? 3 : 4.5;
         ctx.strokeText(ft.text, pos.x, pos.y);
         ctx.fillStyle = ft.color;
         ctx.fillText(ft.text, pos.x, pos.y);
@@ -11508,7 +11521,7 @@
 
       this.renderIsaacHUD();
       this.renderItemPreview();
-      if (isActionDown("map")) this.renderFullMap();
+      if (isActionDown("map") || touchMapOpen) this.renderFullMap();
       this.renderMinimap();
     }
 
@@ -11580,28 +11593,30 @@
       }
 
       const mobile = isMobileLayout();
-      const sx = mobile ? 10 : 14,
-        sy = mobile ? 76 : 215,
-        rowH = mobile ? 20 : 26,
-        boxW = mobile ? 86 : 98;
-      ctx.fillStyle = "rgba(12, 8, 12, 0.72)";
+      const sx = mobile ? 8 : 14,
+        sy = mobile ? 52 : 215,
+        rowH = mobile ? 14 : 26,
+        boxW = mobile ? 68 : 98,
+        padX = mobile ? 6 : 10,
+        padY = mobile ? 5 : 8;
+      ctx.fillStyle = "rgba(12, 8, 12, 0.74)";
       ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(sx, sy - 8, boxW, stats.length * rowH + 12);
-      ctx.strokeRect(sx, sy - 8, boxW, stats.length * rowH + 12);
+      ctx.lineWidth = mobile ? 1 : 1.5;
+      ctx.fillRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
+      ctx.strokeRect(sx, sy - padY, boxW, stats.length * rowH + padY * 1.4);
 
       ctx.font = mobile
-        ? "700 11px Rubik, sans-serif"
+        ? "700 9.5px Rubik, sans-serif"
         : "700 13px Rubik, sans-serif";
       ctx.textBaseline = "middle";
       stats.forEach((st, idx) => {
-        const y = sy + idx * rowH + (mobile ? 7 : 10);
+        const y = sy + idx * rowH + (mobile ? 5 : 10);
         ctx.textAlign = "left";
         ctx.fillStyle = st.col;
-        ctx.fillText(st.lbl, sx + 10, y);
+        ctx.fillText(st.lbl, sx + padX, y);
         ctx.textAlign = "right";
         ctx.fillStyle = "#f8efe2";
-        ctx.fillText(st.val, sx + boxW - 10, y);
+        ctx.fillText(st.val, sx + boxW - padX, y);
       });
 
       // --- ПРАВАЯ ПАНЕЛЬ СОБРАННЫХ ПРЕДМЕТОВ ---
@@ -11614,27 +11629,29 @@
         .filter(Boolean);
 
       if (ownedList.length > 0) {
-        const cols = 2;
-        const cell = 32;
-        const startX = window.innerWidth - cols * cell - 18;
-        const startY = 110;
-        const visible = ownedList.slice(-16);
+        const cols = mobile ? Math.min(6, ownedList.length) : 2;
+        const cell = mobile ? 20 : 32;
+        const iconSz = mobile ? 15 : 24;
+        const visible = ownedList.slice(mobile ? -12 : -16);
         const rows = Math.ceil(visible.length / cols);
+        const startX = window.innerWidth - cols * cell - (mobile ? 10 : 18);
+        const startY = mobile ? 50 : 110;
+        const bPad = mobile ? 4 : 6;
 
-        ctx.fillStyle = "rgba(12, 8, 12, 0.72)";
+        ctx.fillStyle = "rgba(12, 8, 12, 0.74)";
         ctx.strokeStyle = "rgba(255, 209, 102, 0.35)";
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = mobile ? 1 : 1.5;
         ctx.fillRect(
-          startX - 6,
-          startY - 6,
-          cols * cell + 12,
-          rows * cell + 12,
+          startX - bPad,
+          startY - bPad,
+          cols * cell + bPad * 2,
+          rows * cell + bPad * 2,
         );
         ctx.strokeRect(
-          startX - 6,
-          startY - 6,
-          cols * cell + 12,
-          rows * cell + 12,
+          startX - bPad,
+          startY - bPad,
+          cols * cell + bPad * 2,
+          rows * cell + bPad * 2,
         );
 
         visible.forEach((it, idx) => {
@@ -11642,7 +11659,7 @@
           const row = Math.floor(idx / cols);
           const ix = startX + col * cell + cell / 2;
           const iy = startY + row * cell + cell / 2;
-          drawItemIcon(ctx, it.icon, it.color, ix, iy, 24);
+          drawItemIcon(ctx, it.icon, it.color, ix, iy, iconSz);
         });
       }
       ctx.restore();
@@ -11694,9 +11711,10 @@
       if (!preview) return;
 
       // Перенос длинного описания на строки
+      const mobPrev = isMobileLayout();
       ctx.save();
-      ctx.font = "600 12px Rubik";
-      const maxW = 248;
+      ctx.font = mobPrev ? "600 10px Rubik" : "600 12px Rubik";
+      const maxW = mobPrev ? 190 : 248;
       const words = preview.desc.split(" ");
       const lines = [];
       let line = "";
@@ -11711,10 +11729,10 @@
       }
       if (line) lines.push(line);
 
-      const boxX = 14,
-        boxY = 82;
-      const boxW = 292;
-      const boxH = 54 + lines.length * 16;
+      const boxX = mobPrev ? 84 : 14,
+        boxY = mobPrev ? 48 : 82;
+      const boxW = mobPrev ? 220 : 292;
+      const boxH = (mobPrev ? 42 : 54) + lines.length * (mobPrev ? 13 : 16);
 
       ctx.fillStyle = "rgba(14, 10, 14, 0.9)";
       ctx.strokeStyle = preview.color || "#ffd166";
@@ -11894,7 +11912,9 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.fillText(
-        "★ Сокровище  •  $ Магазин  •  ? Секретка  •  BOSS Босс  •  Отпусти Tab чтобы закрыть",
+        isMobileLayout()
+          ? "★ Сокровище • $ Магазин • ? Секретка • BOSS Босс • Нажми на карту чтобы закрыть"
+          : "★ Сокровище  •  $ Магазин  •  ? Секретка  •  BOSS Босс  •  Отпусти Tab чтобы закрыть",
         W / 2,
         py + panelH - 14,
       );
@@ -12359,6 +12379,20 @@
     .getElementById("btn-mute")
     .addEventListener("click", toggleMute);
 
+  function toggleTouchMap(ev) {
+    if (ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+    if (gameState !== STATE.PLAYING) return;
+    touchMapOpen = !touchMapOpen;
+    const mapBtn = document.getElementById("btn-map");
+    if (mapBtn) mapBtn.classList.toggle("active-map", touchMapOpen);
+  }
+
+  document.getElementById("btn-map")?.addEventListener("click", toggleTouchMap);
+  document.getElementById("minimap")?.addEventListener("click", toggleTouchMap);
+
   // Кнопки настройки управления
   document
     .getElementById("btn-open-controls")
@@ -12408,8 +12442,12 @@
   bindActionButton("btn-ab-roll", () => window.game.tryRoll());
   bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
-  // Клик по автомату реролла на холсте в магазине
+  // Клик по холсту: закрытие открытой карты или реролл в магазине
   canvas.addEventListener("click", (ev) => {
+    if (touchMapOpen) {
+      toggleTouchMap(ev);
+      return;
+    }
     if (gameState !== STATE.PLAYING || !window.game) return;
     const room = window.game.currentRoom;
     if (!room || room.type !== "shop" || !room.rerollMachine) return;

@@ -1,3 +1,4 @@
+/* style.css — mobile polish */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -1699,5 +1700,340 @@ body {
     left: -44px !important;
     right: auto !important;
     border-color: #ff595e;
+  }
+}
+
+/* ====================================================================
+   ИКОНКИ ЗВУКА / ПАУЗЫ / КАРТЫ И ПОЛНЫЙ МОБИЛЬНЫЙ ПОЛИШ БЕЗ СКРОЛЛА
+   ==================================================================== */
+.mini-btn.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 7px;
+  line-height: 1;
+}
+
+.mini-btn.icon-btn .svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.mini-btn.active-map {
+  border-color: #ffd166;
+  background: #4a3525;
+}
+
+.mini-btn.is-muted {
+  border-color: #ff595e;
+  opacity: 0.85;
+}
+
+#minimap {
+  cursor: pointer;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  /* Компактный верхний HUD */
+  #hud-top {
+    top: 4px !important;
+    width: 98vw !important;
+    padding: 3px 6px !important;
+    gap: 4px !important;
+    border-radius: 8px !important;
+  }
+
+  .hud-left {
+    min-width: 96px !important;
+    gap: 2px !important;
+  }
+
+  .hearts-row {
+    min-height: 14px !important;
+    gap: 2px !important;
+  }
+
+  .hearts-row .svg-icon {
+    width: 12px !important;
+    height: 12px !important;
+  }
+
+  .bars-row {
+    gap: 4px !important;
+  }
+
+  .stat-bar-wrap {
+    width: 54px !important;
+    height: 8px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 6.5px !important;
+  }
+
+  .hud-resources {
+    gap: 3px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .res-pill {
+    padding: 1.5px 5px !important;
+    gap: 2.5px !important;
+  }
+
+  .res-pill .svg-icon {
+    width: 11px !important;
+    height: 11px !important;
+  }
+
+  #hud-top .controls-mini {
+    gap: 3px !important;
+  }
+
+  #hud-top .mini-btn {
+    padding: 3px 5px !important;
+    font-size: 0.64rem !important;
+    height: 24px !important;
+  }
+
+  #hud-top .mini-btn.icon-btn {
+    width: 24px !important;
+    padding: 0 !important;
+  }
+
+  #hud-top .mini-btn.icon-btn .svg-icon {
+    width: 13px !important;
+    height: 13px !important;
+  }
+
+  .hud-right {
+    gap: 5px !important;
+  }
+
+  #hud-floor-name {
+    font-size: 0.68rem !important;
+  }
+
+  #hud-buffs {
+    font-size: 0.56rem !important;
+    min-height: 10px !important;
+  }
+
+  #minimap {
+    width: 56px !important;
+    height: 36px !important;
+    border-radius: 6px !important;
+  }
+
+  /* Компактный баннер названия предмета / этажа */
+  #banner {
+    top: 46px !important;
+    width: min(72%, 320px) !important;
+    padding: 4px 10px !important;
+  }
+
+  #banner-title {
+    font-size: 0.86rem !important;
+    letter-spacing: 1px !important;
+  }
+
+  #banner-sub {
+    font-size: 0.66rem !important;
+    margin-top: 1px !important;
+  }
+
+  /* ================================================================
+     АДАПТАЦИЯ ВСЕХ МЕНЮ ПОД ТЕЛЕФОН БЕЗ СКРОЛЛА
+     ================================================================ */
+  .overlay {
+    padding: 6px !important;
+  }
+
+  .parchment {
+    width: min(96vw, 680px) !important;
+    max-height: 96vh !important;
+    overflow: hidden !important;
+    padding: 8px 12px !important;
+    border-width: 2.5px !important;
+    border-radius: 12px !important;
+  }
+
+  .parchment h1 {
+    font-size: 1.12rem !important;
+    margin-bottom: 1px !important;
+  }
+
+  .parchment h2 {
+    font-size: 1rem !important;
+    margin-bottom: 3px !important;
+  }
+
+  .subtitle {
+    font-size: 0.66rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .ending-badge {
+    font-size: 0.62rem !important;
+    padding: 2px 8px !important;
+    margin-bottom: 3px !important;
+  }
+
+  /* Главное меню: 4 героя в ряд, компактный футер, кнопки в ряд */
+  #start-screen .char-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 6px !important;
+    margin-bottom: 6px !important;
+  }
+
+  #start-screen .char-card {
+    padding: 5px 4px !important;
+    gap: 2px !important;
+    border-radius: 10px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.72rem !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.56rem !important;
+    padding: 1px 4px !important;
+  }
+
+  #start-screen .char-stats {
+    font-size: 0.56rem !important;
+    line-height: 1.2 !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  #start-screen .menu-footer-grid {
+    display: none !important;
+  }
+
+  #start-screen .parchment {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 6px;
+  }
+
+  #start-screen .parchment > h1,
+  #start-screen .parchment > .subtitle,
+  #start-screen .parchment > .char-grid {
+    width: 100%;
+  }
+
+  #start-screen .parchment > .btn {
+    width: auto !important;
+    flex: 1 1 0;
+    padding: 7px 8px !important;
+    font-size: 0.74rem !important;
+    margin-top: 4px !important;
+  }
+
+  /* Меню повышения уровня: 3 карточки строго в ряд без скролла */
+  #levelup-screen .levelup-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 6px !important;
+    margin: 6px 0 2px !important;
+  }
+
+  #levelup-screen .lvl-card {
+    padding: 6px 5px !important;
+    gap: 3px !important;
+    border-radius: 10px !important;
+  }
+
+  #levelup-screen .lvl-card .svg-icon {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #levelup-screen .lvl-badge {
+    font-size: 0.56rem !important;
+    padding: 1px 6px !important;
+  }
+
+  #levelup-screen .lvl-title {
+    font-size: 0.78rem !important;
+  }
+
+  #levelup-screen .lvl-desc {
+    font-size: 0.62rem !important;
+    line-height: 1.22 !important;
+  }
+
+  #levelup-screen .slot-pick-btn {
+    padding: 3px 2px !important;
+    font-size: 0.6rem !important;
+  }
+
+  /* Пауза, смерть, победа, мультиплеер, настройки */
+  .btn {
+    padding: 7px 10px !important;
+    margin-top: 5px !important;
+    font-size: 0.78rem !important;
+    border-radius: 9px !important;
+  }
+
+  .death-stats {
+    gap: 4px !important;
+    padding: 6px 8px !important;
+    margin: 6px 0 !important;
+    font-size: 0.7rem !important;
+  }
+
+  .ds-died-title {
+    font-size: 1.45rem !important;
+    letter-spacing: 3px !important;
+    margin-bottom: 2px !important;
+  }
+
+  .ending-lore {
+    font-size: 0.72rem !important;
+    padding: 6px 8px !important;
+    margin-bottom: 6px !important;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 4px !important;
+    margin: 5px 0 6px !important;
+  }
+
+  .bind-row {
+    padding: 3px 6px !important;
+    font-size: 0.62rem !important;
+  }
+
+  .bind-btn {
+    min-width: 44px !important;
+    padding: 2px 4px !important;
+    font-size: 0.6rem !important;
+  }
+
+  .mp-box {
+    padding: 6px 8px !important;
+    margin: 4px 0 !important;
+  }
+
+  .mp-code {
+    font-size: 1rem !important;
+    padding: 4px 8px !important;
+    margin: 4px 0 !important;
+  }
+
+  .mp-input {
+    padding: 5px 8px !important;
+    font-size: 0.84rem !important;
   }
 }
