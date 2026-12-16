@@ -5,12 +5,16 @@
   padding: 0;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 html,
 body {
+  margin: 0;
+  padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   background: radial-gradient(circle at center, #1d161b 0%, #0a080c 100%);
   color: #f4eadc;
   font-family:
@@ -19,6 +23,10 @@ body {
     -apple-system,
     sans-serif;
   overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -444,7 +452,7 @@ body {
 .parchment {
   width: min(95vw, 540px);
   max-height: 92vh;
-  overflow-y: auto;
+  overflow: hidden;
   background: linear-gradient(180deg, #f3e4c6 0%, #dfc496 100%);
   color: #2c1d14;
   border: 4px solid #5c3b23;
@@ -1386,7 +1394,7 @@ body {
     padding: 4px 6px;
     gap: 6px;
     border-radius: 12px;
-    overflow-x: auto;
+    overflow: hidden;
     justify-content: flex-start;
   }
 
@@ -1676,28 +1684,10 @@ body {
     font-size: 7px;
   }
 
-  /* 4 кнопки дугой вокруг правого джойстика (ОГОНЬ): 3 способности + Перекат в самом низу */
-  .joy-actions-right #btn-ab-slot-0 {
-    top: -50px !important;
-    right: 6px !important;
-    left: auto !important;
-  }
-
-  .joy-actions-right #btn-ab-slot-1 {
-    top: -36px !important;
-    left: -32px !important;
-    right: auto !important;
-  }
-
-  .joy-actions-right #btn-ab-slot-2 {
-    top: 8px !important;
-    left: -54px !important;
-    right: auto !important;
-  }
-
+  /* Перекат в самом низу дуги правого джойстика (слоты 1/2/3 позиционируются через #ab-wrap-0/1/2) */
   .joy-actions-right #btn-ab-roll {
     bottom: -4px !important;
-    left: -44px !important;
+    left: -36px !important;
     right: auto !important;
     border-color: #ff595e;
   }
@@ -2040,9 +2030,9 @@ body {
    ВОЙС ЧАТ, ПОЛНОЭКРАННОЕ ОКНО ПРЕДМЕТОВ, ПАУЗА DOTA 2, ОЖИДАНИЕ И ПОБЕДА
    ==================================================================== */
 .overlay {
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  overflow: hidden;
+  
+  touch-action: none;
 }
 
 #btn-voice.voice-on {
@@ -2122,7 +2112,7 @@ body {
   background: rgba(6, 4, 9, 0.82);
   backdrop-filter: blur(4px);
   pointer-events: auto;
-  touch-action: pan-y;
+  touch-action: none;
 }
 
 .items-modal.hidden {
@@ -2183,9 +2173,9 @@ body {
 .items-modal-list {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  overflow: hidden;
+  
+  touch-action: none;
   overscroll-behavior: contain;
   padding: 12px 14px 16px;
   display: grid;
@@ -2575,9 +2565,9 @@ body {
   #mp-screen .parchment,
   #death-screen .parchment,
   #victory-screen .parchment {
-    overflow-y: auto !important;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-y;
+    overflow: hidden !important;
+    
+    touch-action: none;
   }
 
   .voice-settings-box {
@@ -2615,5 +2605,1721 @@ body {
     padding: 4px 7px;
     gap: 5px;
     font-size: 0.66rem;
+  }
+}
+
+
+/* ====================================================================
+   DOTA 2 ПРОКАЧКА НАВЫКОВ (+), ВКЛАДКИ НАСТРОЕК, FPS И РЕЗИНОВАЯ ВЕРСТКА
+   ==================================================================== */
+#game-shell,
+#canvas-wrap,
+#game-canvas,
+#canvas-3d,
+.overlay,
+.parchment {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+input[type="text"],
+.mp-input {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  -webkit-touch-callout: default !important;
+  touch-action: auto !important;
+}
+
+input[type="range"] {
+  touch-action: pan-x !important;
+}
+
+::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Счётчик FPS */
+#fps-counter {
+  position: fixed;
+  top: 102px;
+  right: 16px;
+  z-index: 36;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: rgba(12, 8, 14, 0.82);
+  border: 1px solid rgba(128, 237, 153, 0.55);
+  color: #80ed99;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+}
+
+/* Плашка доступных очков навыков */
+#skill-points-pill {
+  position: fixed;
+  bottom: 98px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(64, 42, 12, 0.94), rgba(34, 21, 7, 0.96));
+  border: 1.5px solid #ffd166;
+  color: #ffe599;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  box-shadow: 0 4px 16px rgba(255, 209, 102, 0.35);
+  pointer-events: none;
+  white-space: nowrap;
+  animation: skillGlow 1.3s ease-in-out infinite;
+}
+
+@keyframes skillGlow {
+  0%, 100% { box-shadow: 0 0 8px rgba(255, 209, 102, 0.45); }
+  50% { box-shadow: 0 0 18px rgba(255, 209, 102, 0.9); }
+}
+
+/* Обёртка слота способности + Dota 2 кнопка "+" сверху */
+.ability-slot-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ability-upgrade-btn {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  min-width: 58px;
+  height: 22px;
+  border-radius: 7px 7px 3px 3px;
+  border: 1.5px solid #fff3b0;
+  background: linear-gradient(180deg, #ffca3a, #c77d00);
+  color: #261404;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 6;
+  box-shadow: 0 0 12px rgba(255, 202, 58, 0.75);
+  animation: dotaPlusPulse 1.1s ease-in-out infinite;
+  pointer-events: auto;
+}
+
+.ability-upgrade-btn:hover {
+  filter: brightness(1.12);
+  transform: translateX(-50%) translateY(-1px);
+}
+
+.ability-upgrade-btn:active {
+  transform: translateX(-50%) scale(0.94);
+}
+
+@keyframes dotaPlusPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(255, 202, 58, 0.55); }
+  50% { box-shadow: 0 0 16px rgba(255, 232, 120, 0.98); }
+}
+
+.ability-btn.can-upgrade {
+  border-color: #ffd166 !important;
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.45);
+}
+
+.ability-btn.unlearned {
+  opacity: 0.62;
+  filter: grayscale(0.45);
+  border-style: dashed;
+}
+
+.ability-btn.unlearned.can-upgrade {
+  opacity: 0.92;
+  filter: grayscale(0.15);
+  cursor: pointer;
+}
+
+/* Индикатор 3 точек уровня навыка (как в Dota 2) */
+.ability-pips {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.ability-pips span {
+  width: 6px;
+  height: 4px;
+  border-radius: 1.5px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 0.5px solid rgba(0, 0, 0, 0.65);
+}
+
+.ability-pips span.filled {
+  background: #ffd166;
+  box-shadow: 0 0 4px rgba(255, 209, 102, 0.85);
+}
+
+/* Убираем overflow на #hud-bottom, чтобы плюсики свободно выступали сверху */
+#hud-bottom {
+  overflow: visible !important;
+}
+
+/* ====================================================================
+   ВКЛАДКИ НАСТРОЕК (НАСТРОЙКИ / УПРАВЛЕНИЕ) И ВЫБОР FPS
+   ==================================================================== */
+.settings-parchment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 94dvh !important;
+  overflow: hidden !important;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  background: rgba(58, 36, 20, 0.14);
+  padding: 4px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(92, 59, 35, 0.35);
+}
+
+.settings-tab-btn {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: #4b2e19;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.settings-tab-btn.active {
+  background: linear-gradient(180deg, #a63226, #6e1c15);
+  border-color: #3c110d;
+  color: #fff8ea;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.settings-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section-box {
+  background: rgba(58, 36, 20, 0.1);
+  border: 2px solid rgba(92, 59, 35, 0.35);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.settings-lbl {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #3a1911;
+}
+
+.fps-settings-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.fps-selector-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fps-btn-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.fps-opt-btn {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1.5px solid #5c3b23;
+  background: rgba(255, 248, 232, 0.72);
+  color: #3a1911;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.fps-opt-btn.active {
+  background: linear-gradient(180deg, #2d6a4f, #1b4332);
+  border-color: #081c15;
+  color: #e9fff2;
+  box-shadow: 0 2px 6px rgba(27, 67, 50, 0.4);
+}
+
+.settings-ctrl-sub {
+  margin-bottom: 2px !important;
+}
+
+.settings-footer-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.settings-footer-btns .btn {
+  margin-top: 0 !important;
+}
+
+/* Пагинация окна собранных предметов (полностью без скролла) */
+.items-modal-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.items-nav-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1.5px solid #ffd166;
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffd166;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.items-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.items-page-info {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #f8efe2;
+  min-width: 38px;
+  text-align: center;
+}
+
+.items-modal-list {
+  overflow: hidden !important;
+}
+
+/* ====================================================================
+   МОБИЛЬНАЯ РЕЗИНОВАЯ ВЕРСТКА (АЛЬБОМНАЯ И ВЕРТИКАЛЬНАЯ ОРИЕНТАЦИЯ)
+   ==================================================================== */
+@media (max-width: 920px), (pointer: coarse) {
+  #fps-counter {
+    top: 42px;
+    right: 8px;
+    font-size: 0.64rem;
+    padding: 2px 6px;
+  }
+
+  #skill-points-pill {
+    bottom: 10px;
+    font-size: 0.66rem;
+    padding: 3px 10px;
+  }
+
+  /* Позиционирование обёрток слотов 1/2/3 вокруг правого джойстика */
+  .joy-actions-right .ability-slot-wrap {
+    position: absolute;
+    pointer-events: none;
+    width: 42px;
+    height: 42px;
+  }
+
+  .joy-actions-right #ab-wrap-0 {
+    top: -50px !important;
+    right: 6px !important;
+    left: auto !important;
+  }
+
+  .joy-actions-right #ab-wrap-1 {
+    top: -36px !important;
+    left: -32px !important;
+    right: auto !important;
+  }
+
+  .joy-actions-right #ab-wrap-2 {
+    top: 8px !important;
+    left: -54px !important;
+    right: auto !important;
+  }
+
+  .joy-actions-right .ability-slot-wrap .ability-btn {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-right .ability-upgrade-btn {
+    top: -12px;
+    right: -8px;
+    left: auto;
+    transform: none;
+    width: 22px;
+    min-width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    font-size: 14px;
+    padding: 0;
+  }
+
+  .joy-actions-right .ability-upgrade-btn:active {
+    transform: scale(0.9);
+  }
+
+  .ability-pips span {
+    width: 4px;
+    height: 3px;
+  }
+
+  /* Компактные настройки на телефоне БЕЗ скролла */
+  .settings-parchment {
+    gap: 5px !important;
+    padding: 8px 10px !important;
+  }
+
+  .settings-tabs {
+    padding: 3px;
+    gap: 5px;
+  }
+
+  .settings-tab-btn {
+    padding: 5px 8px;
+    font-size: 0.72rem;
+  }
+
+  .settings-tab-panel {
+    gap: 5px;
+  }
+
+  .settings-section-box {
+    padding: 6px 8px;
+  }
+
+  .fps-settings-row {
+    grid-template-columns: 1.25fr 1fr;
+    gap: 6px;
+  }
+
+  .settings-lbl {
+    font-size: 0.66rem;
+  }
+
+  .fps-opt-btn {
+    padding: 4px 2px;
+    font-size: 0.66rem;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 3px !important;
+    margin: 2px 0 !important;
+  }
+
+  .bind-row {
+    padding: 2px 4px !important;
+    font-size: 0.56rem !important;
+    gap: 3px !important;
+  }
+
+  .bind-btn {
+    min-width: 34px !important;
+    padding: 2px 3px !important;
+    font-size: 0.56rem !important;
+  }
+}
+
+/* Вертикальная (портретная) ориентация телефона */
+@media (orientation: portrait) and (max-width: 720px) {
+  #hud-top {
+    flex-wrap: wrap !important;
+    justify-content: space-between !important;
+    row-gap: 4px !important;
+    padding: 5px 7px !important;
+  }
+
+  .hud-left {
+    order: 1;
+    min-width: 0 !important;
+  }
+
+  #hud-top .controls-mini {
+    order: 2;
+  }
+
+  .hud-resources {
+    order: 3;
+    flex-wrap: wrap !important;
+    width: auto;
+    font-size: 0.64rem !important;
+  }
+
+  .hud-right {
+    order: 4;
+  }
+
+  #fps-counter {
+    top: 78px;
+    right: 8px;
+  }
+
+  #banner {
+    top: 84px !important;
+    width: 88vw !important;
+  }
+
+  #touch-controls {
+    bottom: 18px !important;
+    left: 12px !important;
+    right: 12px !important;
+  }
+
+  #skill-points-pill {
+    bottom: 132px;
+  }
+
+  #boss-bar-wrap {
+    bottom: 158px !important;
+    width: 86vw !important;
+  }
+
+  #start-screen .char-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 6px !important;
+  }
+
+  #start-screen .parchment > .btn {
+    flex: 1 1 45%;
+  }
+
+  .fps-settings-row,
+  .voice-settings-row {
+    grid-template-columns: 1fr !important;
+    gap: 6px !important;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 4px !important;
+  }
+
+  .bind-row {
+    padding: 3px 6px !important;
+    font-size: 0.62rem !important;
+  }
+
+  .bind-btn {
+    min-width: 46px !important;
+    font-size: 0.62rem !important;
+  }
+
+  .items-modal-list {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+
+/* ====================================================================
+   ФИКСЫ МОБИЛЬНОЙ ВЁРСТКИ: ЭКРАН ПОВОРОТА, ДУГА СПОСОБНОСТЕЙ, FPS, ПРЕДМЕТЫ И ОТСТУПЫ МЕНЮ
+   ==================================================================== */
+
+/* 1. Просьба перевернуть телефон в вертикальной ориентации */
+.rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: radial-gradient(circle at center, #241620 0%, #09060b 100%);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.rotate-card {
+  width: min(88vw, 360px);
+  padding: 28px 24px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(36, 22, 28, 0.96), rgba(16, 10, 16, 0.98));
+  border: 2.5px solid #ffd166;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85), inset 0 0 24px rgba(255, 209, 102, 0.1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.rotate-phone-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: rotatePhoneHint 2.1s ease-in-out infinite;
+}
+
+@keyframes rotatePhoneHint {
+  0%, 15% { transform: rotate(0deg); }
+  45%, 70% { transform: rotate(-90deg); }
+  90%, 100% { transform: rotate(0deg); }
+}
+
+.rotate-card h2 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #ffd166;
+  letter-spacing: 0.8px;
+  margin: 0;
+}
+
+.rotate-card p {
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: #f3e8d8;
+  margin: 0;
+}
+
+@media (orientation: portrait) and (max-width: 920px),
+  (orientation: portrait) and (pointer: coarse) {
+  #rotate-screen {
+    display: flex !important;
+  }
+}
+
+/* 2. Ровное окно собранных предметов (полное заполнение страницы) */
+.items-modal-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  padding: 12px 14px !important;
+  align-content: start !important;
+}
+
+.item-modal-card {
+  min-height: 62px;
+  align-items: center;
+}
+
+.item-modal-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 660px) {
+  .items-modal-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    padding: 10px !important;
+  }
+}
+
+/* 3. Мобильный горизонтальный HUD: способности, плюсики, FPS, отступы в меню и скрытие «Управления» */
+@media (max-width: 920px), (pointer: coarse) {
+  /* Счётчик FPS с аккуратным отступом от верхнего HUD и панели предметов */
+  #fps-counter {
+    top: 50px;
+    right: 8px;
+    height: 18px;
+    line-height: 16px;
+    padding: 0 7px;
+    font-size: 0.64rem;
+    border-radius: 6px;
+  }
+
+  /* Симметричные круговые дуги кнопок (R = 82px от центра 92×92 джойстика, единый размер 44×44) */
+  .joy-actions .ability-btn {
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+  }
+
+  /* Левая дуга вокруг джойстика движения: Бомба (-96°), Карман (-40°), Эстус (+16°) */
+  .joy-actions-left #btn-ab-bomb {
+    left: 15px !important;
+    top: -58px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-left #btn-ab-usable {
+    left: 87px !important;
+    top: -29px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-left #btn-ab-estus {
+    left: 103px !important;
+    top: 47px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  /* Правая дуга вокруг джойстика стрельбы: Слот 1 (-84°), Слот 2 (-121.3°), Слот 3 (-158.7°), Перекат (-196°) */
+  .joy-actions-right .ability-slot-wrap {
+    position: absolute !important;
+    width: 44px !important;
+    height: 44px !important;
+    pointer-events: none;
+  }
+
+  .joy-actions-right #ab-wrap-0 {
+    left: 33px !important;
+    top: -58px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-right #ab-wrap-1 {
+    left: -19px !important;
+    top: -46px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-right #ab-wrap-2 {
+    left: -52px !important;
+    top: -6px !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  .joy-actions-right #ab-wrap-0 #btn-ab-slot-0,
+  .joy-actions-right #ab-wrap-1 #btn-ab-slot-1,
+  .joy-actions-right #ab-wrap-2 #btn-ab-slot-2 {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    pointer-events: auto !important;
+  }
+
+  /* Плюсик на внешнем верхнем левом углу каждой способности — не перекрывает ману и соседние кнопки */
+  .joy-actions-right .ability-slot-wrap .ability-upgrade-btn {
+    position: absolute !important;
+    top: -5px !important;
+    left: -5px !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: none !important;
+    width: 20px !important;
+    min-width: 20px !important;
+    height: 20px !important;
+    border-radius: 50% !important;
+    font-size: 13px !important;
+    line-height: 1 !important;
+    padding: 0 !important;
+    z-index: 12 !important;
+    pointer-events: auto !important;
+  }
+
+  .joy-actions-right .ability-slot-wrap .ability-upgrade-btn:active {
+    transform: scale(0.9) !important;
+  }
+
+  .joy-actions-right #btn-ab-roll {
+    left: -55px !important;
+    top: 47px !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+  }
+
+  /* Скрываем вкладку «Управление» на телефонах (там сенсорные джойстики) */
+  #controls-screen .settings-tabs,
+  #controls-screen #tab-btn-controls,
+  #controls-screen #tab-panel-controls {
+    display: none !important;
+  }
+
+  /* Комфортные отступы в меню и между кнопками на телефоне */
+  .overlay {
+    padding: 12px 16px !important;
+  }
+
+  .parchment {
+    padding: 14px 18px !important;
+    border-radius: 14px !important;
+  }
+
+  #pause-screen .parchment {
+    width: min(86vw, 430px) !important;
+    padding: 16px 20px !important;
+  }
+
+  .parchment h1 {
+    margin-bottom: 4px !important;
+  }
+
+  .parchment h2 {
+    font-size: 1.12rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .subtitle {
+    font-size: 0.72rem !important;
+    margin-bottom: 10px !important;
+  }
+
+  .btn {
+    padding: 9px 14px !important;
+    margin-top: 10px !important;
+    font-size: 0.82rem !important;
+    border-radius: 10px !important;
+  }
+
+  #start-screen .parchment {
+    padding: 12px 16px !important;
+  }
+
+  #start-screen .char-grid {
+    gap: 8px !important;
+    margin-bottom: 8px !important;
+  }
+
+  #start-screen .parchment > .btn {
+    margin-top: 8px !important;
+    padding: 8px 10px !important;
+  }
+
+  .settings-parchment {
+    width: min(92vw, 620px) !important;
+    padding: 12px 16px !important;
+    gap: 8px !important;
+  }
+
+  .settings-tab-panel {
+    gap: 8px !important;
+  }
+
+  .settings-section-box,
+  .voice-settings-box {
+    padding: 8px 10px !important;
+    margin: 0 !important;
+  }
+
+  .settings-footer-btns {
+    gap: 10px !important;
+    margin-top: 4px !important;
+  }
+
+  #death-screen .parchment,
+  #victory-screen .parchment,
+  #mp-screen .parchment {
+    width: min(90vw, 540px) !important;
+    padding: 12px 16px !important;
+  }
+
+  .death-stats {
+    gap: 6px !important;
+    padding: 8px 10px !important;
+    margin: 8px 0 !important;
+  }
+
+  .dota-pause-card {
+    padding: 16px 20px !important;
+  }
+
+  .dota-pause-actions {
+    gap: 6px !important;
+  }
+
+  /* Компактные карточки предметов на горизонтальном телефоне, чтобы влезало больше ровно */
+  .items-modal {
+    padding: 10px 14px !important;
+  }
+
+  .items-modal-list {
+    gap: 8px !important;
+    padding: 10px 12px !important;
+  }
+
+  .item-modal-card {
+    min-height: 54px;
+    padding: 7px 9px !important;
+    gap: 8px !important;
+  }
+
+  .item-modal-name {
+    font-size: 0.78rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  .item-modal-desc {
+    font-size: 0.67rem !important;
+    line-height: 1.2 !important;
+  }
+}
+
+
+/* ====================================================================
+   ЕДИНАЯ ТЕМА ИНТЕРФЕЙСА (ТЁМНОЕ ПОДЗЕМЕЛЬЕ И ЗОЛОТО — КАК СЕТЕВАЯ ПАУЗА И HUD)
+   ==================================================================== */
+:root {
+  --ui-bg-top: rgba(46, 20, 28, 0.96);
+  --ui-bg-bot: rgba(12, 9, 14, 0.98);
+  --ui-surface: rgba(255, 255, 255, 0.045);
+  --ui-surface-hi: rgba(255, 209, 102, 0.12);
+  --ui-surface-dark: rgba(8, 5, 10, 0.62);
+  --ui-border: rgba(255, 209, 102, 0.78);
+  --ui-border-soft: rgba(255, 209, 102, 0.24);
+  --ui-text: #f8efe2;
+  --ui-title: #fff3d6;
+  --ui-sub: #d8c3a5;
+  --ui-muted: #b7a49a;
+  --ui-gold: #ffd166;
+  --ui-amber: #ff9f1c;
+}
+
+/* Верхний и нижний HUD в том же стиле */
+#hud-top,
+#hud-bottom {
+  background: linear-gradient(
+    180deg,
+    rgba(36, 17, 23, 0.88),
+    rgba(13, 9, 15, 0.9)
+  ) !important;
+  border: 1.5px solid rgba(255, 209, 102, 0.32);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
+}
+
+.res-pill {
+  background: rgba(10, 7, 12, 0.72);
+  border-color: rgba(255, 209, 102, 0.28);
+}
+
+.mini-btn {
+  background: linear-gradient(180deg, #322224, #1b1215);
+  border-color: rgba(255, 209, 102, 0.3);
+  color: var(--ui-text);
+}
+
+.mini-btn:hover {
+  border-color: var(--ui-gold);
+  background: linear-gradient(180deg, #472a2d, #26161a);
+}
+
+/* Единая карточка для ВСЕХ окон (.parchment, сетевая пауза, предметы, поворот) */
+.parchment,
+.dota-pause-card,
+.items-modal-box,
+.rotate-card {
+  background: radial-gradient(
+    circle at top,
+    var(--ui-bg-top),
+    var(--ui-bg-bot)
+  ) !important;
+  color: var(--ui-text) !important;
+  border: 2px solid var(--ui-border) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.88),
+    inset 0 0 28px rgba(255, 209, 102, 0.08) !important;
+}
+
+.parchment h1,
+.parchment h2,
+.dota-pause-title {
+  color: var(--ui-title) !important;
+  text-shadow: 0 2px 12px rgba(255, 159, 28, 0.32) !important;
+}
+
+.subtitle,
+.dota-pause-sub {
+  color: var(--ui-sub) !important;
+}
+
+.menu-tip-accent {
+  color: var(--ui-gold) !important;
+}
+
+/* Кнопки меню — единый тёмный стиль с тёплым золотым контуром */
+.btn {
+  color: #fff8ea !important;
+  background: linear-gradient(180deg, #9e2a2b, #5e1418);
+  border: 1.5px solid rgba(255, 209, 102, 0.42);
+  box-shadow:
+    0 4px 0 #26080b,
+    0 8px 18px rgba(0, 0, 0, 0.45);
+}
+
+.btn:hover {
+  filter: brightness(1.1);
+  border-color: var(--ui-gold);
+}
+
+.btn:active {
+  box-shadow: 0 2px 0 #26080b;
+}
+
+.btn-secondary {
+  background: linear-gradient(180deg, #362726, #1d1416) !important;
+  border: 1.5px solid rgba(255, 209, 102, 0.26) !important;
+  box-shadow:
+    0 4px 0 #0e090b,
+    0 6px 14px rgba(0, 0, 0, 0.4) !important;
+  color: var(--ui-text) !important;
+}
+
+.btn-secondary:hover {
+  border-color: rgba(255, 209, 102, 0.65) !important;
+  background: linear-gradient(180deg, #473230, #271a1d) !important;
+}
+
+.btn-ready {
+  background: linear-gradient(180deg, #2d6a4f, #1b4332) !important;
+  border-color: rgba(128, 237, 153, 0.48) !important;
+  box-shadow: 0 4px 0 #081c15 !important;
+}
+
+.btn-ready.active {
+  background: linear-gradient(180deg, #d97706, #9a3412) !important;
+  border-color: rgba(255, 209, 102, 0.65) !important;
+  box-shadow: 0 4px 0 #431407 !important;
+}
+
+/* Главное меню: карточки героев, инфобоксы, концовки */
+.char-card {
+  background: var(--ui-surface) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-text) !important;
+}
+
+.char-card:hover {
+  border-color: rgba(255, 209, 102, 0.65) !important;
+  background: rgba(255, 209, 102, 0.08) !important;
+}
+
+.char-card.selected {
+  border-color: var(--ui-gold) !important;
+  background: rgba(166, 50, 38, 0.24) !important;
+  box-shadow:
+    0 0 0 1px rgba(255, 209, 102, 0.4),
+    0 0 18px rgba(255, 159, 28, 0.22) !important;
+}
+
+.char-portrait {
+  background: #140c12 !important;
+  border-color: rgba(255, 209, 102, 0.45) !important;
+}
+
+.char-name {
+  color: var(--ui-title) !important;
+}
+
+.char-tag {
+  background: rgba(255, 209, 102, 0.14) !important;
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  color: var(--ui-gold) !important;
+}
+
+.char-stats {
+  color: var(--ui-sub) !important;
+}
+
+.info-box {
+  background: var(--ui-surface) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-sub) !important;
+}
+
+.info-box h3 {
+  color: var(--ui-gold) !important;
+}
+
+.info-box b {
+  color: var(--ui-title);
+}
+
+.end-chip {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--ui-muted) !important;
+}
+
+.end-chip.unlocked {
+  background: rgba(255, 209, 102, 0.16) !important;
+  border-color: rgba(255, 209, 102, 0.5);
+  color: var(--ui-gold) !important;
+}
+
+/* Вкладки и секции настроек (FPS, звук, войс-чат, управление) */
+.settings-tabs {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+}
+
+.settings-tab-btn {
+  color: var(--ui-sub) !important;
+}
+
+.settings-tab-btn:hover {
+  color: var(--ui-title) !important;
+}
+
+.settings-tab-btn.active {
+  background: linear-gradient(180deg, #9e2a2b, #5e1418) !important;
+  border-color: rgba(255, 209, 102, 0.55) !important;
+  color: #fff8ea !important;
+}
+
+.settings-section-box,
+.voice-settings-box {
+  background: var(--ui-surface) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+}
+
+.voice-settings-title {
+  color: var(--ui-gold) !important;
+}
+
+.settings-lbl,
+.voice-slider-wrap {
+  color: var(--ui-sub) !important;
+}
+
+.voice-vol-val {
+  color: var(--ui-gold) !important;
+}
+
+.voice-slider-ctrl input[type="range"],
+.voice-vol-inline input[type="range"] {
+  accent-color: #ffd166 !important;
+}
+
+.voice-ptt-toggle {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-text) !important;
+}
+
+.fps-opt-btn {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-sub) !important;
+}
+
+.fps-opt-btn:hover {
+  border-color: rgba(255, 209, 102, 0.6) !important;
+  color: var(--ui-title) !important;
+}
+
+.fps-opt-btn.active {
+  background: linear-gradient(180deg, #2d6a4f, #1b4332) !important;
+  border-color: #80ed99 !important;
+  color: #e9fff2 !important;
+}
+
+.bind-row {
+  background: var(--ui-surface) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-text) !important;
+}
+
+.bind-btn {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid rgba(255, 209, 102, 0.42) !important;
+  color: var(--ui-gold) !important;
+}
+
+.bind-btn:hover {
+  background: #6e1c15 !important;
+  border-color: var(--ui-gold) !important;
+  color: #fff !important;
+}
+
+/* Онлайн-кооператив, лобби, реванш */
+.mp-box,
+.mp-death-panel {
+  background: var(--ui-surface) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-text) !important;
+}
+
+.mp-code {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px dashed rgba(255, 209, 102, 0.55) !important;
+  color: var(--ui-gold) !important;
+}
+
+.mp-input {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid rgba(255, 209, 102, 0.45) !important;
+  color: var(--ui-title) !important;
+}
+
+.mp-input::placeholder {
+  color: rgba(216, 195, 165, 0.45);
+}
+
+.mp-input:focus {
+  outline: none;
+  border-color: var(--ui-gold) !important;
+  box-shadow: 0 0 12px rgba(255, 209, 102, 0.25);
+}
+
+#mp-status {
+  color: var(--ui-sub);
+}
+
+.mp-lobby-slot,
+.mp-ready-card,
+.mp-mini-char {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-text) !important;
+}
+
+.mp-mini-char:hover {
+  border-color: rgba(255, 209, 102, 0.65) !important;
+}
+
+.mp-mini-char.selected {
+  border-color: var(--ui-gold) !important;
+  background: rgba(166, 50, 38, 0.25) !important;
+}
+
+.mp-ready-card.is-ready {
+  background: rgba(45, 106, 79, 0.24) !important;
+  border-color: #52b788 !important;
+}
+
+.mp-ready-badge {
+  background: rgba(255, 209, 102, 0.14) !important;
+  color: var(--ui-gold) !important;
+}
+
+.mp-ready-card.is-ready .mp-ready-badge {
+  background: #1b4332 !important;
+  color: #80ed99 !important;
+}
+
+.mp-voice-bar {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-sub) !important;
+}
+
+.mp-mode-title {
+  color: var(--ui-gold) !important;
+}
+
+.mp-mode-btn {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft) !important;
+  color: var(--ui-sub) !important;
+}
+
+.mp-mode-btn.active {
+  background: linear-gradient(180deg, #ffca3a, #c77d00) !important;
+  border-color: #fff3b0 !important;
+  color: #1f1208 !important;
+}
+
+/* Экраны смерти и победы */
+.death-stats {
+  background: var(--ui-surface-dark) !important;
+  border: 1.5px solid var(--ui-border-soft);
+  color: var(--ui-sub) !important;
+}
+
+.death-stats b {
+  color: var(--ui-gold);
+}
+
+.ds-died-title {
+  color: #ff4d6d !important;
+  text-shadow:
+    0 0 24px rgba(255, 42, 95, 0.75),
+    0 3px 0 #1a0505 !important;
+}
+
+.ending-badge {
+  background: rgba(255, 209, 102, 0.14) !important;
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  color: var(--ui-gold) !important;
+}
+
+.victory-title {
+  color: var(--ui-gold) !important;
+  text-shadow: 0 2px 16px rgba(255, 183, 3, 0.42) !important;
+}
+
+.ending-lore {
+  background: var(--ui-surface-dark) !important;
+  border-left: 3.5px solid var(--ui-gold) !important;
+  color: var(--ui-sub) !important;
+}
+
+
+/* ====================================================================
+   ЛОББИ СЕТЕВОЙ ИГРЫ (ГОТОВНОСТЬ, СМЕНА ПЕРСОНАЖА, СКРЫТИЕ ЛИШНИХ БЛОКОВ)
+   И ЧИСТАЯ ТИПОГРАФИКА БЕЗ ВИЗУАЛЬНОГО ШУМА
+   ==================================================================== */
+.mp-parchment {
+  width: min(95vw, 560px);
+}
+
+.mp-box-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ui-gold);
+  margin-bottom: 6px;
+  text-align: left;
+}
+
+.mp-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mp-code-row .mp-code {
+  flex: 1 1 auto;
+  margin: 0 !important;
+  padding: 8px 12px !important;
+  font-size: 1.25rem !important;
+  letter-spacing: 2.5px !important;
+}
+
+.mp-copy-btn {
+  width: auto !important;
+  margin-top: 0 !important;
+  padding: 9px 14px !important;
+  font-size: 0.82rem !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mp-lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mp-lobby-head .mp-box-title {
+  margin-bottom: 0;
+}
+
+.mp-lobby-room-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--ui-gold);
+  background: var(--ui-surface-dark);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+.mp-lobby-slot {
+  justify-content: space-between !important;
+  padding: 7px 10px !important;
+}
+
+.mp-lobby-slot.is-ready {
+  background: rgba(45, 106, 79, 0.22) !important;
+  border-color: #52b788 !important;
+}
+
+.mp-slot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mp-slot-meta {
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.mp-slot-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--ui-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-slot-hero {
+  font-size: 0.7rem;
+  color: var(--ui-sub);
+}
+
+.mp-slot-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mp-lobby-slot.is-ready .mp-slot-badge {
+  background: #1b4332;
+  color: #80ed99;
+}
+
+/* Смена персонажа прямо внутри лобби */
+.mp-lobby-hero-section {
+  margin: 8px 0;
+  text-align: left;
+}
+
+.mp-lobby-hero-head {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ui-sub);
+  margin-bottom: 5px;
+}
+
+.mp-lobby-chars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mp-lobby-char-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1.5px solid var(--ui-border-soft);
+  background: var(--ui-surface-dark);
+  color: var(--ui-text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.mp-lobby-char-btn:hover {
+  border-color: rgba(255, 209, 102, 0.65);
+}
+
+.mp-lobby-char-btn.selected {
+  border-color: var(--ui-gold);
+  background: rgba(158, 42, 43, 0.28);
+}
+
+.mp-lobby-char-btn canvas {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #140c12;
+  border: 1.5px solid rgba(255, 209, 102, 0.35);
+}
+
+.mp-lobby-char-name {
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.mp-voice-row-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mp-voice-row-compact .btn-voice-lobby {
+  margin-top: 0 !important;
+  padding: 7px 10px !important;
+  font-size: 0.82rem !important;
+}
+
+.mp-voice-row-compact .mp-voice-bar {
+  margin-top: 0 !important;
+}
+
+.mp-lobby-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.mp-lobby-actions .btn {
+  flex: 1 1 0;
+  margin-top: 0 !important;
+}
+
+/* Убираем навязчивые неоновые пульсации и визуальный шум */
+#skill-points-pill,
+.ability-upgrade-btn,
+.dota-pause-icon span,
+.luw-dot {
+  animation: none !important;
+}
+
+.parchment h1,
+.parchment h2,
+.dota-pause-title {
+  text-shadow: none !important;
+}
+
+.ability-upgrade-btn {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55) !important;
+}
+
+#skill-points-pill {
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55) !important;
+}
+
+.ghost-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(76, 201, 240, 0.14);
+  border: 1px solid rgba(144, 224, 239, 0.45);
+  color: #90e0ef;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+}
+
+.end-chip::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  background: rgba(183, 164, 154, 0.45);
+}
+
+.end-chip.unlocked::before {
+  background: var(--ui-gold);
+}
+
+#mp-status:empty {
+  display: none;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  .mp-parchment {
+    width: min(94vw, 560px) !important;
+    padding: 10px 14px !important;
+  }
+
+  .mp-box {
+    padding: 7px 10px !important;
+    margin: 5px 0 !important;
+  }
+
+  .mp-code-row .mp-code {
+    font-size: 0.96rem !important;
+    padding: 5px 8px !important;
+  }
+
+  .mp-copy-btn {
+    padding: 6px 10px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .mp-lobby-list {
+    margin: 4px 0 !important;
+    gap: 5px !important;
+  }
+
+  .mp-lobby-slot {
+    padding: 4px 7px !important;
+  }
+
+  .mp-slot-name {
+    font-size: 0.68rem !important;
+  }
+
+  .mp-slot-hero {
+    font-size: 0.6rem !important;
+  }
+
+  .mp-slot-badge {
+    font-size: 0.58rem !important;
+    padding: 1px 5px !important;
+  }
+
+  .mp-lobby-hero-section {
+    margin: 5px 0 !important;
+  }
+
+  .mp-lobby-hero-head {
+    font-size: 0.64rem !important;
+    margin-bottom: 3px !important;
+  }
+
+  .mp-lobby-chars {
+    gap: 5px !important;
+  }
+
+  .mp-lobby-char-btn {
+    flex-direction: row;
+    justify-content: center;
+    padding: 4px 5px !important;
+    gap: 5px !important;
+  }
+
+  .mp-lobby-char-btn canvas {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  .mp-lobby-char-name {
+    font-size: 0.62rem !important;
+  }
+
+  .mp-voice-row-compact {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px !important;
+  }
+
+  .mp-voice-row-compact .btn-voice-lobby {
+    width: auto !important;
+    flex: 0 0 auto;
+    padding: 5px 8px !important;
+    font-size: 0.66rem !important;
+    white-space: nowrap;
+  }
+
+  .mp-voice-row-compact .mp-voice-bar {
+    flex: 1 1 auto;
+  }
+
+  .mp-lobby-actions {
+    gap: 6px !important;
+  }
+
+  .mp-lobby-actions .btn {
+    padding: 7px 10px !important;
+    font-size: 0.74rem !important;
+  }
+
+  #mp-status {
+    font-size: 0.72rem !important;
+    margin-top: 4px !important;
+    min-height: 0 !important;
+  }
+
+  #btn-mp-close {
+    margin-top: 6px !important;
+    padding: 7px 10px !important;
+  }
+}
+
+
+/* ====================================================================
+   СИНЕРГИИ В ОКНЕ СОБРАННЫХ ПРЕДМЕТОВ
+   ==================================================================== */
+.items-synergies-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 209, 102, 0.22);
+  background: rgba(255, 209, 102, 0.04);
+  overflow: hidden;
+}
+
+.synergy-bar-lbl {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--ui-gold);
+  margin-right: 4px;
+}
+
+.synergy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(8, 5, 10, 0.7);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  color: var(--ui-title);
+}
+
+.synergy-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  .items-synergies-bar {
+    padding: 5px 10px;
+    gap: 4px;
+  }
+
+  .synergy-bar-lbl,
+  .synergy-chip {
+    font-size: 0.64rem;
+  }
+
+  .synergy-chip {
+    padding: 2px 7px;
   }
 }

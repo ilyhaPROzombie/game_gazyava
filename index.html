@@ -6,8 +6,8 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>Подземелье Слёз — Isaac × Dark Souls × Dota 2</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💧</text></svg>" />
+    <title>Подземелье Слёз</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><path d=%22M32 6C32 6 12 28 12 42a20 20 0 0 0 40 0C52 28 32 6 32 6z%22 fill=%22%2374c7ff%22 stroke=%22%231d4e89%22 stroke-width=%224%22/></svg>" />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -89,7 +89,7 @@
           </span>
           <span
             class="res-pill"
-            title="Бомбы (E) — взрывают камни, реролл-машину и секретные стены!"
+            title="Бомбы (E) — разрушают камни и секретные стены"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <circle
@@ -112,7 +112,7 @@
           </span>
           <span
             class="res-pill"
-            title="Уровень душ (открывает и улучшает способности!)"
+            title="Уровень душ — очки улучшения навыков"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <path
@@ -152,51 +152,85 @@
             <div id="boss-hp-fill"></div>
           </div>
         </div>
-        <div id="levelup-wait-banner" class="hidden">
-          <span class="luw-dot"></span>
-          <span id="levelup-wait-text">Ожидание выбора союзников...</span>
-        </div>
+        <div id="fps-counter" class="hidden">60 FPS</div>
+        <div id="skill-points-pill" class="hidden"></div>
       </div>
 
       <!-- Нижняя панель способностей -->
       <div id="hud-bottom">
         <div class="ability-bar">
-          <button
-            class="ability-btn"
-            id="btn-ab-slot-0"
-            title="Способность 1 (Клавиша 1)"
-          >
-            <span class="ability-key">1</span>
-            <span class="ability-cost" id="cost-slot-0"></span>
-            <svg class="svg-icon" id="icon-slot-0" viewBox="0 0 24 24"></svg>
-            <span class="ability-name" id="name-slot-0">Пусто</span>
-            <span class="ability-lvl" id="lvl-slot-0"></span>
-            <div class="ability-cd" id="cd-slot-0"></div>
-          </button>
-          <button
-            class="ability-btn"
-            id="btn-ab-slot-1"
-            title="Способность 2 (Клавиша 2)"
-          >
-            <span class="ability-key">2</span>
-            <span class="ability-cost" id="cost-slot-1"></span>
-            <svg class="svg-icon" id="icon-slot-1" viewBox="0 0 24 24"></svg>
-            <span class="ability-name" id="name-slot-1">Пусто</span>
-            <span class="ability-lvl" id="lvl-slot-1"></span>
-            <div class="ability-cd" id="cd-slot-1"></div>
-          </button>
-          <button
-            class="ability-btn"
-            id="btn-ab-slot-2"
-            title="Способность 3 (Клавиша 3)"
-          >
-            <span class="ability-key">3</span>
-            <span class="ability-cost" id="cost-slot-2"></span>
-            <svg class="svg-icon" id="icon-slot-2" viewBox="0 0 24 24"></svg>
-            <span class="ability-name" id="name-slot-2">Пусто</span>
-            <span class="ability-lvl" id="lvl-slot-2"></span>
-            <div class="ability-cd" id="cd-slot-2"></div>
-          </button>
+          <div class="ability-slot-wrap" id="ab-wrap-0">
+            <button
+              class="ability-upgrade-btn hidden"
+              id="btn-ab-up-0"
+              title="Улучшить способность 1 (Клавиша 1)"
+            >
+              +
+            </button>
+            <button
+              class="ability-btn"
+              id="btn-ab-slot-0"
+              title="Способность 1 (Клавиша 1)"
+            >
+              <span class="ability-key">1</span>
+              <span class="ability-cost" id="cost-slot-0"></span>
+              <svg class="svg-icon" id="icon-slot-0" viewBox="0 0 24 24"></svg>
+              <span class="ability-name" id="name-slot-0">Пусто</span>
+              <span class="ability-lvl" id="lvl-slot-0"></span>
+              <div class="ability-pips" id="pips-slot-0">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="ability-cd" id="cd-slot-0"></div>
+            </button>
+          </div>
+          <div class="ability-slot-wrap" id="ab-wrap-1">
+            <button
+              class="ability-upgrade-btn hidden"
+              id="btn-ab-up-1"
+              title="Улучшить способность 2 (Клавиша 2)"
+            >
+              +
+            </button>
+            <button
+              class="ability-btn"
+              id="btn-ab-slot-1"
+              title="Способность 2 (Клавиша 2)"
+            >
+              <span class="ability-key">2</span>
+              <span class="ability-cost" id="cost-slot-1"></span>
+              <svg class="svg-icon" id="icon-slot-1" viewBox="0 0 24 24"></svg>
+              <span class="ability-name" id="name-slot-1">Пусто</span>
+              <span class="ability-lvl" id="lvl-slot-1"></span>
+              <div class="ability-pips" id="pips-slot-1">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="ability-cd" id="cd-slot-1"></div>
+            </button>
+          </div>
+          <div class="ability-slot-wrap" id="ab-wrap-2">
+            <button
+              class="ability-upgrade-btn hidden"
+              id="btn-ab-up-2"
+              title="Улучшить способность 3 (Клавиша 3)"
+            >
+              +
+            </button>
+            <button
+              class="ability-btn"
+              id="btn-ab-slot-2"
+              title="Способность 3 (Клавиша 3)"
+            >
+              <span class="ability-key">3</span>
+              <span class="ability-cost" id="cost-slot-2"></span>
+              <svg class="svg-icon" id="icon-slot-2" viewBox="0 0 24 24"></svg>
+              <span class="ability-name" id="name-slot-2">Пусто</span>
+              <span class="ability-lvl" id="lvl-slot-2"></span>
+              <div class="ability-pips" id="pips-slot-2">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="ability-cd" id="cd-slot-2"></div>
+            </button>
+          </div>
           <button
             class="ability-btn usable-slot empty"
             id="btn-ab-usable"
@@ -251,7 +285,7 @@
           <button
             class="ability-btn"
             id="btn-ab-bomb"
-            title="Бомба (E) — взрывает врагов, камни и секретные стены!"
+            title="Бомба (E)"
           >
             <span class="ability-key">E</span>
             <svg class="svg-icon" viewBox="0 0 24 24">
@@ -275,7 +309,7 @@
           <button
             class="mini-btn icon-btn hidden"
             id="btn-voice"
-            title="Голосовой чат: ВЫКЛ (нажми чтобы включить микрофон)"
+            title="Микрофон выкл."
             aria-label="Голосовой чат"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
@@ -320,7 +354,7 @@
           <button
             class="mini-btn icon-btn"
             id="btn-fullscreen"
-            title="Во весь экран (Fullscreen)"
+            title="Полный экран"
             aria-label="Во весь экран"
           >
             ⛶
@@ -345,148 +379,131 @@
       </div>
     </div>
 
-    <!-- ГЛАВНОЕ МЕНЮ И ВЫБОР ПЕРСОНАЖА -->
+    <!-- Главное меню и выбор персонажа -->
     <div id="start-screen" class="overlay">
       <div class="parchment menu-wide">
-        <h1>ПОДЗЕМЕЛЬЕ СЛЁЗ</h1>
-        <div class="subtitle">
-          The Binding of Isaac × Dark Souls × Dota 2 — Выбери героя и спустись в
-          бездну
-        </div>
+        <h1>Подземелье Слёз</h1>
+        <div class="subtitle">Выберите героя</div>
 
         <div class="char-grid" id="char-grid"></div>
 
         <div class="menu-footer-grid">
           <div class="info-box">
-            <h3>Управление и Секреты</h3>
+            <h3>Управление</h3>
             <div>
-              <b>WASD</b> — Движение • <b>Стрелки ↑↓←→</b> — Стрельба / Заряд
-              Brimstone
+              <b>WASD</b> — движение • <b>Стрелки</b> — стрельба
             </div>
             <div>
-              <b>Space</b> — Перекат • <b>Q</b> — Эстус • <b>E</b> — Бомба •
-              <b>F</b> — Карман
+              <b>Space</b> — перекат • <b>Q</b> — эстус • <b>E</b> — бомба •
+              <b>F</b> — предмет
             </div>
             <div>
-              <b>1 / 2 / 3</b> — Способности • <b>G</b> — Реролл в магазине •
-              <b>Удерж. R</b> — Рестарт
+              <b>1 / 2 / 3</b> — навыки • <b>G</b> — реролл • <b>R</b> (удерж.)
+              — рестарт
             </div>
-            <div style="margin-top: 4px; color: #6b2b1a">
-              <b>Совет:</b> Повышай уровень душ, чтобы открывать, улучшать или
-              заменять способности!
+            <div class="menu-tip-accent" style="margin-top: 4px">
+              На новом уровне нажмите <b>+</b> или <b>1/2/3</b> для прокачки
+              навыка.
             </div>
           </div>
           <div class="info-box">
-            <h3>Финальные Боссы и Концовки</h3>
-            <div>
-              После 4-го этажа откроются порталы к
-              <b>4 уникальным финальным боссам</b>!
-            </div>
+            <h3>Концовки</h3>
+            <div>После 4-го этажа открываются порталы к финальным боссам.</div>
             <div class="endings-chips" id="menu-endings-chips"></div>
           </div>
         </div>
 
         <button id="btn-start" class="btn">Начать забег</button>
-        <button
-          id="btn-open-mp"
-          class="btn"
-          style="
-            background: linear-gradient(180deg, #2d6a4f, #1b4332);
-            border-color: #081c15;
-            box-shadow: 0 4px 0 #081c15;
-          "
-        >
-          Онлайн-кооператив (по сети)
+        <button id="btn-open-mp" class="btn btn-secondary">
+          Сетевая игра
         </button>
         <button id="btn-open-controls" class="btn btn-secondary">
-          Настройки (управление и войс)
+          Настройки
         </button>
       </div>
     </div>
 
-    <!-- Экран онлайн-мультиплеера (PeerJS до 4 игроков) -->
+    <!-- Экран сетевой игры (до 4 игроков) -->
     <div id="mp-screen" class="overlay hidden">
-      <div class="parchment">
-        <h2>ОНЛАЙН-КООПЕРАТИВ (ДО 4 ИГРОКОВ)</h2>
-        <div class="subtitle">
-          Выбери героя в главном меню, затем создай комнату или введи ID друга
+      <div class="parchment mp-parchment">
+        <h2>Сетевая игра</h2>
+        <div class="subtitle" id="mp-subtitle">
+          Создайте комнату или подключитесь по коду (до 4 игроков)
         </div>
 
-        <div class="mp-box">
-          <div style="font-weight: 800; margin-bottom: 4px">
-            Создать комнату (Хост)
+        <div id="mp-host-box" class="mp-box">
+          <div class="mp-box-title" id="mp-host-title">Новая комната</div>
+          <div id="mp-code-row" class="mp-code-row hidden">
+            <div id="mp-room-code" class="mp-code"></div>
+            <button id="btn-mp-copy" class="btn btn-secondary mp-copy-btn hidden">
+              Копировать
+            </button>
           </div>
-          <div id="mp-room-code" class="mp-code">— — — —</div>
           <button id="btn-mp-host" class="btn">Создать комнату</button>
-          <button id="btn-mp-copy" class="btn btn-secondary hidden">
-            Скопировать ID комнаты
-          </button>
         </div>
 
         <div id="mp-lobby-wrap" class="mp-box hidden">
-          <div style="font-weight: 800; margin-bottom: 4px">
-            Игроки в лобби (<span id="mp-lobby-count">1</span>/4)
+          <div class="mp-lobby-head">
+            <span class="mp-box-title">
+              Игроки (<span id="mp-lobby-count">1</span>/4)
+            </span>
+            <span id="mp-lobby-room-tag" class="mp-lobby-room-tag"></span>
           </div>
           <div id="mp-lobby-list" class="mp-lobby-list"></div>
-          <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
-            🎙️ Микрофон: ВЫКЛ
-          </button>
-          <div class="mp-voice-bar">
-            <label class="voice-vol-inline" for="mp-voice-volume">
-              <span>🔊 Громкость:</span>
-              <input
-                type="range"
-                id="mp-voice-volume"
-                min="0"
-                max="100"
-                step="1"
-                value="100"
-              />
-              <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
-            </label>
-            <label class="voice-ptt-inline" for="mp-voice-ptt">
-              <input type="checkbox" id="mp-voice-ptt" />
-              <span id="mp-voice-ptt-label">PTT [V]</span>
-            </label>
+
+          <div class="mp-lobby-hero-section">
+            <div class="mp-lobby-hero-head">Персонаж</div>
+            <div id="mp-lobby-chars" class="mp-lobby-chars"></div>
           </div>
-          <button
-            id="btn-mp-start-game"
-            class="btn hidden"
-            style="
-              background: linear-gradient(180deg, #2d6a4f, #1b4332);
-              border-color: #081c15;
-              box-shadow: 0 4px 0 #081c15;
-            "
-            disabled
-          >
-            Начать забег (ждём игроков...)
-          </button>
+
+          <div class="mp-voice-row-compact">
+            <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
+              Микрофон: выкл.
+            </button>
+            <div class="mp-voice-bar">
+              <label class="voice-vol-inline" for="mp-voice-volume">
+                <span>Громкость:</span>
+                <input
+                  type="range"
+                  id="mp-voice-volume"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="100"
+                />
+                <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
+              </label>
+              <label class="voice-ptt-inline" for="mp-voice-ptt">
+                <input type="checkbox" id="mp-voice-ptt" />
+                <span id="mp-voice-ptt-label">PTT [V]</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="mp-lobby-actions">
+            <button id="btn-mp-lobby-ready" class="btn btn-ready">
+              Готов
+            </button>
+            <button id="btn-mp-start-game" class="btn hidden" disabled>
+              Ждём игроков
+            </button>
+          </div>
         </div>
 
         <div id="mp-join-box" class="mp-box">
-          <div style="font-weight: 800; margin-bottom: 6px">
-            Подключиться к другу (Клиент)
-          </div>
+          <div class="mp-box-title">Подключиться к комнате</div>
           <input
             id="mp-room-input"
             class="mp-input"
-            placeholder="ВВЕДИ ID (НАПР. TEARS-E4821)"
+            placeholder="Код комнаты (TEARS-E4821)"
             maxlength="24"
           />
-          <button
-            id="btn-mp-join"
-            class="btn"
-            style="
-              background: linear-gradient(180deg, #1d4e89, #0f2c52);
-              border-color: #07172b;
-              box-shadow: 0 4px 0 #07172b;
-            "
-          >
+          <button id="btn-mp-join" class="btn btn-secondary">
             Подключиться
           </button>
         </div>
 
-        <div id="mp-status">Ожидание действия...</div>
+        <div id="mp-status"></div>
         <button id="btn-mp-close" class="btn btn-secondary">
           Назад в меню
         </button>
@@ -497,10 +514,10 @@
     <div id="pause-screen" class="overlay hidden">
       <div class="parchment">
         <h2>Пауза</h2>
-        <div class="subtitle" id="pause-subtitle">Подземелье замерло в ожидании...</div>
+        <div class="subtitle" id="pause-subtitle">Игра на паузе</div>
         <button id="btn-resume" class="btn">Продолжить (Esc)</button>
         <button id="btn-pause-controls" class="btn btn-secondary">
-          Настройки (управление и войс)
+          Настройки
         </button>
         <button id="btn-pause-restart" class="btn btn-secondary">
           Начать заново (удерж. R)
@@ -524,11 +541,11 @@
         </div>
         <div class="dota-pause-timer" id="client-pause-timer">00:00</div>
         <div class="dota-pause-hint">
-          Ожидайте, пока хост продолжит игру...
+          Ожидание хоста
         </div>
         <div class="dota-pause-actions">
           <button id="btn-client-pause-controls" class="btn btn-secondary">
-            Настройки (управление и войс)
+            Настройки
           </button>
           <button id="btn-client-pause-menu" class="btn btn-secondary">
             Выйти в меню (отключиться)
@@ -537,74 +554,140 @@
       </div>
     </div>
 
-    <!-- Полноэкранное окно собранных предметов со скроллом -->
+    <!-- Полноэкранное окно собранных предметов (без скролла, с пагинацией) -->
     <div id="items-modal" class="items-modal hidden">
       <div class="items-modal-box">
         <div class="items-modal-header">
           <div class="items-modal-title" id="items-modal-title">
             СОБРАННЫЕ ПРЕДМЕТЫ (0)
           </div>
-          <button
-            id="btn-items-close"
-            class="items-modal-close"
-            aria-label="Закрыть"
-          >
-            ✕
-          </button>
+          <div class="items-modal-nav">
+            <button id="btn-items-prev" class="items-nav-btn hidden" aria-label="Назад">◀</button>
+            <span id="items-page-info" class="items-page-info hidden">1 / 1</span>
+            <button id="btn-items-next" class="items-nav-btn hidden" aria-label="Вперёд">▶</button>
+            <button
+              id="btn-items-close"
+              class="items-modal-close"
+              aria-label="Закрыть"
+            >
+              ✕
+            </button>
+          </div>
         </div>
+        <div id="items-synergies-bar" class="items-synergies-bar hidden"></div>
         <div id="items-modal-list" class="items-modal-list"></div>
       </div>
     </div>
 
-    <!-- Экран настроек управления и голосового чата -->
+    <!-- Экран настроек с вкладками: Настройки / Управление -->
     <div id="controls-screen" class="overlay hidden">
-      <div class="parchment menu-wide">
-        <h2>Настройки управления и войс-чата</h2>
-        <div class="subtitle">
-          Нажми на клавишу, затем нажми новую кнопку на клавиатуре (Esc —
-          отмена)
+      <div class="parchment menu-wide settings-parchment">
+        <h2>Настройки</h2>
+        <div class="settings-tabs" role="tablist">
+          <button
+            class="settings-tab-btn active"
+            id="tab-btn-general"
+            data-tab="general"
+            role="tab"
+            aria-selected="true"
+          >
+            Основные
+          </button>
+          <button
+            class="settings-tab-btn"
+            id="tab-btn-controls"
+            data-tab="controls"
+            role="tab"
+            aria-selected="false"
+          >
+            Управление
+          </button>
         </div>
-        <div class="voice-settings-box">
-          <div class="voice-settings-title">🎙️ Голосовой чат</div>
-          <div class="voice-settings-row">
-            <label class="voice-slider-wrap" for="opt-voice-volume">
-              <span>Громкость собеседников</span>
-              <div class="voice-slider-ctrl">
-                <input
-                  type="range"
-                  id="opt-voice-volume"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="100"
-                />
-                <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
+
+        <!-- Вкладка 1: Настройки (FPS, Звук, Голосовой чат) -->
+        <div id="tab-panel-general" class="settings-tab-panel">
+          <div class="settings-section-box">
+            <div class="voice-settings-title">Производительность</div>
+            <div class="fps-settings-row">
+              <div class="fps-selector-wrap">
+                <span class="settings-lbl">Ограничение FPS</span>
+                <div class="fps-btn-group" id="fps-btn-group">
+                  <button class="fps-opt-btn" data-fps="30">30</button>
+                  <button class="fps-opt-btn" data-fps="60">60</button>
+                  <button class="fps-opt-btn" data-fps="120">120</button>
+                  <button class="fps-opt-btn active" data-fps="0">Макс</button>
+                </div>
               </div>
-            </label>
-            <label class="voice-ptt-toggle" for="opt-voice-ptt">
-              <input type="checkbox" id="opt-voice-ptt" />
-              <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
-            </label>
+              <label class="voice-ptt-toggle" for="opt-show-fps">
+                <input type="checkbox" id="opt-show-fps" />
+                <span>Показывать счётчик FPS</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section-box">
+            <div class="voice-settings-title">Звук</div>
+            <div class="voice-settings-row">
+              <label class="voice-slider-wrap" for="opt-sfx-volume">
+                <span>Громкость эффектов</span>
+                <div class="voice-slider-ctrl">
+                  <input
+                    type="range"
+                    id="opt-sfx-volume"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                  />
+                  <span id="opt-sfx-volume-val" class="voice-vol-val">100%</span>
+                </div>
+              </label>
+              <label class="voice-ptt-toggle" for="opt-sfx-enabled">
+                <input type="checkbox" id="opt-sfx-enabled" checked />
+                <span>Звуковые эффекты включены</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="voice-settings-box">
+            <div class="voice-settings-title">Голосовой чат</div>
+            <div class="voice-settings-row">
+              <label class="voice-slider-wrap" for="opt-voice-volume">
+                <span>Громкость собеседников</span>
+                <div class="voice-slider-ctrl">
+                  <input
+                    type="range"
+                    id="opt-voice-volume"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                  />
+                  <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
+                </div>
+              </label>
+              <label class="voice-ptt-toggle" for="opt-voice-ptt">
+                <input type="checkbox" id="opt-voice-ptt" />
+                <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
+              </label>
+            </div>
           </div>
         </div>
-        <div class="controls-grid" id="controls-grid"></div>
-        <button id="btn-controls-reset" class="btn btn-secondary">
-          Сбросить по умолчанию
-        </button>
-        <button id="btn-controls-close" class="btn">Готово</button>
-      </div>
-    </div>
 
-    <!-- Экран выбора способности при повышении уровня -->
-    <div id="levelup-screen" class="overlay hidden">
-      <div class="parchment menu-wide">
-        <div class="ending-badge" id="levelup-badge">ПОВЫШЕНИЕ УРОВНЯ</div>
-        <h2>ВЫБЕРИ УСИЛЕНИЕ ДУШ</h2>
-        <div class="subtitle" id="levelup-sub">
-          Ты получил +Урон, +Выносливость и +Ману. Получи, улучши или замени
-          способность:
+        <!-- Вкладка 2: Управление -->
+        <div id="tab-panel-controls" class="settings-tab-panel hidden">
+          <div class="subtitle settings-ctrl-sub">
+            Выберите действие и нажмите новую клавишу (Esc для отмены)
+          </div>
+          <div class="controls-grid" id="controls-grid"></div>
         </div>
-        <div class="levelup-grid" id="levelup-grid"></div>
+
+        <div class="settings-footer-btns">
+          <button id="btn-controls-reset" class="btn btn-secondary">
+            Сбросить по умолчанию
+          </button>
+          <button id="btn-controls-close" class="btn">Готово</button>
+        </div>
       </div>
     </div>
 
@@ -613,7 +696,7 @@
       <div class="parchment">
         <h2 class="ds-died-title">ВЫ ПОГИБЛИ</h2>
         <div class="subtitle" id="death-cause">
-          Тьма поглотила твои слёзы...
+          Персонаж погиб
         </div>
         <div class="death-stats">
           <div><b>Герой:</b> <span id="death-char">Айзек</span></div>
@@ -688,6 +771,44 @@
         <button id="btn-victory-menu" class="btn btn-secondary">
           В главное меню
         </button>
+      </div>
+    </div>
+
+    <!-- Оверлей с просьбой перевернуть телефон в горизонтальное положение -->
+    <div id="rotate-screen" class="rotate-overlay" aria-live="polite">
+      <div class="rotate-card">
+        <div class="rotate-phone-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="68" height="68">
+            <rect
+              x="20"
+              y="8"
+              width="24"
+              height="44"
+              rx="5"
+              fill="none"
+              stroke="#ffd166"
+              stroke-width="3.2"
+            />
+            <circle cx="32" cy="45" r="2.2" fill="#ffd166" />
+            <path
+              d="M49 22a17 17 0 0 1 0 20"
+              fill="none"
+              stroke="#80ed99"
+              stroke-width="3"
+              stroke-linecap="round"
+            />
+            <path
+              d="M52 38l-3 5-5-2"
+              fill="none"
+              stroke="#80ed99"
+              stroke-width="2.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <h2>Поверните устройство</h2>
+        <p>Игра работает в горизонтальной ориентации.</p>
       </div>
     </div>
 
