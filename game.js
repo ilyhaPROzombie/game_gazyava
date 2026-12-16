@@ -1082,6 +1082,7 @@
 
     if (gameState === STATE.PLAYING && window.game) {
       if (window.game.netRole === "client") {
+        if (e.code === keybinds.roll) net.queueRoll();
         if (e.code === keybinds.estus) window.game.tryEstus();
         if (e.code === keybinds.bomb) window.game.placeBomb();
         if (e.code === keybinds.ab0) window.game.castAbilitySlot(0);
@@ -2473,7 +2474,7 @@
   }
 
   // ====================================================================
-  // СЕТЕВОЙ МЕНЕДЖЕР (БЕЗ PEERJS: WEBRTC + МУЛЬТИ-БРОКЕР MQTT WSS + RELAY)
+  // СЕТЕВОЙ МЕНЕДЖЕР (LOW-LATENCY: DUAL WEBRTC + БЫСТРЕЙШИЙ БРОКЕР + DELTA)
   // ====================================================================
   const ICE_CONFIG = {
     iceCandidatePoolSize: 10,
@@ -2507,10 +2508,10 @@
     ],
   };
 
-  // Независимые публичные WSS MQTT-брокеры для сигналинга и резервного ретранслятора (без 0.peerjs.com)
+  // Независимые публичные WSS MQTT-брокеры (хост запускает параллельную гонку и выбирает сервер с минимальным пингом)
   const MQTT_BROKERS = [
-    { code: "E", name: "EMQX", url: "wss://broker.emqx.io:8084/mqtt" },
     { code: "H", name: "HiveMQ", url: "wss://broker.hivemq.com:8884/mqtt" },
+    { code: "E", name: "EMQX", url: "wss://broker.emqx.io:8084/mqtt" },
     { code: "M", name: "Mosquitto", url: "wss://test.mosquitto.org:8081" },
   ];
 
@@ -2529,6 +2530,8 @@
       this.buf = new Uint8Array(0);
       this.enc = new TextEncoder();
       this.dec = new TextDecoder();
+      this._topicCache = new Map();
+      this.connectMs = 0;
       this.onMessage = null;
       this.onClose = null;
     }
@@ -2557,6 +2560,15 @@
       return out;
     }
 
+    _getTopicBytes(topic) {
+      let cached = this._topicCache.get(topic);
+      if (!cached) {
+        cached = this._encStr(topic);
+        this._topicCache.set(topic, cached);
+      }
+      return cached;
+    }
+
     _concat(parts) {
       let total = 0;
       for (const p of parts) total += p.length;
@@ -2569,15 +2581,18 @@
       return out;
     }
 
-    connect(timeoutMs = 6000) {
+    connect(timeoutMs = 5500) {
+      const t0 = performance.now();
       return new Promise((resolve, reject) => {
         let settled = false;
         const done = (ok, err) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          if (ok) resolve();
-          else {
+          if (ok) {
+            this.connectMs = Math.max(1, Math.round(performance.now() - t0));
+            resolve();
+          } else {
             this.close();
             reject(err || new Error("MQTT timeout"));
           }
@@ -2692,7 +2707,7 @@
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
       const pid = this.pktId++;
       if (this.pktId > 65000) this.pktId = 1;
-      const tBytes = this._encStr(topic);
+      const tBytes = this._getTopicBytes(topic);
       const vh = new Uint8Array([(pid >> 8) & 0xff, pid & 0xff]);
       const qos = new Uint8Array([0x00]);
       const rem = this._encLen(vh.length + tBytes.length + qos.length);
@@ -2701,16 +2716,21 @@
       );
     }
 
-    publish(topic, obj) {
+    publishRaw(topic, strPayload) {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      const tBytes = this._encStr(topic);
-      const payload = this.enc.encode(
-        typeof obj === "string" ? obj : JSON.stringify(obj),
-      );
+      const tBytes = this._getTopicBytes(topic);
+      const payload = this.enc.encode(strPayload);
       const rem = this._encLen(tBytes.length + payload.length);
-      this.ws.send(
-        this._concat([new Uint8Array([0x30, ...rem]), tBytes, payload]),
-      );
+      const out = new Uint8Array(1 + rem.length + tBytes.length + payload.length);
+      out[0] = 0x30;
+      out.set(rem, 1);
+      out.set(tBytes, 1 + rem.length);
+      out.set(payload, 1 + rem.length + tBytes.length);
+      this.ws.send(out);
+    }
+
+    publish(topic, obj) {
+      this.publishRaw(topic, typeof obj === "string" ? obj : JSON.stringify(obj));
     }
 
     close() {
@@ -2744,6 +2764,9 @@
       this.pc = null;
       this.clientDc = null;
       this.clientDcOpen = false;
+      this.clientDcFast = null;
+      this.clientDcFastOpen = false;
+      this.clientIceMode = "";
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -2753,7 +2776,13 @@
       this.mySlot = 0;
       this.roomId = "";
       this.sendTimer = 0;
+      this.inputSeq = 0;
+      this.pendingRoll = false;
+      this.lastInputSent = null;
+      this.lastInputSendTs = 0;
+      this.lastSyncReqTs = 0;
       this.pingMs = 0;
+      this.pingSamples = [];
       this.pingTimer = 0;
       this.connectTimeout = null;
       this.lobbyPlayers = [];
@@ -2789,15 +2818,60 @@
       );
     }
 
+    queueRoll() {
+      this.pendingRoll = true;
+    }
+
+    requestFullSync() {
+      if (this.role !== "client") return;
+      const now = performance.now();
+      if (now - this.lastSyncReqTs < 250) return;
+      this.lastSyncReqTs = now;
+      this._clientSend({ type: "need_sync" }, false, false);
+    }
+
+    _inspectIceType(pc, cb) {
+      if (!pc || typeof pc.getStats !== "function") return;
+      pc.getStats()
+        .then((stats) => {
+          let activePair = null;
+          stats.forEach((r) => {
+            if (r.type === "transport" && r.selectedCandidatePairId) {
+              activePair = stats.get(r.selectedCandidatePairId);
+            }
+          });
+          if (!activePair) {
+            stats.forEach((r) => {
+              if (r.type === "candidate-pair" && r.state === "succeeded" && (r.nominated || !activePair)) {
+                activePair = r;
+              }
+            });
+          }
+          if (!activePair) return;
+          const loc = stats.get(activePair.localCandidateId);
+          const rem = stats.get(activePair.remoteCandidateId);
+          const isTurn =
+            (loc && loc.candidateType === "relay") ||
+            (rem && rem.candidateType === "relay");
+          cb(isTurn ? "TURN" : "P2P");
+        })
+        .catch(() => {});
+    }
+
     getTransportTag() {
       if (this.role === "client") {
-        return this.clientDcOpen ? "P2P" : "Relay";
+        if (this.clientDcFastOpen || this.clientDcOpen) {
+          return this.clientIceMode || "P2P";
+        }
+        return "Relay";
       }
       if (this.role === "host" && this.conns.size > 0) {
+        let hasTurn = false;
         for (const e of this.conns.values()) {
-          if (!e.dcOpen) return "Relay";
+          if (!e.dcFastOpen && !e.dcOpen) return "Relay";
+          if (e.iceMode === "TURN") hasTurn = true;
         }
-        return "P2P";
+        return hasTurn ? "TURN" : "P2P";
       }
       return "";
     }
@@ -2820,49 +2894,79 @@
       );
     }
 
-    _hostSendToEntry(entry, payload, checkBuffer = false) {
+    _hostSendRaw(entry, jsonStr, mqttStr, fast = false, checkBuffer = false) {
       if (!entry || entry.closed) return;
-      if (entry.dcOpen && entry.dc && entry.dc.readyState === "open") {
-        if (checkBuffer && entry.dc.bufferedAmount > 65536) return;
+      if (fast && entry.dcFastOpen && entry.dcFast && entry.dcFast.readyState === "open") {
+        if (checkBuffer && entry.dcFast.bufferedAmount > 8192) return;
         try {
-          entry.dc.send(JSON.stringify(payload));
+          entry.dcFast.send(jsonStr);
+          return;
+        } catch (e) {
+          entry.dcFastOpen = false;
+        }
+      }
+      if (entry.dcOpen && entry.dc && entry.dc.readyState === "open") {
+        if (checkBuffer && entry.dc.bufferedAmount > 16384) return;
+        try {
+          entry.dc.send(jsonStr);
           return;
         } catch (e) {
           entry.dcOpen = false;
         }
       }
       if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 65536) return;
-        this.mqtt.publish(entry.clientTopic, { _app: payload });
+        if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
+        this.mqtt.publishRaw(entry.clientTopic, mqttStr || `{"_app":${jsonStr}}`);
       }
     }
 
-    _clientSend(payload, checkBuffer = false) {
-      if (this.clientDcOpen && this.clientDc && this.clientDc.readyState === "open") {
-        if (checkBuffer && this.clientDc.bufferedAmount > 32768) return;
+    _hostSendToEntry(entry, payload, checkBuffer = false, fast = false) {
+      if (!entry || entry.closed) return;
+      const jsonStr = JSON.stringify(payload);
+      this._hostSendRaw(entry, jsonStr, null, fast, checkBuffer);
+    }
+
+    _clientSend(payload, checkBuffer = false, fast = false) {
+      const jsonStr = JSON.stringify(payload);
+      if (fast && this.clientDcFastOpen && this.clientDcFast && this.clientDcFast.readyState === "open") {
+        if (checkBuffer && this.clientDcFast.bufferedAmount > 8192) return;
         try {
-          this.clientDc.send(JSON.stringify(payload));
+          this.clientDcFast.send(jsonStr);
+          return;
+        } catch (e) {
+          this.clientDcFastOpen = false;
+        }
+      }
+      if (this.clientDcOpen && this.clientDc && this.clientDc.readyState === "open") {
+        if (checkBuffer && this.clientDc.bufferedAmount > 16384) return;
+        try {
+          this.clientDc.send(jsonStr);
           return;
         } catch (e) {
           this.clientDcOpen = false;
         }
       }
       if (this.mqtt && this.mqtt.connected && this.topicHost) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 32768) return;
-        this.mqtt.publish(this.topicHost, { from: this.clientId, _app: payload });
+        if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
+        this.mqtt.publishRaw(
+          this.topicHost,
+          `{"from":"${this.clientId}","_app":${jsonStr}}`,
+        );
       }
     }
 
-    broadcast(payload, checkBuffer = false) {
+    broadcast(payload, checkBuffer = false, fast = false) {
       if (this.role !== "host") return;
+      const jsonStr = JSON.stringify(payload);
+      const mqttStr = `{"_app":${jsonStr}}`;
       for (const entry of this.conns.values()) {
-        this._hostSendToEntry(entry, payload, checkBuffer);
+        this._hostSendRaw(entry, jsonStr, mqttStr, fast, checkBuffer);
       }
     }
 
-    sendToSlot(slot, payload) {
+    sendToSlot(slot, payload, fast = false) {
       const entry = this.conns.get(slot);
-      if (entry) this._hostSendToEntry(entry, payload, false);
+      if (entry) this._hostSendToEntry(entry, payload, false, fast);
     }
 
     _closeHostEntry(slot) {
@@ -2870,6 +2974,10 @@
       if (!entry) return;
       entry.closed = true;
       entry.dcOpen = false;
+      entry.dcFastOpen = false;
+      try {
+        if (entry.dcFast) entry.dcFast.close();
+      } catch (e) {}
       try {
         if (entry.dc) entry.dc.close();
       } catch (e) {}
@@ -2909,6 +3017,9 @@
       this.conns.clear();
 
       try {
+        if (this.clientDcFast) this.clientDcFast.close();
+      } catch (e) {}
+      try {
         if (this.clientDc) this.clientDc.close();
       } catch (e) {}
       try {
@@ -2926,6 +3037,9 @@
       this.pc = null;
       this.clientDc = null;
       this.clientDcOpen = false;
+      this.clientDcFast = null;
+      this.clientDcFastOpen = false;
+      this.clientIceMode = "";
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -2934,7 +3048,11 @@
       this.role = "none";
       this.mySlot = 0;
       this.roomId = "";
+      this.inputSeq = 0;
+      this.pendingRoll = false;
+      this.lastInputSent = null;
       this.pingMs = 0;
+      this.pingSamples = [];
       this.lobbyPlayers = [];
       this.rematchPlayers = [];
 
@@ -2948,35 +3066,58 @@
       if (codeEl) codeEl.textContent = "— — — —";
     }
 
+    // Параллельно пингует все брокеры и выбирает самый быстрый
+    _raceFastestBroker(clientId, myGen) {
+      return new Promise((resolve, reject) => {
+        let winner = null;
+        let failed = 0;
+        const attempts = [];
+
+        for (const broker of MQTT_BROKERS) {
+          const cli = new MiniMqttClient(
+            broker.url,
+            `${clientId}_${broker.code}`,
+          );
+          attempts.push(cli);
+          cli
+            .connect(5500)
+            .then(() => {
+              if (winner || this.sessionGen !== myGen) {
+                cli.close();
+                return;
+              }
+              winner = { cli, broker };
+              for (const other of attempts) {
+                if (other !== cli) other.close();
+              }
+              resolve(winner);
+            })
+            .catch((err) => {
+              this.log("HOST", `Брокер ${broker.name} недоступен:`, err.message);
+              failed++;
+              if (failed === MQTT_BROKERS.length && !winner) {
+                reject(new Error("Все серверы недоступны"));
+              }
+            });
+        }
+      });
+    }
+
     async hostRoom() {
       this.disconnect();
       const myGen = this.sessionGen;
       this.role = "host";
       this.mySlot = 0;
       this.clientId = "h" + Math.random().toString(36).slice(2, 11);
+      this.setStatus("Поиск самого быстрого сервера...");
 
       let connectedClient = null;
       let chosenBroker = null;
-
-      for (const broker of MQTT_BROKERS) {
-        if (this.sessionGen !== myGen) return;
-        this.setStatus(`Подключение к серверу ${broker.name}...`);
-        const cli = new MiniMqttClient(broker.url, this.clientId);
-        try {
-          await cli.connect(6000);
-          if (this.sessionGen !== myGen) {
-            cli.close();
-            return;
-          }
-          connectedClient = cli;
-          chosenBroker = broker;
-          break;
-        } catch (err) {
-          this.log("HOST", `Брокер ${broker.name} недоступен:`, err.message);
-        }
-      }
-
-      if (!connectedClient || !chosenBroker) {
+      try {
+        const res = await this._raceFastestBroker(this.clientId, myGen);
+        connectedClient = res.cli;
+        chosenBroker = res.broker;
+      } catch (err) {
         if (this.sessionGen === myGen) {
           this.role = "none";
           this.setStatus(
@@ -2984,6 +3125,11 @@
             true,
           );
         }
+        return;
+      }
+
+      if (this.sessionGen !== myGen) {
+        connectedClient.close();
         return;
       }
 
@@ -3002,7 +3148,14 @@
       };
 
       this.mqtt.subscribe(this.topicHost);
-      this.log("HOST", "Комната открыта:", this.roomId, "через", chosenBroker.name);
+      this.log(
+        "HOST",
+        "Комната открыта:",
+        this.roomId,
+        "через",
+        chosenBroker.name,
+        `(${connectedClient.connectMs}ms)`,
+      );
 
       document.getElementById("mp-room-code").textContent = this.roomId;
       document.getElementById("btn-mp-copy").classList.remove("hidden");
@@ -3013,7 +3166,7 @@
       document.getElementById("mp-join-box").classList.add("hidden");
       this.syncLobby();
       this.setStatus(
-        `Комната создана (${chosenBroker.name})! Жди друзей (до 3 чел.) и нажми «Начать забег».`,
+        `Комната создана (${chosenBroker.name}, отклик ${connectedClient.connectMs} мс)! Жди друзей (до 3 чел.).`,
       );
     }
 
@@ -3041,6 +3194,7 @@
         if (slot !== -1) {
           const existing = this.conns.get(slot);
           existing.lastSeen = performance.now();
+          existing.lastStaticSig = "";
           this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
           this.sendToSlot(slot, { type: "welcome", slot });
           this.syncLobby();
@@ -3078,9 +3232,14 @@
           pc,
           dc: null,
           dcOpen: false,
+          dcFast: null,
+          dcFastOpen: false,
+          iceMode: "",
           closed: false,
           remoteDescSet: false,
           iceQueue: [],
+          lastStaticSig: "",
+          lastInputSeq: 0,
           charId: msg.charId || "knight",
           input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false },
           pingMs: 0,
@@ -3094,9 +3253,13 @@
             return !entry.closed;
           },
           get dataChannel() {
-            return entry.dcOpen ? entry.dc : null;
+            return entry.dcFastOpen
+              ? entry.dcFast
+              : entry.dcOpen
+                ? entry.dc
+                : null;
           },
-          send: (payload) => self._hostSendToEntry(entry, payload, false),
+          send: (payload) => self._hostSendToEntry(entry, payload, false, false),
           close: () => self._closeHostEntry(slot),
         };
         this.conns.set(slot, entry);
@@ -3112,13 +3275,24 @@
           };
           pc.ondatachannel = (ev) => {
             const dc = ev.channel;
-            entry.dc = dc;
+            const isFast = dc.label === "fast";
+            if (isFast) entry.dcFast = dc;
+            else entry.dc = dc;
+
             dc.onopen = () => {
-              entry.dcOpen = true;
-              this.log(`HOST-P${slot + 1}`, "WebRTC P2P канал открыт!");
+              if (isFast) entry.dcFastOpen = true;
+              else entry.dcOpen = true;
+              this._inspectIceType(pc, (mode) => {
+                entry.iceMode = mode;
+              });
+              this.log(
+                `HOST-P${slot + 1}`,
+                `WebRTC ${dc.label} канал открыт!`,
+              );
             };
             dc.onclose = () => {
-              entry.dcOpen = false;
+              if (isFast) entry.dcFastOpen = false;
+              else entry.dcOpen = false;
             };
             dc.onmessage = (mev) => {
               entry.lastSeen = performance.now();
@@ -3262,19 +3436,28 @@
       const self = this;
       this.conn = {
         get open() {
-          return !!(self.clientJoined && (self.clientDcOpen || (self.mqtt && self.mqtt.connected)));
+          return !!(
+            self.clientJoined &&
+            (self.clientDcFastOpen ||
+              self.clientDcOpen ||
+              (self.mqtt && self.mqtt.connected))
+          );
         },
         get dataChannel() {
-          return self.clientDcOpen ? self.clientDc : null;
+          return self.clientDcFastOpen
+            ? self.clientDcFast
+            : self.clientDcOpen
+              ? self.clientDc
+              : null;
         },
-        send: (payload) => self._clientSend(payload, false),
+        send: (payload) => self._clientSend(payload, false, false),
         close: () => {},
       };
 
       this.mqtt.onMessage = (_topic, raw) => this._onClientMqtt(raw);
       this.mqtt.onClose = () => {
         if (this.sessionGen !== myGen) return;
-        if (!this.clientDcOpen) {
+        if (!this.clientDcOpen && !this.clientDcFastOpen) {
           this._onHostLost();
         }
       };
@@ -3290,8 +3473,8 @@
         });
       };
 
-      setTimeout(sendJoin, 150);
-      this.joinRetryTimer = setInterval(sendJoin, 1800);
+      setTimeout(sendJoin, 120);
+      this.joinRetryTimer = setInterval(sendJoin, 1500);
 
       this.connectTimeout = setTimeout(() => {
         if (this.sessionGen !== myGen) return;
@@ -3327,10 +3510,15 @@
       if (typeof RTCPeerConnection === "undefined" || this.pc) return;
       try {
         this.pc = new RTCPeerConnection(ICE_CONFIG);
-        this.clientDc = this.pc.createDataChannel("game", { ordered: true });
+
+        // Надёжный канал для событий (лобби, способности, смена комнат)
+        this.clientDc = this.pc.createDataChannel("ctrl", { ordered: true });
         this.clientDc.onopen = () => {
           this.clientDcOpen = true;
-          this.log("CLIENT", "WebRTC P2P канал открыт!");
+          this._inspectIceType(this.pc, (mode) => {
+            this.clientIceMode = mode;
+          });
+          this.log("CLIENT", "WebRTC ctrl канал открыт!");
         };
         this.clientDc.onclose = () => {
           this.clientDcOpen = false;
@@ -3340,6 +3528,28 @@
             this.onClientData(JSON.parse(ev.data));
           } catch (e) {}
         };
+
+        // Быстрый UDP-подобный канал без задержек повторной доставки (state / input / ping)
+        this.clientDcFast = this.pc.createDataChannel("fast", {
+          ordered: false,
+          maxRetransmits: 0,
+        });
+        this.clientDcFast.onopen = () => {
+          this.clientDcFastOpen = true;
+          this._inspectIceType(this.pc, (mode) => {
+            this.clientIceMode = mode;
+          });
+          this.log("CLIENT", "WebRTC fast (UDP) канал открыт!");
+        };
+        this.clientDcFast.onclose = () => {
+          this.clientDcFastOpen = false;
+        };
+        this.clientDcFast.onmessage = (ev) => {
+          try {
+            this.onClientData(JSON.parse(ev.data));
+          } catch (e) {}
+        };
+
         this.pc.onicecandidate = (ev) => {
           if (ev.candidate && this.mqtt && this.mqtt.connected) {
             this.mqtt.publish(this.topicHost, {
@@ -3485,6 +3695,10 @@
 
     hostStartGame() {
       if (this.role !== "host" || this.conns.size === 0) return;
+      for (const entry of this.conns.values()) {
+        entry.lastStaticSig = "";
+        entry.lastInputSeq = 0;
+      }
       const roster = this.getLobbyRoster();
       this.broadcast({ type: "start", roster });
       startOnlineGame("host", roster, 0);
@@ -3502,13 +3716,20 @@
         this.setStatus(
           `Подключено игроков: ${this.conns.size + 1}/4. Нажми «Начать забег»!`,
         );
+      } else if (msg.type === "need_sync") {
+        entry.lastStaticSig = "";
       } else if (msg.type === "input") {
+        if (msg.seq && entry.lastInputSeq && msg.seq <= entry.lastInputSeq) {
+          if (msg.roll) entry.input.roll = true;
+          return;
+        }
+        if (msg.seq) entry.lastInputSeq = msg.seq;
         entry.input = {
           mx: clamp(msg.mx || 0, -1, 1),
           my: clamp(msg.my || 0, -1, 1),
           sx: clamp(msg.sx || 0, -1, 1),
           sy: clamp(msg.sy || 0, -1, 1),
-          roll: !!msg.roll,
+          roll: !!(msg.roll || entry.input.roll),
         };
       } else if (
         msg.type === "action" &&
@@ -3538,7 +3759,7 @@
           if (e.pingMs > maxP) maxP = e.pingMs;
         }
         this.pingMs = maxP;
-        this.sendToSlot(slot, { type: "pong", ts: msg.ts });
+        this.sendToSlot(slot, { type: "pong", ts: msg.ts }, true);
       }
     }
 
@@ -3556,6 +3777,8 @@
         this.lobbyPlayers = msg.players || [];
         this.renderLobbyUI();
       } else if (msg.type === "start") {
+        this.inputSeq = 0;
+        this.lastInputSent = null;
         startOnlineGame("client", msg.roster || [], this.mySlot);
       } else if (msg.type === "state" && window.game) {
         window.game.applyNetState(msg.state);
@@ -3579,7 +3802,11 @@
         this.rematchPlayers = msg.players || [];
         this.renderRematchUI();
       } else if (msg.type === "pong") {
-        this.pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
+        const sample = Math.max(1, Math.round(performance.now() - msg.ts));
+        this.pingSamples.push(sample);
+        if (this.pingSamples.length > 3) this.pingSamples.shift();
+        const sorted = this.pingSamples.slice().sort((a, b) => a - b);
+        this.pingMs = sorted[Math.floor(sorted.length / 2)];
       }
     }
 
@@ -3591,7 +3818,7 @@
       this.broadcast({
         type: "death",
         cause,
-        state: game.serializeNetState(),
+        state: game.serializeNetState(true),
       });
     }
 
@@ -3599,7 +3826,7 @@
       this.broadcast({
         type: "victory",
         endingId,
-        state: game.serializeNetState(),
+        state: game.serializeNetState(true),
       });
     }
 
@@ -3614,13 +3841,13 @@
 
     sendLevelUpPick(pick) {
       if (this.role === "client" && this.conn && this.conn.open) {
-        this._clientSend({ type: "levelup_pick", pick }, false);
+        this._clientSend({ type: "levelup_pick", pick }, false, false);
       }
     }
 
     sendAction(action, slotIdx = 0) {
       if (this.role === "client" && this.conn && this.conn.open) {
-        this._clientSend({ type: "action", action, slotIdx }, false);
+        this._clientSend({ type: "action", action, slotIdx }, false, false);
       }
     }
 
@@ -3716,6 +3943,7 @@
             charId: me ? me.charId : selectedCharId,
           },
           false,
+          false,
         );
         this.renderRematchUI();
       }
@@ -3744,6 +3972,7 @@
             charId,
           },
           false,
+          false,
         );
         this.renderRematchUI();
       }
@@ -3760,7 +3989,11 @@
         charId: p.charId,
       }));
       this.rematch.hostReady = false;
-      for (const entry of this.conns.values()) entry.ready = false;
+      for (const entry of this.conns.values()) {
+        entry.ready = false;
+        entry.lastStaticSig = "";
+        entry.lastInputSeq = 0;
+      }
       this.broadcast({ type: "start", roster });
       startOnlineGame("host", roster, 0);
     }
@@ -3806,7 +4039,7 @@
 
       this.pingTimer -= dt;
       if (this.pingTimer <= 0) {
-        this.pingTimer = 1.5;
+        this.pingTimer = 1.0;
         this._clientSend(
           {
             type: "ping",
@@ -3814,26 +4047,58 @@
             pingMs: this.pingMs,
           },
           false,
+          true,
         );
       }
 
-      this.sendTimer -= dt;
-      if (this.sendTimer > 0) return;
-      this.sendTimer = this.clientDcOpen ? 0.033 : 0.055;
+      const q = (v) => Math.round((v || 0) * 20) / 20;
+      const mv = getMoveInput();
+      const sh = getShootInput();
+      const mx = q(mv.mx);
+      const my = q(mv.my);
+      const sx = q(sh.sx);
+      const sy = q(sh.sy);
+      const rollNow = this.pendingRoll || isActionDown("roll") || touchInput.roll;
 
-      const { mx, my } = getMoveInput();
-      const { sx, sy } = getShootInput();
-      const rollNow = isActionDown("roll") || touchInput.roll;
+      const prev = this.lastInputSent;
+      const changed =
+        !prev ||
+        prev.mx !== mx ||
+        prev.my !== my ||
+        prev.sx !== sx ||
+        prev.sy !== sy ||
+        rollNow;
+
+      const now = performance.now();
+      const elapsed = now - this.lastInputSendTs;
+      const isP2P = this.clientDcFastOpen || this.clientDcOpen;
+      const keepaliveMs =
+        mx !== 0 || my !== 0 || sx !== 0 || sy !== 0
+          ? isP2P
+            ? 33
+            : 50
+          : 110;
+      const minGapMs = rollNow ? 0 : 16;
+
+      if (!changed && elapsed < keepaliveMs) return;
+      if (changed && elapsed < minGapMs) return;
+
+      this.pendingRoll = false;
       touchInput.roll = false;
+      this.lastInputSendTs = now;
+      this.lastInputSent = { mx, my, sx, sy };
+
       this._clientSend(
         {
           type: "input",
+          seq: ++this.inputSeq,
           mx,
           my,
           sx,
           sy,
           roll: rollNow,
         },
+        !rollNow,
         true,
       );
     }
@@ -3843,18 +4108,47 @@
       this.sendTimer -= dt;
       if (this.sendTimer > 0) return;
 
-      let allP2P = true;
+      let allFast = true;
       const now = performance.now();
+      const curSig = game.getNetStaticSig();
+      const needFull = [];
+      const deltaList = [];
+
       for (const [slot, entry] of Array.from(this.conns.entries())) {
-        if (!entry.dcOpen) allP2P = false;
+        if (!entry.dcFastOpen && !entry.dcOpen) allFast = false;
         if (now - entry.lastSeen > 18000) {
           this.onHostClientClose(slot);
+          continue;
+        }
+        if (entry.lastStaticSig !== curSig) needFull.push(entry);
+        else deltaList.push(entry);
+      }
+      this.sendTimer = allFast ? 0.033 : 0.05;
+
+      // Полный снимок комнаты/карты отправляется только при смене комнаты, взрыве камня или подборе предмета
+      if (needFull.length > 0) {
+        const fullStr = JSON.stringify({
+          type: "state",
+          state: game.serializeNetState(true),
+        });
+        const fullMqtt = `{"_app":${fullStr}}`;
+        for (const entry of needFull) {
+          this._hostSendRaw(entry, fullStr, fullMqtt, false, false);
+          entry.lastStaticSig = curSig;
         }
       }
-      this.sendTimer = allP2P ? 0.033 : 0.062;
 
-      const state = game.serializeNetState();
-      this.broadcast({ type: "state", state }, true);
+      // Лёгкий дельта-снимок (в 4-6 раз меньше) летит по быстрому каналу без очередей
+      if (deltaList.length > 0) {
+        const deltaStr = JSON.stringify({
+          type: "state",
+          state: game.serializeNetState(false),
+        });
+        const deltaMqtt = `{"_app":${deltaStr}}`;
+        for (const entry of deltaList) {
+          this._hostSendRaw(entry, deltaStr, deltaMqtt, true, true);
+        }
+      }
     }
   }
 
@@ -8334,9 +8628,11 @@
         );
         rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * dt);
 
+        const wantRoll = inp.roll;
+        if (inp.roll) inp.roll = false;
         if (
           !rp.isGhost &&
-          inp.roll &&
+          wantRoll &&
           rp.rollTimer <= 0 &&
           rp.rollCd <= 0 &&
           rp.stamina >= 28
@@ -8541,42 +8837,105 @@
       }
     }
 
-    serializeNetState() {
+    getNetStaticSig() {
+      const room = this.currentRoom;
+      if (!room) return "";
+      const doorsSig = ["N", "S", "E", "W"]
+        .map((d) => {
+          const dr = room.doors[d];
+          return dr ? (dr.opened ? "1" : "0") + dr.targetType[0] : "x";
+        })
+        .join("");
+      let visCount = 0;
+      for (const rm of this.rooms.values()) {
+        if (rm.visited) visCount++;
+      }
+      const pedSig = room.pedestals
+        .map((ped) => `${ped.item.id}:${ped.taken ? 1 : 0}:${ped.price}`)
+        .join(",");
+      const rerollSig = room.rerollMachine
+        ? `${room.rerollMachine.cost}_${room.rerollMachine.uses}`
+        : "0";
+      const rpItems = this.remotePlayers
+        .map((rp) => (rp.ownedItems ? rp.ownedItems.size : 0))
+        .join(",");
+      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${rpItems}`;
+    }
+
+    serializeNetState(includeStatic = true) {
+      const ri = (v) => Math.round(v || 0);
       const r1 = (v) => Math.round((v || 0) * 10) / 10;
       const room = this.currentRoom;
       const p = this.player;
-      const roomsMeta = [];
-      for (const [k, rm] of this.rooms.entries()) {
-        roomsMeta.push({
-          k,
-          gx: rm.gx,
-          gy: rm.gy,
-          type: rm.type,
-          visited: rm.visited,
-          secretFound: rm.secretFound,
-          doors: rm.doors,
-        });
-      }
-      return {
+      this._netSeq = (this._netSeq || 0) + 1;
+
+      const roomOut = {
+        pickups: room.pickups.map((pk) => ({
+          kind: pk.kind,
+          x: ri(pk.x),
+          y: ri(pk.y),
+          price: pk.price || 0,
+          usableId: pk.usable ? pk.usable.id : null,
+        })),
+        enemies: room.enemies.map((e) => {
+          if (!e._netId) {
+            this._nextNetId = (this._nextNetId || 0) + 1;
+            e._netId = this._nextNetId;
+          }
+          const eo = {
+            _netId: e._netId,
+            kind: e.kind,
+            x: ri(e.x),
+            y: ri(e.y),
+            vx: ri(e.vx),
+            vy: ri(e.vy),
+            r: e.r,
+            hp: r1(e.hp),
+            maxHp: e.maxHp,
+          };
+          if (e.flying) eo.flying = true;
+          if (e.jumpHeight > 0.5) eo.jumpHeight = ri(e.jumpHeight);
+          if (e.hitFlash > 0) eo.hitFlash = r1(e.hitFlash);
+          if (e.slowTimer > 0) eo.slowTimer = r1(e.slowTimer);
+          if (e.shootTimer < 0.45) eo.shootTimer = r1(e.shootTimer);
+          if (e.dashTimer > 0) eo.dashTimer = r1(e.dashTimer);
+          if (e.slamWindup > 0) eo.slamWindup = r1(e.slamWindup);
+          if (e.armorBroken) eo.armorBroken = true;
+          if (e.phase2) eo.phase2 = true;
+          if (e.isBoss) {
+            eo.isBoss = true;
+            eo.name = e.name;
+            eo.floorTier = e.floorTier;
+            if (e.isFinalBoss) {
+              eo.isFinalBoss = true;
+              eo.bossStyle = e.bossStyle;
+            }
+          }
+          return eo;
+        }),
+      };
+
+      const out = {
+        seq: this._netSeq,
+        sv: this.getNetStaticSig(),
         floorIndex: this.floorIndex,
         inFinalArena: this.inFinalArena,
         finalEndingId: this.finalEndingId,
         currentRoomKey: this.currentRoomKey,
-        ownedItems: Array.from(this.ownedItems),
         kills: this.kills,
         secretsFound: this.secretsFound,
         gameState,
         player: {
-          x: r1(p.x),
-          y: r1(p.y),
-          vx: r1(p.vx),
-          vy: r1(p.vy),
+          x: ri(p.x),
+          y: ri(p.y),
+          vx: ri(p.vx),
+          vy: ri(p.vy),
           hp: p.hp,
           maxHp: p.maxHp,
           soulHearts: p.soulHearts,
-          stamina: r1(p.stamina),
+          stamina: ri(p.stamina),
           maxStamina: p.maxStamina,
-          mana: r1(p.mana),
+          mana: ri(p.mana),
           maxMana: p.maxMana,
           estus: p.estus,
           maxEstus: p.maxEstus,
@@ -8603,157 +8962,167 @@
           skadi: p.skadi,
           pyro: p.pyro,
         },
-        remotePlayers: this.remotePlayers.map((rp) => ({
-          slot: rp.slot,
-          charId: rp.charId,
-          x: r1(rp.x),
-          y: r1(rp.y),
-          vx: r1(rp.vx),
-          vy: r1(rp.vy),
-          hp: rp.hp,
-          maxHp: rp.maxHp,
-          soulHearts: rp.soulHearts,
-          stamina: r1(rp.stamina),
-          maxStamina: rp.maxStamina,
-          mana: r1(rp.mana),
-          maxMana: rp.maxMana,
-          estus: rp.estus,
-          maxEstus: rp.maxEstus,
-          rollCd: r1(rp.rollCd),
-          damage: r1(rp.damage),
-          fireRate: r1(rp.fireRate),
-          speed: rp.speed,
-          critChance: rp.critChance,
-          evasion: rp.evasion || 0,
-          isGhost: !!rp.isGhost,
-          flying: rp.flying,
-          aegis: !!rp.aegis,
-          bkbTimer: r1(rp.bkbTimer),
-          ddTimer: r1(rp.ddTimer),
-          hasteTimer: r1(rp.hasteTimer),
-          regenTimer: r1(rp.regenTimer),
-          abilities: (rp.abilities || [null, null, null]).map((ab) =>
-            ab ? { id: ab.id, level: ab.level, cd: r1(ab.cd) } : null,
-          ),
-          ownedItems: Array.from(rp.ownedItems || []),
-          invuln: r1(rp.invuln),
-          rollTimer: r1(rp.rollTimer),
-          faceX: r1(rp.faceX),
-          faceY: r1(rp.faceY),
-          brimstone: rp.brimstone || null,
-          brimCharging: rp.brimCharging,
-          brimCharge: r1(rp.brimCharge),
-          homing: !!rp.homing,
-          skadi: !!rp.skadi,
-          pyro: !!rp.pyro,
-          alive: rp.alive,
-        })),
-        room: {
-          gx: room.gx,
-          gy: room.gy,
-          type: room.type,
-          doors: room.doors,
-          obstacles: room.obstacles,
-          trapdoor: room.trapdoor,
-          endingPortals: room.endingPortals,
-          rerollMachine: room.rerollMachine,
-          pedestals: room.pedestals.map((ped) => ({
-            x: ped.x,
-            y: ped.y,
-            taken: ped.taken,
-            price: ped.price,
-            itemId: ped.item.id,
-          })),
-          pickups: room.pickups.map((pk) => ({
-            kind: pk.kind,
-            x: pk.x,
-            y: pk.y,
-            price: pk.price,
-            usableId: pk.usable ? pk.usable.id : null,
-          })),
-          enemies: room.enemies.map((e) => {
-            if (!e._netId) {
-              this._nextNetId = (this._nextNetId || 0) + 1;
-              e._netId = this._nextNetId;
-            }
-            return {
-              _netId: e._netId,
-              kind: e.kind,
-              name: e.name,
-              x: r1(e.x),
-              y: r1(e.y),
-              vx: r1(e.vx),
-              vy: r1(e.vy),
-              r: e.r,
-              hp: r1(e.hp),
-              maxHp: e.maxHp,
-              flying: e.flying,
-              jumpHeight: r1(e.jumpHeight),
-              hitFlash: r1(e.hitFlash),
-              slowTimer: r1(e.slowTimer),
-              shootTimer: r1(e.shootTimer),
-              dashTimer: r1(e.dashTimer),
-              slamWindup: r1(e.slamWindup),
-              armorBroken: e.armorBroken,
-              phase2: e.phase2,
-              isBoss: e.isBoss,
-              isFinalBoss: e.isFinalBoss,
-              bossStyle: e.bossStyle,
-              floorTier: e.floorTier,
-            };
-          }),
-        },
-        roomsMeta,
-        tears: this.tears.map((tr) => ({
-          x: r1(tr.x),
-          y: r1(tr.y),
-          vx: r1(tr.vx),
-          vy: r1(tr.vy),
+        remotePlayers: this.remotePlayers.map((rp) => {
+          const ro = {
+            slot: rp.slot,
+            charId: rp.charId,
+            x: ri(rp.x),
+            y: ri(rp.y),
+            vx: ri(rp.vx),
+            vy: ri(rp.vy),
+            hp: rp.hp,
+            maxHp: rp.maxHp,
+            soulHearts: rp.soulHearts,
+            stamina: ri(rp.stamina),
+            maxStamina: rp.maxStamina,
+            mana: ri(rp.mana),
+            maxMana: rp.maxMana,
+            estus: rp.estus,
+            maxEstus: rp.maxEstus,
+            rollCd: r1(rp.rollCd),
+            damage: r1(rp.damage),
+            fireRate: r1(rp.fireRate),
+            speed: rp.speed,
+            critChance: rp.critChance,
+            evasion: rp.evasion || 0,
+            isGhost: !!rp.isGhost,
+            flying: rp.flying,
+            aegis: !!rp.aegis,
+            bkbTimer: r1(rp.bkbTimer),
+            ddTimer: r1(rp.ddTimer),
+            hasteTimer: r1(rp.hasteTimer),
+            regenTimer: r1(rp.regenTimer),
+            abilities: (rp.abilities || [null, null, null]).map((ab) =>
+              ab ? { id: ab.id, level: ab.level, cd: r1(ab.cd) } : null,
+            ),
+            invuln: r1(rp.invuln),
+            rollTimer: r1(rp.rollTimer),
+            faceX: r1(rp.faceX),
+            faceY: r1(rp.faceY),
+            brimstone: rp.brimstone || null,
+            brimCharging: rp.brimCharging,
+            brimCharge: r1(rp.brimCharge),
+            homing: !!rp.homing,
+            skadi: !!rp.skadi,
+            pyro: !!rp.pyro,
+            alive: rp.alive,
+          };
+          if (includeStatic) {
+            ro.ownedItems = Array.from(rp.ownedItems || []);
+          }
+          return ro;
+        }),
+        room: roomOut,
+      };
+
+      if (this.tears.length > 0) {
+        out.tears = this.tears.map((tr) => ({
+          x: ri(tr.x),
+          y: ri(tr.y),
+          vx: ri(tr.vx),
+          vy: ri(tr.vy),
           r: tr.r,
           isGhostTear: !!tr.isGhostTear,
           isSoulSpear: !!tr.isSoulSpear,
-        })),
-        enemyShots: this.enemyShots.map((s) => ({
-          x: r1(s.x),
-          y: r1(s.y),
-          vx: r1(s.vx),
-          vy: r1(s.vy),
+        }));
+      }
+      if (this.enemyShots.length > 0) {
+        out.enemyShots = this.enemyShots.map((s) => ({
+          x: ri(s.x),
+          y: ri(s.y),
+          vx: ri(s.vx),
+          vy: ri(s.vy),
           r: s.r,
           color: s.color,
-        })),
-        bombs: this.bombs.map((b) => ({
-          x: r1(b.x),
-          y: r1(b.y),
+        }));
+      }
+      if (this.bombs.length > 0) {
+        out.bombs = this.bombs.map((b) => ({
+          x: ri(b.x),
+          y: ri(b.y),
           fuse: r1(b.fuse),
-        })),
-        beams: this.beams.map((b) => ({
+        }));
+      }
+      if (this.beams.length > 0) {
+        out.beams = this.beams.map((b) => ({
           points: b.points,
           width: b.width,
           life: r1(b.life),
           maxLife: b.maxLife,
-        })),
-        shockwaves: this.shockwaves.map((sw) => ({
-          x: r1(sw.x),
-          y: r1(sw.y),
-          r: r1(sw.r),
-          maxR: r1(sw.maxR),
+        }));
+      }
+      if (this.shockwaves.length > 0) {
+        out.shockwaves = this.shockwaves.map((sw) => ({
+          x: ri(sw.x),
+          y: ri(sw.y),
+          r: ri(sw.r),
+          maxR: ri(sw.maxR),
           color: sw.color,
           life: r1(sw.life),
           maxLife: sw.maxLife,
-        })),
-        lightningArcs: this.lightningArcs.map((arc) => ({
-          x1: r1(arc.x1),
-          y1: r1(arc.y1),
-          x2: r1(arc.x2),
-          y2: r1(arc.y2),
+        }));
+      }
+      if (this.lightningArcs.length > 0) {
+        out.lightningArcs = this.lightningArcs.map((arc) => ({
+          x1: ri(arc.x1),
+          y1: ri(arc.y1),
+          x2: ri(arc.x2),
+          y2: ri(arc.y2),
           color: arc.color,
           width: arc.width,
           life: r1(arc.life),
-        })),
-      };
+        }));
+      }
+
+      if (includeStatic) {
+        out.full = true;
+        out.ownedItems = Array.from(this.ownedItems);
+        roomOut.gx = room.gx;
+        roomOut.gy = room.gy;
+        roomOut.type = room.type;
+        roomOut.doors = room.doors;
+        roomOut.obstacles = room.obstacles;
+        roomOut.trapdoor = room.trapdoor;
+        roomOut.endingPortals = room.endingPortals;
+        roomOut.rerollMachine = room.rerollMachine;
+        roomOut.pedestals = room.pedestals.map((ped) => ({
+          x: ped.x,
+          y: ped.y,
+          taken: ped.taken,
+          price: ped.price,
+          itemId: ped.item.id,
+        }));
+        const roomsMeta = [];
+        for (const [k, rm] of this.rooms.entries()) {
+          roomsMeta.push({
+            k,
+            gx: rm.gx,
+            gy: rm.gy,
+            type: rm.type,
+            visited: rm.visited,
+            secretFound: rm.secretFound,
+            doors: rm.doors,
+          });
+        }
+        out.roomsMeta = roomsMeta;
+      }
+
+      return out;
     }
 
     applyNetState(s) {
+      // Отбрасываем устаревшие неупорядоченные UDP-пакеты
+      if (
+        s.seq &&
+        this._lastNetSeq &&
+        s.seq <= this._lastNetSeq &&
+        !s.full &&
+        this._lastNetSeq - s.seq < 1000
+      ) {
+        return;
+      }
+      if (s.seq) this._lastNetSeq = s.seq;
+
       const roomChanged =
         !this._hasNetSync ||
         this.currentRoomKey !== s.currentRoomKey ||
@@ -8763,7 +9132,13 @@
       const oldP1 = { x: this.player.x, y: this.player.y };
       const prevRemotes = new Map();
       for (const rp of this.remotePlayers) {
-        prevRemotes.set(rp.slot, { x: rp.x, y: rp.y });
+        prevRemotes.set(rp.slot, {
+          x: rp.x,
+          y: rp.y,
+          faceX: rp.faceX,
+          faceY: rp.faceY,
+          ownedItems: rp.ownedItems,
+        });
       }
 
       const prevEnemies = new Map();
@@ -8778,7 +9153,9 @@
       this.inFinalArena = s.inFinalArena;
       this.finalEndingId = s.finalEndingId;
       this.currentRoomKey = s.currentRoomKey;
-      this.ownedItems = new Set(s.ownedItems || []);
+      if (s.ownedItems !== undefined) {
+        this.ownedItems = new Set(s.ownedItems || []);
+      }
       if (s.kills !== undefined) this.kills = s.kills;
       if (s.secretsFound !== undefined)
         this.secretsFound = s.secretsFound;
@@ -8798,46 +9175,46 @@
       for (const srp of s.remotePlayers || []) {
         let rp = this.remotePlayers.find((x) => x.slot === srp.slot);
         if (!rp) rp = this.createRemotePlayer(srp.slot, srp.charId);
-        const prevPos = prevRemotes.get(srp.slot);
+        const prev = prevRemotes.get(srp.slot);
         Object.assign(rp, srp);
-        rp.ownedItems = new Set(srp.ownedItems || []);
+        if (srp.ownedItems !== undefined) {
+          rp.ownedItems = new Set(srp.ownedItems || []);
+        } else if (prev && prev.ownedItems) {
+          rp.ownedItems = prev.ownedItems;
+        }
         rp._tx = srp.x;
         rp._ty = srp.y;
+        const isMe = this.netRole === "client" && srp.slot === this.mySlot;
+        const snapLimit = isMe ? 110 : 180;
         if (
           !roomChanged &&
-          prevPos &&
-          Math.hypot(srp.x - prevPos.x, srp.y - prevPos.y) < 180
+          prev &&
+          Math.hypot(srp.x - prev.x, srp.y - prev.y) < snapLimit
         ) {
-          rp.x = prevPos.x;
-          rp.y = prevPos.y;
+          rp.x = prev.x;
+          rp.y = prev.y;
+          if (isMe) {
+            const mv = getMoveInput();
+            const sh = getShootInput();
+            if (mv.mx !== 0 || mv.my !== 0 || sh.sx !== 0 || sh.sy !== 0) {
+              rp.faceX = prev.faceX;
+              rp.faceY = prev.faceY;
+            }
+          }
         }
         nextRemotes.push(rp);
       }
       this.remotePlayers = nextRemotes;
 
-      this.rooms.clear();
-      for (const m of s.roomsMeta || []) {
-        this.rooms.set(m.k, {
-          gx: m.gx,
-          gy: m.gy,
-          type: m.type,
-          visited: m.visited,
-          secretFound: m.secretFound,
-          doors: m.doors,
-          obstacles: [],
-          enemies: [],
-          pickups: [],
-          pedestals: [],
-          decals: [],
-          trapdoor: null,
-          endingPortals: [],
-          rerollMachine: null,
-        });
-      }
-
       const rm = s.room;
       const syncedEnemies = (rm.enemies || []).map((ne) => {
         const e = {
+          jumpHeight: 0,
+          hitFlash: 0,
+          slowTimer: 0,
+          shootTimer: 1,
+          dashTimer: 0,
+          slamWindup: 0,
           ...ne,
           _tx: ne.x,
           _ty: ne.y,
@@ -8851,31 +9228,63 @@
         }
         return e;
       });
+      const syncedPickups = (rm.pickups || []).map((pk) => ({
+        ...pk,
+        usable: pk.usableId
+          ? USABLE_ITEMS_DB.find((u) => u.id === pk.usableId)
+          : null,
+      }));
 
-      this.rooms.set(s.currentRoomKey, {
-        gx: rm.gx,
-        gy: rm.gy,
-        type: rm.type,
-        visited: true,
-        secretFound: true,
-        doors: rm.doors,
-        obstacles: rm.obstacles,
-        enemies: syncedEnemies,
-        trapdoor: rm.trapdoor,
-        endingPortals: rm.endingPortals,
-        rerollMachine: rm.rerollMachine,
-        decals: [],
-        pedestals: rm.pedestals.map((ped) => ({
-          ...ped,
-          item: ITEMS_DB.find((i) => i.id === ped.itemId) || ITEMS_DB[0],
-        })),
-        pickups: rm.pickups.map((pk) => ({
-          ...pk,
-          usable: pk.usableId
-            ? USABLE_ITEMS_DB.find((u) => u.id === pk.usableId)
-            : null,
-        })),
-      });
+      if (s.full || s.roomsMeta) {
+        this._appliedStaticSig = s.sv || "";
+        this.rooms.clear();
+        for (const m of s.roomsMeta || []) {
+          this.rooms.set(m.k, {
+            gx: m.gx,
+            gy: m.gy,
+            type: m.type,
+            visited: m.visited,
+            secretFound: m.secretFound,
+            doors: m.doors,
+            obstacles: [],
+            enemies: [],
+            pickups: [],
+            pedestals: [],
+            decals: [],
+            trapdoor: null,
+            endingPortals: [],
+            rerollMachine: null,
+          });
+        }
+        this.rooms.set(s.currentRoomKey, {
+          gx: rm.gx,
+          gy: rm.gy,
+          type: rm.type,
+          visited: true,
+          secretFound: true,
+          doors: rm.doors,
+          obstacles: rm.obstacles || [],
+          enemies: syncedEnemies,
+          trapdoor: rm.trapdoor || null,
+          endingPortals: rm.endingPortals || [],
+          rerollMachine: rm.rerollMachine || null,
+          decals: [],
+          pedestals: (rm.pedestals || []).map((ped) => ({
+            ...ped,
+            item: ITEMS_DB.find((i) => i.id === ped.itemId) || ITEMS_DB[0],
+          })),
+          pickups: syncedPickups,
+        });
+      } else {
+        const existingRoom = this.rooms.get(s.currentRoomKey);
+        if (existingRoom) {
+          existingRoom.enemies = syncedEnemies;
+          existingRoom.pickups = syncedPickups;
+        }
+        if (s.sv && s.sv !== this._appliedStaticSig) {
+          net.requestFullSync();
+        }
+      }
 
       this.tears = s.tears || [];
       this.enemyShots = s.enemyShots || [];
@@ -8889,22 +9298,77 @@
     }
 
     interpolateClient(dt) {
-      const k = 1 - Math.exp(-18 * dt);
+      const kOther = 1 - Math.exp(-20 * dt);
       const lerpEnt = (ent) => {
         if (!ent || ent._tx === undefined) return;
-        ent.x += (ent._tx - ent.x) * k;
-        ent.y += (ent._ty - ent.y) * k;
+        ent.x += (ent._tx - ent.x) * kOther;
+        ent.y += (ent._ty - ent.y) * kOther;
         if (ent._tJump !== undefined) {
           ent.jumpHeight =
             (ent.jumpHeight || 0) +
-            (ent._tJump - (ent.jumpHeight || 0)) * k;
+            (ent._tJump - (ent.jumpHeight || 0)) * kOther;
         }
       };
 
       lerpEnt(this.player);
-      for (const rp of this.remotePlayers) lerpEnt(rp);
 
       const room = this.currentRoom;
+      for (const rp of this.remotePlayers) {
+        if (this.netRole === "client" && rp.slot === this.mySlot && room) {
+          // Клиентское предсказание движения своего героя — 0 мс задержки отклика на управление
+          const { mx, my } = getMoveInput();
+          const { sx, sy } = getShootInput();
+          const mlen = Math.hypot(mx, my);
+
+          if (rp.rollTimer <= 0) {
+            const haste =
+              (rp.hasteTimer > 0 || this.player.hasteTimer > 0 ? 1.45 : 1) *
+              (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
+            if (mlen > 0) {
+              rp.vx +=
+                ((mx / mlen) * rp.speed * haste - rp.vx) *
+                Math.min(1, dt * 13);
+              rp.vy +=
+                ((my / mlen) * rp.speed * haste - rp.vy) *
+                Math.min(1, dt * 13);
+              if (sx === 0 && sy === 0) {
+                rp.faceX = mx / mlen;
+                rp.faceY = my / mlen;
+              }
+            } else {
+              rp.vx *= Math.pow(0.002, dt);
+              rp.vy *= Math.pow(0.002, dt);
+            }
+            if (sx !== 0 || sy !== 0) {
+              const slen = Math.hypot(sx, sy);
+              rp.faceX = sx / slen;
+              rp.faceY = sy / slen;
+            }
+            this.moveEntityWithObstacles(
+              rp,
+              dt,
+              rp.flying || rp.isGhost,
+              room,
+            );
+          }
+
+          if (rp._tx !== undefined) {
+            const err = Math.hypot(rp._tx - rp.x, rp._ty - rp.y);
+            if (err > 100 || rp.rollTimer > 0) {
+              const kSnap = rp.rollTimer > 0 ? kOther : 1;
+              rp.x += (rp._tx - rp.x) * kSnap;
+              rp.y += (rp._ty - rp.y) * kSnap;
+            } else if (err > 2) {
+              const kPull = 1 - Math.exp(-(mlen > 0 ? 7 : 16) * dt);
+              rp.x += (rp._tx - rp.x) * kPull;
+              rp.y += (rp._ty - rp.y) * kPull;
+            }
+          }
+        } else {
+          lerpEnt(rp);
+        }
+      }
+
       if (room) {
         for (const e of room.enemies) lerpEnt(e);
       }
@@ -9513,7 +9977,7 @@
 
     tryRoll() {
       if (this.netRole === "client") {
-        touchInput.roll = true;
+        net.queueRoll();
         return;
       }
       if (this.player.isGhost) return;
