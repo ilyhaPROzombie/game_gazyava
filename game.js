@@ -933,6 +933,7 @@
     ab2: "Digit3",
     map: "Tab",
     restart: "KeyR",
+    ptt: "KeyV",
   };
 
   const BIND_LABELS = {
@@ -954,6 +955,7 @@
     ab2: "Способность 3",
     map: "Карта этажа",
     restart: "Рестарт (удерж.)",
+    ptt: "Голос (Push-to-Talk)",
   };
 
   function loadKeybinds() {
@@ -1047,6 +1049,9 @@
       row.append(lbl, btn);
       grid.appendChild(row);
     });
+    if (typeof voice !== "undefined" && voice) {
+      voice.syncSettingsUI();
+    }
   }
 
   function openControlsModal(returnState) {
@@ -1087,6 +1092,7 @@
         keybinds[listeningAction] = e.code;
         saveKeybinds();
         updateAbilityKeyLabels();
+        if (typeof voice !== "undefined" && voice) voice._updateUI();
       }
       listeningAction = null;
       renderControlsModal();
@@ -1125,6 +1131,9 @@
     }
 
     if (e.code === "KeyM") toggleMute();
+    if (e.code === keybinds.ptt && !e.repeat && typeof voice !== "undefined") {
+      voice.setPttHeld(true);
+    }
 
     if (e.code === "Escape") {
       if (touchItemsOpen) {
@@ -1185,6 +1194,13 @@
       }
     }
     if (e.code === keybinds.restart) rHoldLocked = false;
+    if (e.code === keybinds.ptt && typeof voice !== "undefined") {
+      voice.setPttHeld(false);
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (typeof voice !== "undefined") voice.setPttHeld(false);
   });
 
   // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака
@@ -2846,11 +2862,133 @@
       this.topic = "";
       this.localStream = null;
       this.micEnabled = false;
+      this.pttHeld = false;
+      this._requestingMic = false;
       this.peers = new Map();
       this.helloTimer = null;
       this.meterCtx = null;
       this.meterAnalyser = null;
       this.meterTimer = null;
+
+      const saved = this._loadSettings();
+      this.volume = saved.volume;
+      this.pttMode = saved.pttMode;
+    }
+
+    _loadSettings() {
+      try {
+        const raw = JSON.parse(
+          localStorage.getItem("tears_dungeon_voice") || "{}",
+        );
+        const vol = Number.isFinite(Number(raw.volume))
+          ? clamp(Math.round(Number(raw.volume)), 0, 100)
+          : 100;
+        return {
+          volume: vol,
+          pttMode: !!raw.pttMode,
+        };
+      } catch (e) {
+        return { volume: 100, pttMode: false };
+      }
+    }
+
+    _saveSettings() {
+      try {
+        localStorage.setItem(
+          "tears_dungeon_voice",
+          JSON.stringify({
+            volume: this.volume,
+            pttMode: this.pttMode,
+          }),
+        );
+      } catch (e) {}
+    }
+
+    isTransmitting() {
+      if (!this.localStream) return false;
+      return this.pttMode ? this.pttHeld : this.micEnabled;
+    }
+
+    _applyLocalTrackState() {
+      if (!this.localStream) return;
+      const active = this.isTransmitting();
+      this.localStream.getAudioTracks().forEach((tr) => {
+        tr.enabled = active;
+      });
+    }
+
+    _applyRemoteVolume() {
+      const vol = clamp(this.volume / 100, 0, 1);
+      for (const entry of this.peers.values()) {
+        if (entry.audioEl) entry.audioEl.volume = vol;
+      }
+      const rack = document.getElementById("voice-audio-rack");
+      if (rack) {
+        rack.querySelectorAll("audio").forEach((a) => {
+          a.volume = vol;
+        });
+      }
+    }
+
+    setVolume(pct) {
+      const val = clamp(Math.round(Number(pct) || 0), 0, 100);
+      this.volume = val;
+      this._saveSettings();
+      this._applyRemoteVolume();
+      this.syncSettingsUI();
+    }
+
+    setPttMode(enabled) {
+      const next = !!enabled;
+      if (this.pttMode === next) {
+        this.syncSettingsUI();
+        return;
+      }
+      this.pttMode = next;
+      this.pttHeld = false;
+      this.micEnabled = false;
+      this._saveSettings();
+      this._applyLocalTrackState();
+      this._updateUI();
+    }
+
+    resetSettings() {
+      this.volume = 100;
+      this.pttMode = false;
+      this.pttHeld = false;
+      this.micEnabled = false;
+      this._saveSettings();
+      this._applyRemoteVolume();
+      this._applyLocalTrackState();
+      this._updateUI();
+    }
+
+    syncSettingsUI() {
+      const pttKey = formatKeyCode(keybinds.ptt);
+      const optVol = document.getElementById("opt-voice-volume");
+      const optVolVal = document.getElementById("opt-voice-volume-val");
+      const optPtt = document.getElementById("opt-voice-ptt");
+      const optPttLbl = document.getElementById("opt-voice-ptt-label");
+      const mpVol = document.getElementById("mp-voice-volume");
+      const mpVolVal = document.getElementById("mp-voice-volume-val");
+      const mpPtt = document.getElementById("mp-voice-ptt");
+      const mpPttLbl = document.getElementById("mp-voice-ptt-label");
+
+      if (optVol && Number(optVol.value) !== this.volume) {
+        optVol.value = String(this.volume);
+      }
+      if (optVolVal) optVolVal.textContent = `${this.volume}%`;
+      if (optPtt) optPtt.checked = this.pttMode;
+      if (optPttLbl) {
+        optPttLbl.textContent = `Режим Push-to-Talk (удерживать [${pttKey}])`;
+      }
+
+      if (mpVol && Number(mpVol.value) !== this.volume) {
+        mpVol.value = String(this.volume);
+      }
+      if (mpVolVal) mpVolVal.textContent = `${this.volume}%`;
+      if (mpPtt) mpPtt.checked = this.pttMode;
+      if (mpPttLbl) mpPttLbl.textContent = `PTT [${pttKey}]`;
     }
 
     joinRoom(mqtt, roomId, clientId) {
@@ -2902,6 +3040,8 @@
         this.localStream = null;
       }
       this.micEnabled = false;
+      this.pttHeld = false;
+      this._requestingMic = false;
       this.mqtt = null;
       this.roomId = "";
       this.clientId = "";
@@ -2919,30 +3059,54 @@
     resumePlayback() {
       const rack = document.getElementById("voice-audio-rack");
       if (!rack) return;
+      const vol = clamp(this.volume / 100, 0, 1);
       rack.querySelectorAll("audio").forEach((a) => {
+        a.volume = vol;
         a.play?.().catch(() => {});
       });
     }
 
     _updateUI() {
       const inRoom = !!this.topic;
+      const transmitting = this.isTransmitting();
+      const pttStandby = this.pttMode && !!this.localStream && !this.pttHeld;
+      const pttKey = formatKeyCode(keybinds.ptt);
+
       const hudBtn = document.getElementById("btn-voice");
       const lobbyBtn = document.getElementById("btn-mp-voice");
       if (hudBtn) {
         hudBtn.classList.toggle("hidden", !inRoom);
-        hudBtn.classList.toggle("voice-on", this.micEnabled);
-        if (!this.micEnabled) hudBtn.classList.remove("voice-speaking");
-        hudBtn.innerHTML = this.micEnabled ? ICON_MIC_ON : ICON_MIC_OFF;
-        hudBtn.title = this.micEnabled
-          ? "Голосовой чат: ВКЛ (нажми чтобы выключить микрофон)"
-          : "Голосовой чат: ВЫКЛ (нажми чтобы включить микрофон)";
+        hudBtn.classList.toggle("voice-on", transmitting);
+        hudBtn.classList.toggle("voice-ptt-standby", pttStandby);
+        if (!transmitting) hudBtn.classList.remove("voice-speaking");
+        hudBtn.innerHTML = transmitting ? ICON_MIC_ON : ICON_MIC_OFF;
+        if (this.pttMode) {
+          hudBtn.title = transmitting
+            ? `Push-to-Talk [${pttKey}]: передача`
+            : this.localStream
+              ? `Push-to-Talk: удерживай [${pttKey}] (или эту кнопку), чтобы говорить`
+              : `Push-to-Talk [${pttKey}]: нажми чтобы разрешить микрофон`;
+        } else {
+          hudBtn.title = transmitting
+            ? "Голосовой чат: ВКЛ (нажми чтобы выключить микрофон)"
+            : "Голосовой чат: ВЫКЛ (нажми чтобы включить микрофон)";
+        }
       }
       if (lobbyBtn) {
-        lobbyBtn.classList.toggle("voice-on", this.micEnabled);
-        lobbyBtn.textContent = this.micEnabled
-          ? "🎙️ Микрофон: ВКЛ"
-          : "🎙️ Микрофон: ВЫКЛ";
+        lobbyBtn.classList.toggle("voice-on", transmitting);
+        if (this.pttMode) {
+          lobbyBtn.textContent = transmitting
+            ? `🎙️ Передача [${pttKey}]...`
+            : this.localStream
+              ? `🎙️ PTT [${pttKey}]: удерживай`
+              : `🎙️ Микрофон (PTT [${pttKey}])`;
+        } else {
+          lobbyBtn.textContent = transmitting
+            ? "🎙️ Микрофон: ВКЛ"
+            : "🎙️ Микрофон: ВЫКЛ";
+        }
       }
+      this.syncSettingsUI();
     }
 
     _startSpeakingMeter() {
@@ -2958,7 +3122,7 @@
         const data = new Uint8Array(this.meterAnalyser.frequencyBinCount);
         this.meterTimer = setInterval(() => {
           const btn = document.getElementById("btn-voice");
-          if (!btn || !this.micEnabled || !this.meterAnalyser) {
+          if (!btn || !this.isTransmitting() || !this.meterAnalyser) {
             btn?.classList.remove("voice-speaking");
             return;
           }
@@ -2973,97 +3137,164 @@
       } catch (e) {}
     }
 
+    async ensureLocalStream(enableImmediately = true) {
+      if (this.localStream) return true;
+      if (this._requestingMic || !this.topic) return false;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        net.setStatus(
+          "Микрофон недоступен в этом браузере (нужен HTTPS).",
+          true,
+        );
+        if (window.game && gameState === STATE.PLAYING) {
+          window.game.addFloatText(
+            window.game.getLocalPlayer().x,
+            window.game.getLocalPlayer().y - 34,
+            "МИКРОФОН НЕДОСТУПЕН",
+            "#ff595e",
+          );
+        }
+        return false;
+      }
+
+      this._requestingMic = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+        if (!this.topic) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return false;
+        }
+        this.localStream = stream;
+        this.micEnabled = !this.pttMode && !!enableImmediately;
+        this._applyLocalTrackState();
+        this._startSpeakingMeter();
+        this._updateUI();
+
+        const track = this.localStream.getAudioTracks()[0];
+        for (const [peerId, entry] of this.peers.entries()) {
+          if (track && entry.pc) {
+            try {
+              const sender = entry.pc
+                .getSenders()
+                .find((s) => s.track && s.track.kind === "audio");
+              if (sender) {
+                await sender.replaceTrack(track);
+              } else {
+                const trans = entry.pc
+                  .getTransceivers()
+                  .find(
+                    (tr) =>
+                      tr.receiver &&
+                      tr.receiver.track &&
+                      tr.receiver.track.kind === "audio",
+                  );
+                if (trans) {
+                  trans.direction = "sendrecv";
+                  await trans.sender.replaceTrack(track);
+                } else {
+                  entry.pc.addTrack(track, this.localStream);
+                }
+              }
+              await this._makeOffer(peerId, entry);
+            } catch (e) {}
+          }
+        }
+        this._send({ type: "v_hello" });
+        return true;
+      } catch (err) {
+        this.micEnabled = false;
+        this.pttHeld = false;
+        this._updateUI();
+        net.setStatus("Нет доступа к микрофону (разреши в браузере).", true);
+        if (window.game && gameState === STATE.PLAYING) {
+          window.game.addFloatText(
+            window.game.getLocalPlayer().x,
+            window.game.getLocalPlayer().y - 34,
+            "НЕТ ДОСТУПА К МИКРОФОНУ",
+            "#ff595e",
+          );
+        }
+        return false;
+      } finally {
+        this._requestingMic = false;
+      }
+    }
+
+    setPttHeld(held) {
+      if (!this.pttMode || !this.topic) {
+        if (!held && this.pttHeld) {
+          this.pttHeld = false;
+          this._applyLocalTrackState();
+          this._updateUI();
+        }
+        return;
+      }
+      if (held) {
+        if (this.pttHeld) return;
+        this.resumePlayback();
+        this.pttHeld = true;
+        if (!this.localStream) {
+          this.ensureLocalStream(false);
+        } else {
+          this._applyLocalTrackState();
+        }
+        this._updateUI();
+      } else {
+        if (!this.pttHeld) return;
+        this.pttHeld = false;
+        this._applyLocalTrackState();
+        this._updateUI();
+      }
+    }
+
     async toggleMic() {
       this.resumePlayback();
       if (!this.topic) return;
 
-      if (!this.localStream) {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          net.setStatus(
-            "Микрофон недоступен в этом браузере (нужен HTTPS).",
-            true,
+      if (this.pttMode) {
+        const pttKey = formatKeyCode(keybinds.ptt);
+        if (!this.localStream) {
+          const ok = await this.ensureLocalStream(false);
+          if (ok && window.game && gameState === STATE.PLAYING) {
+            window.game.addFloatText(
+              window.game.getLocalPlayer().x,
+              window.game.getLocalPlayer().y - 34,
+              `PTT ГОТОВ: УДЕРЖИВАЙ [${pttKey}]`,
+              "#ffd166",
+            );
+          }
+        } else if (window.game && gameState === STATE.PLAYING) {
+          window.game.addFloatText(
+            window.game.getLocalPlayer().x,
+            window.game.getLocalPlayer().y - 34,
+            `РЕЖИМ PTT: УДЕРЖИВАЙ [${pttKey}]`,
+            "#ffd166",
           );
-          if (window.game && gameState === STATE.PLAYING) {
-            window.game.addFloatText(
-              window.game.getLocalPlayer().x,
-              window.game.getLocalPlayer().y - 34,
-              "МИКРОФОН НЕДОСТУПЕН",
-              "#ff595e",
-            );
-          }
-          return;
         }
-        try {
-          this.localStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-            video: false,
-          });
-          this.micEnabled = true;
-          this._startSpeakingMeter();
-          this._updateUI();
+        return;
+      }
 
-          const track = this.localStream.getAudioTracks()[0];
-          for (const [peerId, entry] of this.peers.entries()) {
-            if (track && entry.pc) {
-              try {
-                const sender = entry.pc
-                  .getSenders()
-                  .find((s) => s.track && s.track.kind === "audio");
-                if (sender) {
-                  await sender.replaceTrack(track);
-                } else {
-                  const trans = entry.pc
-                    .getTransceivers()
-                    .find(
-                      (tr) =>
-                        tr.receiver &&
-                        tr.receiver.track &&
-                        tr.receiver.track.kind === "audio",
-                    );
-                  if (trans) {
-                    trans.direction = "sendrecv";
-                    await trans.sender.replaceTrack(track);
-                  } else {
-                    entry.pc.addTrack(track, this.localStream);
-                  }
-                }
-                await this._makeOffer(peerId, entry);
-              } catch (e) {}
-            }
-          }
-          this._send({ type: "v_hello" });
-          if (window.game && gameState === STATE.PLAYING) {
-            window.game.addFloatText(
-              window.game.getLocalPlayer().x,
-              window.game.getLocalPlayer().y - 34,
-              "🎙️ МИКРОФОН ВКЛ",
-              "#80ed99",
-            );
-          }
-        } catch (err) {
-          this.micEnabled = false;
-          this._updateUI();
-          net.setStatus("Нет доступа к микрофону (разреши в браузере).", true);
-          if (window.game && gameState === STATE.PLAYING) {
-            window.game.addFloatText(
-              window.game.getLocalPlayer().x,
-              window.game.getLocalPlayer().y - 34,
-              "НЕТ ДОСТУПА К МИКРОФОНУ",
-              "#ff595e",
-            );
-          }
+      if (!this.localStream) {
+        const ok = await this.ensureLocalStream(true);
+        if (ok && window.game && gameState === STATE.PLAYING) {
+          window.game.addFloatText(
+            window.game.getLocalPlayer().x,
+            window.game.getLocalPlayer().y - 34,
+            "🎙️ МИКРОФОН ВКЛ",
+            "#80ed99",
+          );
         }
         return;
       }
 
       this.micEnabled = !this.micEnabled;
-      this.localStream.getAudioTracks().forEach((tr) => {
-        tr.enabled = this.micEnabled;
-      });
+      this._applyLocalTrackState();
       this._updateUI();
       if (window.game && gameState === STATE.PLAYING) {
         window.game.addFloatText(
@@ -3115,11 +3346,12 @@
           audio = document.createElement("audio");
           audio.autoplay = true;
           audio.playsInline = true;
-          audio.volume = 1.0;
+          audio.volume = clamp(this.volume / 100, 0, 1);
           const rack = document.getElementById("voice-audio-rack");
           if (rack) rack.appendChild(audio);
           entry.audioEl = audio;
         }
+        audio.volume = clamp(this.volume / 100, 0, 1);
         audio.srcObject = stream;
         audio.play?.().catch(() => {});
       };
@@ -14907,13 +15139,51 @@
       net.renderVictoryUI();
     });
 
-  document.getElementById("btn-voice")?.addEventListener("click", () => {
-    ensureAudio();
-    voice.toggleMic();
-  });
+  const btnVoiceEl = document.getElementById("btn-voice");
+  if (btnVoiceEl) {
+    let voiceTouchPtt = false;
+    btnVoiceEl.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (voice.pttMode && voice.localStream) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          voiceTouchPtt = true;
+          ensureAudio();
+          voice.setPttHeld(true);
+        }
+      },
+      { passive: false },
+    );
+    const endTouchPtt = () => {
+      if (voiceTouchPtt) {
+        voiceTouchPtt = false;
+        voice.setPttHeld(false);
+      }
+    };
+    btnVoiceEl.addEventListener("touchend", endTouchPtt, { passive: true });
+    btnVoiceEl.addEventListener("touchcancel", endTouchPtt, { passive: true });
+    btnVoiceEl.addEventListener("click", () => {
+      if (voiceTouchPtt) return;
+      ensureAudio();
+      voice.toggleMic();
+    });
+  }
   document.getElementById("btn-mp-voice")?.addEventListener("click", () => {
     ensureAudio();
     voice.toggleMic();
+  });
+
+  // Настройки войс-чата (громкость собеседников и режим Push-to-Talk)
+  ["opt-voice-volume", "mp-voice-volume"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", (ev) => {
+      voice.setVolume(ev.target.value);
+    });
+  });
+  ["opt-voice-ptt", "mp-voice-ptt"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", (ev) => {
+      voice.setPttMode(ev.target.checked);
+    });
   });
 
   document.getElementById("btn-items-close")?.addEventListener("click", (ev) => {
@@ -15009,6 +15279,7 @@
     .addEventListener("click", () => {
       keybinds = { ...DEFAULT_BINDS };
       saveKeybinds();
+      voice.resetSettings();
       updateAbilityKeyLabels();
       renderControlsModal();
       sfx.coin();
@@ -15219,6 +15490,7 @@
   window.onload = function () {
     buildCharacterSelector();
     updateAbilityKeyLabels();
+    voice.syncSettingsUI();
     renderMenuEndings();
     syncMobileLayout();
     window.game = new Game(selectedCharId);

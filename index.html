@@ -399,7 +399,7 @@
           Онлайн-кооператив (по сети)
         </button>
         <button id="btn-open-controls" class="btn btn-secondary">
-          Настроить управление
+          Настройки (управление и войс)
         </button>
       </div>
     </div>
@@ -431,6 +431,24 @@
           <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
             🎙️ Микрофон: ВЫКЛ
           </button>
+          <div class="mp-voice-bar">
+            <label class="voice-vol-inline" for="mp-voice-volume">
+              <span>🔊 Громкость:</span>
+              <input
+                type="range"
+                id="mp-voice-volume"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+              />
+              <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
+            </label>
+            <label class="voice-ptt-inline" for="mp-voice-ptt">
+              <input type="checkbox" id="mp-voice-ptt" />
+              <span id="mp-voice-ptt-label">PTT [V]</span>
+            </label>
+          </div>
           <button
             id="btn-mp-start-game"
             class="btn hidden"
@@ -482,7 +500,7 @@
         <div class="subtitle" id="pause-subtitle">Подземелье замерло в ожидании...</div>
         <button id="btn-resume" class="btn">Продолжить (Esc)</button>
         <button id="btn-pause-controls" class="btn btn-secondary">
-          Настроить управление
+          Настройки (управление и войс)
         </button>
         <button id="btn-pause-restart" class="btn btn-secondary">
           Начать заново (удерж. R)
@@ -510,7 +528,7 @@
         </div>
         <div class="dota-pause-actions">
           <button id="btn-client-pause-controls" class="btn btn-secondary">
-            Настроить управление
+            Настройки (управление и войс)
           </button>
           <button id="btn-client-pause-menu" class="btn btn-secondary">
             Выйти в меню (отключиться)
@@ -538,13 +556,36 @@
       </div>
     </div>
 
-    <!-- Экран настройки управления -->
+    <!-- Экран настроек управления и голосового чата -->
     <div id="controls-screen" class="overlay hidden">
       <div class="parchment menu-wide">
-        <h2>Настройка управления</h2>
+        <h2>Настройки управления и войс-чата</h2>
         <div class="subtitle">
           Нажми на клавишу, затем нажми новую кнопку на клавиатуре (Esc —
           отмена)
+        </div>
+        <div class="voice-settings-box">
+          <div class="voice-settings-title">🎙️ Голосовой чат</div>
+          <div class="voice-settings-row">
+            <label class="voice-slider-wrap" for="opt-voice-volume">
+              <span>Громкость собеседников</span>
+              <div class="voice-slider-ctrl">
+                <input
+                  type="range"
+                  id="opt-voice-volume"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="100"
+                />
+                <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
+              </div>
+            </label>
+            <label class="voice-ptt-toggle" for="opt-voice-ptt">
+              <input type="checkbox" id="opt-voice-ptt" />
+              <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
+            </label>
+          </div>
         </div>
         <div class="controls-grid" id="controls-grid"></div>
         <button id="btn-controls-reset" class="btn btn-secondary">
