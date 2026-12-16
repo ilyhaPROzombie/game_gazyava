@@ -115,6 +115,66 @@
     }
   }
 
+  // Безопасная позиция для выпадения расходников (выталкивает из ям, камней и шипов)
+  function findSafeDropPos(room, x, y, r = 14) {
+    let sx = clamp(x, WALL_X + r + 4, CANVAS_W - WALL_X - r - 4);
+    let sy = clamp(y, WALL_Y + r + 4, CANVAS_H - WALL_Y - r - 4);
+    if (!room || !room.obstacles || room.obstacles.length === 0) {
+      return { x: sx, y: sy };
+    }
+    const isBlocked = (px, py) =>
+      room.obstacles.some(
+        (o) =>
+          (o.kind === "rock" || o.kind === "pit" || o.kind === "spikes") &&
+          circleRectCollide(px, py, r, o.x, o.y, o.w, o.h),
+      );
+    if (!isBlocked(sx, sy)) return { x: sx, y: sy };
+
+    // Сначала пробуем мягко вытолкнуть за границу препятствия
+    for (let pass = 0; pass < 4; pass++) {
+      let hit = false;
+      for (const o of room.obstacles) {
+        if (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "spikes") continue;
+        if (!circleRectCollide(sx, sy, r, o.x, o.y, o.w, o.h)) continue;
+        hit = true;
+        const leftPen = sx + r - o.x;
+        const rightPen = o.x + o.w - (sx - r);
+        const topPen = sy + r - o.y;
+        const bottomPen = o.y + o.h - (sy - r);
+        const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
+        if (minPen === leftPen) sx = o.x - r - 3;
+        else if (minPen === rightPen) sx = o.x + o.w + r + 3;
+        else if (minPen === topPen) sy = o.y - r - 3;
+        else sy = o.y + o.h + r + 3;
+        sx = clamp(sx, WALL_X + r + 4, CANVAS_W - WALL_X - r - 4);
+        sy = clamp(sy, WALL_Y + r + 4, CANVAS_H - WALL_Y - r - 4);
+      }
+      if (!hit && !isBlocked(sx, sy)) return { x: sx, y: sy };
+    }
+
+    // Если точка внутри группы ям/камней — ищем ближайшую полностью свободную клетку
+    let best = null;
+    let bestDist = Infinity;
+    for (let row = 0; row < GRID_ROWS; row++) {
+      for (let col = 0; col < GRID_COLS; col++) {
+        const wp = tileToWorld(col, row);
+        if (!isBlocked(wp.x, wp.y)) {
+          const d = Math.hypot(wp.x - x, wp.y - y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = wp;
+          }
+        }
+      }
+    }
+    return best || { x: sx, y: sy };
+  }
+
+  function addSafePickup(room, pk) {
+    const pos = findSafeDropPos(room, pk.x, pk.y, 14);
+    room.pickups.push({ ...pk, x: pos.x, y: pos.y });
+  }
+
   // ====================================================================
   // 2. ПРОЦЕДУРНЫЙ ЗВУК (WEB AUDIO API)
   // ====================================================================
@@ -1002,7 +1062,13 @@
     listeningAction = null;
     document.getElementById("controls-screen").classList.add("hidden");
     if (controlsReturnState === STATE.PAUSED) {
-      document.getElementById("pause-screen").classList.remove("hidden");
+      if (net.role === "client") {
+        document
+          .getElementById("client-pause-screen")
+          ?.classList.remove("hidden");
+      } else {
+        document.getElementById("pause-screen").classList.remove("hidden");
+      }
     } else {
       document.getElementById("start-screen").classList.remove("hidden");
     }
@@ -1061,6 +1127,10 @@
     if (e.code === "KeyM") toggleMute();
 
     if (e.code === "Escape") {
+      if (touchItemsOpen) {
+        closeItemsModal();
+        return;
+      }
       if (
         !document
           .getElementById("controls-screen")
@@ -1070,13 +1140,15 @@
         return;
       }
       if (gameState === STATE.PLAYING) {
-        gameState = STATE.PAUSED;
-        document
-          .getElementById("pause-screen")
-          .classList.remove("hidden");
+        if (window.game && window.game.netRole === "client") {
+          net.requestPause(true);
+        } else {
+          setGamePaused(true, "Хост");
+        }
       } else if (gameState === STATE.PAUSED) {
-        gameState = STATE.PLAYING;
-        document.getElementById("pause-screen").classList.add("hidden");
+        if (!window.game || window.game.netRole !== "client") {
+          setGamePaused(false);
+        }
       }
     }
 
@@ -1085,6 +1157,8 @@
         if (e.code === keybinds.roll) net.queueRoll();
         if (e.code === keybinds.estus) window.game.tryEstus();
         if (e.code === keybinds.bomb) window.game.placeBomb();
+        if (e.code === keybinds.usable) window.game.usePocketItem();
+        if (e.code === keybinds.reroll) window.game.tryShopReroll();
         if (e.code === keybinds.ab0) window.game.castAbilitySlot(0);
         if (e.code === keybinds.ab1) window.game.castAbilitySlot(1);
         if (e.code === keybinds.ab2) window.game.castAbilitySlot(2);
@@ -1558,7 +1632,14 @@
   }
 
   function pickRandomItem(gameInstance) {
-    const owned = gameInstance ? gameInstance.ownedItems : new Set();
+    const owned = new Set(gameInstance ? gameInstance.ownedItems : []);
+    if (gameInstance && gameInstance.remotePlayers) {
+      for (const rp of gameInstance.remotePlayers) {
+        if (rp && rp.ownedItems) {
+          for (const id of rp.ownedItems) owned.add(id);
+        }
+      }
+    }
     const pool = ITEMS_DB.filter((it) => !owned.has(it.id));
     const list = pool.length > 0 ? pool : ITEMS_DB;
     return list[Math.floor(Math.random() * list.length)];
@@ -2752,6 +2833,456 @@
     }
   }
 
+  const ICON_MIC_ON =
+    '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" fill="#80ed99"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8" fill="none" stroke="#e9fff2" stroke-width="2" stroke-linecap="round"/></svg>';
+  const ICON_MIC_OFF =
+    '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" fill="#9e8f8a"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8" fill="none" stroke="#9e8f8a" stroke-width="2" stroke-linecap="round"/><path d="M4 4l16 16" stroke="#ff595e" stroke-width="2.2" stroke-linecap="round"/></svg>';
+
+  class VoiceManager {
+    constructor() {
+      this.mqtt = null;
+      this.roomId = "";
+      this.clientId = "";
+      this.topic = "";
+      this.localStream = null;
+      this.micEnabled = false;
+      this.peers = new Map();
+      this.helloTimer = null;
+      this.meterCtx = null;
+      this.meterAnalyser = null;
+      this.meterTimer = null;
+    }
+
+    joinRoom(mqtt, roomId, clientId) {
+      this.leave();
+      if (!mqtt || !roomId || !clientId) return;
+      this.mqtt = mqtt;
+      this.roomId = roomId;
+      this.clientId = clientId;
+      this.topic = `tears_gazyava/${roomId}/voice`;
+      this.mqtt.subscribe(this.topic);
+      this._updateUI();
+      this._send({ type: "v_hello" });
+      this.helloTimer = setTimeout(() => {
+        if (this.mqtt && this.mqtt.connected && this.topic) {
+          this._send({ type: "v_hello" });
+        }
+      }, 900);
+    }
+
+    leave() {
+      if (this.helloTimer) {
+        clearTimeout(this.helloTimer);
+        this.helloTimer = null;
+      }
+      if (this.meterTimer) {
+        clearInterval(this.meterTimer);
+        this.meterTimer = null;
+      }
+      if (this.meterCtx) {
+        try {
+          this.meterCtx.close();
+        } catch (e) {}
+        this.meterCtx = null;
+        this.meterAnalyser = null;
+      }
+      if (this.mqtt && this.mqtt.connected && this.topic && this.clientId) {
+        try {
+          this._send({ type: "v_leave" });
+        } catch (e) {}
+      }
+      for (const peerId of Array.from(this.peers.keys())) {
+        this.removePeer(peerId);
+      }
+      this.peers.clear();
+      if (this.localStream) {
+        try {
+          this.localStream.getTracks().forEach((tr) => tr.stop());
+        } catch (e) {}
+        this.localStream = null;
+      }
+      this.micEnabled = false;
+      this.mqtt = null;
+      this.roomId = "";
+      this.clientId = "";
+      this.topic = "";
+      const rack = document.getElementById("voice-audio-rack");
+      if (rack) rack.innerHTML = "";
+      this._updateUI();
+    }
+
+    _send(payload) {
+      if (!this.mqtt || !this.mqtt.connected || !this.topic) return;
+      this.mqtt.publish(this.topic, { ...payload, from: this.clientId });
+    }
+
+    resumePlayback() {
+      const rack = document.getElementById("voice-audio-rack");
+      if (!rack) return;
+      rack.querySelectorAll("audio").forEach((a) => {
+        a.play?.().catch(() => {});
+      });
+    }
+
+    _updateUI() {
+      const inRoom = !!this.topic;
+      const hudBtn = document.getElementById("btn-voice");
+      const lobbyBtn = document.getElementById("btn-mp-voice");
+      if (hudBtn) {
+        hudBtn.classList.toggle("hidden", !inRoom);
+        hudBtn.classList.toggle("voice-on", this.micEnabled);
+        if (!this.micEnabled) hudBtn.classList.remove("voice-speaking");
+        hudBtn.innerHTML = this.micEnabled ? ICON_MIC_ON : ICON_MIC_OFF;
+        hudBtn.title = this.micEnabled
+          ? "Голосовой чат: ВКЛ (нажми чтобы выключить микрофон)"
+          : "Голосовой чат: ВЫКЛ (нажми чтобы включить микрофон)";
+      }
+      if (lobbyBtn) {
+        lobbyBtn.classList.toggle("voice-on", this.micEnabled);
+        lobbyBtn.textContent = this.micEnabled
+          ? "🎙️ Микрофон: ВКЛ"
+          : "🎙️ Микрофон: ВЫКЛ";
+      }
+    }
+
+    _startSpeakingMeter() {
+      if (!this.localStream || this.meterTimer) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.meterCtx = new AC();
+        const src = this.meterCtx.createMediaStreamSource(this.localStream);
+        this.meterAnalyser = this.meterCtx.createAnalyser();
+        this.meterAnalyser.fftSize = 256;
+        src.connect(this.meterAnalyser);
+        const data = new Uint8Array(this.meterAnalyser.frequencyBinCount);
+        this.meterTimer = setInterval(() => {
+          const btn = document.getElementById("btn-voice");
+          if (!btn || !this.micEnabled || !this.meterAnalyser) {
+            btn?.classList.remove("voice-speaking");
+            return;
+          }
+          this.meterAnalyser.getByteTimeDomainData(data);
+          let peak = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = Math.abs(data[i] - 128);
+            if (v > peak) peak = v;
+          }
+          btn.classList.toggle("voice-speaking", peak > 10);
+        }, 120);
+      } catch (e) {}
+    }
+
+    async toggleMic() {
+      this.resumePlayback();
+      if (!this.topic) return;
+
+      if (!this.localStream) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          net.setStatus(
+            "Микрофон недоступен в этом браузере (нужен HTTPS).",
+            true,
+          );
+          if (window.game && gameState === STATE.PLAYING) {
+            window.game.addFloatText(
+              window.game.getLocalPlayer().x,
+              window.game.getLocalPlayer().y - 34,
+              "МИКРОФОН НЕДОСТУПЕН",
+              "#ff595e",
+            );
+          }
+          return;
+        }
+        try {
+          this.localStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          this.micEnabled = true;
+          this._startSpeakingMeter();
+          this._updateUI();
+
+          const track = this.localStream.getAudioTracks()[0];
+          for (const [peerId, entry] of this.peers.entries()) {
+            if (track && entry.pc) {
+              try {
+                const sender = entry.pc
+                  .getSenders()
+                  .find((s) => s.track && s.track.kind === "audio");
+                if (sender) {
+                  await sender.replaceTrack(track);
+                } else {
+                  const trans = entry.pc
+                    .getTransceivers()
+                    .find(
+                      (tr) =>
+                        tr.receiver &&
+                        tr.receiver.track &&
+                        tr.receiver.track.kind === "audio",
+                    );
+                  if (trans) {
+                    trans.direction = "sendrecv";
+                    await trans.sender.replaceTrack(track);
+                  } else {
+                    entry.pc.addTrack(track, this.localStream);
+                  }
+                }
+                await this._makeOffer(peerId, entry);
+              } catch (e) {}
+            }
+          }
+          this._send({ type: "v_hello" });
+          if (window.game && gameState === STATE.PLAYING) {
+            window.game.addFloatText(
+              window.game.getLocalPlayer().x,
+              window.game.getLocalPlayer().y - 34,
+              "🎙️ МИКРОФОН ВКЛ",
+              "#80ed99",
+            );
+          }
+        } catch (err) {
+          this.micEnabled = false;
+          this._updateUI();
+          net.setStatus("Нет доступа к микрофону (разреши в браузере).", true);
+          if (window.game && gameState === STATE.PLAYING) {
+            window.game.addFloatText(
+              window.game.getLocalPlayer().x,
+              window.game.getLocalPlayer().y - 34,
+              "НЕТ ДОСТУПА К МИКРОФОНУ",
+              "#ff595e",
+            );
+          }
+        }
+        return;
+      }
+
+      this.micEnabled = !this.micEnabled;
+      this.localStream.getAudioTracks().forEach((tr) => {
+        tr.enabled = this.micEnabled;
+      });
+      this._updateUI();
+      if (window.game && gameState === STATE.PLAYING) {
+        window.game.addFloatText(
+          window.game.getLocalPlayer().x,
+          window.game.getLocalPlayer().y - 34,
+          this.micEnabled ? "🎙️ МИКРОФОН ВКЛ" : "🔇 МИКРОФОН ВЫКЛ",
+          this.micEnabled ? "#80ed99" : "#ff595e",
+        );
+      }
+    }
+
+    _ensurePeer(peerId) {
+      if (this.peers.has(peerId)) return this.peers.get(peerId);
+      if (typeof RTCPeerConnection === "undefined") return null;
+
+      const pc = new RTCPeerConnection(ICE_CONFIG);
+      const entry = {
+        pc,
+        remoteDescSet: false,
+        iceQueue: [],
+        audioEl: null,
+      };
+      this.peers.set(peerId, entry);
+
+      if (this.localStream) {
+        const track = this.localStream.getAudioTracks()[0];
+        if (track) pc.addTrack(track, this.localStream);
+      } else {
+        try {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+        } catch (e) {}
+      }
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          this._send({
+            type: "v_ice",
+            to: peerId,
+            candidate: ev.candidate,
+          });
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const stream =
+          (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+        let audio = entry.audioEl;
+        if (!audio) {
+          audio = document.createElement("audio");
+          audio.autoplay = true;
+          audio.playsInline = true;
+          audio.volume = 1.0;
+          const rack = document.getElementById("voice-audio-rack");
+          if (rack) rack.appendChild(audio);
+          entry.audioEl = audio;
+        }
+        audio.srcObject = stream;
+        audio.play?.().catch(() => {});
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          this.removePeer(peerId);
+        }
+      };
+
+      return entry;
+    }
+
+    async _makeOffer(peerId, entry) {
+      if (!entry || !entry.pc) return;
+      try {
+        const offer = await entry.pc.createOffer();
+        await entry.pc.setLocalDescription(offer);
+        this._send({
+          type: "v_offer",
+          to: peerId,
+          sdp: entry.pc.localDescription,
+        });
+      } catch (e) {}
+    }
+
+    removePeer(peerId) {
+      const entry = this.peers.get(peerId);
+      if (!entry) return;
+      try {
+        if (entry.pc) entry.pc.close();
+      } catch (e) {}
+      if (entry.audioEl) {
+        try {
+          entry.audioEl.srcObject = null;
+          entry.audioEl.remove();
+        } catch (e) {}
+      }
+      this.peers.delete(peerId);
+    }
+
+    async onSignal(raw) {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch (e) {
+        return;
+      }
+      if (!msg || !msg.from || msg.from === this.clientId) return;
+      if (msg.to && msg.to !== this.clientId) return;
+
+      const peerId = msg.from;
+
+      if (msg.type === "v_leave") {
+        this.removePeer(peerId);
+        return;
+      }
+
+      if (msg.type === "v_hello") {
+        const entry = this._ensurePeer(peerId);
+        if (!entry) return;
+        if (this.clientId < peerId) {
+          await this._makeOffer(peerId, entry);
+        } else {
+          this._send({ type: "v_ack", to: peerId });
+        }
+        return;
+      }
+
+      if (msg.type === "v_ack") {
+        const entry = this._ensurePeer(peerId);
+        if (entry && entry.pc.signalingState === "stable") {
+          await this._makeOffer(peerId, entry);
+        }
+        return;
+      }
+
+      if (msg.type === "v_offer" && msg.sdp) {
+        const entry = this._ensurePeer(peerId);
+        if (!entry || !entry.pc) return;
+        try {
+          const polite = this.clientId > peerId;
+          if (entry.pc.signalingState !== "stable") {
+            if (!polite) return;
+            await entry.pc.setLocalDescription({ type: "rollback" });
+          }
+          await entry.pc.setRemoteDescription(
+            new RTCSessionDescription(msg.sdp),
+          );
+          entry.remoteDescSet = true;
+          while (entry.iceQueue.length > 0) {
+            const c = entry.iceQueue.shift();
+            entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+          if (this.localStream) {
+            const track = this.localStream.getAudioTracks()[0];
+            if (track) {
+              const hasAudioSender = entry.pc
+                .getSenders()
+                .some((s) => s.track && s.track.kind === "audio");
+              if (!hasAudioSender) {
+                const trans = entry.pc
+                  .getTransceivers()
+                  .find(
+                    (tr) =>
+                      tr.receiver &&
+                      tr.receiver.track &&
+                      tr.receiver.track.kind === "audio",
+                  );
+                if (trans) {
+                  trans.direction = "sendrecv";
+                  await trans.sender.replaceTrack(track);
+                } else {
+                  entry.pc.addTrack(track, this.localStream);
+                }
+              }
+            }
+          }
+          const ans = await entry.pc.createAnswer();
+          await entry.pc.setLocalDescription(ans);
+          this._send({
+            type: "v_answer",
+            to: peerId,
+            sdp: entry.pc.localDescription,
+          });
+        } catch (e) {}
+        return;
+      }
+
+      if (msg.type === "v_answer" && msg.sdp) {
+        const entry = this.peers.get(peerId);
+        if (!entry || !entry.pc) return;
+        try {
+          if (entry.pc.signalingState === "have-local-offer") {
+            await entry.pc.setRemoteDescription(
+              new RTCSessionDescription(msg.sdp),
+            );
+            entry.remoteDescSet = true;
+            while (entry.iceQueue.length > 0) {
+              const c = entry.iceQueue.shift();
+              entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+            }
+          }
+        } catch (e) {}
+        return;
+      }
+
+      if (msg.type === "v_ice" && msg.candidate) {
+        const entry = this.peers.get(peerId);
+        if (!entry || !entry.pc) return;
+        if (entry.remoteDescSet) {
+          entry.pc
+            .addIceCandidate(new RTCIceCandidate(msg.candidate))
+            .catch(() => {});
+        } else {
+          entry.iceQueue.push(msg.candidate);
+        }
+      }
+    }
+  }
+
+  const voice = new VoiceManager();
+
   class NetManager {
     constructor() {
       this.mqtt = null;
@@ -2788,6 +3319,10 @@
       this.lobbyPlayers = [];
       this.rematchPlayers = [];
       this.rematch = { hostReady: false, hostCharId: "isaac" };
+      this.victoryMode = "ngplus";
+      this.victoryPlayers = [];
+      this.pauseStartTs = 0;
+      this.pausedBy = "";
 
       window.addEventListener("beforeunload", () => {
         if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
@@ -2828,6 +3363,24 @@
       if (now - this.lastSyncReqTs < 250) return;
       this.lastSyncReqTs = now;
       this._clientSend({ type: "need_sync" }, false, false);
+    }
+
+    sendPause(paused, by = "Хост") {
+      if (this.role !== "host") return;
+      this.broadcast({ type: "pause_sync", paused: !!paused, by });
+    }
+
+    requestPause(paused) {
+      if (this.role !== "client" || !this.conn || !this.conn.open) return;
+      this._clientSend({ type: "pause_req", paused: !!paused }, false, false);
+    }
+
+    sendLevelUpStatus(waiting) {
+      if (this.role !== "host") return;
+      this.broadcast({
+        type: "levelup_status",
+        waiting: waiting || [],
+      });
     }
 
     _inspectIceType(pc, cb) {
@@ -2988,6 +3541,7 @@
 
     disconnect() {
       this.sessionGen++;
+      voice.leave();
       if (this.connectTimeout) {
         clearTimeout(this.connectTimeout);
         this.connectTimeout = null;
@@ -3055,6 +3609,10 @@
       this.pingSamples = [];
       this.lobbyPlayers = [];
       this.rematchPlayers = [];
+      this.victoryPlayers = [];
+      this.victoryMode = "ngplus";
+      this.pauseStartTs = 0;
+      this.pausedBy = "";
 
       document.getElementById("btn-mp-copy")?.classList.add("hidden");
       document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
@@ -3062,6 +3620,8 @@
         .getElementById("btn-mp-start-game")
         ?.classList.add("hidden");
       document.getElementById("mp-join-box")?.classList.remove("hidden");
+      document.getElementById("levelup-wait-banner")?.classList.add("hidden");
+      document.getElementById("client-pause-screen")?.classList.add("hidden");
       const codeEl = document.getElementById("mp-room-code");
       if (codeEl) codeEl.textContent = "— — — —";
     }
@@ -3138,7 +3698,13 @@
       this.roomId = `TEARS-${chosenBroker.code}${randInt(1000, 9999)}`;
       this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
 
-      this.mqtt.onMessage = (_topic, raw) => this._onHostMqtt(raw);
+      this.mqtt.onMessage = (topic, raw) => {
+        if (topic === voice.topic) {
+          voice.onSignal(raw);
+          return;
+        }
+        this._onHostMqtt(raw);
+      };
       this.mqtt.onClose = () => {
         if (this.sessionGen !== myGen) return;
         this.log("HOST", "Сигнальный сервер отключился");
@@ -3148,6 +3714,7 @@
       };
 
       this.mqtt.subscribe(this.topicHost);
+      voice.joinRoom(this.mqtt, this.roomId, this.clientId);
       this.log(
         "HOST",
         "Комната открыта:",
@@ -3348,6 +3915,8 @@
 
     onHostClientClose(slot) {
       if (!this.conns.has(slot)) return;
+      const leavingPeerId = this.conns.get(slot)?.peerId;
+      if (leavingPeerId) voice.removePeer(leavingPeerId);
       this._closeHostEntry(slot);
       this.conns.delete(slot);
       if (gameState === STATE.MENU) {
@@ -3368,6 +3937,8 @@
           rp.waitingLevelUp = false;
           rp.pendingLevelUps = 0;
         }
+        const waitList = window.game.getLevelUpWaitingList();
+        window.game.syncLevelUpWaiting(waitList);
         if (
           gameState === STATE.LEVELUP &&
           window.game.pendingLevelUps === 0 &&
@@ -3375,11 +3946,20 @@
         ) {
           gameState = STATE.PLAYING;
         }
+        // Если живых игроков не осталось (например, хост был призраком, а последний гость вышел) — конец игры в любом активном состоянии!
         if (
-          gameState === STATE.PLAYING &&
+          (gameState === STATE.PLAYING ||
+            gameState === STATE.PAUSED ||
+            gameState === STATE.LEVELUP) &&
           window.game.getLivingPlayers().length === 0
         ) {
-          window.game.showDeath("Все герои пали в подземелье");
+          hideAllOverlays();
+          window.game.showDeath(
+            this.playerIsGhostSolo()
+              ? "Напарник вышел — некому воскресить призрака"
+              : "Все герои пали в подземелье",
+          );
+          return;
         }
         if (gameState === STATE.DEAD) {
           if (this.conns.size === 0) this.prepareDeathLobby(null);
@@ -3388,8 +3968,19 @@
             this.renderRematchUI();
             this.checkRematchStart();
           }
+        } else if (gameState === STATE.VICTORY) {
+          if (this.conns.size === 0) this.prepareVictoryLobby(null);
+          else {
+            this.sendVictorySync();
+            this.renderVictoryUI();
+            this.checkVictoryStart();
+          }
         }
       }
+    }
+
+    playerIsGhostSolo() {
+      return !!(window.game && window.game.player && window.game.player.isGhost);
     }
 
     async joinRoom(targetId) {
@@ -3454,7 +4045,13 @@
         close: () => {},
       };
 
-      this.mqtt.onMessage = (_topic, raw) => this._onClientMqtt(raw);
+      this.mqtt.onMessage = (topic, raw) => {
+        if (topic === voice.topic) {
+          voice.onSignal(raw);
+          return;
+        }
+        this._onClientMqtt(raw);
+      };
       this.mqtt.onClose = () => {
         if (this.sessionGen !== myGen) return;
         if (!this.clientDcOpen && !this.clientDcFastOpen) {
@@ -3463,6 +4060,7 @@
       };
 
       this.mqtt.subscribe(this.topicSelf);
+      voice.joinRoom(this.mqtt, cleanId, this.clientId);
 
       const sendJoin = () => {
         if (this.sessionGen !== myGen || this.clientJoined) return;
@@ -3499,7 +4097,11 @@
           "#ff595e",
         );
       }
+      if (gameState === STATE.PAUSED) {
+        document.getElementById("client-pause-screen")?.classList.add("hidden");
+      }
       if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
+      if (gameState === STATE.VICTORY) this.prepareVictoryLobby(null);
       if (gameState === STATE.MENU) {
         document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
         this.setStatus("Отключено от лобби хоста.", true);
@@ -3698,6 +4300,7 @@
       for (const entry of this.conns.values()) {
         entry.lastStaticSig = "";
         entry.lastInputSeq = 0;
+        entry.ready = false;
       }
       const roster = this.getLobbyRoster();
       this.broadcast({ type: "start", roster });
@@ -3708,6 +4311,7 @@
       if (!msg || typeof msg !== "object") return;
       const entry = this.conns.get(slot);
       if (!entry) return;
+      entry.lastSeen = performance.now();
 
       if (msg.type === "hello") {
         entry.charId = msg.charId || "knight";
@@ -3718,6 +4322,10 @@
         );
       } else if (msg.type === "need_sync") {
         entry.lastStaticSig = "";
+      } else if (msg.type === "pause_req") {
+        if (msg.paused && gameState === STATE.PLAYING) {
+          setGamePaused(true, `Игрок ${slot + 1}`);
+        }
       } else if (msg.type === "input") {
         if (msg.seq && entry.lastInputSeq && msg.seq <= entry.lastInputSeq) {
           if (msg.roll) entry.input.roll = true;
@@ -3740,6 +4348,8 @@
         if (!rp) return;
         if (msg.action === "estus") window.game.tryEstusFor(rp);
         else if (msg.action === "bomb") window.game.placeBombFor(rp);
+        else if (msg.action === "usable") window.game.usePocketItemFor(rp);
+        else if (msg.action === "reroll") window.game.tryShopReroll();
         else if (msg.action === "cast")
           window.game.castAbilityFor(rp, msg.slotIdx);
       } else if (msg.type === "levelup_pick" && window.game) {
@@ -3752,6 +4362,21 @@
         this.sendRematchSync();
         this.renderRematchUI();
         this.checkRematchStart();
+      } else if (msg.type === "victory_update") {
+        if (msg.mode === "new" || msg.mode === "ngplus") {
+          if (this.victoryMode !== msg.mode) {
+            this.victoryMode = msg.mode;
+            this.rematch.hostReady = false;
+            for (const e of this.conns.values()) e.ready = false;
+          }
+        }
+        if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
+          entry.charId = msg.charId;
+        }
+        if (msg.ready !== undefined) entry.ready = !!msg.ready;
+        this.sendVictorySync();
+        this.renderVictoryUI();
+        this.checkVictoryStart();
       } else if (msg.type === "ping") {
         entry.pingMs = msg.pingMs || 0;
         let maxP = 0;
@@ -3780,17 +4405,52 @@
         this.inputSeq = 0;
         this.lastInputSent = null;
         startOnlineGame("client", msg.roster || [], this.mySlot);
+      } else if (msg.type === "ng_plus" && window.game) {
+        hideAllOverlays();
+        if (msg.state) window.game.applyNetState(msg.state);
+        gameState = STATE.PLAYING;
+      } else if (msg.type === "pause_sync") {
+        if (msg.paused) {
+          gameState = STATE.PAUSED;
+          this.pauseStartTs = performance.now();
+          this.pausedBy = msg.by || "Хост";
+          const byEl = document.getElementById("client-pause-by");
+          if (byEl) byEl.textContent = `${this.pausedBy} поставил игру на паузу`;
+          const tEl = document.getElementById("client-pause-timer");
+          if (tEl) tEl.textContent = "00:00";
+          document
+            .getElementById("client-pause-screen")
+            ?.classList.remove("hidden");
+        } else {
+          document
+            .getElementById("client-pause-screen")
+            ?.classList.add("hidden");
+          if (gameState === STATE.PAUSED) {
+            const luHidden = document
+              .getElementById("levelup-screen")
+              ?.classList.contains("hidden");
+            const waiting =
+              window.game &&
+              window.game.levelUpWaiting &&
+              window.game.levelUpWaiting.length > 0;
+            gameState = !luHidden || waiting ? STATE.LEVELUP : STATE.PLAYING;
+          }
+        }
+      } else if (msg.type === "levelup_status" && window.game) {
+        window.game.applyLevelUpWaiting(msg.waiting || []);
       } else if (msg.type === "state" && window.game) {
         window.game.applyNetState(msg.state);
       } else if (msg.type === "banner" && window.game) {
         window.game.showBanner(msg.title, msg.sub, msg.color);
       } else if (msg.type === "death" && window.game) {
         if (msg.state) window.game.applyNetState(msg.state);
+        hideAllOverlays();
         if (gameState !== STATE.DEAD) window.game.showDeath(msg.cause);
       } else if (msg.type === "victory" && window.game) {
         if (msg.state) window.game.applyNetState(msg.state);
         const end = ENDINGS[msg.endingId] || ENDINGS.mother;
         unlockEnding(end.id);
+        hideAllOverlays();
         if (gameState !== STATE.VICTORY) window.game.showVictory(end);
       } else if (msg.type === "levelup" && window.game) {
         window.game.openClientLevelUpModal(
@@ -3801,6 +4461,10 @@
       } else if (msg.type === "rematch_sync") {
         this.rematchPlayers = msg.players || [];
         this.renderRematchUI();
+      } else if (msg.type === "victory_sync") {
+        this.victoryMode = msg.mode === "new" ? "new" : "ngplus";
+        this.victoryPlayers = msg.players || [];
+        this.renderVictoryUI();
       } else if (msg.type === "pong") {
         const sample = Math.max(1, Math.round(performance.now() - msg.ts));
         this.pingSamples.push(sample);
@@ -3863,7 +4527,10 @@
         charId: r.charId,
         ready: false,
       }));
+      this.victoryPlayers = this.rematchPlayers.map((p) => ({ ...p }));
+      this.victoryMode = "ngplus";
       document.getElementById("mp-death-chars")?.classList.add("hidden");
+      document.getElementById("mp-victory-chars")?.classList.add("hidden");
     }
 
     getRematchPlayers() {
@@ -4034,22 +4701,249 @@
         );
     }
 
-    tickClientInput(dt) {
-      if (this.role !== "client" || !this.conn || !this.conn.open) return;
+    // --- ОНЛАЙН-ЛОББИ ПОСЛЕ ПОБЕДЫ (ВЫБОР: НОВЫЙ ЗАБЕГ / НОВАЯ ИГРА+ И ГОТОВНОСТЬ) ---
+    getVictoryPlayers() {
+      if (this.role === "host") return this.getRematchPlayers();
+      return this.victoryPlayers || [];
+    }
 
-      this.pingTimer -= dt;
-      if (this.pingTimer <= 0) {
-        this.pingTimer = 1.0;
+    sendVictorySync() {
+      if (this.role !== "host") return;
+      this.victoryPlayers = this.getRematchPlayers();
+      this.broadcast({
+        type: "victory_sync",
+        mode: this.victoryMode,
+        players: this.victoryPlayers,
+      });
+    }
+
+    prepareVictoryLobby(game) {
+      const panel = document.getElementById("mp-victory-panel");
+      const soloRestart = document.getElementById("btn-victory-restart");
+      const soloNgPlus = document.getElementById("btn-ng-plus");
+      const menuBtn = document.getElementById("btn-victory-menu");
+      document.getElementById("mp-victory-chars")?.classList.add("hidden");
+
+      const isOnlineActive =
+        game && game.netRole !== "none" && this.isConnected();
+
+      if (!isOnlineActive) {
+        panel?.classList.add("hidden");
+        soloRestart?.classList.remove("hidden");
+        soloNgPlus?.classList.remove("hidden");
+        if (menuBtn) menuBtn.textContent = "В главное меню";
+        return;
+      }
+
+      if (this.role === "host") {
+        this.victoryMode = "ngplus";
+        this.rematch.hostReady = false;
+        this.rematch.hostCharId = game.charConfig.id;
+        for (const entry of this.conns.values()) entry.ready = false;
+        this.sendVictorySync();
+      }
+
+      panel?.classList.remove("hidden");
+      soloRestart?.classList.add("hidden");
+      soloNgPlus?.classList.add("hidden");
+      if (menuBtn) menuBtn.textContent = "Выйти в меню (отключиться)";
+      this.renderVictoryUI();
+    }
+
+    setVictoryMode(mode) {
+      if (!this.isConnected() || (mode !== "new" && mode !== "ngplus")) return;
+      if (this.role === "host") {
+        if (this.victoryMode !== mode) {
+          this.victoryMode = mode;
+          this.rematch.hostReady = false;
+          for (const e of this.conns.values()) e.ready = false;
+          this.sendVictorySync();
+        }
+        this.renderVictoryUI();
+      } else if (this.role === "client") {
+        this.victoryMode = mode;
+        for (const pl of this.victoryPlayers) pl.ready = false;
         this._clientSend(
           {
-            type: "ping",
-            ts: performance.now(),
-            pingMs: this.pingMs,
+            type: "victory_update",
+            mode,
+            ready: false,
           },
           false,
-          true,
+          false,
         );
+        this.renderVictoryUI();
       }
+    }
+
+    toggleVictoryReady() {
+      if (!this.isConnected()) return;
+      if (this.role === "host") {
+        this.rematch.hostReady = !this.rematch.hostReady;
+        this.sendVictorySync();
+        this.renderVictoryUI();
+        this.checkVictoryStart();
+      } else if (this.role === "client") {
+        const me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
+        const nextReady = !(me && me.ready);
+        if (me) me.ready = nextReady;
+        this._clientSend(
+          {
+            type: "victory_update",
+            ready: nextReady,
+            charId: me ? me.charId : selectedCharId,
+          },
+          false,
+          false,
+        );
+        this.renderVictoryUI();
+      }
+    }
+
+    setVictoryHero(charId) {
+      if (!this.isConnected()) return;
+      selectedCharId = charId;
+      if (this.role === "host") {
+        this.rematch.hostCharId = charId;
+        this.rematch.hostReady = false;
+        this.sendVictorySync();
+        this.renderVictoryUI();
+      } else if (this.role === "client") {
+        const me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
+        if (me) {
+          me.charId = charId;
+          me.ready = false;
+        }
+        this._clientSend(
+          {
+            type: "victory_update",
+            ready: false,
+            charId,
+          },
+          false,
+          false,
+        );
+        this.renderVictoryUI();
+      }
+    }
+
+    checkVictoryStart() {
+      if (this.role !== "host" || this.conns.size === 0 || !window.game) return;
+      if (!this.rematch.hostReady) return;
+      for (const entry of this.conns.values()) {
+        if (!entry.ready) return;
+      }
+
+      if (this.victoryMode === "new") {
+        const roster = this.getRematchPlayers().map((p) => ({
+          slot: p.slot,
+          charId: p.charId,
+        }));
+        this.rematch.hostReady = false;
+        for (const entry of this.conns.values()) {
+          entry.ready = false;
+          entry.lastStaticSig = "";
+          entry.lastInputSeq = 0;
+        }
+        this.broadcast({ type: "start", roster });
+        startOnlineGame("host", roster, 0);
+      } else {
+        this.rematch.hostReady = false;
+        for (const entry of this.conns.values()) {
+          entry.ready = false;
+          entry.lastStaticSig = "";
+        }
+        hideAllOverlays();
+        window.game.loadFloor(window.game.floorIndex + 1);
+        gameState = STATE.PLAYING;
+        this.broadcast({
+          type: "ng_plus",
+          floorIndex: window.game.floorIndex,
+          state: window.game.serializeNetState(true),
+        });
+      }
+    }
+
+    renderVictoryUI() {
+      const listEl = document.getElementById("mp-victory-ready-list");
+      const readyBtn = document.getElementById("btn-mp-victory-ready");
+      const changeBtn = document.getElementById("btn-mp-victory-change-hero");
+      const btnNew = document.getElementById("btn-mp-mode-new");
+      const btnNg = document.getElementById("btn-mp-mode-ngplus");
+      if (!listEl) return;
+
+      btnNew?.classList.toggle("active", this.victoryMode === "new");
+      btnNg?.classList.toggle("active", this.victoryMode === "ngplus");
+      changeBtn?.classList.toggle("hidden", this.victoryMode !== "new");
+      if (this.victoryMode !== "new") {
+        document.getElementById("mp-victory-chars")?.classList.add("hidden");
+      }
+
+      const players = this.getVictoryPlayers();
+      const getName = (id) =>
+        CHARACTERS.find((c) => c.id === id)?.name || id;
+
+      listEl.innerHTML = "";
+      for (const pl of players) {
+        const card = document.createElement("div");
+        card.className = "mp-ready-card" + (pl.ready ? " is-ready" : "");
+        const label = pl.slot === 0 ? "Хост" : `Игрок ${pl.slot + 1}`;
+        const you = pl.slot === this.mySlot ? " (Ты)" : "";
+        card.innerHTML = `<div>${label}${you}: ${getName(pl.charId)}</div><span class="mp-ready-badge">${pl.ready ? "✓ Готов" : "Не готов"}</span>`;
+        listEl.appendChild(card);
+      }
+
+      const me = players.find((x) => x.slot === this.mySlot);
+      const myReady = !!(me && me.ready);
+      if (readyBtn) {
+        readyBtn.classList.toggle("active", myReady);
+        readyBtn.textContent = myReady
+          ? "Отменить готовность"
+          : this.victoryMode === "new"
+            ? "Готов (Новый забег)"
+            : "Готов (Новая игра+)";
+      }
+
+      const myCharId = me ? me.charId : selectedCharId;
+      document
+        .querySelectorAll("#mp-victory-chars .mp-mini-char")
+        .forEach((btn) =>
+          btn.classList.toggle("selected", btn.dataset.id === myCharId),
+        );
+    }
+
+    // Пульс соединения в любых состояниях (даже в паузе и при выборе способностей)
+    tickHeartbeat(dt) {
+      if (this.role === "client" && this.conn && this.conn.open) {
+        this.pingTimer -= dt;
+        if (this.pingTimer <= 0) {
+          this.pingTimer = 1.0;
+          this._clientSend(
+            {
+              type: "ping",
+              ts: performance.now(),
+              pingMs: this.pingMs,
+            },
+            false,
+            true,
+          );
+        }
+      } else if (
+        this.role === "host" &&
+        this.conns.size > 0 &&
+        gameState !== STATE.MENU
+      ) {
+        const now = performance.now();
+        for (const [slot, entry] of Array.from(this.conns.entries())) {
+          if (now - entry.lastSeen > 8000) {
+            this.onHostClientClose(slot);
+          }
+        }
+      }
+    }
+
+    tickClientInput(dt) {
+      if (this.role !== "client" || !this.conn || !this.conn.open) return;
 
       const q = (v) => Math.round((v || 0) * 20) / 20;
       const mv = getMoveInput();
@@ -4109,17 +5003,12 @@
       if (this.sendTimer > 0) return;
 
       let allFast = true;
-      const now = performance.now();
       const curSig = game.getNetStaticSig();
       const needFull = [];
       const deltaList = [];
 
-      for (const [slot, entry] of Array.from(this.conns.entries())) {
+      for (const entry of this.conns.values()) {
         if (!entry.dcFastOpen && !entry.dcOpen) allFast = false;
-        if (now - entry.lastSeen > 18000) {
-          this.onHostClientClose(slot);
-          continue;
-        }
         if (entry.lastStaticSig !== curSig) needFull.push(entry);
         else deltaList.push(entry);
       }
@@ -7963,21 +8852,22 @@
       }
 
       // 7. Слёзы, снаряды врагов, бомбы, Brimstone и ударные волны
-      const tearCol = p.pyro
-        ? "#ff7b00"
-        : p.skadi
-          ? "#72efdd"
-          : p.homing
-            ? "#c77dff"
-            : "#74c7ff";
       for (const tr of game.tears) {
         const tp = this.to3D(tr.x, tr.y, 0);
         const rad = tr.r * this.scale;
+        const trOwner = game.getPlayerBySlot(tr.ownerSlot) || p;
+        const ownerTearCol = trOwner.pyro
+          ? "#ff7b00"
+          : trOwner.skadi
+            ? "#72efdd"
+            : trOwner.homing
+              ? "#c77dff"
+              : "#74c7ff";
         const c = tr.isGhostTear
           ? "#bde0fe"
           : tr.isSoulSpear
             ? "#90e0ef"
-            : tearCol;
+            : ownerTearCol;
         this.addPart(
           this.dynamicGroup,
           tr.isSoulSpear ? this.geo.octa : this.geo.sphere,
@@ -8054,18 +8944,19 @@
         const pulse = 1 + Math.sin(t * 28) * 0.14;
         const baseR = b.width * 0.36 * this.scale * fade * pulse;
 
+        const bOwner = game.getPlayerBySlot(b.ownerSlot) || p;
         let outerCol = "#660011",
           midCol = "#c90024",
           coreCol = "#ffe5e9";
-        if (p.homing) {
+        if (bOwner.homing) {
           outerCol = "#3c096c";
           midCol = "#9d4edd";
           coreCol = "#f3d5ff";
-        } else if (p.skadi) {
+        } else if (bOwner.skadi) {
           outerCol = "#023e8a";
           midCol = "#00b4d8";
           coreCol = "#e0fbfc";
-        } else if (p.pyro) {
+        } else if (bOwner.pyro) {
           outerCol = "#9d0208";
           midCol = "#ff6b00";
           coreCol = "#fff3b0";
@@ -8365,6 +9256,7 @@
       this.shockwaves = [];
       this.floatingTexts = [];
       this.pendingLevelUps = 0;
+      this.levelUpWaiting = [];
       this.roomTransition = 0;
       this.renderer3d =
         window.renderer3d || (window.renderer3d = new Renderer3D());
@@ -8547,6 +9439,7 @@
         aegis: false,
         faceX: 0,
         faceY: 1,
+        vampCounter: 0,
         alive: true,
       };
     }
@@ -8661,7 +9554,7 @@
         } else {
           const mlen = Math.hypot(inp.mx, inp.my);
           const haste =
-            (rp.hasteTimer > 0 || this.player.hasteTimer > 0 ? 1.45 : 1) *
+            (rp.hasteTimer > 0 ? 1.45 : 1) *
             (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
           if (mlen > 0) {
             rp.vx +=
@@ -8857,9 +9750,13 @@
         ? `${room.rerollMachine.cost}_${room.rerollMachine.uses}`
         : "0";
       const rpItems = this.remotePlayers
-        .map((rp) => (rp.ownedItems ? rp.ownedItems.size : 0))
+        .map(
+          (rp) =>
+            `${rp.ownedItems ? rp.ownedItems.size : 0}:${rp.usableItem ? rp.usableItem.id : ""}`,
+        )
         .join(",");
-      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${rpItems}`;
+      const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
+      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${pUsable}|${rpItems}`;
     }
 
     serializeNetState(includeStatic = true) {
@@ -8961,6 +9858,10 @@
           homing: p.homing,
           skadi: p.skadi,
           pyro: p.pyro,
+          ddTimer: r1(p.ddTimer),
+          hasteTimer: r1(p.hasteTimer),
+          regenTimer: r1(p.regenTimer),
+          usableItemId: p.usableItem ? p.usableItem.id : null,
         },
         remotePlayers: this.remotePlayers.map((rp) => {
           const ro = {
@@ -9005,6 +9906,7 @@
             homing: !!rp.homing,
             skadi: !!rp.skadi,
             pyro: !!rp.pyro,
+            usableItemId: rp.usableItem ? rp.usableItem.id : null,
             alive: rp.alive,
           };
           if (includeStatic) {
@@ -9015,8 +9917,12 @@
         room: roomOut,
       };
 
+      const luWait = this.getLevelUpWaitingList();
+      if (luWait.length > 0) out.luWait = luWait;
+
       if (this.tears.length > 0) {
         out.tears = this.tears.map((tr) => ({
+          ownerSlot: tr.ownerSlot || 0,
           x: ri(tr.x),
           y: ri(tr.y),
           vx: ri(tr.vx),
@@ -9045,6 +9951,7 @@
       }
       if (this.beams.length > 0) {
         out.beams = this.beams.map((b) => ({
+          ownerSlot: b.ownerSlot || 0,
           points: b.points,
           width: b.width,
           life: r1(b.life),
@@ -9155,12 +10062,18 @@
       this.currentRoomKey = s.currentRoomKey;
       if (s.ownedItems !== undefined) {
         this.ownedItems = new Set(s.ownedItems || []);
+        this.player.ownedItems = this.ownedItems;
       }
       if (s.kills !== undefined) this.kills = s.kills;
       if (s.secretsFound !== undefined)
         this.secretsFound = s.secretsFound;
 
       Object.assign(this.player, s.player);
+      if (s.player && s.player.usableItemId !== undefined) {
+        this.player.usableItem = s.player.usableItemId
+          ? USABLE_ITEMS_DB.find((u) => u.id === s.player.usableItemId) || null
+          : null;
+      }
       this.player._tx = s.player.x;
       this.player._ty = s.player.y;
       if (
@@ -9177,6 +10090,11 @@
         if (!rp) rp = this.createRemotePlayer(srp.slot, srp.charId);
         const prev = prevRemotes.get(srp.slot);
         Object.assign(rp, srp);
+        if (srp.usableItemId !== undefined) {
+          rp.usableItem = srp.usableItemId
+            ? USABLE_ITEMS_DB.find((u) => u.id === srp.usableItemId) || null
+            : null;
+        }
         if (srp.ownedItems !== undefined) {
           rp.ownedItems = new Set(srp.ownedItems || []);
         } else if (prev && prev.ownedItems) {
@@ -9292,7 +10210,9 @@
       this.beams = s.beams || [];
       this.shockwaves = s.shockwaves || [];
       this.lightningArcs = s.lightningArcs || [];
+      this.applyLevelUpWaiting(s.luWait || []);
       if (s.gameState === STATE.DEAD && gameState !== STATE.DEAD) {
+        hideAllOverlays();
         this.showDeath("Все герои пали в подземелье");
       }
     }
@@ -9322,7 +10242,7 @@
 
           if (rp.rollTimer <= 0) {
             const haste =
-              (rp.hasteTimer > 0 || this.player.hasteTimer > 0 ? 1.45 : 1) *
+              (rp.hasteTimer > 0 ? 1.45 : 1) *
               (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
             if (mlen > 0) {
               rp.vx +=
@@ -9560,6 +10480,53 @@
       );
     }
 
+    getLevelUpWaitingList() {
+      const list = [];
+      if (this.pendingLevelUps > 0) list.push("Хост");
+      for (const rp of this.remotePlayers) {
+        if (rp && rp.alive && (rp.waitingLevelUp || rp.pendingLevelUps > 0)) {
+          list.push(`Игрок ${rp.slot + 1}`);
+        }
+      }
+      return list;
+    }
+
+    syncLevelUpWaiting(waiting) {
+      this.applyLevelUpWaiting(waiting);
+      if (this.netRole === "host") {
+        net.sendLevelUpStatus(waiting);
+      }
+    }
+
+    applyLevelUpWaiting(waiting) {
+      this.levelUpWaiting = waiting || [];
+      const banner = document.getElementById("levelup-wait-banner");
+      const textEl = document.getElementById("levelup-wait-text");
+      const modalHidden = document
+        .getElementById("levelup-screen")
+        ?.classList.contains("hidden");
+
+      if (this.levelUpWaiting.length > 0 && modalHidden) {
+        if (textEl) {
+          textEl.textContent = `Ждём выбор способности: ${this.levelUpWaiting.join(", ")}...`;
+        }
+        banner?.classList.remove("hidden");
+        if (this.netRole === "client" && gameState === STATE.PLAYING) {
+          gameState = STATE.LEVELUP;
+        }
+      } else {
+        banner?.classList.add("hidden");
+        if (
+          this.netRole === "client" &&
+          this.levelUpWaiting.length === 0 &&
+          gameState === STATE.LEVELUP &&
+          modalHidden
+        ) {
+          gameState = STATE.PLAYING;
+        }
+      }
+    }
+
     gainSouls(amount) {
       const p = this.player;
       p.souls += amount;
@@ -9617,6 +10584,9 @@
             .classList.contains("hidden")
         ) {
           this.openLevelUpModal();
+        }
+        if (this.netRole === "host") {
+          this.syncLevelUpWaiting(this.getLevelUpWaitingList());
         }
       }
     }
@@ -9801,6 +10771,9 @@
       } else {
         gameState = STATE.PLAYING;
       }
+      if (this.netRole === "host") {
+        this.syncLevelUpWaiting(this.getLevelUpWaitingList());
+      }
       this.updateHUD();
     }
 
@@ -9836,7 +10809,11 @@
       const submitPick = (pick) => {
         sfx.item();
         document.getElementById("levelup-screen").classList.add("hidden");
-        gameState = STATE.PLAYING;
+        gameState = STATE.LEVELUP;
+        const banner = document.getElementById("levelup-wait-banner");
+        const textEl = document.getElementById("levelup-wait-text");
+        if (textEl) textEl.textContent = "Выбор сделан • Ждём союзников...";
+        banner?.classList.remove("hidden");
         net.sendLevelUpPick(pick);
       };
 
@@ -9971,7 +10948,8 @@
         gameState = STATE.PLAYING;
       }
       if (this.netRole === "host") {
-        net.broadcast({ type: "state", state: this.serializeNetState() });
+        this.syncLevelUpWaiting(this.getLevelUpWaitingList());
+        net.broadcast({ type: "state", state: this.serializeNetState(true) });
       }
     }
 
@@ -10063,7 +11041,7 @@
       const def = ABILITIES_DB[slot.id];
       if (!def || actor.mana < def.mana) return;
 
-      const ddMult = this.player.ddTimer > 0 || actor.ddTimer > 0 ? 2 : 1;
+      const ddMult = actor.ddTimer > 0 ? 2 : 1;
       const lvl = slot.level;
       const room = this.currentRoom;
       let casted = false;
@@ -10254,52 +11232,62 @@
     }
 
     usePocketItem() {
-      if (this.player.isGhost) return;
-      const p = this.player;
-      if (!p.usableItem) return;
-      const u = p.usableItem;
+      if (this.netRole === "client") {
+        const me = this.getLocalPlayer();
+        if (!me || me.isGhost || !me.usableItem) return;
+        net.sendAction("usable");
+        sfx.item();
+        return;
+      }
+      this.usePocketItemFor(this.player);
+    }
+
+    usePocketItemFor(actor) {
+      if (!actor || actor.alive === false || actor.isGhost) return;
+      if (!actor.usableItem) return;
+      const u = actor.usableItem;
       const room = this.currentRoom;
-      p.usableItem = null;
+      actor.usableItem = null;
 
       if (u.id === "refresher") {
-        for (const ab of p.abilities) if (ab) ab.cd = 0;
-        p.mana = Math.min(p.maxMana, p.mana + p.maxMana * 0.6);
+        for (const ab of actor.abilities || []) if (ab) ab.cd = 0;
+        actor.mana = Math.min(actor.maxMana, actor.mana + actor.maxMana * 0.6);
         sfx.item();
-        this.spawnParticles(p.x, p.y, "#80ed99", 24, 170);
-        this.addFloatText(p.x, p.y - 26, "REFRESHER!", "#80ed99");
+        this.spawnParticles(actor.x, actor.y, "#80ed99", 24, 170);
+        this.addFloatText(actor.x, actor.y - 26, "REFRESHER!", "#80ed99");
       } else if (u.id === "tome") {
-        this.gainSouls(p.nextLevelSouls);
+        this.gainSouls(this.player.nextLevelSouls);
       } else if (u.id === "salve") {
-        if (p.maxHp > 0) p.hp = Math.min(p.maxHp, p.hp + 4);
-        else p.soulHearts += 4;
-        p.estus = Math.min(p.maxEstus, p.estus + 1);
+        if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
+        else actor.soulHearts += 4;
+        actor.estus = Math.min(actor.maxEstus, actor.estus + 1);
         sfx.estus();
-        this.spawnParticles(p.x, p.y, "#80ed99", 20, 150);
-        this.addFloatText(p.x, p.y - 26, "+ЗДОРОВЬЕ И ЭСТУС", "#80ed99");
+        this.spawnParticles(actor.x, actor.y, "#80ed99", 20, 150);
+        this.addFloatText(actor.x, actor.y - 26, "+ЗДОРОВЬЕ И ЭСТУС", "#80ed99");
       } else if (u.id === "midas") {
         const nonBoss = room.enemies.filter((e) => !e.isBoss);
         if (nonBoss.length > 0) {
           const target = nonBoss[0];
           this.spawnParticles(target.x, target.y, "#ffd166", 24, 170);
           this.damageEnemy(target, 9999, "#ffd166", true);
-          p.coins += 8;
+          this.player.coins += 8;
           this.gainSouls(35);
           sfx.coin();
           this.addFloatText(
-            p.x,
-            p.y - 26,
+            actor.x,
+            actor.y - 26,
             "MIDAS! +8$ +35 ДУШ",
             "#ffd166",
           );
         } else {
-          p.coins += 6;
+          this.player.coins += 6;
           sfx.coin();
-          this.addFloatText(p.x, p.y - 26, "MIDAS! +6$", "#ffd166");
+          this.addFloatText(actor.x, actor.y - 26, "MIDAS! +6$", "#ffd166");
         }
       } else if (u.id === "chaos") {
         this.shockwaves.push({
-          x: p.x,
-          y: p.y,
+          x: actor.x,
+          y: actor.y,
           r: 20,
           maxR: 540,
           color: "#c77dff",
@@ -10313,18 +11301,25 @@
           if (room.enemies[i])
             this.damageEnemy(room.enemies[i], 45, "#c77dff", true);
         }
-        this.addFloatText(p.x, p.y - 26, "ВОЛНА ХАОСА!", "#c77dff");
+        this.addFloatText(actor.x, actor.y - 26, "ВОЛНА ХАОСА!", "#c77dff");
       } else if (u.id === "aegis_pot") {
-        p.invuln = Math.max(p.invuln, 6.0);
-        p.hasteTimer = Math.max(p.hasteTimer, 6.0);
+        actor.invuln = Math.max(actor.invuln, 6.0);
+        actor.hasteTimer = Math.max(actor.hasteTimer, 6.0);
         sfx.bkb();
-        this.spawnParticles(p.x, p.y, "#4cc9f0", 22, 160);
-        this.addFloatText(p.x, p.y - 26, "НЕУЯЗВИМОСТЬ 6с!", "#4cc9f0");
+        this.spawnParticles(actor.x, actor.y, "#4cc9f0", 22, 160);
+        this.addFloatText(actor.x, actor.y - 26, "НЕУЯЗВИМОСТЬ 6с!", "#4cc9f0");
       }
       this.updateHUD();
     }
 
     tryShopReroll(free = false) {
+      if (this.netRole === "client") {
+        const room = this.currentRoom;
+        if (room && room.type === "shop" && room.rerollMachine) {
+          net.sendAction("reroll");
+        }
+        return;
+      }
       const room = this.currentRoom;
       if (!room || room.type !== "shop" || !room.rerollMachine) return;
       const rm = room.rerollMachine;
@@ -10360,6 +11355,14 @@
         this.interpolateClient(dt);
         net.tickClientInput(dt);
         this.updateHUD();
+        return;
+      }
+      if (this.getLivingPlayers().length === 0) {
+        this.showDeath(
+          this.player.isGhost
+            ? "Напарник вышел — некому воскресить призрака"
+            : "Все герои пали в подземелье",
+        );
         return;
       }
       const p = this.player;
@@ -10705,7 +11708,7 @@
         if (b.tickTimer <= 0) {
           b.tickTimer = 0.075;
           const hitRadius = b.width * 0.55;
-          const ddMult = p.ddTimer > 0 || owner.ddTimer > 0 ? 2 : 1;
+          const ddMult = owner.ddTimer > 0 ? 2 : 1;
           for (let j = room.enemies.length - 1; j >= 0; j--) {
             const e = room.enemies[j];
             if (!e || e.jumpHeight > 22) continue;
@@ -10855,7 +11858,7 @@
         }
 
         if (!dead) {
-          const ddMult = p.ddTimer > 0 || shooter.ddTimer > 0 ? 2 : 1;
+          const ddMult = shooter.ddTimer > 0 ? 2 : 1;
           for (let j = room.enemies.length - 1; j >= 0; j--) {
             const e = room.enemies[j];
             if (!e || t.hitSet.has(e) || e.jumpHeight > 22) continue;
@@ -10980,24 +11983,19 @@
         alpha: 0.42,
       });
 
-      if (this.player.vampire) {
-        this.player.vampCounter++;
-        if (this.player.vampCounter >= 8) {
-          this.player.vampCounter = 0;
-          if (this.player.maxHp > 0 && this.player.hp < this.player.maxHp)
-            this.player.hp++;
-          else this.player.soulHearts++;
-          this.addFloatText(
-            this.player.x,
-            this.player.y - 24,
-            "+ВАМПИРИЗМ",
-            "#ff4d6d",
-          );
+      for (const pl of this.getLivingPlayers()) {
+        if (!pl.vampire) continue;
+        pl.vampCounter = (pl.vampCounter || 0) + 1;
+        if (pl.vampCounter >= 8) {
+          pl.vampCounter = 0;
+          if (pl.maxHp > 0 && pl.hp < pl.maxHp) pl.hp++;
+          else pl.soulHearts++;
+          this.addFloatText(pl.x, pl.y - 24, "+ВАМПИРИЗМ", "#ff4d6d");
         }
       }
 
       if (!e.isBoss && Math.random() < 0.28 + this.player.coinBonus) {
-        room.pickups.push({ kind: "coin", x: e.x, y: e.y });
+        addSafePickup(room, { kind: "coin", x: e.x, y: e.y });
       }
 
       if (e.isFinalBoss) {
@@ -11058,16 +12056,16 @@
           const cx = CANVAS_W / 2,
             cy = CANVAS_H / 2;
           if (roll < 0.28)
-            room.pickups.push({ kind: "coin", x: cx, y: cy });
+            addSafePickup(room, { kind: "coin", x: cx, y: cy });
           else if (roll < 0.48)
-            room.pickups.push({ kind: "heart", x: cx, y: cy });
+            addSafePickup(room, { kind: "heart", x: cx, y: cy });
           else if (roll < 0.62)
-            room.pickups.push({ kind: "bomb", x: cx, y: cy });
+            addSafePickup(room, { kind: "bomb", x: cx, y: cy });
           else if (roll < 0.72)
-            room.pickups.push({ kind: "soul_heart", x: cx, y: cy });
+            addSafePickup(room, { kind: "soul_heart", x: cx, y: cy });
           else if (roll < 0.88) {
             const runes = ["rune_dd", "rune_haste", "rune_regen"];
-            room.pickups.push({
+            addSafePickup(room, {
               kind: runes[randInt(0, 2)],
               x: cx,
               y: cy,
@@ -12269,15 +13267,25 @@
         }
         ped.taken = true;
         ped.item.apply(actor);
+        if (ped.item.id === "pyro" && actor.slot !== 0) {
+          p.bombs += 2;
+          actor.bombs = Math.max(0, (actor.bombs || 0) - 2);
+        }
         if (actor.slot === 0) this.ownedItems.add(ped.item.id);
         else {
           if (!actor.ownedItems) actor.ownedItems = new Set();
           actor.ownedItems.add(ped.item.id);
         }
         sfx.item();
+        const whoPed =
+          this.netRole !== "none"
+            ? actor.slot === 0
+              ? "[Хост] "
+              : `[Игрок ${actor.slot + 1}] `
+            : "";
         this.showBanner(
           ped.item.name.toUpperCase(),
-          ped.item.desc,
+          whoPed + ped.item.desc,
           ped.item.color,
         );
         this.spawnParticles(ped.x, ped.y, ped.item.color, 24, 170);
@@ -12290,6 +13298,13 @@
         );
         if (!actor) continue;
         if (pk.price && p.coins < pk.price) continue;
+
+        const whoPk =
+          this.netRole !== "none"
+            ? actor.slot === 0
+              ? "[Хост] "
+              : `[Игрок ${actor.slot + 1}] `
+            : "";
 
         let taken = true;
         if (pk.kind === "coin") {
@@ -12311,35 +13326,35 @@
           sfx.estus();
           this.addFloatText(pk.x, pk.y - 12, "+1 Душа", "#4cc9f0");
         } else if (pk.kind === "shop_usable" && pk.usable) {
-          p.usableItem = pk.usable;
+          actor.usableItem = pk.usable;
           sfx.item();
           this.showBanner(
             pk.usable.fullName.toUpperCase(),
-            `${pk.usable.desc} (Нажми F)`,
+            `${whoPk}${pk.usable.desc} (Нажми F)`,
             pk.usable.color,
           );
         } else if (pk.kind === "rune_dd") {
-          p.ddTimer = 14;
+          actor.ddTimer = 14;
           sfx.item();
           this.showBanner(
             "РУНА ДВОЙНОГО УРОНА",
-            "Урон x2 на 14 секунд!",
+            `${whoPk}Урон x2 на 14 секунд!`,
             "#4cc9f0",
           );
         } else if (pk.kind === "rune_haste") {
-          p.hasteTimer = 12;
+          actor.hasteTimer = 12;
           sfx.item();
           this.showBanner(
             "РУНА УСКОРЕНИЯ",
-            "Максимальная скорость на 12 сек!",
+            `${whoPk}Максимальная скорость на 12 сек!`,
             "#ff4d6d",
           );
         } else if (pk.kind === "rune_regen") {
-          p.regenTimer = 10;
+          actor.regenTimer = 10;
           sfx.item();
           this.showBanner(
             "РУНА РЕГЕНЕРАЦИИ",
-            "Быстрое восстановление Маны и Выносл.!",
+            `${whoPk}Быстрое восстановление Маны и Выносл.!`,
             "#52b788",
           );
         }
@@ -12577,6 +13592,7 @@
       document
         .getElementById("victory-screen")
         .classList.remove("hidden");
+      net.prepareVictoryLobby(this);
     }
 
     // ================================================================
@@ -12615,11 +13631,67 @@
         ctx.restore();
       }
 
+      this.renderLevelUpOverheadStatus();
       this.renderIsaacHUD();
       this.renderItemPreview();
       if (isActionDown("map") || touchMapOpen) this.renderFullMap();
-      if (touchItemsOpen) this.renderFullItemsModal();
       this.renderMinimap();
+    }
+
+    renderLevelUpOverheadStatus() {
+      if (!this.levelUpWaiting || this.levelUpWaiting.length === 0) return;
+      const mobileView = isMobileLayout();
+      const me = this.getLocalPlayer();
+      const drawBadge = (worldX, worldY, text, borderCol, textCol) => {
+        const pos = this.renderer3d
+          ? this.renderer3d.projectTo2D(worldX, worldY, 54)
+          : { x: worldX, y: worldY - 40 };
+        ctx.save();
+        ctx.font = mobileView
+          ? "700 10px Rubik, sans-serif"
+          : "700 12.5px Rubik, sans-serif";
+        const tw = ctx.measureText(text).width;
+        const padX = mobileView ? 7 : 10;
+        const bh = mobileView ? 18 : 22;
+        const bw = tw + padX * 2;
+        const bx = pos.x - bw / 2;
+        const by = pos.y - bh / 2;
+
+        ctx.fillStyle = "rgba(12, 8, 16, 0.88)";
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx, by, bw, bh);
+
+        ctx.fillStyle = textCol;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, pos.x, pos.y + 0.5);
+        ctx.restore();
+      };
+
+      const waitingSet = new Set(this.levelUpWaiting);
+      const myName =
+        this.netRole === "client" ? `Игрок ${this.mySlot + 1}` : "Хост";
+
+      // Над каждым игроком, который ещё выбирает — подпись «Выбирает...»
+      for (const pl of this.getAllPlayers()) {
+        const plName = pl.slot === 0 ? "Хост" : `Игрок ${pl.slot + 1}`;
+        if (waitingSet.has(plName)) {
+          drawBadge(pl.x, pl.y, "⏳ Выбирает...", "#ffd166", "#ffe599");
+        }
+      }
+
+      // Над локальным игроком, если он уже выбрал и ждёт остальных — чёткий статус ожидания
+      if (!waitingSet.has(myName) && me) {
+        drawBadge(
+          me.x,
+          me.y,
+          `Ждём выбор: ${this.levelUpWaiting.join(", ")}`,
+          "#4cc9f0",
+          "#caf0f8",
+        );
+      }
     }
 
     renderMinimap() {
@@ -12798,7 +13870,13 @@
           drawItemIcon(ctx, it.icon, it.color, ix, iy, iconSz);
         });
 
-        // Если на телефоне предметов больше 2 строк — кнопка со стрелочкой для открытия на весь экран
+        // Клик по любому месту панели предметов (или ▼) открывает полноэкранный список со скроллом
+        itemsExpandRect = {
+          x: startX - bPad - 4,
+          y: startY - bPad - 4,
+          w: usedCols * cell + bPad * 2 + 8,
+          h: rows * cell + bPad * 2 + 8,
+        };
         if (hasMore) {
           const btnIdx = maxSlots - 1;
           const bCol = btnIdx % cols;
@@ -12816,7 +13894,6 @@
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText("▼", bx + bs / 2, by + bs / 2 + 0.5);
-          itemsExpandRect = { x: bx - 4, y: by - 4, w: bs + 8, h: bs + 8 };
         }
       }
       ctx.restore();
@@ -13597,10 +14674,101 @@
       net.renderRematchUI();
     });
 
+  function openItemsModal() {
+    if (!window.game) return;
+    const modal = document.getElementById("items-modal");
+    const listEl = document.getElementById("items-modal-list");
+    const titleEl = document.getElementById("items-modal-title");
+    if (!modal || !listEl) return;
+
+    const p = window.game.getLocalPlayer();
+    const myItems =
+      window.game.netRole === "client"
+        ? p.ownedItems || new Set()
+        : window.game.ownedItems;
+    const ownedList = Array.from(myItems)
+      .map((id) => ITEMS_DB.find((it) => it.id === id))
+      .filter(Boolean);
+
+    if (titleEl) {
+      titleEl.textContent = `СОБРАННЫЕ ПРЕДМЕТЫ (${ownedList.length})`;
+    }
+    listEl.innerHTML = "";
+    if (ownedList.length === 0) {
+      listEl.innerHTML =
+        '<div class="items-modal-empty">Пока нет собранных предметов</div>';
+    } else {
+      ownedList.forEach((it) => {
+        const card = document.createElement("div");
+        card.className = "item-modal-card";
+
+        const ic = document.createElement("canvas");
+        ic.width = 36;
+        ic.height = 36;
+        const icCtx = ic.getContext("2d");
+        drawItemIcon(icCtx, it.icon, it.color, 18, 18, 28);
+
+        const info = document.createElement("div");
+        info.className = "item-modal-info";
+        const nm = document.createElement("div");
+        nm.className = "item-modal-name";
+        nm.style.color = it.color || "#ffd166";
+        nm.textContent = it.name;
+        const ds = document.createElement("div");
+        ds.className = "item-modal-desc";
+        ds.textContent = it.desc;
+        info.append(nm, ds);
+
+        card.append(ic, info);
+        listEl.appendChild(card);
+      });
+    }
+    listEl.scrollTop = 0;
+    touchItemsOpen = true;
+    modal.classList.remove("hidden");
+  }
+
+  function closeItemsModal() {
+    touchItemsOpen = false;
+    document.getElementById("items-modal")?.classList.add("hidden");
+  }
+
+  function setGamePaused(paused, by = "Хост") {
+    if (paused) {
+      if (gameState !== STATE.PLAYING) return;
+      gameState = STATE.PAUSED;
+      net.pauseStartTs = performance.now();
+      net.pausedBy = by;
+      const sub = document.getElementById("pause-subtitle");
+      if (sub) {
+        sub.textContent =
+          window.game && window.game.netRole === "host"
+            ? `${by} поставил игру на паузу — союзники ждут`
+            : "Подземелье замерло в ожидании...";
+      }
+      document.getElementById("pause-screen").classList.remove("hidden");
+      if (window.game && window.game.netRole === "host") {
+        net.sendPause(true, by);
+      }
+    } else {
+      document.getElementById("pause-screen").classList.add("hidden");
+      document.getElementById("client-pause-screen")?.classList.add("hidden");
+      if (gameState === STATE.PAUSED) {
+        gameState = STATE.PLAYING;
+      }
+      if (window.game && window.game.netRole === "host") {
+        net.sendPause(false);
+      }
+    }
+  }
+
   function hideAllOverlays() {
+    closeItemsModal();
     document.getElementById("start-screen").classList.add("hidden");
     document.getElementById("pause-screen").classList.add("hidden");
+    document.getElementById("client-pause-screen")?.classList.add("hidden");
     document.getElementById("levelup-screen").classList.add("hidden");
+    document.getElementById("levelup-wait-banner")?.classList.add("hidden");
     document.getElementById("death-screen").classList.add("hidden");
     document.getElementById("victory-screen").classList.add("hidden");
     document.getElementById("mp-screen").classList.add("hidden");
@@ -13682,9 +14850,91 @@
   document
     .getElementById("btn-restart")
     .addEventListener("click", startNewRun);
+  function buildVictoryHeroPicker() {
+    const wrap = document.getElementById("mp-victory-chars");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    CHARACTERS.forEach((ch) => {
+      const btn = document.createElement("button");
+      btn.className = "mp-mini-char";
+      btn.dataset.id = ch.id;
+
+      const c = document.createElement("canvas");
+      c.width = 34;
+      c.height = 34;
+      const cCtx = c.getContext("2d");
+      cCtx.save();
+      cCtx.translate(17, 18);
+      drawHeroSprite(cCtx, ch.id, 11, !!ch.flying);
+      cCtx.restore();
+
+      const info = document.createElement("div");
+      info.innerHTML = `<div style="font-weight:800;font-size:0.84rem;">${ch.name}</div><div style="font-size:0.7rem;color:#5b3b28;">${ch.tag}</div>`;
+
+      btn.append(c, info);
+      btn.addEventListener("click", () => {
+        sfx.coin();
+        net.setVictoryHero(ch.id);
+        wrap.classList.add("hidden");
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  document.getElementById("btn-mp-mode-new")?.addEventListener("click", () => {
+    sfx.coin();
+    net.setVictoryMode("new");
+  });
+  document
+    .getElementById("btn-mp-mode-ngplus")
+    ?.addEventListener("click", () => {
+      sfx.coin();
+      net.setVictoryMode("ngplus");
+    });
+  document
+    .getElementById("btn-mp-victory-ready")
+    ?.addEventListener("click", () => {
+      sfx.coin();
+      net.toggleVictoryReady();
+    });
+  document
+    .getElementById("btn-mp-victory-change-hero")
+    ?.addEventListener("click", () => {
+      const wrap = document.getElementById("mp-victory-chars");
+      if (!wrap) return;
+      if (!wrap.children.length) buildVictoryHeroPicker();
+      wrap.classList.toggle("hidden");
+      net.renderVictoryUI();
+    });
+
+  document.getElementById("btn-voice")?.addEventListener("click", () => {
+    ensureAudio();
+    voice.toggleMic();
+  });
+  document.getElementById("btn-mp-voice")?.addEventListener("click", () => {
+    ensureAudio();
+    voice.toggleMic();
+  });
+
+  document.getElementById("btn-items-close")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeItemsModal();
+  });
+  document.getElementById("items-modal")?.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.id === "items-modal") {
+      closeItemsModal();
+    }
+  });
+
   document
     .getElementById("btn-pause-restart")
-    .addEventListener("click", startNewRun);
+    .addEventListener("click", () => {
+      if (net.role === "host" && net.isConnected()) {
+        net.hostStartGame();
+      } else {
+        startNewRun();
+      }
+    });
   document
     .getElementById("btn-victory-restart")
     .addEventListener("click", startNewRun);
@@ -13695,15 +14945,26 @@
     gameState = STATE.PLAYING;
   });
   document.getElementById("btn-resume").addEventListener("click", () => {
-    gameState = STATE.PLAYING;
-    document.getElementById("pause-screen").classList.add("hidden");
+    setGamePaused(false);
   });
   document.getElementById("btn-pause").addEventListener("click", () => {
     if (gameState === STATE.PLAYING) {
-      gameState = STATE.PAUSED;
-      document.getElementById("pause-screen").classList.remove("hidden");
+      if (window.game && window.game.netRole === "client") {
+        net.requestPause(true);
+      } else {
+        setGamePaused(true, "Хост");
+      }
     }
   });
+  document
+    .getElementById("btn-client-pause-controls")
+    ?.addEventListener("click", () => {
+      document.getElementById("client-pause-screen")?.classList.add("hidden");
+      openControlsModal(STATE.PAUSED);
+    });
+  document
+    .getElementById("btn-client-pause-menu")
+    ?.addEventListener("click", openMainMenu);
   document
     .getElementById("btn-menu-open")
     .addEventListener("click", openMainMenu);
@@ -13782,83 +15043,11 @@
   bindActionButton("btn-ab-roll", () => window.game.tryRoll());
   bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
-  // Скролл списка собранных предметов пальцем и колесом мыши
-  canvas.addEventListener(
-    "touchstart",
-    (ev) => {
-      if (!touchItemsOpen) return;
-      const t = ev.changedTouches[0];
-      if (!t) return;
-      itemsDrag.active = true;
-      itemsDrag.startY = t.clientY;
-      itemsDrag.lastY = t.clientY;
-      itemsDrag.moved = false;
-    },
-    { passive: true },
-  );
-
-  canvas.addEventListener(
-    "touchmove",
-    (ev) => {
-      if (!touchItemsOpen || !itemsDrag.active) return;
-      const t = ev.changedTouches[0];
-      if (!t) return;
-      const dy = t.clientY - itemsDrag.lastY;
-      itemsDrag.lastY = t.clientY;
-      if (Math.abs(t.clientY - itemsDrag.startY) > 6) {
-        itemsDrag.moved = true;
-      }
-      if (itemsMaxScrollY > 0) {
-        itemsScrollY = clamp(itemsScrollY - dy, 0, itemsMaxScrollY);
-        ev.preventDefault();
-      }
-    },
-    { passive: false },
-  );
-
-  canvas.addEventListener(
-    "touchend",
-    () => {
-      if (itemsDrag.active) itemsDrag.active = false;
-    },
-    { passive: true },
-  );
-
-  canvas.addEventListener(
-    "wheel",
-    (ev) => {
-      if (!touchItemsOpen || itemsMaxScrollY <= 0) return;
-      ev.preventDefault();
-      itemsScrollY = clamp(itemsScrollY + ev.deltaY * 0.5, 0, itemsMaxScrollY);
-    },
-    { passive: false },
-  );
-
-  // Клик по холсту: закрытие открытых окон, кнопка ▼ предметов или реролл в магазине
+  // Клик / тап по холсту: закрытие карты, открытие окна предметов или реролл в магазине
   canvas.addEventListener("click", (ev) => {
+    voice.resumePlayback();
     if (touchItemsOpen) {
-      if (itemsDrag.moved) {
-        itemsDrag.moved = false;
-        return;
-      }
-      const cx = ev.clientX;
-      const cy = ev.clientY;
-      const hitClose =
-        itemsCloseRect &&
-        cx >= itemsCloseRect.x &&
-        cx <= itemsCloseRect.x + itemsCloseRect.w &&
-        cy >= itemsCloseRect.y &&
-        cy <= itemsCloseRect.y + itemsCloseRect.h;
-      const insideModal =
-        itemsModalRect &&
-        cx >= itemsModalRect.x &&
-        cx <= itemsModalRect.x + itemsModalRect.w &&
-        cy >= itemsModalRect.y &&
-        cy <= itemsModalRect.y + itemsModalRect.h;
-      if (hitClose || !insideModal) {
-        touchItemsOpen = false;
-        itemsScrollY = 0;
-      }
+      closeItemsModal();
       return;
     }
     if (touchMapOpen) {
@@ -13874,8 +15063,7 @@
         cy >= itemsExpandRect.y &&
         cy <= itemsExpandRect.y + itemsExpandRect.h
       ) {
-        touchItemsOpen = true;
-        itemsScrollY = 0;
+        openItemsModal();
         return;
       }
     }
@@ -13923,6 +15111,18 @@
       fadeEl.style.opacity =
         progress > 0.02 ? String(progress * 0.96) : "0";
       fillEl.style.width = `${progress * 100}%`;
+    }
+
+    if (net.role !== "none") {
+      net.tickHeartbeat(dt);
+    }
+
+    if (gameState === STATE.PAUSED && net.role === "client" && net.pauseStartTs > 0) {
+      const sec = Math.max(0, Math.floor((performance.now() - net.pauseStartTs) / 1000));
+      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      const tEl = document.getElementById("client-pause-timer");
+      if (tEl) tEl.textContent = `${mm}:${ss}`;
     }
 
     if (window.game) {

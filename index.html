@@ -152,6 +152,10 @@
             <div id="boss-hp-fill"></div>
           </div>
         </div>
+        <div id="levelup-wait-banner" class="hidden">
+          <span class="luw-dot"></span>
+          <span id="levelup-wait-text">Ожидание выбора союзников...</span>
+        </div>
       </div>
 
       <!-- Нижняя панель способностей -->
@@ -268,6 +272,18 @@
 
         <div class="controls-mini">
           <button class="mini-btn" id="btn-menu-open" title="Главное меню">Меню</button>
+          <button
+            class="mini-btn icon-btn hidden"
+            id="btn-voice"
+            title="Голосовой чат: ВЫКЛ (нажми чтобы включить микрофон)"
+            aria-label="Голосовой чат"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" fill="#9e8f8a"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8" fill="none" stroke="#9e8f8a" stroke-width="2" stroke-linecap="round"/>
+              <path d="M4 4l16 16" stroke="#ff595e" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
           <button
             class="mini-btn icon-btn"
             id="btn-mute"
@@ -412,6 +428,9 @@
             Игроки в лобби (<span id="mp-lobby-count">1</span>/4)
           </div>
           <div id="mp-lobby-list" class="mp-lobby-list"></div>
+          <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
+            🎙️ Микрофон: ВЫКЛ
+          </button>
           <button
             id="btn-mp-start-game"
             class="btn hidden"
@@ -456,11 +475,11 @@
       </div>
     </div>
 
-    <!-- Экран паузы -->
+    <!-- Экран паузы (Хост / Соло) -->
     <div id="pause-screen" class="overlay hidden">
       <div class="parchment">
         <h2>Пауза</h2>
-        <div class="subtitle">Подземелье замерло в ожидании...</div>
+        <div class="subtitle" id="pause-subtitle">Подземелье замерло в ожидании...</div>
         <button id="btn-resume" class="btn">Продолжить (Esc)</button>
         <button id="btn-pause-controls" class="btn btn-secondary">
           Настроить управление
@@ -471,6 +490,51 @@
         <button id="btn-pause-menu" class="btn btn-secondary">
           В главное меню
         </button>
+      </div>
+    </div>
+
+    <!-- Экран паузы для гостей (стиль Dota 2) -->
+    <div id="client-pause-screen" class="overlay hidden">
+      <div class="dota-pause-card">
+        <div class="dota-pause-icon">
+          <span></span><span></span>
+        </div>
+        <div class="dota-pause-badge">СЕТЕВАЯ ПАУЗА</div>
+        <h2 class="dota-pause-title">ИГРА ПРИОСТАНОВЛЕНА</h2>
+        <div class="dota-pause-sub" id="client-pause-by">
+          Хост поставил игру на паузу
+        </div>
+        <div class="dota-pause-timer" id="client-pause-timer">00:00</div>
+        <div class="dota-pause-hint">
+          Ожидайте, пока хост продолжит игру...
+        </div>
+        <div class="dota-pause-actions">
+          <button id="btn-client-pause-controls" class="btn btn-secondary">
+            Настроить управление
+          </button>
+          <button id="btn-client-pause-menu" class="btn btn-secondary">
+            Выйти в меню (отключиться)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Полноэкранное окно собранных предметов со скроллом -->
+    <div id="items-modal" class="items-modal hidden">
+      <div class="items-modal-box">
+        <div class="items-modal-header">
+          <div class="items-modal-title" id="items-modal-title">
+            СОБРАННЫЕ ПРЕДМЕТЫ (0)
+          </div>
+          <button
+            id="btn-items-close"
+            class="items-modal-close"
+            aria-label="Закрыть"
+          >
+            ✕
+          </button>
+        </div>
+        <div id="items-modal-list" class="items-modal-list"></div>
       </div>
     </div>
 
@@ -555,6 +619,27 @@
             <b>Открыто концовок:</b> <span id="victory-unlocked">1 / 4</span>
           </div>
         </div>
+        <!-- Онлайн-лобби после победы с выбором режима и готовностью -->
+        <div id="mp-victory-panel" class="mp-death-panel hidden">
+          <div class="mp-mode-title">Режим следующего забега:</div>
+          <div class="mp-mode-row">
+            <button id="btn-mp-mode-new" class="mp-mode-btn" data-mode="new">
+              Новый забег
+            </button>
+            <button id="btn-mp-mode-ngplus" class="mp-mode-btn active" data-mode="ngplus">
+              Новая игра+ (Этаж+)
+            </button>
+          </div>
+          <div id="mp-victory-ready-list" class="mp-ready-list"></div>
+          <button id="btn-mp-victory-ready" class="btn btn-ready">
+            Готов
+          </button>
+          <button id="btn-mp-victory-change-hero" class="btn btn-secondary hidden">
+            Сменить героя
+          </button>
+          <div id="mp-victory-chars" class="mp-death-chars hidden"></div>
+        </div>
+
         <button id="btn-victory-restart" class="btn">Новый забег</button>
         <button id="btn-ng-plus" class="btn btn-secondary">
           Новая игра+ (Этаж V+)
@@ -571,6 +656,7 @@
       <div id="restart-fade-bar"><div id="restart-fade-fill"></div></div>
     </div>
 
+    <div id="voice-audio-rack" style="display:none"></div>
     <script src="game.js"></script>
   </body>
 </html>

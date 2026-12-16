@@ -1,4 +1,4 @@
-/* style.css — mobile polish */
+/* style.css — mobile polish v2 */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -2032,5 +2032,420 @@ body {
   .mp-input {
     padding: 5px 8px !important;
     font-size: 0.84rem !important;
+  }
+}
+
+
+/* ====================================================================
+   ВОЙС ЧАТ, ПОЛНОЭКРАННОЕ ОКНО ПРЕДМЕТОВ, ПАУЗА DOTA 2, ОЖИДАНИЕ И ПОБЕДА
+   ==================================================================== */
+.overlay {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+#btn-voice.voice-on {
+  border-color: #52b788 !important;
+  background: rgba(45, 106, 79, 0.85) !important;
+  box-shadow: 0 0 10px rgba(82, 183, 136, 0.55);
+}
+
+#btn-voice.voice-speaking {
+  border-color: #80ed99 !important;
+  box-shadow: 0 0 0 2px rgba(128, 237, 153, 0.5), 0 0 14px rgba(82, 183, 136, 0.9);
+}
+
+.btn-voice-lobby.voice-on {
+  background: linear-gradient(180deg, #2d6a4f, #1b4332) !important;
+  border-color: #80ed99 !important;
+  color: #e9fff2 !important;
+}
+
+/* Баннер ожидания выбора способности союзниками */
+#levelup-wait-banner {
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  background: rgba(14, 10, 18, 0.9);
+  border: 1.5px solid #ffd166;
+  border-radius: 999px;
+  color: #fff3d6;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 92vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#levelup-wait-banner.hidden {
+  display: none !important;
+}
+
+.luw-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffd166;
+  box-shadow: 0 0 8px #ffd166;
+  flex-shrink: 0;
+  animation: luwPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes luwPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.82); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* Полноэкранное окно собранных предметов со скроллом (выше джойстиков и HUD) */
+.items-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(14px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: rgba(6, 4, 9, 0.82);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.items-modal.hidden {
+  display: none !important;
+}
+
+.items-modal-box {
+  width: 100%;
+  height: 100%;
+  max-width: 840px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, rgba(20, 14, 22, 0.98), rgba(12, 9, 15, 0.98));
+  border: 2px solid #ffd166;
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+
+.items-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 209, 102, 0.28);
+  background: rgba(255, 209, 102, 0.06);
+}
+
+.items-modal-title {
+  font-family: Georgia, serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffd166;
+  letter-spacing: 0.8px;
+}
+
+.items-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1.5px solid #ff595e;
+  background: rgba(255, 89, 94, 0.22);
+  color: #ffccd5;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.items-modal-close:active {
+  transform: scale(0.94);
+}
+
+.items-modal-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  padding: 12px 14px 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.items-modal-list::-webkit-scrollbar {
+  width: 7px;
+}
+
+.items-modal-list::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.items-modal-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 209, 102, 0.65);
+  border-radius: 4px;
+}
+
+.item-modal-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 209, 102, 0.2);
+}
+
+.item-modal-card canvas {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+}
+
+.item-modal-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.item-modal-name {
+  font-size: 0.86rem;
+  font-weight: 800;
+  line-height: 1.2;
+  margin-bottom: 3px;
+}
+
+.item-modal-desc {
+  font-size: 0.74rem;
+  color: #d8c3a5;
+  line-height: 1.28;
+}
+
+.items-modal-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 28px 12px;
+  color: #bcaaa4;
+  font-size: 0.9rem;
+}
+
+/* Экран паузы для гостей (стиль Dota 2) */
+.dota-pause-card {
+  width: min(92vw, 470px);
+  padding: 24px 26px 20px;
+  border-radius: 14px;
+  background: radial-gradient(circle at top, rgba(46, 20, 28, 0.96), rgba(12, 9, 14, 0.97));
+  border: 2px solid #ffd166;
+  box-shadow: 0 0 42px rgba(0, 0, 0, 0.88), inset 0 0 28px rgba(255, 209, 102, 0.08);
+  text-align: center;
+  color: #f8efe2;
+}
+
+.dota-pause-icon {
+  display: inline-flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.dota-pause-icon span {
+  display: block;
+  width: 11px;
+  height: 34px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #ffe599, #ff9f1c);
+  box-shadow: 0 0 12px rgba(255, 190, 50, 0.65);
+  animation: luwPulse 1.6s ease-in-out infinite;
+}
+
+.dota-pause-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 2.6px;
+  color: #ff9f1c;
+  margin-bottom: 4px;
+}
+
+.dota-pause-title {
+  font-family: Georgia, serif;
+  font-size: 1.55rem;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  color: #fff3d6;
+  margin: 0 0 6px;
+  text-shadow: 0 2px 12px rgba(255, 159, 28, 0.35);
+}
+
+.dota-pause-sub {
+  font-size: 0.9rem;
+  color: #e6ccb2;
+  margin-bottom: 10px;
+}
+
+.dota-pause-timer {
+  display: inline-block;
+  padding: 4px 16px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #ffd166;
+  letter-spacing: 2px;
+  margin-bottom: 8px;
+}
+
+.dota-pause-hint {
+  font-size: 0.78rem;
+  color: #b7a49a;
+  margin-bottom: 12px;
+}
+
+.dota-pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Переключатель режима реванша после победы */
+.mp-mode-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #4b2e19;
+  margin-bottom: 6px;
+}
+
+.mp-mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mp-mode-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px solid #7f5539;
+  background: rgba(255, 248, 232, 0.65);
+  color: #3a2314;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.1s, background 0.15s, border-color 0.15s;
+}
+
+.mp-mode-btn.active {
+  background: linear-gradient(180deg, #ffb703, #e08e00);
+  border-color: #6b3e00;
+  color: #1f1208;
+  box-shadow: 0 2px 8px rgba(224, 142, 0, 0.35);
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  .items-modal {
+    padding: max(10px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+  }
+
+  .items-modal-header {
+    padding: 8px 12px;
+  }
+
+  .items-modal-title {
+    font-size: 0.9rem;
+  }
+
+  .items-modal-close {
+    width: 28px;
+    height: 28px;
+    font-size: 0.9rem;
+  }
+
+  .items-modal-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 10px 14px;
+  }
+
+  .item-modal-card {
+    padding: 7px 8px;
+    gap: 8px;
+  }
+
+  .item-modal-card canvas {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+  }
+
+  .item-modal-name {
+    font-size: 0.78rem;
+  }
+
+  .item-modal-desc {
+    font-size: 0.68rem;
+  }
+
+  #levelup-wait-banner {
+    top: 46px;
+    padding: 5px 12px;
+    font-size: 0.72rem;
+  }
+
+  .dota-pause-card {
+    padding: 14px 16px 12px;
+  }
+
+  .dota-pause-icon span {
+    width: 8px;
+    height: 24px;
+  }
+
+  .dota-pause-title {
+    font-size: 1.15rem;
+  }
+
+  .dota-pause-sub {
+    font-size: 0.76rem;
+    margin-bottom: 6px;
+  }
+
+  .dota-pause-timer {
+    font-size: 1rem;
+    padding: 3px 12px;
+    margin-bottom: 5px;
+  }
+
+  .dota-pause-hint {
+    font-size: 0.68rem;
+    margin-bottom: 6px;
+  }
+
+  .mp-mode-btn {
+    padding: 6px 6px;
+    font-size: 0.7rem;
   }
 }
