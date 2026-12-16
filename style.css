@@ -4323,3 +4323,527 @@ input[type="range"] {
     padding: 2px 7px;
   }
 }
+
+
+/* ====================================================================
+   АДАПТАЦИЯ ВСЕХ МЕНЮ ПОД ТЕЛЕФОНЫ (ГОРИЗОНТАЛЬНЫЙ ЭКРАН + ВСТРОЕННЫЕ БРАУЗЕРЫ)
+   ==================================================================== */
+@media (max-width: 960px), (pointer: coarse) {
+  /* Корректная высота с учётом адресной строки мобильных браузеров и вырезов */
+  .overlay {
+    height: 100vh !important;
+    height: 100dvh !important;
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left)) !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+    touch-action: pan-y !important;
+  }
+
+  /* Безопасный вертикальный скролл в меню (ни одна кнопка не обрежется на узком экране) */
+  .parchment,
+  #controls-screen .parchment,
+  #mp-screen .parchment,
+  #death-screen .parchment,
+  #victory-screen .parchment,
+  #pause-screen .parchment,
+  .dota-pause-card {
+    max-height: calc(100vh - 14px) !important;
+    max-height: calc(100dvh - 14px) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-y !important;
+    overscroll-behavior: contain !important;
+    padding: 10px 14px !important;
+    border-radius: 12px !important;
+  }
+
+  .parchment h1 {
+    font-size: clamp(1rem, 3.2vw, 1.24rem) !important;
+    margin-bottom: 2px !important;
+    line-height: 1.15 !important;
+  }
+
+  .parchment h2 {
+    font-size: clamp(0.94rem, 2.8vw, 1.12rem) !important;
+    margin-bottom: 3px !important;
+    line-height: 1.15 !important;
+  }
+
+  .subtitle {
+    font-size: 0.68rem !important;
+    margin-bottom: 6px !important;
+    line-height: 1.25 !important;
+  }
+
+  .btn {
+    padding: 7px 10px !important;
+    margin-top: 6px !important;
+    font-size: 0.76rem !important;
+    border-radius: 9px !important;
+    line-height: 1.15 !important;
+  }
+
+  /* 1. Главное меню: всё на одном экране без прокрутки */
+  #start-screen .parchment {
+    width: min(96vw, 700px) !important;
+    padding: 8px 12px !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    align-content: center !important;
+    column-gap: 8px !important;
+  }
+
+  #start-screen .char-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    margin-bottom: 6px !important;
+  }
+
+  #start-screen .char-card {
+    padding: 5px 5px !important;
+    gap: 2px !important;
+    min-width: 0 !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 30px !important;
+    height: 30px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.72rem !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.56rem !important;
+    padding: 1px 5px !important;
+  }
+
+  #start-screen .char-stats {
+    font-size: 0.56rem !important;
+    line-height: 1.18 !important;
+    -webkit-line-clamp: 2;
+  }
+
+  #start-screen .parchment > .btn {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin-top: 4px !important;
+    padding: 8px 8px !important;
+    font-size: 0.74rem !important;
+    white-space: nowrap !important;
+  }
+
+  /* 2. Пауза (хост / соло): компактная сетка 2 колонки */
+  #pause-screen .parchment {
+    width: min(90vw, 480px) !important;
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    column-gap: 8px !important;
+    row-gap: 4px !important;
+    padding: 12px 16px !important;
+  }
+
+  #pause-screen .parchment h2,
+  #pause-screen .parchment .subtitle,
+  #pause-screen #btn-resume,
+  #pause-screen #btn-pause-menu {
+    grid-column: 1 / -1 !important;
+  }
+
+  #pause-screen .btn {
+    width: 100% !important;
+    margin-top: 4px !important;
+    padding: 8px 10px !important;
+  }
+
+  /* 3. Сетевая пауза (для гостей) */
+  .dota-pause-card {
+    width: min(90vw, 460px) !important;
+    padding: 12px 16px !important;
+  }
+
+  .dota-pause-icon {
+    margin-bottom: 4px !important;
+  }
+
+  .dota-pause-icon span {
+    width: 7px !important;
+    height: 20px !important;
+  }
+
+  .dota-pause-badge {
+    font-size: 0.58rem !important;
+    padding: 2px 8px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .dota-pause-title {
+    font-size: 1.02rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  .dota-pause-timer {
+    font-size: 1.45rem !important;
+    margin: 4px 0 2px !important;
+  }
+
+  .dota-pause-hint {
+    font-size: 0.66rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .dota-pause-actions {
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 8px !important;
+    margin-top: 4px !important;
+  }
+
+  .dota-pause-actions .btn {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    margin-top: 0 !important;
+    font-size: 0.72rem !important;
+  }
+
+  /* 4. Сетевая игра: 2 колонки до входа в лобби + компактная шапка внутри лобби */
+  #mp-screen .mp-parchment {
+    width: min(96vw, 660px) !important;
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    column-gap: 8px !important;
+    row-gap: 4px !important;
+    padding: 9px 12px !important;
+    align-items: stretch !important;
+  }
+
+  #mp-screen .mp-parchment > h2,
+  #mp-screen .mp-parchment > .subtitle,
+  #mp-screen #mp-lobby-wrap,
+  #mp-screen #mp-status,
+  #mp-screen #btn-mp-close {
+    grid-column: 1 / -1 !important;
+  }
+
+  /* Когда хост уже создал комнату (#mp-join-box скрыт), блок кода растягивается на всю ширину */
+  #mp-screen #mp-host-box:has(~ #mp-join-box.hidden) {
+    grid-column: 1 / -1 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding: 5px 10px !important;
+  }
+
+  #mp-screen #mp-host-box:has(~ #mp-join-box.hidden) .mp-box-title {
+    margin: 0 !important;
+    white-space: nowrap !important;
+    font-size: 0.72rem !important;
+  }
+
+  #mp-screen #mp-host-box:has(~ #mp-join-box.hidden) .mp-code-row {
+    flex: 1 1 auto !important;
+    margin: 0 !important;
+  }
+
+  #mp-screen #mp-host-box,
+  #mp-screen #mp-join-box {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    margin: 2px 0 !important;
+    padding: 8px 10px !important;
+  }
+
+  #mp-screen #mp-host-box .btn,
+  #mp-screen #mp-join-box .btn {
+    margin-top: 6px !important;
+    width: 100% !important;
+  }
+
+  #mp-screen .mp-input {
+    padding: 6px 8px !important;
+    font-size: 0.8rem !important;
+    margin: 2px 0 !important;
+  }
+
+  #mp-screen .mp-lobby-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+    margin: 4px 0 !important;
+  }
+
+  #mp-screen .mp-lobby-chars {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  #mp-screen .mp-voice-row-compact {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    margin: 4px 0 5px !important;
+  }
+
+  #mp-screen .mp-voice-bar {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    padding: 4px 8px !important;
+  }
+
+  #mp-screen .mp-lobby-actions {
+    display: flex !important;
+    gap: 6px !important;
+    margin-top: 4px !important;
+  }
+
+  #mp-screen .mp-lobby-actions .btn {
+    flex: 1 1 0 !important;
+    margin-top: 0 !important;
+  }
+
+  #mp-screen #btn-mp-close {
+    margin-top: 4px !important;
+  }
+
+  /* 5. Настройки: Производительность сверху, Звук и Голос в 2 колонки снизу */
+  #controls-screen .settings-parchment {
+    width: min(96vw, 680px) !important;
+    padding: 9px 12px !important;
+    gap: 6px !important;
+  }
+
+  #controls-screen #tab-panel-general {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 6px !important;
+  }
+
+  #controls-screen #tab-panel-general > .settings-section-box:first-child {
+    grid-column: 1 / -1 !important;
+  }
+
+  #controls-screen .settings-section-box,
+  #controls-screen .voice-settings-box {
+    padding: 6px 9px !important;
+    margin: 0 !important;
+  }
+
+  #controls-screen .voice-settings-title {
+    font-size: 0.7rem !important;
+    margin-bottom: 4px !important;
+  }
+
+  #controls-screen .fps-settings-row {
+    display: grid !important;
+    grid-template-columns: 1.35fr 1fr !important;
+    gap: 8px !important;
+    align-items: center !important;
+  }
+
+  #controls-screen #tab-panel-general > .settings-section-box:nth-child(2) .voice-settings-row,
+  #controls-screen #tab-panel-general > .voice-settings-box .voice-settings-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 5px !important;
+  }
+
+  #controls-screen .voice-slider-wrap {
+    font-size: 0.66rem !important;
+    gap: 2px !important;
+  }
+
+  #controls-screen .voice-ptt-toggle {
+    padding: 4px 7px !important;
+    font-size: 0.65rem !important;
+    gap: 5px !important;
+  }
+
+  #controls-screen .settings-footer-btns {
+    display: flex !important;
+    gap: 8px !important;
+    margin-top: 2px !important;
+  }
+
+  #controls-screen .settings-footer-btns .btn {
+    flex: 1 1 0 !important;
+    margin-top: 0 !important;
+    padding: 7px 10px !important;
+  }
+
+  /* 6. Экран смерти и победы: 3 колонки статистики + кнопки в ряд */
+  #death-screen .parchment,
+  #victory-screen .parchment {
+    width: min(96vw, 640px) !important;
+    padding: 9px 14px !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    column-gap: 8px !important;
+  }
+
+  #death-screen .parchment > h2,
+  #death-screen .parchment > .subtitle,
+  #death-screen .parchment > .death-stats,
+  #death-screen .parchment > .mp-death-panel,
+  #victory-screen .parchment > .ending-badge,
+  #victory-screen .parchment > h2,
+  #victory-screen .parchment > .ending-lore,
+  #victory-screen .parchment > .death-stats,
+  #victory-screen .parchment > .mp-death-panel {
+    width: 100% !important;
+  }
+
+  #death-screen .death-stats,
+  #victory-screen .death-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 4px 8px !important;
+    padding: 6px 8px !important;
+    margin: 5px 0 !important;
+    font-size: 0.66rem !important;
+  }
+
+  #victory-screen .death-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  #death-screen .parchment > .btn,
+  #victory-screen .parchment > .btn {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin-top: 5px !important;
+    padding: 7px 8px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .mp-death-panel {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 5px 6px !important;
+    padding: 7px 9px !important;
+    margin: 4px 0 !important;
+  }
+
+  .mp-death-panel .mp-mode-title,
+  .mp-death-panel .mp-mode-row,
+  .mp-death-panel .mp-ready-list,
+  .mp-death-panel .mp-death-chars {
+    width: 100% !important;
+  }
+
+  .mp-death-panel > .btn {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    margin-top: 2px !important;
+    padding: 7px 8px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .mp-ready-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  .mp-ready-card {
+    padding: 4px 7px !important;
+    font-size: 0.68rem !important;
+  }
+
+  .mp-death-chars {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  .mp-mini-char {
+    padding: 4px 5px !important;
+    gap: 4px !important;
+  }
+
+  .mp-mini-char canvas {
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  /* 7. Окно собранных предметов: точная подгонка под dvh */
+  .items-modal {
+    height: 100vh !important;
+    height: 100dvh !important;
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left)) !important;
+  }
+
+  .items-modal-box {
+    max-height: calc(100vh - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
+  }
+}
+
+/* Ультракомпактный режим для невысоких экранов (встроенные браузеры Telegram/VK, height <= 360px) */
+@media (max-height: 370px) and (max-width: 960px),
+       (max-height: 370px) and (pointer: coarse) {
+  .parchment {
+    padding: 7px 10px !important;
+  }
+
+  .parchment h1 {
+    font-size: 0.96rem !important;
+  }
+
+  .parchment h2 {
+    font-size: 0.88rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  .subtitle {
+    font-size: 0.62rem !important;
+    margin-bottom: 4px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  #start-screen .char-stats {
+    display: none !important;
+  }
+
+  .btn {
+    padding: 6px 8px !important;
+    font-size: 0.7rem !important;
+  }
+
+  .ds-died-title {
+    font-size: 1.15rem !important;
+    letter-spacing: 2px !important;
+  }
+
+  .ending-lore {
+    display: none !important;
+  }
+}

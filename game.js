@@ -3344,23 +3344,16 @@
   // ====================================================================
   // СЕТЕВОЙ МЕНЕДЖЕР (LOW-LATENCY: DUAL WEBRTC + MULTI-RELAY 443 + TURN:443)
   // ====================================================================
-  const BASE_ICE_SERVERS = [
-    { urls: "stun:stun.sipnet.ru:3478" },
-    { urls: "stun:stun.sipnet.net:3478" },
-    { urls: "stun:stun.nextcloud.com:443" },
-    { urls: "stun:stun.getbaton.io:3478" },
+  const FAST_STUN_SERVERS = [
     { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
-    { urls: "stun:stun.relay.metered.ca:80" },
-    { urls: "stun:stun.relay.metered.ca:443" },
+    { urls: "stun:stun.nextcloud.com:443" },
+    { urls: "stun:stun.sipnet.ru:3478" },
+  ];
+
+  const STATIC_TURN_SERVERS = [
     {
-      urls: "turn:openrelay.metered.ca:80",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443",
+      urls: "turns:openrelay.metered.ca:443?transport=tcp",
       username: "openrelayproject",
       credential: "openrelayproject",
     },
@@ -3370,16 +3363,16 @@
       credential: "openrelayproject",
     },
     {
-      urls: "turns:openrelay.metered.ca:443?transport=tcp",
+      urls: "turn:openrelay.metered.ca:80",
       username: "openrelayproject",
       credential: "openrelayproject",
     },
   ];
 
   const ICE_CONFIG = {
-    iceCandidatePoolSize: 10,
+    iceCandidatePoolSize: 2,
     iceTransportPolicy: "all",
-    iceServers: BASE_ICE_SERVERS.slice(),
+    iceServers: FAST_STUN_SERVERS.slice(),
   };
 
   // Компактный SHA-1 / HMAC-SHA1 для динамического TURN:443 (работает и по HTTPS, и локально по file://)
@@ -3471,12 +3464,12 @@
     return btoa(bin);
   }
 
-  function refreshIceConfig() {
+  function buildDynamicTurn() {
     try {
       const exp = Math.floor(Date.now() / 1000) + 43200;
       const username = `${exp}:tears`;
       const credential = _hmacSha1Base64("openrelayprojectsecret", username);
-      const dynamicTurn = [
+      return [
         {
           urls: "turns:staticauth.openrelay.metered.ca:443?transport=tcp",
           username,
@@ -3498,26 +3491,33 @@
           credential,
         },
       ];
-      ICE_CONFIG.iceServers = [
-        ...BASE_ICE_SERVERS.slice(0, 9),
-        ...dynamicTurn,
-        ...BASE_ICE_SERVERS.slice(9),
-      ];
-    } catch (e) {}
-    return ICE_CONFIG;
+    } catch (e) {
+      return [];
+    }
   }
-  refreshIceConfig();
 
-  // Сигнальные ретрансляторы (приоритет порта 443 для домашнего Wi-Fi и мобильного 4G/5G без VPN)
+  // Лёгкий набор (<=5 серверов) для мгновенного P2P, расширенный TURN:443 — только при строгом NAT
+  function refreshIceConfig(forceRelay = false) {
+    const dynTurn = buildDynamicTurn();
+    if (forceRelay) {
+      return {
+        iceCandidatePoolSize: 2,
+        iceTransportPolicy: "relay",
+        iceServers: [...dynTurn, ...STATIC_TURN_SERVERS],
+      };
+    }
+    const primaryTurn = dynTurn.length > 0 ? dynTurn[0] : STATIC_TURN_SERVERS[0];
+    ICE_CONFIG.iceServers = [...FAST_STUN_SERVERS, primaryTurn];
+    return {
+      iceCandidatePoolSize: 2,
+      iceTransportPolicy: "all",
+      iceServers: ICE_CONFIG.iceServers.slice(),
+    };
+  }
+  refreshIceConfig(false);
+
+  // Сигнальные ретрансляторы (автовыбор минимального пинга + 443-портовый резерв без VPN)
   const SIGNAL_RELAYS = [
-    {
-      code: "S",
-      name: "Shiftr 443",
-      kind: "mqtt",
-      url: "wss://public.cloud.shiftr.io",
-      username: "public",
-      password: "public",
-    },
     {
       code: "E",
       name: "EMQX",
@@ -3525,10 +3525,10 @@
       url: "wss://broker.emqx.io:8084/mqtt",
     },
     {
-      code: "T",
-      name: "Tyckr",
+      code: "H",
+      name: "HiveMQ",
       kind: "mqtt",
-      url: "wss://mqtt.tyckr.io:8081",
+      url: "wss://broker.hivemq.com:8884/mqtt",
     },
     {
       code: "M",
@@ -3537,10 +3537,18 @@
       url: "wss://test.mosquitto.org:8081",
     },
     {
-      code: "H",
-      name: "HiveMQ",
+      code: "T",
+      name: "Tyckr",
       kind: "mqtt",
-      url: "wss://broker.hivemq.com:8884/mqtt",
+      url: "wss://mqtt.tyckr.io:8081",
+    },
+    {
+      code: "S",
+      name: "Shiftr 443",
+      kind: "mqtt",
+      url: "wss://public.cloud.shiftr.io",
+      username: "public",
+      password: "public",
     },
     {
       code: "N",
@@ -3931,7 +3939,7 @@
     }
   }
 
-  // Мульти-шина: держит все доступные ретрансляторы одновременно и маршрутизирует пакеты по общему рабочему каналу
+  // Мульти-шина: подключается ко всем доступным ретрансляторам и выбирает канал с минимальным пингом
   class MultiRelayBus {
     constructor(clientId) {
       this.clientId = clientId;
@@ -3954,6 +3962,8 @@
     }
 
     get connectMs() {
+      const full = this.entries.find((e) => e.cli.connected && !e.relay.signalingOnly);
+      if (full) return full.cli.connectMs;
       return this.entries.length > 0 ? this.entries[0].cli.connectMs : 0;
     }
 
@@ -3961,6 +3971,10 @@
       return this.entries
         .filter((e) => e.cli.connected)
         .map((e) => e.relay.name);
+    }
+
+    hasFullRelay() {
+      return this.entries.some((e) => e.cli.connected && !e.relay.signalingOnly);
     }
 
     getFastClient(preferredCode = "") {
@@ -3979,6 +3993,15 @@
       return full ? full.cli : null;
     }
 
+    _sortEntries() {
+      this.entries.sort((a, b) => {
+        if (!!a.relay.signalingOnly !== !!b.relay.signalingOnly) {
+          return a.relay.signalingOnly ? 1 : -1;
+        }
+        return (a.cli.connectMs || 9999) - (b.cli.connectMs || 9999);
+      });
+    }
+
     _attachEntry(relay, cli) {
       if (this.closed) {
         cli.close();
@@ -3986,15 +4009,21 @@
       }
       const entry = { relay, cli };
       this.entries.push(entry);
+      this._sortEntries();
       cli.onMessage = (topic, raw) => {
-        const now = performance.now();
-        const key = `${topic}|${raw}`;
-        const prev = this.seen.get(key);
-        if (prev && now - prev < 500) return;
-        this.seen.set(key, now);
-        if (this.seen.size > 160) {
-          for (const [k, ts] of this.seen.entries()) {
-            if (now - ts > 600) this.seen.delete(k);
+        // Дедупликация только для сигнальных/голосовых сообщений (6 сек), игровые кадры идут без задержек
+        const isSig =
+          raw.indexOf('"_sig"') !== -1 || topic.endsWith("/voice");
+        if (isSig && raw.indexOf('"r_probe"') === -1 && raw.indexOf('"r_ack"') === -1) {
+          const now = performance.now();
+          const key = `${topic}|${raw}`;
+          const prev = this.seen.get(key);
+          if (prev && now - prev < 6000) return;
+          this.seen.set(key, now);
+          if (this.seen.size > 160) {
+            for (const [k, ts] of this.seen.entries()) {
+              if (now - ts > 6500) this.seen.delete(k);
+            }
           }
         }
         if (this.onMessage) this.onMessage(topic, raw, relay.code);
@@ -4048,7 +4077,7 @@
               if (!resolved) {
                 if (!relay.signalingOnly) finish();
                 else if (!deferredNtfy) {
-                  deferredNtfy = setTimeout(finish, 400);
+                  deferredNtfy = setTimeout(finish, 500);
                 }
               }
             })
@@ -4070,48 +4099,51 @@
       }
     }
 
-    // Сигнальные сообщения (join/offer/answer/ice/voice) рассылаются по ВСЕМ открытым ретрансляторам
-    publish(topic, obj) {
+    publishOnCode(code, topic, obj) {
+      if (this.closed) return false;
+      const e = this.entries.find(
+        (x) => x.relay.code === code && x.cli.connected,
+      );
+      if (!e) return false;
       const str = typeof obj === "string" ? obj : JSON.stringify(obj);
+      e.cli.publishRaw(topic, str);
+      return true;
+    }
+
+    // Сигнальные сообщения: по MQTT-брокерам (или по конкретному коду), ntfy 443 — только при необходимости
+    publish(topic, obj, preferredCode = "", includeNtfy = true) {
       if (this.closed) return;
+      const str = typeof obj === "string" ? obj : JSON.stringify(obj);
+      if (preferredCode && this.publishOnCode(preferredCode, topic, str)) {
+        return;
+      }
+      let sentFull = false;
       for (const e of this.entries) {
-        if (e.cli.connected) e.cli.publishRaw(topic, str);
+        if (!e.cli.connected) continue;
+        if (e.relay.signalingOnly) continue;
+        e.cli.publishRaw(topic, str);
+        sentFull = true;
+      }
+      if (includeNtfy || !sentFull) {
+        for (const e of this.entries) {
+          if (e.cli.connected && e.relay.signalingOnly) {
+            e.cli.publishRaw(topic, str);
+          }
+        }
       }
     }
 
-    // Игровые сообщения: в режиме fast шлём по проверенному общему каналу, в контрольном — по всем доступным
+    // Игровые сообщения: всегда шлём только по одному самому быстрому общему каналу (без дублей и bufferbloat)
     publishRaw(topic, strPayload, preferredCode = "", broadcastControl = false) {
       if (this.closed) return;
-      if (!broadcastControl) {
-        const fastCli = this.getFastClient(preferredCode);
-        if (fastCli) {
-          fastCli.publishRaw(topic, strPayload);
-          return;
-        }
+      const fastCli = this.getFastClient(preferredCode);
+      if (fastCli) {
+        fastCli.publishRaw(topic, strPayload);
+        return;
       }
-      let sentFull = false;
-      if (preferredCode) {
-        const pref = this.entries.find(
-          (e) => e.relay.code === preferredCode && e.cli.connected,
-        );
-        if (pref && !pref.relay.signalingOnly) {
-          pref.cli.publishRaw(topic, strPayload);
-          sentFull = true;
-        }
-      }
-      if (!sentFull) {
+      if (broadcastControl) {
         for (const e of this.entries) {
-          if (e.cli.connected && !e.relay.signalingOnly) {
-            e.cli.publishRaw(topic, strPayload);
-            sentFull = true;
-          }
-        }
-      }
-      if (broadcastControl && (!sentFull || preferredCode === "N")) {
-        for (const e of this.entries) {
-          if (e.cli.connected && e.relay.signalingOnly) {
-            e.cli.publishRaw(topic, strPayload);
-          }
+          if (e.cli.connected) e.cli.publishRaw(topic, strPayload);
         }
       }
     }
@@ -4443,6 +4475,7 @@
             window.game.getLocalPlayer().y - 34,
             "МИКРОФОН НЕДОСТУПЕН",
             "#ff595e",
+            "voice",
           );
         }
         return false;
@@ -4510,6 +4543,7 @@
             window.game.getLocalPlayer().y - 34,
             "НЕТ ДОСТУПА К МИКРОФОНУ",
             "#ff595e",
+            "voice",
           );
         }
         return false;
@@ -4559,6 +4593,7 @@
               window.game.getLocalPlayer().y - 34,
               `PTT ГОТОВ: УДЕРЖИВАЙ [${pttKey}]`,
               "#ffd166",
+              "voice",
             );
           }
         } else if (window.game && gameState === STATE.PLAYING) {
@@ -4567,6 +4602,7 @@
             window.game.getLocalPlayer().y - 34,
             `РЕЖИМ PTT: УДЕРЖИВАЙ [${pttKey}]`,
             "#ffd166",
+            "voice",
           );
         }
         return;
@@ -4580,6 +4616,7 @@
             window.game.getLocalPlayer().y - 34,
             "МИКРОФОН ВКЛ",
             "#80ed99",
+            "voice",
           );
         }
         return;
@@ -4594,6 +4631,7 @@
           window.game.getLocalPlayer().y - 34,
           this.micEnabled ? "МИКРОФОН ВКЛ" : "МИКРОФОН ВЫКЛ",
           this.micEnabled ? "#80ed99" : "#ff595e",
+          "voice",
         );
       }
     }
@@ -4823,6 +4861,10 @@
       this.clientDcFastOpen = false;
       this.clientIceMode = "";
       this.clientRelayCode = "";
+      this.clientRelayRtt = Infinity;
+      this.clientOfferId = 0;
+      this.clientIceBatch = [];
+      this.clientIceBatchTimer = null;
       this.clientWebRtcFallbackTimer = null;
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
@@ -4995,7 +5037,7 @@
         }
       }
       if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
+        if (checkBuffer && this.mqtt.bufferedAmount > 6144) return;
         this.mqtt.publishRaw(
           entry.clientTopic,
           mqttStr || `{"_app":${jsonStr}}`,
@@ -5032,7 +5074,7 @@
         }
       }
       if (this.mqtt && this.mqtt.connected && this.topicHost) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
+        if (checkBuffer && this.mqtt.bufferedAmount > 6144) return;
         this.mqtt.publishRaw(
           this.topicHost,
           `{"from":"${this.clientId}","_app":${jsonStr}}`,
@@ -5062,6 +5104,10 @@
       entry.closed = true;
       entry.dcOpen = false;
       entry.dcFastOpen = false;
+      if (entry.iceBatchTimer) {
+        clearTimeout(entry.iceBatchTimer);
+        entry.iceBatchTimer = null;
+      }
       try {
         if (entry.dcFast) entry.dcFast.close();
       } catch (e) {}
@@ -5088,6 +5134,11 @@
         clearTimeout(this.clientWebRtcFallbackTimer);
         this.clientWebRtcFallbackTimer = null;
       }
+      if (this.clientIceBatchTimer) {
+        clearTimeout(this.clientIceBatchTimer);
+        this.clientIceBatchTimer = null;
+      }
+      this.clientIceBatch = [];
 
       if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
         try {
@@ -5133,6 +5184,8 @@
       this.clientDcFastOpen = false;
       this.clientIceMode = "";
       this.clientRelayCode = "";
+      this.clientRelayRtt = Infinity;
+      this.clientOfferId = 0;
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -5265,11 +5318,16 @@
       );
     }
 
-    _attachHostPc(slot, entry) {
+    _attachHostPc(slot, entry, forceRelay = false, offerId = 0) {
       if (typeof RTCPeerConnection === "undefined") {
         entry.pc = null;
         return;
       }
+      if (entry.iceBatchTimer) {
+        clearTimeout(entry.iceBatchTimer);
+        entry.iceBatchTimer = null;
+      }
+      entry.iceBatch = [];
       if (entry.pc) {
         try {
           entry.pc.close();
@@ -5282,27 +5340,52 @@
       entry.remoteDescSet = false;
       entry.iceQueue = [];
 
-      const pc = new RTCPeerConnection(refreshIceConfig());
+      const pc = new RTCPeerConnection(refreshIceConfig(forceRelay));
       entry.pc = pc;
+      const myOid = offerId;
+
+      const flushHostIce = () => {
+        entry.iceBatchTimer = null;
+        if (!entry.iceBatch || entry.iceBatch.length === 0 || entry.closed) return;
+        const list = entry.iceBatch.splice(0, entry.iceBatch.length);
+        const prefCode =
+          entry.relayLocked && entry.relayCode !== "N" ? entry.relayCode : "";
+        this.mqtt?.publish(
+          entry.clientTopic,
+          { _sig: "ice_batch", oid: myOid, list },
+          prefCode,
+          !this.mqtt?.hasFullRelay(),
+        );
+      };
+
       pc.onicecandidate = (ev) => {
-        if (ev.candidate && this.mqtt && this.mqtt.connected && !entry.closed) {
-          this.mqtt.publish(entry.clientTopic, {
-            _sig: "ice",
-            candidate: ev.candidate,
-          });
+        if (entry.pc !== pc || entry.closed) return;
+        if (ev.candidate && this.mqtt && this.mqtt.connected) {
+          entry.iceBatch.push(ev.candidate);
+          if (!entry.iceBatchTimer) {
+            entry.iceBatchTimer = setTimeout(flushHostIce, 45);
+          }
+        } else if (!ev.candidate) {
+          if (entry.iceBatchTimer) {
+            clearTimeout(entry.iceBatchTimer);
+            entry.iceBatchTimer = null;
+          }
+          flushHostIce();
         }
       };
       pc.ondatachannel = (ev) => {
+        if (entry.pc !== pc) return;
         const dc = ev.channel;
         const isFast = dc.label === "fast";
         if (isFast) entry.dcFast = dc;
         else entry.dc = dc;
 
         dc.onopen = () => {
+          if (entry.pc !== pc) return;
           if (isFast) entry.dcFastOpen = true;
           else entry.dcOpen = true;
           this._inspectIceType(pc, (mode) => {
-            entry.iceMode = mode;
+            if (entry.pc === pc) entry.iceMode = mode;
           });
           this.log(
             `HOST-P${slot + 1}`,
@@ -5310,6 +5393,7 @@
           );
         };
         dc.onclose = () => {
+          if (entry.pc !== pc) return;
           if (isFast) entry.dcFastOpen = false;
           else entry.dcOpen = false;
         };
@@ -5346,7 +5430,11 @@
         if (slot !== -1) {
           const existing = this.conns.get(slot);
           existing.lastSeen = performance.now();
-          if (relayCode && (relayCode !== "N" || !existing.relayCode)) {
+          if (
+            !existing.relayLocked &&
+            relayCode &&
+            (relayCode !== "N" || !existing.relayCode)
+          ) {
             existing.relayCode = relayCode;
           }
           existing.lastStaticSig = "";
@@ -5381,6 +5469,10 @@
           peerId: fromId,
           clientTopic,
           relayCode: relayCode || "",
+          relayLocked: false,
+          lastOfferId: 0,
+          iceBatch: [],
+          iceBatchTimer: null,
           pc: null,
           dc: null,
           dcOpen: false,
@@ -5415,7 +5507,6 @@
           close: () => self._closeHostEntry(slot),
         };
         this.conns.set(slot, entry);
-        this._attachHostPc(slot, entry);
 
         this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
         this.sendToSlot(slot, { type: "welcome", slot });
@@ -5429,32 +5520,81 @@
       if (slot === -1) return;
       const entry = this.conns.get(slot);
       entry.lastSeen = performance.now();
-      if (relayCode && (relayCode !== "N" || !entry.relayCode)) {
+      if (
+        !entry.relayLocked &&
+        relayCode &&
+        !entry.relayCode &&
+        relayCode !== "N"
+      ) {
         entry.relayCode = relayCode;
       }
 
+      if (msg._sig === "r_probe") {
+        const echoCode = relayCode || msg.rc || "";
+        if (echoCode) {
+          this.mqtt?.publishOnCode(echoCode, clientTopic, {
+            _sig: "r_ack",
+            ts: msg.ts,
+            rc: echoCode,
+          });
+        }
+        return;
+      }
+
+      if (msg._sig === "r_select" && msg.rc) {
+        entry.relayCode = msg.rc;
+        entry.relayLocked = true;
+        this.log(`HOST-P${slot + 1}`, `Выбран быстрейший ретранслятор: ${msg.rc}`);
+        return;
+      }
+
       if (msg._sig === "offer" && msg.sdp) {
+        const oid = msg.oid || 1;
+        // Игнорируем дубликат уже обработанного offer с другого ретранслятора — не ломаем P2P!
+        if (entry.lastOfferId && oid <= entry.lastOfferId) {
+          return;
+        }
+        entry.lastOfferId = oid;
         try {
-          if (!entry.pc || msg.reneg || entry.remoteDescSet) {
-            this._attachHostPc(slot, entry);
-          }
-          if (!entry.pc) return;
-          await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          this._attachHostPc(slot, entry, !!msg.forceRelay, oid);
+          const pc = entry.pc;
+          if (!pc) return;
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          if (entry.pc !== pc) return;
           entry.remoteDescSet = true;
           while (entry.iceQueue.length > 0) {
             const c = entry.iceQueue.shift();
-            entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+            pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
           }
-          const ans = await entry.pc.createAnswer();
-          await entry.pc.setLocalDescription(ans);
-          this.mqtt?.publish(clientTopic, {
-            _sig: "answer",
-            sdp: entry.pc.localDescription,
-          });
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          if (entry.pc !== pc) return;
+          const prefCode =
+            entry.relayLocked && entry.relayCode !== "N" ? entry.relayCode : "";
+          this.mqtt?.publish(
+            clientTopic,
+            {
+              _sig: "answer",
+              oid,
+              sdp: pc.localDescription,
+            },
+            prefCode,
+            !this.mqtt?.hasFullRelay(),
+          );
         } catch (err) {
           this.log(`HOST-P${slot + 1}`, "WebRTC offer err (работает Relay):", err);
         }
+      } else if (msg._sig === "ice_batch" && entry.pc && Array.isArray(msg.list)) {
+        if (msg.oid && entry.lastOfferId && msg.oid !== entry.lastOfferId) return;
+        for (const cand of msg.list) {
+          if (entry.remoteDescSet) {
+            entry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          } else {
+            entry.iceQueue.push(cand);
+          }
+        }
       } else if (msg._sig === "ice" && entry.pc && msg.candidate) {
+        if (msg.oid && entry.lastOfferId && msg.oid !== entry.lastOfferId) return;
         if (entry.remoteDescSet) {
           entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
         } else {
@@ -5611,10 +5751,14 @@
           this._onHostLost();
         }
       };
-      bus.onRelayAdded = () => {
+      bus.onRelayAdded = (added) => {
         if (this.sessionGen !== myGen) return;
         this.broker = { name: bus.activeNames.join(" + ") };
-        if (!this.clientJoined) sendJoin();
+        if (!this.clientJoined) {
+          sendJoin();
+        } else if (added && !added.relay.signalingOnly) {
+          this._probeRelayCode(added.relay.code);
+        }
       };
 
       bus.subscribe(this.topicSelf);
@@ -5661,6 +5805,32 @@
       }
     }
 
+    _probeRelayCode(code) {
+      if (
+        this.role !== "client" ||
+        !this.mqtt ||
+        !this.topicHost ||
+        !code ||
+        code === "N"
+      )
+        return;
+      this.mqtt.publishOnCode(code, this.topicHost, {
+        _sig: "r_probe",
+        from: this.clientId,
+        ts: performance.now(),
+        rc: code,
+      });
+    }
+
+    _probeAllRelays() {
+      if (!this.mqtt || !this.mqtt.entries) return;
+      for (const e of this.mqtt.entries) {
+        if (e.cli.connected && !e.relay.signalingOnly) {
+          this._probeRelayCode(e.relay.code);
+        }
+      }
+    }
+
     async _startClientWebRTC(forceRelay = false) {
       if (typeof RTCPeerConnection === "undefined") return;
       if (this.pc && !forceRelay) return;
@@ -5669,6 +5839,11 @@
         clearTimeout(this.clientWebRtcFallbackTimer);
         this.clientWebRtcFallbackTimer = null;
       }
+      if (this.clientIceBatchTimer) {
+        clearTimeout(this.clientIceBatchTimer);
+        this.clientIceBatchTimer = null;
+      }
+      this.clientIceBatch = [];
       if (this.pc) {
         try {
           this.pc.close();
@@ -5682,10 +5857,13 @@
         this.clientIceQueue = [];
       }
 
+      const myOid = ++this.clientOfferId;
+
       const retryViaTurn = () => {
         if (
           forceRelay ||
           this.sessionGen !== myGen ||
+          this.clientOfferId !== myOid ||
           this.clientDcOpen ||
           this.clientDcFastOpen
         )
@@ -5694,21 +5872,35 @@
         this._startClientWebRTC(true);
       };
 
+      const flushClientIce = () => {
+        this.clientIceBatchTimer = null;
+        if (
+          this.clientOfferId !== myOid ||
+          !this.clientIceBatch.length ||
+          !this.mqtt ||
+          !this.mqtt.connected
+        )
+          return;
+        const list = this.clientIceBatch.splice(0, this.clientIceBatch.length);
+        const prefCode =
+          this.clientRelayRtt < Infinity && this.clientRelayCode !== "N"
+            ? this.clientRelayCode
+            : "";
+        this.mqtt.publish(
+          this.topicHost,
+          { _sig: "ice_batch", from: this.clientId, oid: myOid, list },
+          prefCode,
+          !this.mqtt.hasFullRelay(),
+        );
+      };
+
       try {
-        const cfg = {
-          ...refreshIceConfig(),
-          iceTransportPolicy: forceRelay ? "relay" : "all",
-        };
-        const pc = new RTCPeerConnection(cfg);
+        const pc = new RTCPeerConnection(refreshIceConfig(forceRelay));
         this.pc = pc;
 
         pc.oniceconnectionstatechange = () => {
           if (this.pc !== pc) return;
-          if (
-            !forceRelay &&
-            (pc.iceConnectionState === "failed" ||
-              pc.iceConnectionState === "disconnected")
-          ) {
+          if (!forceRelay && pc.iceConnectionState === "failed") {
             retryViaTurn();
           }
         };
@@ -5723,8 +5915,10 @@
             this.clientWebRtcFallbackTimer = null;
           }
           this._inspectIceType(pc, (mode) => {
-            this.clientIceMode = mode;
+            if (this.pc === pc) this.clientIceMode = mode;
           });
+          this.pingSamples = [];
+          this.pingTimer = 0.05;
           this.log("CLIENT", "WebRTC ctrl канал открыт!");
         };
         this.clientDc.onclose = () => {
@@ -5749,8 +5943,10 @@
             this.clientWebRtcFallbackTimer = null;
           }
           this._inspectIceType(pc, (mode) => {
-            this.clientIceMode = mode;
+            if (this.pc === pc) this.clientIceMode = mode;
           });
+          this.pingSamples = [];
+          this.pingTimer = 0.05;
           this.log("CLIENT", "WebRTC fast (UDP) канал открыт!");
         };
         this.clientDcFast.onclose = () => {
@@ -5765,25 +5961,41 @@
         pc.onicecandidate = (ev) => {
           if (this.pc !== pc) return;
           if (ev.candidate && this.mqtt && this.mqtt.connected) {
-            this.mqtt.publish(this.topicHost, {
-              _sig: "ice",
-              from: this.clientId,
-              candidate: ev.candidate,
-            });
+            this.clientIceBatch.push(ev.candidate);
+            if (!this.clientIceBatchTimer) {
+              this.clientIceBatchTimer = setTimeout(flushClientIce, 45);
+            }
+          } else if (!ev.candidate) {
+            if (this.clientIceBatchTimer) {
+              clearTimeout(this.clientIceBatchTimer);
+              this.clientIceBatchTimer = null;
+            }
+            flushClientIce();
           }
         };
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        this.mqtt?.publish(this.topicHost, {
-          _sig: "offer",
-          from: this.clientId,
-          sdp: pc.localDescription,
-          reneg: forceRelay,
-          forceRelay,
-        });
+        if (this.pc !== pc) return;
+        const prefCode =
+          this.clientRelayRtt < Infinity && this.clientRelayCode !== "N"
+            ? this.clientRelayCode
+            : "";
+        this.mqtt?.publish(
+          this.topicHost,
+          {
+            _sig: "offer",
+            from: this.clientId,
+            oid: myOid,
+            sdp: pc.localDescription,
+            reneg: forceRelay,
+            forceRelay,
+          },
+          prefCode,
+          !this.mqtt?.hasFullRelay(),
+        );
 
         if (!forceRelay) {
-          this.clientWebRtcFallbackTimer = setTimeout(retryViaTurn, 5500);
+          this.clientWebRtcFallbackTimer = setTimeout(retryViaTurn, 7500);
         }
       } catch (err) {
         this.log("CLIENT", "WebRTC init err (работает Relay):", err);
@@ -5798,8 +6010,29 @@
         return;
       }
       if (!msg) return;
-      if (relayCode && (relayCode !== "N" || !this.clientRelayCode)) {
+      if (
+        this.clientRelayRtt === Infinity &&
+        relayCode &&
+        !this.clientRelayCode &&
+        relayCode !== "N"
+      ) {
         this.clientRelayCode = relayCode;
+      }
+
+      if (msg._sig === "r_ack" && msg.ts) {
+        const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
+        const code = msg.rc || relayCode;
+        if (code && code !== "N" && rtt < this.clientRelayRtt) {
+          this.clientRelayRtt = rtt;
+          this.clientRelayCode = code;
+          this.mqtt?.publishOnCode(code, this.topicHost, {
+            _sig: "r_select",
+            from: this.clientId,
+            rc: code,
+          });
+          this.log("CLIENT", `Быстрейший ретранслятор: ${code} (${rtt} мс)`);
+        }
+        return;
       }
 
       if (msg._sig === "joined") {
@@ -5813,12 +6046,15 @@
             clearInterval(this.joinRetryTimer);
             this.joinRetryTimer = null;
           }
+          this._probeAllRelays();
           this._startClientWebRTC(false);
         }
         return;
       }
 
       if (msg._sig === "answer" && this.pc && msg.sdp) {
+        if (msg.oid && msg.oid !== this.clientOfferId) return;
+        if (this.clientRemoteDescSet) return;
         try {
           await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           this.clientRemoteDescSet = true;
@@ -5832,7 +6068,20 @@
         return;
       }
 
+      if (msg._sig === "ice_batch" && this.pc && Array.isArray(msg.list)) {
+        if (msg.oid && msg.oid !== this.clientOfferId) return;
+        for (const cand of msg.list) {
+          if (this.clientRemoteDescSet) {
+            this.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          } else {
+            this.clientIceQueue.push(cand);
+          }
+        }
+        return;
+      }
+
       if (msg._sig === "ice" && this.pc && msg.candidate) {
+        if (msg.oid && msg.oid !== this.clientOfferId) return;
         if (this.clientRemoteDescSet) {
           this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
         } else {
@@ -6699,9 +6948,9 @@
         mx !== 0 || my !== 0 || sx !== 0 || sy !== 0
           ? isP2P
             ? 16
-            : 33
-          : 90;
-      const minGapMs = rollNow || isP2P ? 0 : 12;
+            : 40
+          : 100;
+      const minGapMs = rollNow || isP2P ? 0 : 16;
 
       if (!changed && elapsed < keepaliveMs) return;
       if (changed && elapsed < minGapMs) return;
@@ -6741,7 +6990,7 @@
         if (entry.lastStaticSig !== curSig) needFull.push(entry);
         else deltaList.push(entry);
       }
-      this.sendTimer = allFast ? 0.016 : 0.033;
+      this.sendTimer = allFast ? 0.016 : 0.04;
 
       // Полный снимок комнаты/карты отправляется только при смене комнаты, взрыве камня или подборе предмета
       if (needFull.length > 0) {
@@ -12307,6 +12556,10 @@
         this.currentRoomKey !== s.currentRoomKey ||
         this.floorIndex !== s.floorIndex;
       this._hasNetSync = true;
+      if (roomChanged) {
+        this.floatingTexts = [];
+        this.particles = [];
+      }
 
       const oldP1 = { x: this.player.x, y: this.player.y };
       const prevRemotes = new Map();
@@ -12782,8 +13035,18 @@
       }
     }
 
-    addFloatText(x, y, text, color = "#ffd166") {
-      this.floatingTexts.push({ x, y, text, color, life: 0.95 });
+    addFloatText(x, y, text, color = "#ffd166", tag = null) {
+      if (tag) {
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+          if (this.floatingTexts[i].tag === tag) {
+            this.floatingTexts.splice(i, 1);
+          }
+        }
+      }
+      this.floatingTexts.push({ x, y, text, color, life: 0.95, tag });
+      if (this.floatingTexts.length > 16) {
+        this.floatingTexts.shift();
+      }
     }
 
     // --- ПРОКАЧКА ДУШ И НАВЫКОВ КАК В DOTA 2 (ЧЕРЕЗ + И КЛАВИШИ 1/2/3 БЕЗ МЕНЮ) ---
@@ -13321,6 +13584,21 @@
           this.bannerTimer -= dt;
           if (this.bannerTimer <= 0)
             document.getElementById("banner").classList.remove("show");
+        }
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const pt = this.particles[i];
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vx *= Math.pow(0.1, dt);
+          pt.vy *= Math.pow(0.1, dt);
+          pt.life -= dt;
+          if (pt.life <= 0) this.particles.splice(i, 1);
+        }
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+          const ft = this.floatingTexts[i];
+          ft.y -= 34 * dt;
+          ft.life -= dt;
+          if (ft.life <= 0) this.floatingTexts.splice(i, 1);
         }
         this.interpolateClient(dt);
         net.tickClientInput(dt);
@@ -17509,6 +17787,8 @@
   const btnVoiceEl = document.getElementById("btn-voice");
   if (btnVoiceEl) {
     let voiceTouchPtt = false;
+    let lastTouchPttTs = 0;
+    let lastVoiceClickTs = 0;
     btnVoiceEl.addEventListener(
       "touchstart",
       (ev) => {
@@ -17516,6 +17796,7 @@
           ev.preventDefault();
           ev.stopPropagation();
           voiceTouchPtt = true;
+          lastTouchPttTs = performance.now();
           ensureAudio();
           voice.setPttHeld(true);
         }
@@ -17525,13 +17806,17 @@
     const endTouchPtt = () => {
       if (voiceTouchPtt) {
         voiceTouchPtt = false;
+        lastTouchPttTs = performance.now();
         voice.setPttHeld(false);
       }
     };
     btnVoiceEl.addEventListener("touchend", endTouchPtt, { passive: true });
     btnVoiceEl.addEventListener("touchcancel", endTouchPtt, { passive: true });
     btnVoiceEl.addEventListener("click", () => {
-      if (voiceTouchPtt) return;
+      const now = performance.now();
+      if (voiceTouchPtt || now - lastTouchPttTs < 500) return;
+      if (now - lastVoiceClickTs < 240) return;
+      lastVoiceClickTs = now;
       ensureAudio();
       voice.toggleMic();
     });
