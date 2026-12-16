@@ -3342,54 +3342,226 @@
   }
 
   // ====================================================================
-  // СЕТЕВОЙ МЕНЕДЖЕР (LOW-LATENCY: DUAL WEBRTC + БЫСТРЕЙШИЙ БРОКЕР + DELTA)
+  // СЕТЕВОЙ МЕНЕДЖЕР (LOW-LATENCY: DUAL WEBRTC + MULTI-RELAY 443 + TURN:443)
   // ====================================================================
+  const BASE_ICE_SERVERS = [
+    { urls: "stun:stun.sipnet.ru:3478" },
+    { urls: "stun:stun.sipnet.net:3478" },
+    { urls: "stun:stun.nextcloud.com:443" },
+    { urls: "stun:stun.getbaton.io:3478" },
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:stun.relay.metered.ca:80" },
+    { urls: "stun:stun.relay.metered.ca:443" },
+    {
+      urls: "turn:openrelay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turns:openrelay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+  ];
+
   const ICE_CONFIG = {
     iceCandidatePoolSize: 10,
     iceTransportPolicy: "all",
-    iceServers: [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:stun2.l.google.com:19302" },
-      { urls: "stun:stun.cloudflare.com:3478" },
-      { urls: "stun:stun.relay.metered.ca:80" },
-      {
-        urls: "turn:openrelay.metered.ca:80",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443?transport=tcp",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turns:openrelay.metered.ca:443?transport=tcp",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-    ],
+    iceServers: BASE_ICE_SERVERS.slice(),
   };
 
-  // Независимые публичные WSS MQTT-брокеры (хост запускает параллельную гонку и выбирает сервер с минимальным пингом)
-  const MQTT_BROKERS = [
-    { code: "H", name: "HiveMQ", url: "wss://broker.hivemq.com:8884/mqtt" },
-    { code: "E", name: "EMQX", url: "wss://broker.emqx.io:8084/mqtt" },
-    { code: "M", name: "Mosquitto", url: "wss://test.mosquitto.org:8081" },
+  // Компактный SHA-1 / HMAC-SHA1 для динамического TURN:443 (работает и по HTTPS, и локально по file://)
+  function _sha1Bytes(msgBytes) {
+    const ml = msgBytes.length;
+    const bitLen = ml * 8;
+    const padLen = (ml + 9 + 63) & ~63;
+    const buf = new Uint8Array(padLen);
+    buf.set(msgBytes);
+    buf[ml] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(padLen - 4, bitLen >>> 0, false);
+
+    let h0 = 0x67452301,
+      h1 = 0xefcdab89,
+      h2 = 0x98badcfe,
+      h3 = 0x10325476,
+      h4 = 0xc3d2e1f0;
+    const w = new Uint32Array(80);
+
+    for (let off = 0; off < padLen; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 80; i++) {
+        const v = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
+        w[i] = ((v << 1) | (v >>> 31)) >>> 0;
+      }
+      let a = h0,
+        b = h1,
+        c = h2,
+        d = h3,
+        e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) {
+          f = (b & c) | (~b & d);
+          k = 0x5a827999;
+        } else if (i < 40) {
+          f = b ^ c ^ d;
+          k = 0x6ed9eba1;
+        } else if (i < 60) {
+          f = (b & c) | (b & d) | (c & d);
+          k = 0x8f1bbcdc;
+        } else {
+          f = b ^ c ^ d;
+          k = 0xca62c1d6;
+        }
+        const temp = ((((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0);
+        e = d;
+        d = c;
+        c = ((b << 30) | (b >>> 2)) >>> 0;
+        b = a;
+        a = temp;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+    }
+    const out = new Uint8Array(20);
+    const odv = new DataView(out.buffer);
+    odv.setUint32(0, h0, false);
+    odv.setUint32(4, h1, false);
+    odv.setUint32(8, h2, false);
+    odv.setUint32(12, h3, false);
+    odv.setUint32(16, h4, false);
+    return out;
+  }
+
+  function _hmacSha1Base64(secretStr, msgStr) {
+    const enc = new TextEncoder();
+    let key = enc.encode(secretStr);
+    const msg = enc.encode(msgStr);
+    if (key.length > 64) key = _sha1Bytes(key);
+    const oPad = new Uint8Array(64 + 20);
+    const iPad = new Uint8Array(64 + msg.length);
+    for (let i = 0; i < 64; i++) {
+      const kb = i < key.length ? key[i] : 0;
+      oPad[i] = kb ^ 0x5c;
+      iPad[i] = kb ^ 0x36;
+    }
+    iPad.set(msg, 64);
+    oPad.set(_sha1Bytes(iPad), 64);
+    const digest = _sha1Bytes(oPad);
+    let bin = "";
+    for (let i = 0; i < digest.length; i++)
+      bin += String.fromCharCode(digest[i]);
+    return btoa(bin);
+  }
+
+  function refreshIceConfig() {
+    try {
+      const exp = Math.floor(Date.now() / 1000) + 43200;
+      const username = `${exp}:tears`;
+      const credential = _hmacSha1Base64("openrelayprojectsecret", username);
+      const dynamicTurn = [
+        {
+          urls: "turns:staticauth.openrelay.metered.ca:443?transport=tcp",
+          username,
+          credential,
+        },
+        {
+          urls: "turn:staticauth.openrelay.metered.ca:443?transport=tcp",
+          username,
+          credential,
+        },
+        {
+          urls: "turn:staticauth.openrelay.metered.ca:443",
+          username,
+          credential,
+        },
+        {
+          urls: "turn:staticauth.openrelay.metered.ca:80",
+          username,
+          credential,
+        },
+      ];
+      ICE_CONFIG.iceServers = [
+        ...BASE_ICE_SERVERS.slice(0, 9),
+        ...dynamicTurn,
+        ...BASE_ICE_SERVERS.slice(9),
+      ];
+    } catch (e) {}
+    return ICE_CONFIG;
+  }
+  refreshIceConfig();
+
+  // Сигнальные ретрансляторы (приоритет порта 443 для домашнего Wi-Fi и мобильного 4G/5G без VPN)
+  const SIGNAL_RELAYS = [
+    {
+      code: "S",
+      name: "Shiftr 443",
+      kind: "mqtt",
+      url: "wss://public.cloud.shiftr.io",
+      username: "public",
+      password: "public",
+    },
+    {
+      code: "E",
+      name: "EMQX",
+      kind: "mqtt",
+      url: "wss://broker.emqx.io:8084/mqtt",
+    },
+    {
+      code: "T",
+      name: "Tyckr",
+      kind: "mqtt",
+      url: "wss://mqtt.tyckr.io:8081",
+    },
+    {
+      code: "M",
+      name: "Mosquitto",
+      kind: "mqtt",
+      url: "wss://test.mosquitto.org:8081",
+    },
+    {
+      code: "H",
+      name: "HiveMQ",
+      kind: "mqtt",
+      url: "wss://broker.hivemq.com:8884/mqtt",
+    },
+    {
+      code: "N",
+      name: "ntfy 443",
+      kind: "ntfy",
+      baseHttp: "https://ntfy.sh",
+      baseWs: "wss://ntfy.sh",
+      signalingOnly: true,
+    },
   ];
 
   const MAX_PLAYERS = 4;
   const PLAYER_RING_COLORS = ["#ffd166", "#80ed99", "#4cc9f0", "#ff758f"];
 
   class MiniMqttClient {
-    constructor(url, clientId) {
+    constructor(url, clientId, opts = {}) {
       this.url = url;
       this.clientId = clientId;
+      this.username = opts.username || "";
+      this.password = opts.password || "";
+      this.signalingOnly = false;
       this.ws = null;
       this.connected = false;
       this.closed = false;
@@ -3479,16 +3651,26 @@
         }
 
         this.ws.onopen = () => {
+          let flags = 0x02;
+          const payloadParts = [this._encStr(this.clientId)];
+          if (this.username) {
+            flags |= 0x80;
+            payloadParts.push(this._encStr(this.username));
+          }
+          if (this.password) {
+            flags |= 0x40;
+            payloadParts.push(this._encStr(this.password));
+          }
           const vh = new Uint8Array([
             0x00, 0x04, 0x4d, 0x51, 0x54, 0x54,
             0x04,
-            0x02,
+            flags,
             0x00, 0x3c,
           ]);
-          const cid = this._encStr(this.clientId);
-          const rem = this._encLen(vh.length + cid.length);
+          const payload = this._concat(payloadParts);
+          const rem = this._encLen(vh.length + payload.length);
           this.ws.send(
-            this._concat([new Uint8Array([0x10, ...rem]), vh, cid]),
+            this._concat([new Uint8Array([0x10, ...rem]), vh, payload]),
           );
         };
 
@@ -3617,6 +3799,333 @@
         } catch (e) {}
         this.ws = null;
       }
+    }
+  }
+
+  // Резервный HTTPS/WSS-ретранслятор на порту 443 (без сигнатуры MQTT — для обхода мобильного DPI)
+  class NtfyRelayClient {
+    constructor(baseHttp, baseWs, clientId) {
+      this.baseHttp = baseHttp;
+      this.baseWs = baseWs;
+      this.clientId = clientId;
+      this.signalingOnly = true;
+      this.connected = false;
+      this.closed = false;
+      this.connectMs = 0;
+      this.sockets = new Map();
+      this.probeWs = null;
+      this.onMessage = null;
+      this.onClose = null;
+    }
+
+    get bufferedAmount() {
+      return 0;
+    }
+
+    _safeTopic(topic) {
+      return (
+        "tg_" +
+        topic
+          .replace("tears_gazyava/", "")
+          .replace(/[^A-Za-z0-9_-]/g, "_")
+          .slice(0, 58)
+      );
+    }
+
+    connect(timeoutMs = 5500) {
+      const t0 = performance.now();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (ok, err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (ok) {
+            this.connectMs = Math.max(1, Math.round(performance.now() - t0));
+            this.connected = true;
+            resolve();
+          } else {
+            this.close();
+            reject(err || new Error("ntfy timeout"));
+          }
+        };
+        const timer = setTimeout(
+          () => done(false, new Error("ntfy timeout")),
+          timeoutMs,
+        );
+        try {
+          this.probeWs = new WebSocket(
+            `${this.baseWs}/tg_p_${this.clientId}/ws`,
+          );
+          this.probeWs.onopen = () => {
+            try {
+              this.probeWs.close();
+            } catch (e) {}
+            this.probeWs = null;
+            done(true);
+          };
+          this.probeWs.onerror = () => done(false, new Error("ntfy WS error"));
+          this.probeWs.onclose = () => {
+            if (!settled) done(false, new Error("ntfy WS closed"));
+          };
+        } catch (err) {
+          done(false, err);
+        }
+      });
+    }
+
+    subscribe(topic) {
+      if (this.closed || this.sockets.has(topic)) return;
+      const safe = this._safeTopic(topic);
+      try {
+        const ws = new WebSocket(`${this.baseWs}/${safe}/ws`);
+        this.sockets.set(topic, ws);
+        ws.onmessage = (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            if (d && d.event === "message" && typeof d.message === "string") {
+              if (this.onMessage) this.onMessage(topic, d.message);
+            }
+          } catch (e) {}
+        };
+        ws.onclose = () => {
+          this.sockets.delete(topic);
+          if (!this.closed) {
+            setTimeout(() => {
+              if (!this.closed && !this.sockets.has(topic)) {
+                this.subscribe(topic);
+              }
+            }, 2500);
+          }
+        };
+      } catch (e) {}
+    }
+
+    publishRaw(topic, strPayload) {
+      if (this.closed || !this.connected) return;
+      if (strPayload.length > 3900) return;
+      const safe = this._safeTopic(topic);
+      fetch(`${this.baseHttp}/${safe}?cache=no`, {
+        method: "POST",
+        body: strPayload,
+      }).catch(() => {});
+    }
+
+    publish(topic, obj) {
+      this.publishRaw(topic, typeof obj === "string" ? obj : JSON.stringify(obj));
+    }
+
+    close() {
+      this.closed = true;
+      this.connected = false;
+      try {
+        if (this.probeWs) this.probeWs.close();
+      } catch (e) {}
+      this.probeWs = null;
+      for (const ws of this.sockets.values()) {
+        try {
+          ws.close();
+        } catch (e) {}
+      }
+      this.sockets.clear();
+    }
+  }
+
+  // Мульти-шина: держит все доступные ретрансляторы одновременно и маршрутизирует пакеты по общему рабочему каналу
+  class MultiRelayBus {
+    constructor(clientId) {
+      this.clientId = clientId;
+      this.entries = [];
+      this.topics = new Set();
+      this.seen = new Map();
+      this.closed = false;
+      this.onMessage = null;
+      this.onClose = null;
+      this.onRelayAdded = null;
+    }
+
+    get connected() {
+      return this.entries.some((e) => e.cli.connected);
+    }
+
+    get bufferedAmount() {
+      const fast = this.getFastClient();
+      return fast ? fast.bufferedAmount : 0;
+    }
+
+    get connectMs() {
+      return this.entries.length > 0 ? this.entries[0].cli.connectMs : 0;
+    }
+
+    get activeNames() {
+      return this.entries
+        .filter((e) => e.cli.connected)
+        .map((e) => e.relay.name);
+    }
+
+    getFastClient(preferredCode = "") {
+      if (preferredCode) {
+        const pref = this.entries.find(
+          (e) =>
+            e.relay.code === preferredCode &&
+            e.cli.connected &&
+            !e.relay.signalingOnly,
+        );
+        if (pref) return pref.cli;
+      }
+      const full = this.entries.find(
+        (e) => e.cli.connected && !e.relay.signalingOnly,
+      );
+      return full ? full.cli : null;
+    }
+
+    _attachEntry(relay, cli) {
+      if (this.closed) {
+        cli.close();
+        return;
+      }
+      const entry = { relay, cli };
+      this.entries.push(entry);
+      cli.onMessage = (topic, raw) => {
+        const now = performance.now();
+        const key = `${topic}|${raw}`;
+        const prev = this.seen.get(key);
+        if (prev && now - prev < 500) return;
+        this.seen.set(key, now);
+        if (this.seen.size > 160) {
+          for (const [k, ts] of this.seen.entries()) {
+            if (now - ts > 600) this.seen.delete(k);
+          }
+        }
+        if (this.onMessage) this.onMessage(topic, raw, relay.code);
+      };
+      cli.onClose = () => {
+        if (!this.closed && !this.connected && this.onClose) {
+          this.onClose();
+        }
+      };
+      for (const t of this.topics) cli.subscribe(t);
+      if (this.onRelayAdded) this.onRelayAdded(entry);
+    }
+
+    connectAll(timeoutMs = 7000) {
+      return new Promise((resolve, reject) => {
+        let resolved = false;
+        let failed = 0;
+        let deferredNtfy = null;
+
+        const finish = () => {
+          if (resolved || this.closed) return;
+          resolved = true;
+          if (deferredNtfy) {
+            clearTimeout(deferredNtfy);
+            deferredNtfy = null;
+          }
+          resolve(this);
+        };
+
+        for (const relay of SIGNAL_RELAYS) {
+          const cli =
+            relay.kind === "ntfy"
+              ? new NtfyRelayClient(
+                  relay.baseHttp,
+                  relay.baseWs,
+                  `${this.clientId}_${relay.code}`,
+                )
+              : new MiniMqttClient(relay.url, `${this.clientId}_${relay.code}`, {
+                  username: relay.username,
+                  password: relay.password,
+                });
+
+          cli
+            .connect(timeoutMs)
+            .then(() => {
+              if (this.closed) {
+                cli.close();
+                return;
+              }
+              this._attachEntry(relay, cli);
+              if (!resolved) {
+                if (!relay.signalingOnly) finish();
+                else if (!deferredNtfy) {
+                  deferredNtfy = setTimeout(finish, 400);
+                }
+              }
+            })
+            .catch(() => {
+              failed++;
+              if (failed === SIGNAL_RELAYS.length && !resolved) {
+                if (this.entries.length > 0) finish();
+                else reject(new Error("Все ретрансляторы недоступны"));
+              }
+            });
+        }
+      });
+    }
+
+    subscribe(topic) {
+      this.topics.add(topic);
+      for (const e of this.entries) {
+        if (e.cli.connected) e.cli.subscribe(topic);
+      }
+    }
+
+    // Сигнальные сообщения (join/offer/answer/ice/voice) рассылаются по ВСЕМ открытым ретрансляторам
+    publish(topic, obj) {
+      const str = typeof obj === "string" ? obj : JSON.stringify(obj);
+      if (this.closed) return;
+      for (const e of this.entries) {
+        if (e.cli.connected) e.cli.publishRaw(topic, str);
+      }
+    }
+
+    // Игровые сообщения: в режиме fast шлём по проверенному общему каналу, в контрольном — по всем доступным
+    publishRaw(topic, strPayload, preferredCode = "", broadcastControl = false) {
+      if (this.closed) return;
+      if (!broadcastControl) {
+        const fastCli = this.getFastClient(preferredCode);
+        if (fastCli) {
+          fastCli.publishRaw(topic, strPayload);
+          return;
+        }
+      }
+      let sentFull = false;
+      if (preferredCode) {
+        const pref = this.entries.find(
+          (e) => e.relay.code === preferredCode && e.cli.connected,
+        );
+        if (pref && !pref.relay.signalingOnly) {
+          pref.cli.publishRaw(topic, strPayload);
+          sentFull = true;
+        }
+      }
+      if (!sentFull) {
+        for (const e of this.entries) {
+          if (e.cli.connected && !e.relay.signalingOnly) {
+            e.cli.publishRaw(topic, strPayload);
+            sentFull = true;
+          }
+        }
+      }
+      if (broadcastControl && (!sentFull || preferredCode === "N")) {
+        for (const e of this.entries) {
+          if (e.cli.connected && e.relay.signalingOnly) {
+            e.cli.publishRaw(topic, strPayload);
+          }
+        }
+      }
+    }
+
+    close() {
+      this.closed = true;
+      for (const e of this.entries) {
+        try {
+          e.cli.close();
+        } catch (err) {}
+      }
+      this.entries = [];
+      this.topics.clear();
+      this.seen.clear();
     }
   }
 
@@ -4093,7 +4602,7 @@
       if (this.peers.has(peerId)) return this.peers.get(peerId);
       if (typeof RTCPeerConnection === "undefined") return null;
 
-      const pc = new RTCPeerConnection(ICE_CONFIG);
+      const pc = new RTCPeerConnection(refreshIceConfig());
       const entry = {
         pc,
         remoteDescSet: false,
@@ -4313,6 +4822,8 @@
       this.clientDcFast = null;
       this.clientDcFastOpen = false;
       this.clientIceMode = "";
+      this.clientRelayCode = "";
+      this.clientWebRtcFallbackTimer = null;
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -4485,7 +4996,12 @@
       }
       if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
         if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
-        this.mqtt.publishRaw(entry.clientTopic, mqttStr || `{"_app":${jsonStr}}`);
+        this.mqtt.publishRaw(
+          entry.clientTopic,
+          mqttStr || `{"_app":${jsonStr}}`,
+          entry.relayCode || "",
+          !fast,
+        );
       }
     }
 
@@ -4520,6 +5036,8 @@
         this.mqtt.publishRaw(
           this.topicHost,
           `{"from":"${this.clientId}","_app":${jsonStr}}`,
+          this.clientRelayCode || "",
+          !fast,
         );
       }
     }
@@ -4566,6 +5084,10 @@
         clearInterval(this.joinRetryTimer);
         this.joinRetryTimer = null;
       }
+      if (this.clientWebRtcFallbackTimer) {
+        clearTimeout(this.clientWebRtcFallbackTimer);
+        this.clientWebRtcFallbackTimer = null;
+      }
 
       if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
         try {
@@ -4610,6 +5132,7 @@
       this.clientDcFast = null;
       this.clientDcFastOpen = false;
       this.clientIceMode = "";
+      this.clientRelayCode = "";
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -4656,57 +5179,18 @@
       if (stEl) stEl.textContent = "";
     }
 
-    // Параллельно пингует все брокеры и выбирает самый быстрый
-    _raceFastestBroker(clientId, myGen) {
-      return new Promise((resolve, reject) => {
-        let winner = null;
-        let failed = 0;
-        const attempts = [];
-
-        for (const broker of MQTT_BROKERS) {
-          const cli = new MiniMqttClient(
-            broker.url,
-            `${clientId}_${broker.code}`,
-          );
-          attempts.push(cli);
-          cli
-            .connect(5500)
-            .then(() => {
-              if (winner || this.sessionGen !== myGen) {
-                cli.close();
-                return;
-              }
-              winner = { cli, broker };
-              for (const other of attempts) {
-                if (other !== cli) other.close();
-              }
-              resolve(winner);
-            })
-            .catch((err) => {
-              this.log("HOST", `Брокер ${broker.name} недоступен:`, err.message);
-              failed++;
-              if (failed === MQTT_BROKERS.length && !winner) {
-                reject(new Error("Все серверы недоступны"));
-              }
-            });
-        }
-      });
-    }
-
     async hostRoom() {
       this.disconnect();
       const myGen = this.sessionGen;
       this.role = "host";
       this.mySlot = 0;
       this.clientId = "h" + Math.random().toString(36).slice(2, 11);
-      this.setStatus("Подключение к серверу...");
+      this.setStatus("Подключение к сети...");
 
-      let connectedClient = null;
-      let chosenBroker = null;
+      refreshIceConfig();
+      const bus = new MultiRelayBus(this.clientId);
       try {
-        const res = await this._raceFastestBroker(this.clientId, myGen);
-        connectedClient = res.cli;
-        chosenBroker = res.broker;
+        await bus.connectAll(7500);
       } catch (err) {
         if (this.sessionGen === myGen) {
           this.role = "none";
@@ -4719,39 +5203,46 @@
       }
 
       if (this.sessionGen !== myGen) {
-        connectedClient.close();
+        bus.close();
         return;
       }
 
-      this.mqtt = connectedClient;
-      this.broker = chosenBroker;
-      this.roomId = `TEARS-${chosenBroker.code}${randInt(1000, 9999)}`;
+      this.mqtt = bus;
+      this.broker = { name: bus.activeNames.join(" + ") };
+      this.roomId = `TEARS-${randInt(1000, 9999)}`;
       this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
 
-      this.mqtt.onMessage = (topic, raw) => {
+      bus.onMessage = (topic, raw, relayCode) => {
         if (topic === voice.topic) {
           voice.onSignal(raw);
           return;
         }
-        this._onHostMqtt(raw);
+        this._onHostMqtt(raw, relayCode);
       };
-      this.mqtt.onClose = () => {
+      bus.onClose = () => {
         if (this.sessionGen !== myGen) return;
-        this.log("HOST", "Сигнальный сервер отключился");
+        this.log("HOST", "Все сигнальные серверы отключились");
         if (gameState === STATE.MENU) {
           this.setStatus("Потеряна связь с сервером лобби. Пересоздай комнату.", true);
         }
       };
+      bus.onRelayAdded = () => {
+        if (this.sessionGen !== myGen) return;
+        this.broker = { name: bus.activeNames.join(" + ") };
+        if (gameState === STATE.MENU && this.conns.size === 0) {
+          this.setStatus(`Комната открыта (${this.broker.name})`);
+        }
+      };
 
-      this.mqtt.subscribe(this.topicHost);
-      voice.joinRoom(this.mqtt, this.roomId, this.clientId);
+      bus.subscribe(this.topicHost);
+      voice.joinRoom(bus, this.roomId, this.clientId);
       this.log(
         "HOST",
         "Комната открыта:",
         this.roomId,
-        "через",
-        chosenBroker.name,
-        `(${connectedClient.connectMs}ms)`,
+        "каналы:",
+        this.broker.name,
+        `(${bus.connectMs}ms)`,
       );
 
       document.getElementById("mp-room-code").textContent = this.roomId;
@@ -4770,8 +5261,65 @@
       this.lobbyHostReady = false;
       this.syncLobby();
       this.setStatus(
-        `Комната открыта (${chosenBroker.name}, ${connectedClient.connectMs} мс)`,
+        `Комната открыта (${this.broker.name}, ${bus.connectMs} мс)`,
       );
+    }
+
+    _attachHostPc(slot, entry) {
+      if (typeof RTCPeerConnection === "undefined") {
+        entry.pc = null;
+        return;
+      }
+      if (entry.pc) {
+        try {
+          entry.pc.close();
+        } catch (e) {}
+      }
+      entry.dc = null;
+      entry.dcOpen = false;
+      entry.dcFast = null;
+      entry.dcFastOpen = false;
+      entry.remoteDescSet = false;
+      entry.iceQueue = [];
+
+      const pc = new RTCPeerConnection(refreshIceConfig());
+      entry.pc = pc;
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && this.mqtt && this.mqtt.connected && !entry.closed) {
+          this.mqtt.publish(entry.clientTopic, {
+            _sig: "ice",
+            candidate: ev.candidate,
+          });
+        }
+      };
+      pc.ondatachannel = (ev) => {
+        const dc = ev.channel;
+        const isFast = dc.label === "fast";
+        if (isFast) entry.dcFast = dc;
+        else entry.dc = dc;
+
+        dc.onopen = () => {
+          if (isFast) entry.dcFastOpen = true;
+          else entry.dcOpen = true;
+          this._inspectIceType(pc, (mode) => {
+            entry.iceMode = mode;
+          });
+          this.log(
+            `HOST-P${slot + 1}`,
+            `WebRTC ${dc.label} канал открыт!`,
+          );
+        };
+        dc.onclose = () => {
+          if (isFast) entry.dcFastOpen = false;
+          else entry.dcOpen = false;
+        };
+        dc.onmessage = (mev) => {
+          entry.lastSeen = performance.now();
+          try {
+            this.onHostData(slot, JSON.parse(mev.data));
+          } catch (e) {}
+        };
+      };
     }
 
     _findSlotByPeer(peerId) {
@@ -4781,7 +5329,7 @@
       return -1;
     }
 
-    async _onHostMqtt(raw) {
+    async _onHostMqtt(raw, relayCode = "") {
       let msg;
       try {
         msg = JSON.parse(raw);
@@ -4798,6 +5346,9 @@
         if (slot !== -1) {
           const existing = this.conns.get(slot);
           existing.lastSeen = performance.now();
+          if (relayCode && (relayCode !== "N" || !existing.relayCode)) {
+            existing.relayCode = relayCode;
+          }
           existing.lastStaticSig = "";
           this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
           this.sendToSlot(slot, { type: "welcome", slot });
@@ -4825,15 +5376,12 @@
         }
 
         slot = freeSlot;
-        const pc =
-          typeof RTCPeerConnection !== "undefined"
-            ? new RTCPeerConnection(ICE_CONFIG)
-            : null;
         const self = this;
         const entry = {
           peerId: fromId,
           clientTopic,
-          pc,
+          relayCode: relayCode || "",
+          pc: null,
           dc: null,
           dcOpen: false,
           dcFast: null,
@@ -4867,45 +5415,7 @@
           close: () => self._closeHostEntry(slot),
         };
         this.conns.set(slot, entry);
-
-        if (pc) {
-          pc.onicecandidate = (ev) => {
-            if (ev.candidate && this.mqtt && this.mqtt.connected && !entry.closed) {
-              this.mqtt.publish(clientTopic, {
-                _sig: "ice",
-                candidate: ev.candidate,
-              });
-            }
-          };
-          pc.ondatachannel = (ev) => {
-            const dc = ev.channel;
-            const isFast = dc.label === "fast";
-            if (isFast) entry.dcFast = dc;
-            else entry.dc = dc;
-
-            dc.onopen = () => {
-              if (isFast) entry.dcFastOpen = true;
-              else entry.dcOpen = true;
-              this._inspectIceType(pc, (mode) => {
-                entry.iceMode = mode;
-              });
-              this.log(
-                `HOST-P${slot + 1}`,
-                `WebRTC ${dc.label} канал открыт!`,
-              );
-            };
-            dc.onclose = () => {
-              if (isFast) entry.dcFastOpen = false;
-              else entry.dcOpen = false;
-            };
-            dc.onmessage = (mev) => {
-              entry.lastSeen = performance.now();
-              try {
-                this.onHostData(slot, JSON.parse(mev.data));
-              } catch (e) {}
-            };
-          };
-        }
+        this._attachHostPc(slot, entry);
 
         this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
         this.sendToSlot(slot, { type: "welcome", slot });
@@ -4919,9 +5429,16 @@
       if (slot === -1) return;
       const entry = this.conns.get(slot);
       entry.lastSeen = performance.now();
+      if (relayCode && (relayCode !== "N" || !entry.relayCode)) {
+        entry.relayCode = relayCode;
+      }
 
-      if (msg._sig === "offer" && entry.pc && msg.sdp) {
+      if (msg._sig === "offer" && msg.sdp) {
         try {
+          if (!entry.pc || msg.reneg || entry.remoteDescSet) {
+            this._attachHostPc(slot, entry);
+          }
+          if (!entry.pc) return;
           await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           entry.remoteDescSet = true;
           while (entry.iceQueue.length > 0) {
@@ -5013,7 +5530,8 @@
     }
 
     async joinRoom(targetId) {
-      const cleanId = (targetId || "").trim().toUpperCase();
+      let cleanId = (targetId || "").trim().toUpperCase();
+      if (/^\d{4}$/.test(cleanId)) cleanId = `TEARS-${cleanId}`;
       if (!cleanId) {
         this.setStatus("Введите код комнаты", true);
         return;
@@ -5024,19 +5542,16 @@
       this.roomId = cleanId;
       this.clientId = "c" + Math.random().toString(36).slice(2, 11);
 
-      const m = cleanId.match(/^TEARS-([EHM])\d+$/);
-      const broker =
-        (m && MQTT_BROKERS.find((b) => b.code === m[1])) || MQTT_BROKERS[0];
-
-      this.setStatus(`Подключение к ${cleanId} (${broker.name})...`);
-      const cli = new MiniMqttClient(broker.url, this.clientId);
+      refreshIceConfig();
+      this.setStatus(`Подключение к ${cleanId}...`);
+      const bus = new MultiRelayBus(this.clientId);
       try {
-        await cli.connect(8000);
+        await bus.connectAll(8000);
       } catch (err) {
         if (this.sessionGen === myGen) {
           this.role = "none";
           this.setStatus(
-            `Сервер ${broker.name} недоступен (${err.message}). Проверь интернет.`,
+            "Не удалось подключиться к сети. Проверь мобильный интернет или Wi-Fi.",
             true,
           );
         }
@@ -5044,12 +5559,12 @@
       }
 
       if (this.sessionGen !== myGen) {
-        cli.close();
+        bus.close();
         return;
       }
 
-      this.mqtt = cli;
-      this.broker = broker;
+      this.mqtt = bus;
+      this.broker = { name: bus.activeNames.join(" + ") };
       this.topicHost = `tears_gazyava/${cleanId}/to_host`;
       this.topicSelf = `tears_gazyava/${cleanId}/to_client/${this.clientId}`;
 
@@ -5074,23 +5589,6 @@
         close: () => {},
       };
 
-      this.mqtt.onMessage = (topic, raw) => {
-        if (topic === voice.topic) {
-          voice.onSignal(raw);
-          return;
-        }
-        this._onClientMqtt(raw);
-      };
-      this.mqtt.onClose = () => {
-        if (this.sessionGen !== myGen) return;
-        if (!this.clientDcOpen && !this.clientDcFastOpen) {
-          this._onHostLost();
-        }
-      };
-
-      this.mqtt.subscribe(this.topicSelf);
-      voice.joinRoom(this.mqtt, cleanId, this.clientId);
-
       const sendJoin = () => {
         if (this.sessionGen !== myGen || this.clientJoined) return;
         this.mqtt?.publish(this.topicHost, {
@@ -5099,6 +5597,28 @@
           charId: selectedCharId,
         });
       };
+
+      bus.onMessage = (topic, raw, relayCode) => {
+        if (topic === voice.topic) {
+          voice.onSignal(raw);
+          return;
+        }
+        this._onClientMqtt(raw, relayCode);
+      };
+      bus.onClose = () => {
+        if (this.sessionGen !== myGen) return;
+        if (!this.clientDcOpen && !this.clientDcFastOpen) {
+          this._onHostLost();
+        }
+      };
+      bus.onRelayAdded = () => {
+        if (this.sessionGen !== myGen) return;
+        this.broker = { name: bus.activeNames.join(" + ") };
+        if (!this.clientJoined) sendJoin();
+      };
+
+      bus.subscribe(this.topicSelf);
+      voice.joinRoom(bus, cleanId, this.clientId);
 
       setTimeout(sendJoin, 120);
       this.joinRetryTimer = setInterval(sendJoin, 1500);
@@ -5141,22 +5661,74 @@
       }
     }
 
-    async _startClientWebRTC() {
-      if (typeof RTCPeerConnection === "undefined" || this.pc) return;
+    async _startClientWebRTC(forceRelay = false) {
+      if (typeof RTCPeerConnection === "undefined") return;
+      if (this.pc && !forceRelay) return;
+      const myGen = this.sessionGen;
+      if (this.clientWebRtcFallbackTimer) {
+        clearTimeout(this.clientWebRtcFallbackTimer);
+        this.clientWebRtcFallbackTimer = null;
+      }
+      if (this.pc) {
+        try {
+          this.pc.close();
+        } catch (e) {}
+        this.pc = null;
+        this.clientDc = null;
+        this.clientDcOpen = false;
+        this.clientDcFast = null;
+        this.clientDcFastOpen = false;
+        this.clientRemoteDescSet = false;
+        this.clientIceQueue = [];
+      }
+
+      const retryViaTurn = () => {
+        if (
+          forceRelay ||
+          this.sessionGen !== myGen ||
+          this.clientDcOpen ||
+          this.clientDcFastOpen
+        )
+          return;
+        this.log("CLIENT", "P2P заблокирован NAT — переключаюсь на TURN:443...");
+        this._startClientWebRTC(true);
+      };
+
       try {
-        this.pc = new RTCPeerConnection(ICE_CONFIG);
+        const cfg = {
+          ...refreshIceConfig(),
+          iceTransportPolicy: forceRelay ? "relay" : "all",
+        };
+        const pc = new RTCPeerConnection(cfg);
+        this.pc = pc;
+
+        pc.oniceconnectionstatechange = () => {
+          if (this.pc !== pc) return;
+          if (
+            !forceRelay &&
+            (pc.iceConnectionState === "failed" ||
+              pc.iceConnectionState === "disconnected")
+          ) {
+            retryViaTurn();
+          }
+        };
 
         // Надёжный канал для событий (лобби, способности, смена комнат)
-        this.clientDc = this.pc.createDataChannel("ctrl", { ordered: true });
+        this.clientDc = pc.createDataChannel("ctrl", { ordered: true });
         this.clientDc.onopen = () => {
+          if (this.pc !== pc) return;
           this.clientDcOpen = true;
-          this._inspectIceType(this.pc, (mode) => {
+          if (this.clientWebRtcFallbackTimer) {
+            clearTimeout(this.clientWebRtcFallbackTimer);
+            this.clientWebRtcFallbackTimer = null;
+          }
+          this._inspectIceType(pc, (mode) => {
             this.clientIceMode = mode;
           });
           this.log("CLIENT", "WebRTC ctrl канал открыт!");
         };
         this.clientDc.onclose = () => {
-          this.clientDcOpen = false;
+          if (this.pc === pc) this.clientDcOpen = false;
         };
         this.clientDc.onmessage = (ev) => {
           try {
@@ -5165,19 +5737,24 @@
         };
 
         // Быстрый UDP-подобный канал без задержек повторной доставки (state / input / ping)
-        this.clientDcFast = this.pc.createDataChannel("fast", {
+        this.clientDcFast = pc.createDataChannel("fast", {
           ordered: false,
           maxRetransmits: 0,
         });
         this.clientDcFast.onopen = () => {
+          if (this.pc !== pc) return;
           this.clientDcFastOpen = true;
-          this._inspectIceType(this.pc, (mode) => {
+          if (this.clientWebRtcFallbackTimer) {
+            clearTimeout(this.clientWebRtcFallbackTimer);
+            this.clientWebRtcFallbackTimer = null;
+          }
+          this._inspectIceType(pc, (mode) => {
             this.clientIceMode = mode;
           });
           this.log("CLIENT", "WebRTC fast (UDP) канал открыт!");
         };
         this.clientDcFast.onclose = () => {
-          this.clientDcFastOpen = false;
+          if (this.pc === pc) this.clientDcFastOpen = false;
         };
         this.clientDcFast.onmessage = (ev) => {
           try {
@@ -5185,7 +5762,8 @@
           } catch (e) {}
         };
 
-        this.pc.onicecandidate = (ev) => {
+        pc.onicecandidate = (ev) => {
+          if (this.pc !== pc) return;
           if (ev.candidate && this.mqtt && this.mqtt.connected) {
             this.mqtt.publish(this.topicHost, {
               _sig: "ice",
@@ -5194,19 +5772,25 @@
             });
           }
         };
-        const offer = await this.pc.createOffer();
-        await this.pc.setLocalDescription(offer);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
         this.mqtt?.publish(this.topicHost, {
           _sig: "offer",
           from: this.clientId,
-          sdp: this.pc.localDescription,
+          sdp: pc.localDescription,
+          reneg: forceRelay,
+          forceRelay,
         });
+
+        if (!forceRelay) {
+          this.clientWebRtcFallbackTimer = setTimeout(retryViaTurn, 5500);
+        }
       } catch (err) {
         this.log("CLIENT", "WebRTC init err (работает Relay):", err);
       }
     }
 
-    async _onClientMqtt(raw) {
+    async _onClientMqtt(raw, relayCode = "") {
       let msg;
       try {
         msg = JSON.parse(raw);
@@ -5214,6 +5798,9 @@
         return;
       }
       if (!msg) return;
+      if (relayCode && (relayCode !== "N" || !this.clientRelayCode)) {
+        this.clientRelayCode = relayCode;
+      }
 
       if (msg._sig === "joined") {
         if (!this.clientJoined) {
@@ -5226,7 +5813,7 @@
             clearInterval(this.joinRetryTimer);
             this.joinRetryTimer = null;
           }
-          this._startClientWebRTC();
+          this._startClientWebRTC(false);
         }
         return;
       }
@@ -10233,7 +10820,7 @@
             this.geo.ring,
             this.getMat("#ffd166", {
               emissive: "#ffd166",
-              opacity: clamp(game.roomGraceTimer * 0.55, 0.15, 0.65),
+              opacity: clamp((game.roomGraceTimer / 0.5) * 0.65, 0.15, 0.65),
               side: THREE.DoubleSide,
             }),
             1.15,
@@ -10870,6 +11457,7 @@
       this.levelUpWaiting = [];
       this.roomTransition = 0;
       this.roomGraceTimer = 0;
+      this.timeFreezeTimer = 0;
       this.renderer3d =
         window.renderer3d || (window.renderer3d = new Renderer3D());
       this.initPlayer();
@@ -11493,7 +12081,7 @@
         currentRoomKey: this.currentRoomKey,
         kills: this.kills,
         secretsFound: this.secretsFound,
-        roomGraceTimer: r1(this.roomGraceTimer),
+        roomGraceTimer: Math.round((this.roomGraceTimer || 0) * 100) / 100,
         gameState,
         player: {
           x: r1(p.x),
@@ -12062,7 +12650,8 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
-      this.roomGraceTimer = 0.65;
+      this.roomGraceTimer = 0;
+      this.timeFreezeTimer = 0;
       const theme = FLOOR_THEMES[index % FLOOR_THEMES.length];
       const suffix = index >= 4 ? ` (NG+${Math.floor(index / 4)})` : "";
       this.showBanner(
@@ -12135,7 +12724,8 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
-      this.roomGraceTimer = 1.05;
+      this.roomGraceTimer = 0.5;
+      this.timeFreezeTimer = 0;
       this.showBanner(
         end.bossName.toUpperCase(),
         "Финальный босс",
@@ -12669,7 +13259,7 @@
         this.addFloatText(actor.x, actor.y - 26, "НЕУЯЗВИМОСТЬ 6с!", "#4cc9f0");
       } else if (u.id === "time_freeze") {
         this.enemyShots = [];
-        this.roomGraceTimer = Math.max(this.roomGraceTimer, 4.0);
+        this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 4.0);
         for (const e of room.enemies) e.slowTimer = Math.max(e.slowTimer, 6.0);
         this.shockwaves.push({
           x: actor.x,
@@ -12757,6 +13347,8 @@
       if (this.roomTransition > 0) this.roomTransition -= dt;
       if (this.roomGraceTimer > 0)
         this.roomGraceTimer = Math.max(0, this.roomGraceTimer - dt);
+      if (this.timeFreezeTimer > 0)
+        this.timeFreezeTimer = Math.max(0, this.timeFreezeTimer - dt);
 
       if (p.shootCd > 0) p.shootCd -= dt;
       if (p.invuln > 0) p.invuln -= dt;
@@ -13184,17 +13776,15 @@
           }
 
           // Рубим врагов
-          if (this.roomGraceTimer <= 0) {
-            for (let j = room.enemies.length - 1; j >= 0; j--) {
-              const e = room.enemies[j];
-              if (!e || e.jumpHeight > 22) continue;
-              if (
-                (e._orbCd || 0) <= 0 &&
-                Math.hypot(e.x - bx, e.y - by) < e.r + 14
-              ) {
-                e._orbCd = 0.28;
-                this.damageEnemy(e, bladeDmg, "#e5e5e5", false);
-              }
+          for (let j = room.enemies.length - 1; j >= 0; j--) {
+            const e = room.enemies[j];
+            if (!e || e.jumpHeight > 22) continue;
+            if (
+              (e._orbCd || 0) <= 0 &&
+              Math.hypot(e.x - bx, e.y - by) < e.r + 14
+            ) {
+              e._orbCd = 0.28;
+              this.damageEnemy(e, bladeDmg, "#e5e5e5", false);
             }
           }
         }
@@ -13844,7 +14434,7 @@
         if (!dead) {
           for (const pl of living) {
             if (Math.hypot(s.x - pl.x, s.y - pl.y) < s.r + pl.r) {
-              if (pl.bkbTimer > 0) {
+              if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) {
                 this.spawnParticles(s.x, s.y, "#ffd166", 6, 80);
                 dead = true;
               } else if (pl.rollTimer <= 0) {
@@ -13956,7 +14546,7 @@
     }
 
     updateEnemies(dt, room) {
-      if (this.roomGraceTimer > 0) {
+      if (this.timeFreezeTimer > 0) {
         for (const e of room.enemies) {
           if (!e) continue;
           e.vx = 0;
@@ -14346,9 +14936,11 @@
           const dist = Math.hypot(dx, dy) || 0.001;
           const minDist = a.r + pl.r;
           if (dist < minDist) {
-            if (pl.slot === 0)
-              this.hurtPlayer(1, `Повержен врагом: ${a.name || a.kind}`);
-            else this.hurtRemotePlayer(pl, 1);
+            if (this.roomGraceTimer <= 0) {
+              if (pl.slot === 0)
+                this.hurtPlayer(1, `Повержен врагом: ${a.name || a.kind}`);
+              else this.hurtRemotePlayer(pl, 1);
+            }
             const overlap = minDist - dist;
             a.x = clamp(
               a.x + (dx / dist) * overlap,
@@ -15304,7 +15896,8 @@
         this.enemyShots = [];
         this.bombs = [];
         this.roomTransition = 0.2;
-        this.roomGraceTimer = 1.05;
+        this.roomGraceTimer = nextRoom.enemies.length > 0 ? 0.5 : 0;
+        this.timeFreezeTimer = 0;
         return true;
       };
 
