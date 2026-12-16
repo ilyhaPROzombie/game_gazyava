@@ -3342,18 +3342,22 @@
   }
 
   // ====================================================================
-  // СЕТЕВОЙ МЕНЕДЖЕР (LOW-LATENCY: DUAL WEBRTC + MULTI-RELAY 443 + TURN:443)
+  // СЕТЕВОЙ МЕНЕДЖЕР (ЧИСТЫЙ WEBRTC ИЗ ВЕРСИИ С ВОЙС-ЧАТОМ + MULTI-RELAY VPN/NO-VPN)
   // ====================================================================
-  const FAST_STUN_SERVERS = [
+  const ICE_SERVERS = [
     { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
-    { urls: "stun:stun.nextcloud.com:443" },
     { urls: "stun:stun.sipnet.ru:3478" },
-  ];
-
-  const STATIC_TURN_SERVERS = [
+    { urls: "stun:stun.relay.metered.ca:80" },
     {
-      urls: "turns:openrelay.metered.ca:443?transport=tcp",
+      urls: "turn:openrelay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443",
       username: "openrelayproject",
       credential: "openrelayproject",
     },
@@ -3363,158 +3367,25 @@
       credential: "openrelayproject",
     },
     {
-      urls: "turn:openrelay.metered.ca:80",
+      urls: "turns:openrelay.metered.ca:443?transport=tcp",
       username: "openrelayproject",
       credential: "openrelayproject",
     },
   ];
 
   const ICE_CONFIG = {
-    iceCandidatePoolSize: 2,
+    iceCandidatePoolSize: 6,
     iceTransportPolicy: "all",
-    iceServers: FAST_STUN_SERVERS.slice(),
+    iceServers: ICE_SERVERS,
   };
 
-  // Компактный SHA-1 / HMAC-SHA1 для динамического TURN:443 (работает и по HTTPS, и локально по file://)
-  function _sha1Bytes(msgBytes) {
-    const ml = msgBytes.length;
-    const bitLen = ml * 8;
-    const padLen = (ml + 9 + 63) & ~63;
-    const buf = new Uint8Array(padLen);
-    buf.set(msgBytes);
-    buf[ml] = 0x80;
-    const dv = new DataView(buf.buffer);
-    dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
-    dv.setUint32(padLen - 4, bitLen >>> 0, false);
-
-    let h0 = 0x67452301,
-      h1 = 0xefcdab89,
-      h2 = 0x98badcfe,
-      h3 = 0x10325476,
-      h4 = 0xc3d2e1f0;
-    const w = new Uint32Array(80);
-
-    for (let off = 0; off < padLen; off += 64) {
-      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
-      for (let i = 16; i < 80; i++) {
-        const v = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
-        w[i] = ((v << 1) | (v >>> 31)) >>> 0;
-      }
-      let a = h0,
-        b = h1,
-        c = h2,
-        d = h3,
-        e = h4;
-      for (let i = 0; i < 80; i++) {
-        let f, k;
-        if (i < 20) {
-          f = (b & c) | (~b & d);
-          k = 0x5a827999;
-        } else if (i < 40) {
-          f = b ^ c ^ d;
-          k = 0x6ed9eba1;
-        } else if (i < 60) {
-          f = (b & c) | (b & d) | (c & d);
-          k = 0x8f1bbcdc;
-        } else {
-          f = b ^ c ^ d;
-          k = 0xca62c1d6;
-        }
-        const temp = ((((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0);
-        e = d;
-        d = c;
-        c = ((b << 30) | (b >>> 2)) >>> 0;
-        b = a;
-        a = temp;
-      }
-      h0 = (h0 + a) >>> 0;
-      h1 = (h1 + b) >>> 0;
-      h2 = (h2 + c) >>> 0;
-      h3 = (h3 + d) >>> 0;
-      h4 = (h4 + e) >>> 0;
-    }
-    const out = new Uint8Array(20);
-    const odv = new DataView(out.buffer);
-    odv.setUint32(0, h0, false);
-    odv.setUint32(4, h1, false);
-    odv.setUint32(8, h2, false);
-    odv.setUint32(12, h3, false);
-    odv.setUint32(16, h4, false);
-    return out;
-  }
-
-  function _hmacSha1Base64(secretStr, msgStr) {
-    const enc = new TextEncoder();
-    let key = enc.encode(secretStr);
-    const msg = enc.encode(msgStr);
-    if (key.length > 64) key = _sha1Bytes(key);
-    const oPad = new Uint8Array(64 + 20);
-    const iPad = new Uint8Array(64 + msg.length);
-    for (let i = 0; i < 64; i++) {
-      const kb = i < key.length ? key[i] : 0;
-      oPad[i] = kb ^ 0x5c;
-      iPad[i] = kb ^ 0x36;
-    }
-    iPad.set(msg, 64);
-    oPad.set(_sha1Bytes(iPad), 64);
-    const digest = _sha1Bytes(oPad);
-    let bin = "";
-    for (let i = 0; i < digest.length; i++)
-      bin += String.fromCharCode(digest[i]);
-    return btoa(bin);
-  }
-
-  function buildDynamicTurn() {
-    try {
-      const exp = Math.floor(Date.now() / 1000) + 43200;
-      const username = `${exp}:tears`;
-      const credential = _hmacSha1Base64("openrelayprojectsecret", username);
-      return [
-        {
-          urls: "turns:staticauth.openrelay.metered.ca:443?transport=tcp",
-          username,
-          credential,
-        },
-        {
-          urls: "turn:staticauth.openrelay.metered.ca:443?transport=tcp",
-          username,
-          credential,
-        },
-        {
-          urls: "turn:staticauth.openrelay.metered.ca:443",
-          username,
-          credential,
-        },
-        {
-          urls: "turn:staticauth.openrelay.metered.ca:80",
-          username,
-          credential,
-        },
-      ];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  // Лёгкий набор (<=5 серверов) для мгновенного P2P, расширенный TURN:443 — только при строгом NAT
   function refreshIceConfig(forceRelay = false) {
-    const dynTurn = buildDynamicTurn();
-    if (forceRelay) {
-      return {
-        iceCandidatePoolSize: 2,
-        iceTransportPolicy: "relay",
-        iceServers: [...dynTurn, ...STATIC_TURN_SERVERS],
-      };
-    }
-    const primaryTurn = dynTurn.length > 0 ? dynTurn[0] : STATIC_TURN_SERVERS[0];
-    ICE_CONFIG.iceServers = [...FAST_STUN_SERVERS, primaryTurn];
     return {
-      iceCandidatePoolSize: 2,
-      iceTransportPolicy: "all",
-      iceServers: ICE_CONFIG.iceServers.slice(),
+      iceCandidatePoolSize: 6,
+      iceTransportPolicy: forceRelay ? "relay" : "all",
+      iceServers: ICE_SERVERS,
     };
   }
-  refreshIceConfig(false);
 
   // Сигнальные ретрансляторы (автовыбор минимального пинга + 443-портовый резерв без VPN)
   const SIGNAL_RELAYS = [
@@ -3911,7 +3782,7 @@
 
     publishRaw(topic, strPayload) {
       if (this.closed || !this.connected) return;
-      if (strPayload.length > 3900) return;
+      if (strPayload.length > 4096) return;
       const safe = this._safeTopic(topic);
       fetch(`${this.baseHttp}/${safe}?cache=no`, {
         method: "POST",
@@ -4862,9 +4733,11 @@
       this.clientIceMode = "";
       this.clientRelayCode = "";
       this.clientRelayRtt = Infinity;
+      this.clientRelayRtts = new Map();
+      this.clientHasMqttHost = false;
       this.clientOfferId = 0;
-      this.clientIceBatch = [];
-      this.clientIceBatchTimer = null;
+      this.relayReprobeTimeout = null;
+      this.relayProbeTimer = 0;
       this.clientWebRtcFallbackTimer = null;
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
@@ -5037,7 +4910,7 @@
         }
       }
       if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 6144) return;
+        if (checkBuffer && this.mqtt.bufferedAmount > 8192) return;
         this.mqtt.publishRaw(
           entry.clientTopic,
           mqttStr || `{"_app":${jsonStr}}`,
@@ -5074,7 +4947,7 @@
         }
       }
       if (this.mqtt && this.mqtt.connected && this.topicHost) {
-        if (checkBuffer && this.mqtt.bufferedAmount > 6144) return;
+        if (checkBuffer && this.mqtt.bufferedAmount > 8192) return;
         this.mqtt.publishRaw(
           this.topicHost,
           `{"from":"${this.clientId}","_app":${jsonStr}}`,
@@ -5104,10 +4977,6 @@
       entry.closed = true;
       entry.dcOpen = false;
       entry.dcFastOpen = false;
-      if (entry.iceBatchTimer) {
-        clearTimeout(entry.iceBatchTimer);
-        entry.iceBatchTimer = null;
-      }
       try {
         if (entry.dcFast) entry.dcFast.close();
       } catch (e) {}
@@ -5134,11 +5003,10 @@
         clearTimeout(this.clientWebRtcFallbackTimer);
         this.clientWebRtcFallbackTimer = null;
       }
-      if (this.clientIceBatchTimer) {
-        clearTimeout(this.clientIceBatchTimer);
-        this.clientIceBatchTimer = null;
+      if (this.relayReprobeTimeout) {
+        clearTimeout(this.relayReprobeTimeout);
+        this.relayReprobeTimeout = null;
       }
-      this.clientIceBatch = [];
 
       if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
         try {
@@ -5185,7 +5053,10 @@
       this.clientIceMode = "";
       this.clientRelayCode = "";
       this.clientRelayRtt = Infinity;
+      this.clientRelayRtts.clear();
+      this.clientHasMqttHost = false;
       this.clientOfferId = 0;
+      this.relayProbeTimer = 0;
       this.clientJoined = false;
       this.clientRemoteDescSet = false;
       this.clientIceQueue = [];
@@ -5318,16 +5189,11 @@
       );
     }
 
-    _attachHostPc(slot, entry, forceRelay = false, offerId = 0) {
+    _attachHostPc(slot, entry, offerId = 0) {
       if (typeof RTCPeerConnection === "undefined") {
         entry.pc = null;
         return;
       }
-      if (entry.iceBatchTimer) {
-        clearTimeout(entry.iceBatchTimer);
-        entry.iceBatchTimer = null;
-      }
-      entry.iceBatch = [];
       if (entry.pc) {
         try {
           entry.pc.close();
@@ -5338,39 +5204,26 @@
       entry.dcFast = null;
       entry.dcFastOpen = false;
       entry.remoteDescSet = false;
-      entry.iceQueue = [];
+      // Сохраняем ранние ICE-кандидаты, успевшие прийти по более быстрому каналу раньше offer
+      entry.iceQueue = (entry.iceQueue || []).filter(
+        (item) => !item.oid || !offerId || item.oid === offerId,
+      );
 
-      const pc = new RTCPeerConnection(refreshIceConfig(forceRelay));
+      // Хост всегда остаётся в режиме "all" (P2P + TURN), даже если клиент делает retry через TURN
+      const pc = new RTCPeerConnection(refreshIceConfig(false));
       entry.pc = pc;
       const myOid = offerId;
-
-      const flushHostIce = () => {
-        entry.iceBatchTimer = null;
-        if (!entry.iceBatch || entry.iceBatch.length === 0 || entry.closed) return;
-        const list = entry.iceBatch.splice(0, entry.iceBatch.length);
-        const prefCode =
-          entry.relayLocked && entry.relayCode !== "N" ? entry.relayCode : "";
-        this.mqtt?.publish(
-          entry.clientTopic,
-          { _sig: "ice_batch", oid: myOid, list },
-          prefCode,
-          !this.mqtt?.hasFullRelay(),
-        );
-      };
 
       pc.onicecandidate = (ev) => {
         if (entry.pc !== pc || entry.closed) return;
         if (ev.candidate && this.mqtt && this.mqtt.connected) {
-          entry.iceBatch.push(ev.candidate);
-          if (!entry.iceBatchTimer) {
-            entry.iceBatchTimer = setTimeout(flushHostIce, 45);
-          }
-        } else if (!ev.candidate) {
-          if (entry.iceBatchTimer) {
-            clearTimeout(entry.iceBatchTimer);
-            entry.iceBatchTimer = null;
-          }
-          flushHostIce();
+          const needNtfy = !this.mqtt.hasFullRelay() || !entry.hasMqttPeer;
+          this.mqtt.publish(
+            entry.clientTopic,
+            { _sig: "ice", oid: myOid, candidate: ev.candidate },
+            "",
+            needNtfy,
+          );
         }
       };
       pc.ondatachannel = (ev) => {
@@ -5470,9 +5323,8 @@
           clientTopic,
           relayCode: relayCode || "",
           relayLocked: false,
+          hasMqttPeer: !!(relayCode && relayCode !== "N"),
           lastOfferId: 0,
-          iceBatch: [],
-          iceBatchTimer: null,
           pc: null,
           dc: null,
           dcOpen: false,
@@ -5520,13 +5372,11 @@
       if (slot === -1) return;
       const entry = this.conns.get(slot);
       entry.lastSeen = performance.now();
-      if (
-        !entry.relayLocked &&
-        relayCode &&
-        !entry.relayCode &&
-        relayCode !== "N"
-      ) {
-        entry.relayCode = relayCode;
+      if (relayCode && relayCode !== "N") {
+        entry.hasMqttPeer = true;
+        if (!entry.relayLocked && !entry.relayCode) {
+          entry.relayCode = relayCode;
+        }
       }
 
       if (msg._sig === "r_probe") {
@@ -5550,27 +5400,28 @@
 
       if (msg._sig === "offer" && msg.sdp) {
         const oid = msg.oid || 1;
-        // Игнорируем дубликат уже обработанного offer с другого ретранслятора — не ломаем P2P!
+        // Игнорируем дубликат уже обработанного offer с другого ретранслятора — не ломаем P2P
         if (entry.lastOfferId && oid <= entry.lastOfferId) {
           return;
         }
         entry.lastOfferId = oid;
         try {
-          this._attachHostPc(slot, entry, !!msg.forceRelay, oid);
+          this._attachHostPc(slot, entry, oid);
           const pc = entry.pc;
           if (!pc) return;
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           if (entry.pc !== pc) return;
           entry.remoteDescSet = true;
           while (entry.iceQueue.length > 0) {
-            const c = entry.iceQueue.shift();
-            pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+            const item = entry.iceQueue.shift();
+            if (item && item.candidate) {
+              pc.addIceCandidate(new RTCIceCandidate(item.candidate)).catch(() => {});
+            }
           }
           const ans = await pc.createAnswer();
           await pc.setLocalDescription(ans);
           if (entry.pc !== pc) return;
-          const prefCode =
-            entry.relayLocked && entry.relayCode !== "N" ? entry.relayCode : "";
+          // Шлём answer по всем открытым каналам (включая 443-резерв), чтобы он точно дошёл при любом NAT/VPN
           this.mqtt?.publish(
             clientTopic,
             {
@@ -5578,27 +5429,21 @@
               oid,
               sdp: pc.localDescription,
             },
-            prefCode,
-            !this.mqtt?.hasFullRelay(),
+            "",
+            true,
           );
         } catch (err) {
           this.log(`HOST-P${slot + 1}`, "WebRTC offer err (работает Relay):", err);
         }
-      } else if (msg._sig === "ice_batch" && entry.pc && Array.isArray(msg.list)) {
-        if (msg.oid && entry.lastOfferId && msg.oid !== entry.lastOfferId) return;
-        for (const cand of msg.list) {
-          if (entry.remoteDescSet) {
-            entry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-          } else {
-            entry.iceQueue.push(cand);
-          }
-        }
-      } else if (msg._sig === "ice" && entry.pc && msg.candidate) {
-        if (msg.oid && entry.lastOfferId && msg.oid !== entry.lastOfferId) return;
-        if (entry.remoteDescSet) {
+      } else if (msg._sig === "ice" && msg.candidate) {
+        const candOid = msg.oid || 0;
+        if (candOid && entry.lastOfferId && candOid < entry.lastOfferId) return;
+        if (entry.pc && entry.remoteDescSet && (!candOid || candOid === entry.lastOfferId)) {
           entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
         } else {
-          entry.iceQueue.push(msg.candidate);
+          // Кладём в очередь даже если entry.pc ещё не создан (ICE пришёл раньше offer)
+          entry.iceQueue.push({ oid: candOid, candidate: msg.candidate });
+          if (entry.iceQueue.length > 64) entry.iceQueue.shift();
         }
       } else if (msg._sig === "leave") {
         this.onHostClientClose(slot);
@@ -5839,11 +5684,6 @@
         clearTimeout(this.clientWebRtcFallbackTimer);
         this.clientWebRtcFallbackTimer = null;
       }
-      if (this.clientIceBatchTimer) {
-        clearTimeout(this.clientIceBatchTimer);
-        this.clientIceBatchTimer = null;
-      }
-      this.clientIceBatch = [];
       if (this.pc) {
         try {
           this.pc.close();
@@ -5870,28 +5710,6 @@
           return;
         this.log("CLIENT", "P2P заблокирован NAT — переключаюсь на TURN:443...");
         this._startClientWebRTC(true);
-      };
-
-      const flushClientIce = () => {
-        this.clientIceBatchTimer = null;
-        if (
-          this.clientOfferId !== myOid ||
-          !this.clientIceBatch.length ||
-          !this.mqtt ||
-          !this.mqtt.connected
-        )
-          return;
-        const list = this.clientIceBatch.splice(0, this.clientIceBatch.length);
-        const prefCode =
-          this.clientRelayRtt < Infinity && this.clientRelayCode !== "N"
-            ? this.clientRelayCode
-            : "";
-        this.mqtt.publish(
-          this.topicHost,
-          { _sig: "ice_batch", from: this.clientId, oid: myOid, list },
-          prefCode,
-          !this.mqtt.hasFullRelay(),
-        );
       };
 
       try {
@@ -5961,25 +5779,24 @@
         pc.onicecandidate = (ev) => {
           if (this.pc !== pc) return;
           if (ev.candidate && this.mqtt && this.mqtt.connected) {
-            this.clientIceBatch.push(ev.candidate);
-            if (!this.clientIceBatchTimer) {
-              this.clientIceBatchTimer = setTimeout(flushClientIce, 45);
-            }
-          } else if (!ev.candidate) {
-            if (this.clientIceBatchTimer) {
-              clearTimeout(this.clientIceBatchTimer);
-              this.clientIceBatchTimer = null;
-            }
-            flushClientIce();
+            const needNtfy = !this.mqtt.hasFullRelay() || !this.clientHasMqttHost;
+            this.mqtt.publish(
+              this.topicHost,
+              {
+                _sig: "ice",
+                from: this.clientId,
+                oid: myOid,
+                candidate: ev.candidate,
+              },
+              "",
+              needNtfy,
+            );
           }
         };
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         if (this.pc !== pc) return;
-        const prefCode =
-          this.clientRelayRtt < Infinity && this.clientRelayCode !== "N"
-            ? this.clientRelayCode
-            : "";
+        // Шлём offer по всем открытым каналам (включая 443-резерв) для быстрого старта P2P с VPN и без него
         this.mqtt?.publish(
           this.topicHost,
           {
@@ -5990,12 +5807,12 @@
             reneg: forceRelay,
             forceRelay,
           },
-          prefCode,
-          !this.mqtt?.hasFullRelay(),
+          "",
+          true,
         );
 
         if (!forceRelay) {
-          this.clientWebRtcFallbackTimer = setTimeout(retryViaTurn, 7500);
+          this.clientWebRtcFallbackTimer = setTimeout(retryViaTurn, 6500);
         }
       } catch (err) {
         this.log("CLIENT", "WebRTC init err (работает Relay):", err);
@@ -6010,27 +5827,46 @@
         return;
       }
       if (!msg) return;
-      if (
-        this.clientRelayRtt === Infinity &&
-        relayCode &&
-        !this.clientRelayCode &&
-        relayCode !== "N"
-      ) {
-        this.clientRelayCode = relayCode;
+      if (relayCode && relayCode !== "N") {
+        this.clientHasMqttHost = true;
+        if (this.clientRelayRtt === Infinity && !this.clientRelayCode) {
+          this.clientRelayCode = relayCode;
+        }
       }
 
       if (msg._sig === "r_ack" && msg.ts) {
         const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
         const code = msg.rc || relayCode;
-        if (code && code !== "N" && rtt < this.clientRelayRtt) {
-          this.clientRelayRtt = rtt;
-          this.clientRelayCode = code;
-          this.mqtt?.publishOnCode(code, this.topicHost, {
-            _sig: "r_select",
-            from: this.clientId,
-            rc: code,
-          });
-          this.log("CLIENT", `Быстрейший ретранслятор: ${code} (${rtt} мс)`);
+        if (code && code !== "N") {
+          const prevRtt = this.clientRelayRtts.get(code);
+          const smoothRtt = prevRtt ? Math.round(prevRtt * 0.4 + rtt * 0.6) : rtt;
+          this.clientRelayRtts.set(code, smoothRtt);
+
+          // Выбираем канал с минимальным пингом среди всех ответивших
+          let bestCode = this.clientRelayCode;
+          let bestRtt = this.clientRelayRtts.get(bestCode) ?? Infinity;
+          for (const [rc, val] of this.clientRelayRtts.entries()) {
+            if (val < bestRtt) {
+              bestRtt = val;
+              bestCode = rc;
+            }
+          }
+          const curRtt = this.clientRelayRtts.get(this.clientRelayCode) ?? Infinity;
+          if (
+            bestCode &&
+            (bestCode !== this.clientRelayCode
+              ? bestRtt + 12 < curRtt || this.clientRelayRtt === Infinity
+              : this.clientRelayRtt === Infinity)
+          ) {
+            this.clientRelayRtt = bestRtt;
+            this.clientRelayCode = bestCode;
+            this.mqtt?.publishOnCode(bestCode, this.topicHost, {
+              _sig: "r_select",
+              from: this.clientId,
+              rc: bestCode,
+            });
+            this.log("CLIENT", `Быстрейший ретранслятор: ${bestCode} (${bestRtt} мс)`);
+          }
         }
         return;
       }
@@ -6047,6 +5883,13 @@
             this.joinRetryTimer = null;
           }
           this._probeAllRelays();
+          const myGen = this.sessionGen;
+          this.relayReprobeTimeout = setTimeout(() => {
+            if (this.sessionGen === myGen && this.clientJoined) {
+              this._probeAllRelays();
+            }
+          }, 1600);
+          this.relayProbeTimer = 5.0;
           this._startClientWebRTC(false);
         }
         return;
@@ -6059,8 +5902,10 @@
           await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           this.clientRemoteDescSet = true;
           while (this.clientIceQueue.length > 0) {
-            const c = this.clientIceQueue.shift();
-            this.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+            const item = this.clientIceQueue.shift();
+            if (item && item.candidate && (!item.oid || item.oid === this.clientOfferId)) {
+              this.pc.addIceCandidate(new RTCIceCandidate(item.candidate)).catch(() => {});
+            }
           }
         } catch (err) {
           this.log("CLIENT", "WebRTC answer err:", err);
@@ -6068,24 +5913,14 @@
         return;
       }
 
-      if (msg._sig === "ice_batch" && this.pc && Array.isArray(msg.list)) {
-        if (msg.oid && msg.oid !== this.clientOfferId) return;
-        for (const cand of msg.list) {
-          if (this.clientRemoteDescSet) {
-            this.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-          } else {
-            this.clientIceQueue.push(cand);
-          }
-        }
-        return;
-      }
-
-      if (msg._sig === "ice" && this.pc && msg.candidate) {
-        if (msg.oid && msg.oid !== this.clientOfferId) return;
-        if (this.clientRemoteDescSet) {
+      if (msg._sig === "ice" && msg.candidate) {
+        const candOid = msg.oid || 0;
+        if (candOid && candOid !== this.clientOfferId) return;
+        if (this.pc && this.clientRemoteDescSet) {
           this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
         } else {
-          this.clientIceQueue.push(msg.candidate);
+          this.clientIceQueue.push({ oid: candOid, candidate: msg.candidate });
+          if (this.clientIceQueue.length > 64) this.clientIceQueue.shift();
         }
         return;
       }
@@ -6906,6 +6741,14 @@
             true,
           );
         }
+        // Повторный замер всех ретрансляторов каждые 6с, пока игра идёт через Relay
+        if (!this.clientDcFastOpen && !this.clientDcOpen) {
+          this.relayProbeTimer -= dt;
+          if (this.relayProbeTimer <= 0) {
+            this.relayProbeTimer = 6.0;
+            this._probeAllRelays();
+          }
+        }
       } else if (
         this.role === "host" &&
         this.conns.size > 0 &&
@@ -6948,9 +6791,9 @@
         mx !== 0 || my !== 0 || sx !== 0 || sy !== 0
           ? isP2P
             ? 16
-            : 40
-          : 100;
-      const minGapMs = rollNow || isP2P ? 0 : 16;
+            : 33
+          : 90;
+      const minGapMs = rollNow || isP2P ? 0 : 12;
 
       if (!changed && elapsed < keepaliveMs) return;
       if (changed && elapsed < minGapMs) return;
@@ -6990,7 +6833,7 @@
         if (entry.lastStaticSig !== curSig) needFull.push(entry);
         else deltaList.push(entry);
       }
-      this.sendTimer = allFast ? 0.016 : 0.04;
+      this.sendTimer = allFast ? 0.016 : 0.033;
 
       // Полный снимок комнаты/карты отправляется только при смене комнаты, взрыве камня или подборе предмета
       if (needFull.length > 0) {
