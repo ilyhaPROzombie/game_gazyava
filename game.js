@@ -6180,6 +6180,10 @@
         else if (msg.action === "cast")
           window.game.castAbilityFor(rp, msg.slotIdx);
 
+      } else if (msg.type === "rematch_sync_req") {
+        if (gameState === STATE.DEAD) this.sendRematchSync();
+      } else if (msg.type === "victory_sync_req") {
+        if (gameState === STATE.VICTORY) this.sendVictorySync();
       } else if (msg.type === "rematch_update") {
         if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
           entry.charId = msg.charId;
@@ -6220,22 +6224,27 @@
         this.setStatus(msg.reason || "Вход отклонён хостом", true);
         this.disconnect();
       } else if (msg.type === "welcome") {
+        this.clientJoined = true;
         this.mySlot = msg.slot || 1;
         document.getElementById("mp-host-box")?.classList.add("hidden");
         document.getElementById("mp-join-box")?.classList.add("hidden");
         this.setStatus(`Подключено: Игрок ${this.mySlot + 1}`);
       } else if (msg.type === "lobby_sync") {
+        this.clientJoined = true;
         this.lobbyPlayers = msg.players || [];
         this.renderLobbyUI();
       } else if (msg.type === "start") {
+        this.clientJoined = true;
         this.inputSeq = 0;
         this.lastInputSent = null;
         startOnlineGame("client", msg.roster || [], this.mySlot);
       } else if (msg.type === "ng_plus" && window.game) {
+        this.clientJoined = true;
         hideAllOverlays();
         if (msg.state) window.game.applyNetState(msg.state);
         gameState = STATE.PLAYING;
       } else if (msg.type === "pause_sync") {
+        this.clientJoined = true;
         if (msg.paused) {
           gameState = STATE.PAUSED;
           this.pauseStartTs = performance.now();
@@ -6257,27 +6266,77 @@
         }
 
       } else if (msg.type === "state" && window.game) {
+        this.clientJoined = true;
         window.game.applyNetState(msg.state);
       } else if (msg.type === "banner" && window.game) {
         window.game.showBanner(msg.title, msg.sub, msg.color);
       } else if (msg.type === "death" && window.game) {
-        if (msg.state) window.game.applyNetState(msg.state);
-        hideAllOverlays();
-        if (gameState !== STATE.DEAD) window.game.showDeath(msg.cause);
+        this.clientJoined = true;
+        if (
+          Array.isArray(msg.players) &&
+          msg.players.length > 0 &&
+          (gameState !== STATE.DEAD || !this.rematchPlayers.length)
+        ) {
+          this.rematchPlayers = msg.players;
+        }
+        if (msg.state) {
+          // Не даём applyNetState перехватить showDeath до hideAllOverlays()
+          window.game.applyNetState({ ...msg.state, gameState: STATE.PLAYING });
+        }
+        const deathHidden = document
+          .getElementById("death-screen")
+          ?.classList.contains("hidden");
+        if (gameState !== STATE.DEAD || deathHidden) {
+          hideAllOverlays();
+          window.game.showDeath(msg.cause || "Все герои пали в подземелье");
+        } else {
+          if (msg.cause) {
+            const causeEl = document.getElementById("death-cause");
+            if (causeEl) causeEl.textContent = `${msg.cause}`;
+          }
+          this.prepareDeathLobby(window.game, false);
+        }
       } else if (msg.type === "victory" && window.game) {
-        if (msg.state) window.game.applyNetState(msg.state);
+        this.clientJoined = true;
+        if (
+          Array.isArray(msg.players) &&
+          msg.players.length > 0 &&
+          (gameState !== STATE.VICTORY || !this.victoryPlayers.length)
+        ) {
+          this.victoryPlayers = msg.players;
+        }
+        if (msg.state) {
+          window.game.applyNetState({ ...msg.state, gameState: STATE.PLAYING });
+        }
         const end = ENDINGS[msg.endingId] || ENDINGS.mother;
         unlockEnding(end.id);
-        hideAllOverlays();
-        if (gameState !== STATE.VICTORY) window.game.showVictory(end);
+        const vicHidden = document
+          .getElementById("victory-screen")
+          ?.classList.contains("hidden");
+        if (gameState !== STATE.VICTORY || vicHidden) {
+          hideAllOverlays();
+          window.game.showVictory(end);
+        } else {
+          this.prepareVictoryLobby(window.game, false);
+        }
 
       } else if (msg.type === "rematch_sync") {
+        this.clientJoined = true;
         this.rematchPlayers = msg.players || [];
-        this.renderRematchUI();
+        if (gameState === STATE.DEAD && window.game) {
+          this.prepareDeathLobby(window.game, false);
+        } else {
+          this.renderRematchUI();
+        }
       } else if (msg.type === "victory_sync") {
+        this.clientJoined = true;
         this.victoryMode = msg.mode === "new" ? "new" : "ngplus";
         this.victoryPlayers = msg.players || [];
-        this.renderVictoryUI();
+        if (gameState === STATE.VICTORY && window.game) {
+          this.prepareVictoryLobby(window.game, false);
+        } else {
+          this.renderVictoryUI();
+        }
       } else if (msg.type === "pong") {
         const sample = Math.max(1, Math.round(performance.now() - msg.ts));
         this.pingSamples.push(sample);
@@ -6295,6 +6354,7 @@
       this.broadcast({
         type: "death",
         cause,
+        players: this.getRematchPlayers(),
         state: game.serializeNetState(true),
       });
     }
@@ -6303,6 +6363,7 @@
       this.broadcast({
         type: "victory",
         endingId,
+        players: this.getVictoryPlayers(),
         state: game.serializeNetState(true),
       });
     }
@@ -6374,14 +6435,42 @@
       });
     }
 
-    prepareDeathLobby(game) {
+    _buildFallbackRosterFromGame(game) {
+      if (!game) return [];
+      const arr = [
+        {
+          slot: 0,
+          charId: game.charConfig ? game.charConfig.id : selectedCharId,
+          ready: false,
+        },
+      ];
+      for (const rp of game.remotePlayers || []) {
+        if (!rp) continue;
+        arr.push({
+          slot: rp.slot,
+          charId: rp.charId || "knight",
+          ready: false,
+        });
+      }
+      return arr;
+    }
+
+    _canUseOnlineLobby(game = window.game) {
+      if (!game || game.netRole === "none") return false;
+      if (this.role === "client") return !!(this.conn && this.clientJoined);
+      return this.isConnected();
+    }
+
+    prepareDeathLobby(game, resetReady = true) {
       const panel = document.getElementById("mp-death-panel");
       const soloRestart = document.getElementById("btn-restart");
       const menuBtn = document.getElementById("btn-death-menu");
-      document.getElementById("mp-death-chars")?.classList.add("hidden");
+      const wasVisible = !!(panel && !panel.classList.contains("hidden"));
+      if (resetReady || !wasVisible) {
+        document.getElementById("mp-death-chars")?.classList.add("hidden");
+      }
 
-      const isOnlineActive =
-        game && game.netRole !== "none" && this.isConnected();
+      const isOnlineActive = this._canUseOnlineLobby(game);
 
       if (!isOnlineActive) {
         panel?.classList.add("hidden");
@@ -6391,10 +6480,19 @@
       }
 
       if (this.role === "host") {
-        this.rematch.hostReady = false;
-        this.rematch.hostCharId = game.charConfig.id;
-        for (const entry of this.conns.values()) entry.ready = false;
+        if (resetReady) {
+          this.rematch.hostReady = false;
+          this.rematch.hostCharId = game.charConfig.id;
+          for (const entry of this.conns.values()) entry.ready = false;
+        }
         this.sendRematchSync();
+      } else if (this.role === "client") {
+        if (!this.rematchPlayers || this.rematchPlayers.length === 0) {
+          this.rematchPlayers = this._buildFallbackRosterFromGame(game);
+          this._clientSend({ type: "rematch_sync_req" }, false, false);
+        } else if (resetReady) {
+          this._clientSend({ type: "rematch_sync_req" }, false, false);
+        }
       }
 
       panel?.classList.remove("hidden");
@@ -6404,23 +6502,30 @@
     }
 
     toggleRematchReady() {
-      if (!this.isConnected()) return;
+      if (!this._canUseOnlineLobby(window.game)) return;
       if (this.role === "host") {
         this.rematch.hostReady = !this.rematch.hostReady;
         this.sendRematchSync();
         this.renderRematchUI();
         this.checkRematchStart();
       } else if (this.role === "client") {
-        const me = this.rematchPlayers.find(
+        if (!this.rematchPlayers || this.rematchPlayers.length === 0) {
+          this.rematchPlayers = this._buildFallbackRosterFromGame(window.game);
+        }
+        let me = this.rematchPlayers.find(
           (x) => x.slot === this.mySlot,
         );
-        const nextReady = !(me && me.ready);
-        if (me) me.ready = nextReady;
+        if (!me) {
+          me = { slot: this.mySlot, charId: selectedCharId, ready: false };
+          this.rematchPlayers.push(me);
+        }
+        const nextReady = !me.ready;
+        me.ready = nextReady;
         this._clientSend(
           {
             type: "rematch_update",
             ready: nextReady,
-            charId: me ? me.charId : selectedCharId,
+            charId: me.charId || selectedCharId,
           },
           false,
           false,
@@ -6430,7 +6535,7 @@
     }
 
     setRematchHero(charId) {
-      if (!this.isConnected()) return;
+      if (!this._canUseOnlineLobby(window.game)) return;
       selectedCharId = charId;
       if (this.role === "host") {
         this.rematch.hostCharId = charId;
@@ -6438,10 +6543,16 @@
         this.sendRematchSync();
         this.renderRematchUI();
       } else if (this.role === "client") {
-        const me = this.rematchPlayers.find(
+        if (!this.rematchPlayers || this.rematchPlayers.length === 0) {
+          this.rematchPlayers = this._buildFallbackRosterFromGame(window.game);
+        }
+        let me = this.rematchPlayers.find(
           (x) => x.slot === this.mySlot,
         );
-        if (me) {
+        if (!me) {
+          me = { slot: this.mySlot, charId, ready: false };
+          this.rematchPlayers.push(me);
+        } else {
           me.charId = charId;
           me.ready = false;
         }
@@ -6530,15 +6641,17 @@
       });
     }
 
-    prepareVictoryLobby(game) {
+    prepareVictoryLobby(game, resetReady = true) {
       const panel = document.getElementById("mp-victory-panel");
       const soloRestart = document.getElementById("btn-victory-restart");
       const soloNgPlus = document.getElementById("btn-ng-plus");
       const menuBtn = document.getElementById("btn-victory-menu");
-      document.getElementById("mp-victory-chars")?.classList.add("hidden");
+      const wasVisible = !!(panel && !panel.classList.contains("hidden"));
+      if (resetReady || !wasVisible) {
+        document.getElementById("mp-victory-chars")?.classList.add("hidden");
+      }
 
-      const isOnlineActive =
-        game && game.netRole !== "none" && this.isConnected();
+      const isOnlineActive = this._canUseOnlineLobby(game);
 
       if (!isOnlineActive) {
         panel?.classList.add("hidden");
@@ -6549,11 +6662,20 @@
       }
 
       if (this.role === "host") {
-        this.victoryMode = "ngplus";
-        this.rematch.hostReady = false;
-        this.rematch.hostCharId = game.charConfig.id;
-        for (const entry of this.conns.values()) entry.ready = false;
+        if (resetReady) {
+          this.victoryMode = "ngplus";
+          this.rematch.hostReady = false;
+          this.rematch.hostCharId = game.charConfig.id;
+          for (const entry of this.conns.values()) entry.ready = false;
+        }
         this.sendVictorySync();
+      } else if (this.role === "client") {
+        if (!this.victoryPlayers || this.victoryPlayers.length === 0) {
+          this.victoryPlayers = this._buildFallbackRosterFromGame(game);
+          this._clientSend({ type: "victory_sync_req" }, false, false);
+        } else if (resetReady) {
+          this._clientSend({ type: "victory_sync_req" }, false, false);
+        }
       }
 
       panel?.classList.remove("hidden");
@@ -6564,7 +6686,7 @@
     }
 
     setVictoryMode(mode) {
-      if (!this.isConnected() || (mode !== "new" && mode !== "ngplus")) return;
+      if (!this._canUseOnlineLobby(window.game) || (mode !== "new" && mode !== "ngplus")) return;
       if (this.role === "host") {
         if (this.victoryMode !== mode) {
           this.victoryMode = mode;
@@ -6590,21 +6712,28 @@
     }
 
     toggleVictoryReady() {
-      if (!this.isConnected()) return;
+      if (!this._canUseOnlineLobby(window.game)) return;
       if (this.role === "host") {
         this.rematch.hostReady = !this.rematch.hostReady;
         this.sendVictorySync();
         this.renderVictoryUI();
         this.checkVictoryStart();
       } else if (this.role === "client") {
-        const me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
-        const nextReady = !(me && me.ready);
-        if (me) me.ready = nextReady;
+        if (!this.victoryPlayers || this.victoryPlayers.length === 0) {
+          this.victoryPlayers = this._buildFallbackRosterFromGame(window.game);
+        }
+        let me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
+        if (!me) {
+          me = { slot: this.mySlot, charId: selectedCharId, ready: false };
+          this.victoryPlayers.push(me);
+        }
+        const nextReady = !me.ready;
+        me.ready = nextReady;
         this._clientSend(
           {
             type: "victory_update",
             ready: nextReady,
-            charId: me ? me.charId : selectedCharId,
+            charId: me.charId || selectedCharId,
           },
           false,
           false,
@@ -6614,7 +6743,7 @@
     }
 
     setVictoryHero(charId) {
-      if (!this.isConnected()) return;
+      if (!this._canUseOnlineLobby(window.game)) return;
       selectedCharId = charId;
       if (this.role === "host") {
         this.rematch.hostCharId = charId;
@@ -6622,8 +6751,14 @@
         this.sendVictorySync();
         this.renderVictoryUI();
       } else if (this.role === "client") {
-        const me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
-        if (me) {
+        if (!this.victoryPlayers || this.victoryPlayers.length === 0) {
+          this.victoryPlayers = this._buildFallbackRosterFromGame(window.game);
+        }
+        let me = this.victoryPlayers.find((x) => x.slot === this.mySlot);
+        if (!me) {
+          me = { slot: this.mySlot, charId, ready: false };
+          this.victoryPlayers.push(me);
+        } else {
           me.charId = charId;
           me.ready = false;
         }
@@ -16133,9 +16268,6 @@
 
     showDeath(cause) {
       gameState = STATE.DEAD;
-      if (this.netRole === "host") {
-        net.sendDeath(cause, this);
-      }
       const me = this.getLocalPlayer();
       const myCharName =
         this.netRole === "client"
@@ -16161,14 +16293,14 @@
       document.getElementById("death-secrets").textContent =
         this.secretsFound;
       document.getElementById("death-screen").classList.remove("hidden");
-      net.prepareDeathLobby(this);
+      net.prepareDeathLobby(this, true);
+      if (this.netRole === "host") {
+        net.sendDeath(cause, this);
+      }
     }
 
     showVictory(end) {
       gameState = STATE.VICTORY;
-      if (this.netRole === "host") {
-        net.sendVictory(end.id, this);
-      }
       const me = this.getLocalPlayer();
       const myCharName =
         this.netRole === "client"
@@ -16195,7 +16327,10 @@
       document
         .getElementById("victory-screen")
         .classList.remove("hidden");
-      net.prepareVictoryLobby(this);
+      net.prepareVictoryLobby(this, true);
+      if (this.netRole === "host") {
+        net.sendVictory(end.id, this);
+      }
     }
 
     // ================================================================
