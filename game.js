@@ -2473,7 +2473,7 @@
   }
 
   // ====================================================================
-  // СЕТЕВОЙ МЕНЕДЖЕР (PEERJS HOST-AUTHORITATIVE)
+  // СЕТЕВОЙ МЕНЕДЖЕР (БЕЗ PEERJS: WEBRTC + МУЛЬТИ-БРОКЕР MQTT WSS + RELAY)
   // ====================================================================
   const ICE_CONFIG = {
     iceCandidatePoolSize: 10,
@@ -2484,7 +2484,6 @@
       { urls: "stun:stun2.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
       { urls: "stun:stun.relay.metered.ca:80" },
-      // Бесплатные публичные TURN-ретрансляторы (OpenRelay) для обхода мобильного интернета и жёсткого NAT
       {
         urls: "turn:openrelay.metered.ca:80",
         username: "openrelayproject",
@@ -2508,14 +2507,248 @@
     ],
   };
 
+  // Независимые публичные WSS MQTT-брокеры для сигналинга и резервного ретранслятора (без 0.peerjs.com)
+  const MQTT_BROKERS = [
+    { code: "E", name: "EMQX", url: "wss://broker.emqx.io:8084/mqtt" },
+    { code: "H", name: "HiveMQ", url: "wss://broker.hivemq.com:8884/mqtt" },
+    { code: "M", name: "Mosquitto", url: "wss://test.mosquitto.org:8081" },
+  ];
+
   const MAX_PLAYERS = 4;
   const PLAYER_RING_COLORS = ["#ffd166", "#80ed99", "#4cc9f0", "#ff758f"];
 
+  class MiniMqttClient {
+    constructor(url, clientId) {
+      this.url = url;
+      this.clientId = clientId;
+      this.ws = null;
+      this.connected = false;
+      this.closed = false;
+      this.pingTimer = null;
+      this.pktId = 1;
+      this.buf = new Uint8Array(0);
+      this.enc = new TextEncoder();
+      this.dec = new TextDecoder();
+      this.onMessage = null;
+      this.onClose = null;
+    }
+
+    get bufferedAmount() {
+      return this.ws ? this.ws.bufferedAmount : 0;
+    }
+
+    _encLen(n) {
+      const out = [];
+      do {
+        let b = n % 128;
+        n = Math.floor(n / 128);
+        if (n > 0) b |= 0x80;
+        out.push(b);
+      } while (n > 0);
+      return out;
+    }
+
+    _encStr(s) {
+      const bytes = this.enc.encode(s);
+      const out = new Uint8Array(2 + bytes.length);
+      out[0] = (bytes.length >> 8) & 0xff;
+      out[1] = bytes.length & 0xff;
+      out.set(bytes, 2);
+      return out;
+    }
+
+    _concat(parts) {
+      let total = 0;
+      for (const p of parts) total += p.length;
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) {
+        out.set(p, off);
+        off += p.length;
+      }
+      return out;
+    }
+
+    connect(timeoutMs = 6000) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (ok, err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (ok) resolve();
+          else {
+            this.close();
+            reject(err || new Error("MQTT timeout"));
+          }
+        };
+        const timer = setTimeout(
+          () => done(false, new Error("Таймаут подключения к серверу")),
+          timeoutMs,
+        );
+
+        try {
+          this.ws = new WebSocket(this.url, "mqtt");
+          this.ws.binaryType = "arraybuffer";
+        } catch (err) {
+          done(false, err);
+          return;
+        }
+
+        this.ws.onopen = () => {
+          const vh = new Uint8Array([
+            0x00, 0x04, 0x4d, 0x51, 0x54, 0x54,
+            0x04,
+            0x02,
+            0x00, 0x3c,
+          ]);
+          const cid = this._encStr(this.clientId);
+          const rem = this._encLen(vh.length + cid.length);
+          this.ws.send(
+            this._concat([new Uint8Array([0x10, ...rem]), vh, cid]),
+          );
+        };
+
+        this.ws.onmessage = (ev) => {
+          const chunk = new Uint8Array(ev.data);
+          this.buf = this._concat([this.buf, chunk]);
+          this._drain(
+            this.connected
+              ? null
+              : (ok) => {
+                  if (ok) {
+                    this.connected = true;
+                    this.pingTimer = setInterval(() => {
+                      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                        this.ws.send(new Uint8Array([0xc0, 0x00]));
+                      }
+                    }, 25000);
+                    done(true);
+                  } else {
+                    done(false, new Error("Брокер отклонил подключение"));
+                  }
+                },
+          );
+        };
+
+        this.ws.onerror = () => done(false, new Error("WebSocket error"));
+        this.ws.onclose = () => {
+          const wasConnected = this.connected;
+          this.connected = false;
+          if (this.pingTimer) {
+            clearInterval(this.pingTimer);
+            this.pingTimer = null;
+          }
+          if (!settled) done(false, new Error("WebSocket closed"));
+          else if (wasConnected && !this.closed && this.onClose) {
+            this.onClose();
+          }
+        };
+      });
+    }
+
+    _drain(onConnack) {
+      while (this.buf.length >= 2) {
+        let mult = 1,
+          remLen = 0,
+          pos = 1,
+          b = 0;
+        let complete = true;
+        do {
+          if (pos >= this.buf.length) {
+            complete = false;
+            break;
+          }
+          b = this.buf[pos++];
+          remLen += (b & 0x7f) * mult;
+          mult *= 128;
+        } while ((b & 0x80) !== 0);
+
+        if (!complete || this.buf.length < pos + remLen) break;
+
+        const firstByte = this.buf[0];
+        const pktType = firstByte >> 4;
+        const flags = firstByte & 0x0f;
+        const body = this.buf.subarray(pos, pos + remLen);
+        this.buf = this.buf.subarray(pos + remLen);
+
+        if (pktType === 2 && onConnack) {
+          onConnack(body.length >= 2 && body[1] === 0);
+        } else if (pktType === 3 && body.length >= 2) {
+          const tLen = (body[0] << 8) | body[1];
+          const qos = (flags >> 1) & 0x03;
+          let off = 2 + tLen;
+          if (qos > 0) off += 2;
+          if (off <= body.length) {
+            const topic = this.dec.decode(body.subarray(2, 2 + tLen));
+            const text = this.dec.decode(body.subarray(off));
+            if (this.onMessage) this.onMessage(topic, text);
+          }
+        }
+      }
+    }
+
+    subscribe(topic) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      const pid = this.pktId++;
+      if (this.pktId > 65000) this.pktId = 1;
+      const tBytes = this._encStr(topic);
+      const vh = new Uint8Array([(pid >> 8) & 0xff, pid & 0xff]);
+      const qos = new Uint8Array([0x00]);
+      const rem = this._encLen(vh.length + tBytes.length + qos.length);
+      this.ws.send(
+        this._concat([new Uint8Array([0x82, ...rem]), vh, tBytes, qos]),
+      );
+    }
+
+    publish(topic, obj) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      const tBytes = this._encStr(topic);
+      const payload = this.enc.encode(
+        typeof obj === "string" ? obj : JSON.stringify(obj),
+      );
+      const rem = this._encLen(tBytes.length + payload.length);
+      this.ws.send(
+        this._concat([new Uint8Array([0x30, ...rem]), tBytes, payload]),
+      );
+    }
+
+    close() {
+      this.closed = true;
+      this.connected = false;
+      if (this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      if (this.ws) {
+        try {
+          if (this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(new Uint8Array([0xe0, 0x00]));
+          }
+          this.ws.close();
+        } catch (e) {}
+        this.ws = null;
+      }
+    }
+  }
+
   class NetManager {
     constructor() {
-      this.peer = null;
+      this.mqtt = null;
+      this.broker = null;
+      this.clientId = "";
+      this.topicHost = "";
+      this.topicSelf = "";
       this.conn = null;
       this.conns = new Map();
+      this.pc = null;
+      this.clientDc = null;
+      this.clientDcOpen = false;
+      this.clientJoined = false;
+      this.clientRemoteDescSet = false;
+      this.clientIceQueue = [];
+      this.joinRetryTimer = null;
+      this.sessionGen = 0;
       this.role = "none";
       this.mySlot = 0;
       this.roomId = "";
@@ -2526,6 +2759,18 @@
       this.lobbyPlayers = [];
       this.rematchPlayers = [];
       this.rematch = { hostReady: false, hostCharId: "isaac" };
+
+      window.addEventListener("beforeunload", () => {
+        if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
+          this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
+        } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
+          for (const entry of this.conns.values()) {
+            if (entry.clientTopic) {
+              this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
+            }
+          }
+        }
+      });
     }
 
     setStatus(text, isErr = false) {
@@ -2542,6 +2787,19 @@
         "color:#4cc9f0;font-weight:bold",
         ...args,
       );
+    }
+
+    getTransportTag() {
+      if (this.role === "client") {
+        return this.clientDcOpen ? "P2P" : "Relay";
+      }
+      if (this.role === "host" && this.conns.size > 0) {
+        for (const e of this.conns.values()) {
+          if (!e.dcOpen) return "Relay";
+        }
+        return "P2P";
+      }
+      return "";
     }
 
     isConnected() {
@@ -2562,46 +2820,117 @@
       );
     }
 
+    _hostSendToEntry(entry, payload, checkBuffer = false) {
+      if (!entry || entry.closed) return;
+      if (entry.dcOpen && entry.dc && entry.dc.readyState === "open") {
+        if (checkBuffer && entry.dc.bufferedAmount > 65536) return;
+        try {
+          entry.dc.send(JSON.stringify(payload));
+          return;
+        } catch (e) {
+          entry.dcOpen = false;
+        }
+      }
+      if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
+        if (checkBuffer && this.mqtt.bufferedAmount > 65536) return;
+        this.mqtt.publish(entry.clientTopic, { _app: payload });
+      }
+    }
+
+    _clientSend(payload, checkBuffer = false) {
+      if (this.clientDcOpen && this.clientDc && this.clientDc.readyState === "open") {
+        if (checkBuffer && this.clientDc.bufferedAmount > 32768) return;
+        try {
+          this.clientDc.send(JSON.stringify(payload));
+          return;
+        } catch (e) {
+          this.clientDcOpen = false;
+        }
+      }
+      if (this.mqtt && this.mqtt.connected && this.topicHost) {
+        if (checkBuffer && this.mqtt.bufferedAmount > 32768) return;
+        this.mqtt.publish(this.topicHost, { from: this.clientId, _app: payload });
+      }
+    }
+
     broadcast(payload, checkBuffer = false) {
       if (this.role !== "host") return;
       for (const entry of this.conns.values()) {
-        if (!entry.conn || !entry.conn.open) continue;
-        const dc = entry.conn.dataChannel;
-        if (checkBuffer && dc && dc.bufferedAmount > 65536) continue;
-        entry.conn.send(payload);
+        this._hostSendToEntry(entry, payload, checkBuffer);
       }
     }
 
     sendToSlot(slot, payload) {
       const entry = this.conns.get(slot);
-      if (entry && entry.conn && entry.conn.open) {
-        entry.conn.send(payload);
-      }
+      if (entry) this._hostSendToEntry(entry, payload, false);
+    }
+
+    _closeHostEntry(slot) {
+      const entry = this.conns.get(slot);
+      if (!entry) return;
+      entry.closed = true;
+      entry.dcOpen = false;
+      try {
+        if (entry.dc) entry.dc.close();
+      } catch (e) {}
+      try {
+        if (entry.pc) entry.pc.close();
+      } catch (e) {}
     }
 
     disconnect() {
+      this.sessionGen++;
       if (this.connectTimeout) {
         clearTimeout(this.connectTimeout);
         this.connectTimeout = null;
       }
-      for (const entry of this.conns.values()) {
+      if (this.joinRetryTimer) {
+        clearInterval(this.joinRetryTimer);
+        this.joinRetryTimer = null;
+      }
+
+      if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
         try {
-          entry.conn.close();
+          this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
         } catch (e) {}
+      } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
+        for (const entry of this.conns.values()) {
+          if (entry.clientTopic) {
+            try {
+              this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
+            } catch (e) {}
+          }
+        }
+      }
+
+      for (const slot of Array.from(this.conns.keys())) {
+        this._closeHostEntry(slot);
       }
       this.conns.clear();
-      if (this.conn) {
+
+      try {
+        if (this.clientDc) this.clientDc.close();
+      } catch (e) {}
+      try {
+        if (this.pc) this.pc.close();
+      } catch (e) {}
+      if (this.mqtt) {
         try {
-          this.conn.close();
+          this.mqtt.close();
         } catch (e) {}
       }
-      if (this.peer) {
-        try {
-          this.peer.destroy();
-        } catch (e) {}
-      }
+
+      this.mqtt = null;
+      this.broker = null;
       this.conn = null;
-      this.peer = null;
+      this.pc = null;
+      this.clientDc = null;
+      this.clientDcOpen = false;
+      this.clientJoined = false;
+      this.clientRemoteDescSet = false;
+      this.clientIceQueue = [];
+      this.topicHost = "";
+      this.topicSelf = "";
       this.role = "none";
       this.mySlot = 0;
       this.roomId = "";
@@ -2619,59 +2948,110 @@
       if (codeEl) codeEl.textContent = "— — — —";
     }
 
-    attachConnLogs(conn, side) {
-      conn.on("iceStateChanged", (state) => {
-        this.log(side, "ICE state ->", state);
-        if (state === "failed" || state === "disconnected") {
-          this.setStatus(`WebRTC ICE: ${state}`, true);
-        }
-      });
-    }
-
-    hostRoom() {
-      if (typeof Peer === "undefined") {
-        this.setStatus("PeerJS не загрузился — проверь интернет", true);
-        return;
-      }
+    async hostRoom() {
       this.disconnect();
+      const myGen = this.sessionGen;
       this.role = "host";
       this.mySlot = 0;
-      this.roomId = `TEARS-${randInt(1000, 9999)}`;
-      this.setStatus("Подключение к серверу PeerJS...");
+      this.clientId = "h" + Math.random().toString(36).slice(2, 11);
 
-      this.peer = new Peer(this.roomId, {
-        debug: 2,
-        pingInterval: 5000,
-        config: ICE_CONFIG,
-      });
+      let connectedClient = null;
+      let chosenBroker = null;
 
-      this.peer.on("open", (id) => {
-        this.roomId = id;
-        this.log("HOST", "Комната открыта:", id);
-        document.getElementById("mp-room-code").textContent = id;
-        document.getElementById("btn-mp-copy").classList.remove("hidden");
-        document
-          .getElementById("mp-lobby-wrap")
-          .classList.remove("hidden");
-        document
-          .getElementById("btn-mp-start-game")
-          .classList.remove("hidden");
-        document.getElementById("mp-join-box").classList.add("hidden");
-        this.syncLobby();
-        this.setStatus(
-          "Комната создана! Жди друзей (до 3 чел.) и нажми «Начать забег».",
-        );
-      });
+      for (const broker of MQTT_BROKERS) {
+        if (this.sessionGen !== myGen) return;
+        this.setStatus(`Подключение к серверу ${broker.name}...`);
+        const cli = new MiniMqttClient(broker.url, this.clientId);
+        try {
+          await cli.connect(6000);
+          if (this.sessionGen !== myGen) {
+            cli.close();
+            return;
+          }
+          connectedClient = cli;
+          chosenBroker = broker;
+          break;
+        } catch (err) {
+          this.log("HOST", `Брокер ${broker.name} недоступен:`, err.message);
+        }
+      }
 
-      this.peer.on("connection", (conn) => {
+      if (!connectedClient || !chosenBroker) {
+        if (this.sessionGen === myGen) {
+          this.role = "none";
+          this.setStatus(
+            "Не удалось подключиться ни к одному серверу. Проверь интернет.",
+            true,
+          );
+        }
+        return;
+      }
+
+      this.mqtt = connectedClient;
+      this.broker = chosenBroker;
+      this.roomId = `TEARS-${chosenBroker.code}${randInt(1000, 9999)}`;
+      this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
+
+      this.mqtt.onMessage = (_topic, raw) => this._onHostMqtt(raw);
+      this.mqtt.onClose = () => {
+        if (this.sessionGen !== myGen) return;
+        this.log("HOST", "Сигнальный сервер отключился");
+        if (gameState === STATE.MENU) {
+          this.setStatus("Потеряна связь с сервером лобби. Пересоздай комнату.", true);
+        }
+      };
+
+      this.mqtt.subscribe(this.topicHost);
+      this.log("HOST", "Комната открыта:", this.roomId, "через", chosenBroker.name);
+
+      document.getElementById("mp-room-code").textContent = this.roomId;
+      document.getElementById("btn-mp-copy").classList.remove("hidden");
+      document.getElementById("mp-lobby-wrap").classList.remove("hidden");
+      document
+        .getElementById("btn-mp-start-game")
+        .classList.remove("hidden");
+      document.getElementById("mp-join-box").classList.add("hidden");
+      this.syncLobby();
+      this.setStatus(
+        `Комната создана (${chosenBroker.name})! Жди друзей (до 3 чел.) и нажми «Начать забег».`,
+      );
+    }
+
+    _findSlotByPeer(peerId) {
+      for (const [slot, entry] of this.conns.entries()) {
+        if (entry.peerId === peerId) return slot;
+      }
+      return -1;
+    }
+
+    async _onHostMqtt(raw) {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch (e) {
+        return;
+      }
+      if (!msg || !msg.from) return;
+
+      const fromId = msg.from;
+      const clientTopic = `tears_gazyava/${this.roomId}/to_client/${fromId}`;
+      let slot = this._findSlotByPeer(fromId);
+
+      if (msg._sig === "join") {
+        if (slot !== -1) {
+          const existing = this.conns.get(slot);
+          existing.lastSeen = performance.now();
+          this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
+          this.sendToSlot(slot, { type: "welcome", slot });
+          this.syncLobby();
+          return;
+        }
         if (gameState !== STATE.MENU) {
-          conn.on("open", () => {
-            conn.send({ type: "rejected", reason: "Забег уже идёт!" });
-            setTimeout(() => conn.close(), 150);
+          this.mqtt?.publish(clientTopic, {
+            _app: { type: "rejected", reason: "Забег уже идёт!" },
           });
           return;
         }
-
         let freeSlot = -1;
         for (let s = 1; s < MAX_PLAYERS; s++) {
           if (!this.conns.has(s)) {
@@ -2680,42 +3060,121 @@
           }
         }
         if (freeSlot === -1) {
-          conn.on("open", () => {
-            conn.send({
-              type: "rejected",
-              reason: "Комната заполнена (4/4)!",
-            });
-            setTimeout(() => conn.close(), 150);
+          this.mqtt?.publish(clientTopic, {
+            _app: { type: "rejected", reason: "Комната заполнена (4/4)!" },
           });
           return;
         }
 
-        const slot = freeSlot;
-        this.conns.set(slot, {
-          conn,
-          peerId: conn.peer,
-          charId: "knight",
+        slot = freeSlot;
+        const pc =
+          typeof RTCPeerConnection !== "undefined"
+            ? new RTCPeerConnection(ICE_CONFIG)
+            : null;
+        const self = this;
+        const entry = {
+          peerId: fromId,
+          clientTopic,
+          pc,
+          dc: null,
+          dcOpen: false,
+          closed: false,
+          remoteDescSet: false,
+          iceQueue: [],
+          charId: msg.charId || "knight",
           input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false },
           pingMs: 0,
           ready: false,
-        });
-        this.attachConnLogs(conn, `HOST-P${slot + 1}`);
+          lastSeen: performance.now(),
+          conn: null,
+        };
+        entry.conn = {
+          peer: fromId,
+          get open() {
+            return !entry.closed;
+          },
+          get dataChannel() {
+            return entry.dcOpen ? entry.dc : null;
+          },
+          send: (payload) => self._hostSendToEntry(entry, payload, false),
+          close: () => self._closeHostEntry(slot),
+        };
+        this.conns.set(slot, entry);
 
-        conn.on("data", (msg) => this.onHostData(slot, msg));
-        conn.on("close", () => this.onHostClientClose(slot));
-        conn.on("error", (err) => {
-          console.error(`[NET] HOST P${slot + 1} err:`, err);
-        });
-      });
+        if (pc) {
+          pc.onicecandidate = (ev) => {
+            if (ev.candidate && this.mqtt && this.mqtt.connected && !entry.closed) {
+              this.mqtt.publish(clientTopic, {
+                _sig: "ice",
+                candidate: ev.candidate,
+              });
+            }
+          };
+          pc.ondatachannel = (ev) => {
+            const dc = ev.channel;
+            entry.dc = dc;
+            dc.onopen = () => {
+              entry.dcOpen = true;
+              this.log(`HOST-P${slot + 1}`, "WebRTC P2P канал открыт!");
+            };
+            dc.onclose = () => {
+              entry.dcOpen = false;
+            };
+            dc.onmessage = (mev) => {
+              entry.lastSeen = performance.now();
+              try {
+                this.onHostData(slot, JSON.parse(mev.data));
+              } catch (e) {}
+            };
+          };
+        }
 
-      this.peer.on("error", (err) => {
-        console.error("[NET] HOST peer error:", err);
-        this.setStatus(`Ошибка сети: ${err.type || err.message}`, true);
-      });
+        this.mqtt?.publish(clientTopic, { _sig: "joined", slot });
+        this.sendToSlot(slot, { type: "welcome", slot });
+        this.syncLobby();
+        this.setStatus(
+          `Подключено игроков: ${this.conns.size + 1}/4 (${this.broker?.name || ""}). Нажми «Начать забег»!`,
+        );
+        return;
+      }
+
+      if (slot === -1) return;
+      const entry = this.conns.get(slot);
+      entry.lastSeen = performance.now();
+
+      if (msg._sig === "offer" && entry.pc && msg.sdp) {
+        try {
+          await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          entry.remoteDescSet = true;
+          while (entry.iceQueue.length > 0) {
+            const c = entry.iceQueue.shift();
+            entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+          const ans = await entry.pc.createAnswer();
+          await entry.pc.setLocalDescription(ans);
+          this.mqtt?.publish(clientTopic, {
+            _sig: "answer",
+            sdp: entry.pc.localDescription,
+          });
+        } catch (err) {
+          this.log(`HOST-P${slot + 1}`, "WebRTC offer err (работает Relay):", err);
+        }
+      } else if (msg._sig === "ice" && entry.pc && msg.candidate) {
+        if (entry.remoteDescSet) {
+          entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        } else {
+          entry.iceQueue.push(msg.candidate);
+        }
+      } else if (msg._sig === "leave") {
+        this.onHostClientClose(slot);
+      } else if (msg._app) {
+        this.onHostData(slot, msg._app);
+      }
     }
 
     onHostClientClose(slot) {
       if (!this.conns.has(slot)) return;
+      this._closeHostEntry(slot);
       this.conns.delete(slot);
       if (gameState === STATE.MENU) {
         this.syncLobby();
@@ -2759,81 +3218,206 @@
       }
     }
 
-    joinRoom(targetId) {
-      if (typeof Peer === "undefined") {
-        this.setStatus("PeerJS не загрузился — проверь интернет", true);
-        return;
-      }
+    async joinRoom(targetId) {
       const cleanId = (targetId || "").trim().toUpperCase();
       if (!cleanId) {
         this.setStatus("Введи ID комнаты друга!", true);
         return;
       }
       this.disconnect();
+      const myGen = this.sessionGen;
       this.role = "client";
-      this.setStatus(`Подключение к ${cleanId}...`);
+      this.roomId = cleanId;
+      this.clientId = "c" + Math.random().toString(36).slice(2, 11);
 
-      this.peer = new Peer({
-        debug: 2,
-        pingInterval: 5000,
-        config: ICE_CONFIG,
-      });
+      const m = cleanId.match(/^TEARS-([EHM])\d+$/);
+      const broker =
+        (m && MQTT_BROKERS.find((b) => b.code === m[1])) || MQTT_BROKERS[0];
 
-      this.connectTimeout = setTimeout(() => {
-        if (!this.conn || !this.conn.open) {
-          const pcState =
-            this.conn?.peerConnection?.iceConnectionState || "нет pc";
+      this.setStatus(`Подключение к ${cleanId} (${broker.name})...`);
+      const cli = new MiniMqttClient(broker.url, this.clientId);
+      try {
+        await cli.connect(8000);
+      } catch (err) {
+        if (this.sessionGen === myGen) {
+          this.role = "none";
           this.setStatus(
-            `Таймаут подключения (ICE: ${pcState}). Попробуй пересоздать комнату.`,
+            `Сервер ${broker.name} недоступен (${err.message}). Проверь интернет.`,
             true,
           );
         }
-      }, 25000);
+        return;
+      }
 
-      this.peer.on("open", () => {
-        this.conn = this.peer.connect(cleanId, { reliable: true });
-        this.attachConnLogs(this.conn, "CLIENT");
+      if (this.sessionGen !== myGen) {
+        cli.close();
+        return;
+      }
 
-        this.conn.on("open", () => {
+      this.mqtt = cli;
+      this.broker = broker;
+      this.topicHost = `tears_gazyava/${cleanId}/to_host`;
+      this.topicSelf = `tears_gazyava/${cleanId}/to_client/${this.clientId}`;
+
+      const self = this;
+      this.conn = {
+        get open() {
+          return !!(self.clientJoined && (self.clientDcOpen || (self.mqtt && self.mqtt.connected)));
+        },
+        get dataChannel() {
+          return self.clientDcOpen ? self.clientDc : null;
+        },
+        send: (payload) => self._clientSend(payload, false),
+        close: () => {},
+      };
+
+      this.mqtt.onMessage = (_topic, raw) => this._onClientMqtt(raw);
+      this.mqtt.onClose = () => {
+        if (this.sessionGen !== myGen) return;
+        if (!this.clientDcOpen) {
+          this._onHostLost();
+        }
+      };
+
+      this.mqtt.subscribe(this.topicSelf);
+
+      const sendJoin = () => {
+        if (this.sessionGen !== myGen || this.clientJoined) return;
+        this.mqtt?.publish(this.topicHost, {
+          _sig: "join",
+          from: this.clientId,
+          charId: selectedCharId,
+        });
+      };
+
+      setTimeout(sendJoin, 150);
+      this.joinRetryTimer = setInterval(sendJoin, 1800);
+
+      this.connectTimeout = setTimeout(() => {
+        if (this.sessionGen !== myGen) return;
+        if (!this.clientJoined) {
+          if (this.joinRetryTimer) {
+            clearInterval(this.joinRetryTimer);
+            this.joinRetryTimer = null;
+          }
+          this.setStatus(
+            `Комната ${cleanId} не отвечает. Проверь ID и убедись, что хост в лобби.`,
+            true,
+          );
+        }
+      }, 15000);
+    }
+
+    _onHostLost() {
+      if (gameState === STATE.PLAYING && window.game) {
+        window.game.showBanner(
+          "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА",
+          "Вернись в меню",
+          "#ff595e",
+        );
+      }
+      if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
+      if (gameState === STATE.MENU) {
+        document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
+        this.setStatus("Отключено от лобби хоста.", true);
+      }
+    }
+
+    async _startClientWebRTC() {
+      if (typeof RTCPeerConnection === "undefined" || this.pc) return;
+      try {
+        this.pc = new RTCPeerConnection(ICE_CONFIG);
+        this.clientDc = this.pc.createDataChannel("game", { ordered: true });
+        this.clientDc.onopen = () => {
+          this.clientDcOpen = true;
+          this.log("CLIENT", "WebRTC P2P канал открыт!");
+        };
+        this.clientDc.onclose = () => {
+          this.clientDcOpen = false;
+        };
+        this.clientDc.onmessage = (ev) => {
+          try {
+            this.onClientData(JSON.parse(ev.data));
+          } catch (e) {}
+        };
+        this.pc.onicecandidate = (ev) => {
+          if (ev.candidate && this.mqtt && this.mqtt.connected) {
+            this.mqtt.publish(this.topicHost, {
+              _sig: "ice",
+              from: this.clientId,
+              candidate: ev.candidate,
+            });
+          }
+        };
+        const offer = await this.pc.createOffer();
+        await this.pc.setLocalDescription(offer);
+        this.mqtt?.publish(this.topicHost, {
+          _sig: "offer",
+          from: this.clientId,
+          sdp: this.pc.localDescription,
+        });
+      } catch (err) {
+        this.log("CLIENT", "WebRTC init err (работает Relay):", err);
+      }
+    }
+
+    async _onClientMqtt(raw) {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch (e) {
+        return;
+      }
+      if (!msg) return;
+
+      if (msg._sig === "joined") {
+        if (!this.clientJoined) {
+          this.clientJoined = true;
           if (this.connectTimeout) {
             clearTimeout(this.connectTimeout);
             this.connectTimeout = null;
           }
-          this.setStatus("Подключено! Вход в лобби...");
-          this.conn.send({ type: "hello", charId: selectedCharId });
-        });
-        this.conn.on("data", (msg) => this.onClientData(msg));
-        this.conn.on("close", () => {
-          if (gameState === STATE.PLAYING && window.game) {
-            window.game.showBanner(
-              "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА",
-              "Вернись в меню",
-              "#ff595e",
-            );
+          if (this.joinRetryTimer) {
+            clearInterval(this.joinRetryTimer);
+            this.joinRetryTimer = null;
           }
-          if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
-          if (gameState === STATE.MENU) {
-            document
-              .getElementById("mp-lobby-wrap")
-              ?.classList.add("hidden");
-            this.setStatus("Отключено от лобби хоста.", true);
-          }
-        });
-        this.conn.on("error", (err) => {
-          this.setStatus(
-            `Ошибка соединения: ${err.message || err}`,
-            true,
-          );
-        });
-      });
-
-      this.peer.on("error", (err) => {
-        if (this.connectTimeout) {
-          clearTimeout(this.connectTimeout);
-          this.connectTimeout = null;
+          this._startClientWebRTC();
         }
-        this.setStatus(`Не удалось найти комнату (${err.type})`, true);
-      });
+        return;
+      }
+
+      if (msg._sig === "answer" && this.pc && msg.sdp) {
+        try {
+          await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          this.clientRemoteDescSet = true;
+          while (this.clientIceQueue.length > 0) {
+            const c = this.clientIceQueue.shift();
+            this.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+        } catch (err) {
+          this.log("CLIENT", "WebRTC answer err:", err);
+        }
+        return;
+      }
+
+      if (msg._sig === "ice" && this.pc && msg.candidate) {
+        if (this.clientRemoteDescSet) {
+          this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        } else {
+          this.clientIceQueue.push(msg.candidate);
+        }
+        return;
+      }
+
+      if (msg._sig === "host_closed") {
+        this.clientJoined = false;
+        this._onHostLost();
+        return;
+      }
+
+      if (msg._app) {
+        this.onClientData(msg._app);
+      }
     }
 
     getLobbyRoster() {
@@ -3030,13 +3614,13 @@
 
     sendLevelUpPick(pick) {
       if (this.role === "client" && this.conn && this.conn.open) {
-        this.conn.send({ type: "levelup_pick", pick });
+        this._clientSend({ type: "levelup_pick", pick }, false);
       }
     }
 
     sendAction(action, slotIdx = 0) {
       if (this.role === "client" && this.conn && this.conn.open) {
-        this.conn.send({ type: "action", action, slotIdx });
+        this._clientSend({ type: "action", action, slotIdx }, false);
       }
     }
 
@@ -3125,11 +3709,14 @@
         );
         const nextReady = !(me && me.ready);
         if (me) me.ready = nextReady;
-        this.conn.send({
-          type: "rematch_update",
-          ready: nextReady,
-          charId: me ? me.charId : selectedCharId,
-        });
+        this._clientSend(
+          {
+            type: "rematch_update",
+            ready: nextReady,
+            charId: me ? me.charId : selectedCharId,
+          },
+          false,
+        );
         this.renderRematchUI();
       }
     }
@@ -3150,11 +3737,14 @@
           me.charId = charId;
           me.ready = false;
         }
-        this.conn.send({
-          type: "rematch_update",
-          ready: false,
-          charId,
-        });
+        this._clientSend(
+          {
+            type: "rematch_update",
+            ready: false,
+            charId,
+          },
+          false,
+        );
         this.renderRematchUI();
       }
     }
@@ -3217,39 +3807,51 @@
       this.pingTimer -= dt;
       if (this.pingTimer <= 0) {
         this.pingTimer = 1.5;
-        this.conn.send({
-          type: "ping",
-          ts: performance.now(),
-          pingMs: this.pingMs,
-        });
+        this._clientSend(
+          {
+            type: "ping",
+            ts: performance.now(),
+            pingMs: this.pingMs,
+          },
+          false,
+        );
       }
 
       this.sendTimer -= dt;
       if (this.sendTimer > 0) return;
-      this.sendTimer = 0.033;
-
-      const dc = this.conn.dataChannel;
-      if (dc && dc.bufferedAmount > 32768) return;
+      this.sendTimer = this.clientDcOpen ? 0.033 : 0.055;
 
       const { mx, my } = getMoveInput();
       const { sx, sy } = getShootInput();
       const rollNow = isActionDown("roll") || touchInput.roll;
       touchInput.roll = false;
-      this.conn.send({
-        type: "input",
-        mx,
-        my,
-        sx,
-        sy,
-        roll: rollNow,
-      });
+      this._clientSend(
+        {
+          type: "input",
+          mx,
+          my,
+          sx,
+          sy,
+          roll: rollNow,
+        },
+        true,
+      );
     }
 
     tickHostState(game, dt) {
       if (this.role !== "host" || this.conns.size === 0) return;
       this.sendTimer -= dt;
       if (this.sendTimer > 0) return;
-      this.sendTimer = 0.033;
+
+      let allP2P = true;
+      const now = performance.now();
+      for (const [slot, entry] of Array.from(this.conns.entries())) {
+        if (!entry.dcOpen) allP2P = false;
+        if (now - entry.lastSeen > 18000) {
+          this.onHostClientClose(slot);
+        }
+      }
+      this.sendTimer = allP2P ? 0.033 : 0.062;
 
       const state = game.serializeNetState();
       this.broadcast({ type: "state", state }, true);
@@ -12327,10 +12929,13 @@
       document.getElementById("hud-coins").textContent = p.coins;
       document.getElementById("hud-bombs").textContent = p.bombs;
       document.getElementById("hud-level").textContent = p.level;
+      const trTag = net.getTransportTag();
       const pingTag =
         this.netRole !== "none" && net.pingMs > 0
-          ? ` • ${net.pingMs} мс`
-          : "";
+          ? ` • ${net.pingMs} мс${trTag ? " " + trTag : ""}`
+          : this.netRole !== "none" && trTag
+            ? ` • ${trTag}`
+            : "";
       document.getElementById("hud-floor-name").textContent =
         this.getFloorTitle() + pingTag;
 
