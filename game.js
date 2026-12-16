@@ -2476,17 +2476,35 @@
   // СЕТЕВОЙ МЕНЕДЖЕР (PEERJS HOST-AUTHORITATIVE)
   // ====================================================================
   const ICE_CONFIG = {
+    iceCandidatePoolSize: 10,
+    iceTransportPolicy: "all",
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
-      // Если у тебя или друга мобильный интернет / жёсткий NAT,
-      // получи бесплатные ключи на metered.ca/tools/openrelay и раскомментируй:
-      // {
-      //   urls: "turn:a.relay.metered.ca:443?transport=tcp",
-      //   username: "ВАШ_USERNAME",
-      //   credential: "ВАШ_PASSWORD",
-      // },
+      { urls: "stun:stun.relay.metered.ca:80" },
+      // Бесплатные публичные TURN-ретрансляторы (OpenRelay) для обхода мобильного интернета и жёсткого NAT
+      {
+        urls: "turn:openrelay.metered.ca:80",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turns:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
     ],
   };
 
@@ -2623,6 +2641,7 @@
 
       this.peer = new Peer(this.roomId, {
         debug: 2,
+        pingInterval: 5000,
         config: ICE_CONFIG,
       });
 
@@ -2754,18 +2773,22 @@
       this.role = "client";
       this.setStatus(`Подключение к ${cleanId}...`);
 
-      this.peer = new Peer({ debug: 2, config: ICE_CONFIG });
+      this.peer = new Peer({
+        debug: 2,
+        pingInterval: 5000,
+        config: ICE_CONFIG,
+      });
 
       this.connectTimeout = setTimeout(() => {
         if (!this.conn || !this.conn.open) {
           const pcState =
             this.conn?.peerConnection?.iceConnectionState || "нет pc";
           this.setStatus(
-            `Таймаут подключения (ICE: ${pcState}). Проверь VPN / ID.`,
+            `Таймаут подключения (ICE: ${pcState}). Попробуй пересоздать комнату.`,
             true,
           );
         }
-      }, 15000);
+      }, 25000);
 
       this.peer.on("open", () => {
         this.conn = this.peer.connect(cleanId, { reliable: true });
