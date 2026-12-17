@@ -68,7 +68,7 @@
     for (let pass = 0; pass < 4; pass++) {
       let overlapped = false;
       for (const o of room.obstacles) {
-        if (o.kind !== "rock" && o.kind !== "pit") continue;
+        if (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "barrel") continue;
         if (!circleRectCollide(ent.x, ent.y, ent.r, o.x, o.y, o.w, o.h))
           continue;
         overlapped = true;
@@ -97,7 +97,7 @@
         const wp = tileToWorld(c, r);
         const blocked = room.obstacles.some(
           (o) =>
-            (o.kind === "rock" || o.kind === "pit") &&
+            (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
             circleRectCollide(wp.x, wp.y, ent.r, o.x, o.y, o.w, o.h),
         );
         if (!blocked) {
@@ -125,7 +125,7 @@
     const isBlocked = (px, py) =>
       room.obstacles.some(
         (o) =>
-          (o.kind === "rock" || o.kind === "pit" || o.kind === "spikes") &&
+          (o.kind === "rock" || o.kind === "pit" || o.kind === "spikes" || o.kind === "barrel") &&
           circleRectCollide(px, py, r, o.x, o.y, o.w, o.h),
       );
     if (!isBlocked(sx, sy)) return { x: sx, y: sy };
@@ -134,7 +134,7 @@
     for (let pass = 0; pass < 4; pass++) {
       let hit = false;
       for (const o of room.obstacles) {
-        if (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "spikes") continue;
+        if (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "spikes" && o.kind !== "barrel") continue;
         if (!circleRectCollide(sx, sy, r, o.x, o.y, o.w, o.h)) continue;
         hit = true;
         const leftPen = sx + r - o.x;
@@ -1137,6 +1137,8 @@
     },
   ];
 
+  const ITEMS_BY_ID = new Map(ITEMS_DB.map((it) => [it.id, it]));
+
   const SYNERGIES_DB = [
     {
       id: "thermal_shock",
@@ -1855,7 +1857,7 @@
       const py = y1 + (y2 - y1) * t;
       for (const o of room.obstacles) {
         if (
-          (o.kind === "rock" || o.kind === "pit") &&
+          (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
           circleRectCollide(px, py, 14, o.x, o.y, o.w, o.h)
         ) {
           return false;
@@ -1870,7 +1872,7 @@
       Array(GRID_COLS).fill(false),
     );
     for (const o of room.obstacles) {
-      if (o.kind === "rock" || o.kind === "pit") {
+      if (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") {
         const t = worldToTile(o.x + o.w / 2, o.y + o.h / 2);
         blocked[t.r][t.c] = true;
       }
@@ -2401,6 +2403,60 @@
     ],
   ];
 
+  const FORGE_BLESSINGS = [
+    {
+      id: "fury",
+      name: "Клеймо Ярости",
+      short: "ЯРОСТЬ",
+      color: "#ff4d6d",
+      desc: "+25% урона и +8% крита, но -10 скорости",
+      apply: (actor) => {
+        actor.damage = +(actor.damage * 1.25).toFixed(2);
+        actor.critChance = Math.min(0.75, actor.critChance + 0.08);
+        actor.speed = Math.max(175, actor.speed - 10);
+      },
+    },
+    {
+      id: "wind",
+      name: "Благословение Ветра",
+      short: "ВЕТЕР",
+      color: "#80ed99",
+      desc: "+28 к скорости и +0.65 к скорострельности",
+      apply: (actor) => {
+        actor.speed += 28;
+        actor.fireRate = +(actor.fireRate + 0.65).toFixed(2);
+      },
+    },
+    {
+      id: "vessel",
+      name: "Сосуд Душ",
+      short: "ДУШИ",
+      color: "#4cc9f0",
+      desc: "+2 сердца души, +35 маны и +1 заряд Эстуса",
+      apply: (actor) => {
+        actor.soulHearts += 4;
+        actor.maxMana += 35;
+        actor.mana = actor.maxMana;
+        actor.maxEstus += 1;
+        actor.estus = actor.maxEstus;
+      },
+    },
+    {
+      id: "greed",
+      name: "Печать Алчности",
+      short: "ЗОЛОТО",
+      color: "#ffd166",
+      desc: "+12 монет, +2 бомбы и +40 душ для отряда",
+      apply: (actor, game) => {
+        if (game && game.player) {
+          game.player.coins += 12;
+          game.player.bombs += 2;
+          game.gainSouls(40);
+        }
+      },
+    },
+  ];
+
   function createRoomData(
     gx,
     gy,
@@ -2418,7 +2474,8 @@
         type === "start" ||
         type === "treasure" ||
         type === "shop" ||
-        type === "secret",
+        type === "secret" ||
+        type === "altar",
       secretFound: type !== "secret",
       doors: { N: null, S: null, E: null, W: null },
       obstacles: [],
@@ -2429,6 +2486,7 @@
       trapdoor: null,
       endingPortals: [],
       rerollMachine: null,
+      altar: null,
     };
 
     if (type === "normal") {
@@ -2453,6 +2511,33 @@
         });
       };
       for (const cell of layout) addObs(cell.c, cell.r, cell.k);
+
+      // Взрывные бочки Пепла (1-2 шт. в 65% обычных комнат)
+      if (Math.random() < 0.65) {
+        const barrelCount = Math.random() < 0.45 ? 2 : 1;
+        for (let bi = 0; bi < barrelCount; bi++) {
+          for (let tries = 0; tries < 25; tries++) {
+            const bc = randInt(2, GRID_COLS - 3);
+            const br = randInt(1, GRID_ROWS - 2);
+            if ((bc === 6 && (br <= 1 || br >= 5)) || (br === 3 && (bc <= 1 || bc >= 11))) continue;
+            const bwp = tileToWorld(bc, br);
+            const occupied = room.obstacles.some((o) =>
+              circleRectCollide(bwp.x, bwp.y, 26, o.x, o.y, o.w, o.h),
+            );
+            if (!occupied) {
+              room.obstacles.push({
+                kind: "barrel",
+                hp: 2,
+                x: bwp.x - TILE_W * 0.36,
+                y: bwp.y - TILE_H * 0.36,
+                w: TILE_W * 0.72,
+                h: TILE_H * 0.72,
+              });
+              break;
+            }
+          }
+        }
+      }
 
       const playerCount = gameInstance
         ? gameInstance.getAllPlayers().length
@@ -2544,6 +2629,59 @@
           y: CANVAS_H / 2 + 50,
         });
       }
+    } else if (type === "altar") {
+      const variants = ["blood", "challenge", "forge"];
+      const kind = variants[randInt(0, variants.length - 1)];
+      if (kind === "blood") {
+        const it1 = pickRandomItem(gameInstance);
+        let it2 = pickRandomItem(gameInstance);
+        for (let tries = 0; tries < 8 && it2.id === it1.id; tries++) {
+          it2 = pickRandomItem(gameInstance);
+        }
+        room.altar = { kind: "blood", state: "ready" };
+        room.pedestals.push(
+          {
+            x: CANVAS_W / 2 - 118,
+            y: CANVAS_H / 2 + 12,
+            item: it1,
+            price: 0,
+            bloodCost: 1,
+            exclusiveGroup: "blood_altar",
+            taken: false,
+          },
+          {
+            x: CANVAS_W / 2 + 118,
+            y: CANVAS_H / 2 + 12,
+            item: it2,
+            price: 0,
+            bloodCost: 1,
+            exclusiveGroup: "blood_altar",
+            taken: false,
+          },
+        );
+      } else if (kind === "challenge") {
+        room.altar = {
+          kind: "challenge",
+          x: CANVAS_W / 2,
+          y: CANVAS_H / 2 - 8,
+          state: "ready",
+          holdTimer: 0,
+        };
+      } else {
+        const pool = FORGE_BLESSINGS.slice();
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        room.altar = {
+          kind: "forge",
+          state: "ready",
+          options: [
+            { id: pool[0].id, x: CANVAS_W / 2 - 130, y: CANVAS_H / 2 + 18, taken: false },
+            { id: pool[1].id, x: CANVAS_W / 2 + 130, y: CANVAS_H / 2 + 18, taken: false },
+          ],
+        };
+      }
     } else if (type === "boss") {
       const itemsCount = gameInstance ? gameInstance.ownedItems.size : 0;
       const pCnt = gameInstance ? gameInstance.getAllPlayers().length : 1;
@@ -2604,6 +2742,10 @@
     if (normalList.length > 0) {
       const sh = normalList.shift();
       map.get(key(sh.x, sh.y)).type = "shop";
+    }
+    if (normalList.length > 1) {
+      const alt = normalList.pop();
+      map.get(key(alt.x, alt.y)).type = "altar";
     }
 
     const candidates = [];
@@ -7025,10 +7167,10 @@
       });
       this.renderer.setSize(CANVAS_W, CANVAS_H, false);
       this.renderer.setPixelRatio(
-        Math.min(window.devicePixelRatio || 1, 2),
+        Math.min(window.devicePixelRatio || 1, 1.5),
       );
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.renderer.domElement.style.width = "100%";
       this.renderer.domElement.style.height = "100%";
       this.renderer.domElement.style.display = "block";
@@ -7042,7 +7184,7 @@
       this.dirLight = new THREE.DirectionalLight("#fff2df", 0.72);
       this.dirLight.position.set(8, 26, 12);
       this.dirLight.castShadow = true;
-      this.dirLight.shadow.mapSize.set(1024, 1024);
+      this.dirLight.shadow.mapSize.set(512, 512);
       this.dirLight.shadow.camera.left = -22;
       this.dirLight.shadow.camera.right = 22;
       this.dirLight.shadow.camera.top = 18;
@@ -7058,16 +7200,28 @@
 
       this.geo = {
         box: new THREE.BoxGeometry(1, 1, 1),
-        sphere: new THREE.SphereGeometry(1, 14, 12),
-        cyl: new THREE.CylinderGeometry(1, 1, 1, 12),
+        sphere: new THREE.SphereGeometry(1, 10, 8),
+        cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
         cone: new THREE.ConeGeometry(0.5, 1, 8),
-        ring: new THREE.RingGeometry(0.82, 1, 24),
+        ring: new THREE.RingGeometry(0.82, 1, 18),
         octa: new THREE.OctahedronGeometry(1, 0),
         plane: new THREE.PlaneGeometry(1, 1),
       };
       this.matCache = new Map();
+      this.floorMatCache = new Map();
       this.itemTexCache = new Map();
       this.labelCache = new Map();
+      this._meshPool = [];
+      this._meshPoolIdx = 0;
+      this._usedMeshes = 0;
+      this._groupPool = [];
+      this._groupPoolIdx = 0;
+      this._usedGroups = 0;
+      this._spritePool = [];
+      this._spritePoolIdx = 0;
+      this._usedSprites = 0;
+      this._usePool = false;
+      this._tmpVec3 = new THREE.Vector3();
       this.diceMat = this.createDiceMaterial();
       this.crackMat = this.createCrackMaterial();
       this.lastRoomSig = "";
@@ -7078,7 +7232,9 @@
     resize() {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const maxDpr = w <= 920 ? 1.25 : 1.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      this.dpr = dpr;
       const aspect = w / Math.max(1, h);
 
       this.camZoom = aspect < 1.38 ? clamp(1.44 / aspect, 1, 2.55) : 1;
@@ -7087,7 +7243,7 @@
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
 
-      // Чёткий 2D-холст в реальном разрешении экрана
+      // Чёткий 2D-холст в оптимизированном разрешении экрана
       const cw = Math.floor(w * dpr);
       const ch = Math.floor(h * dpr);
       if (canvas.width !== cw || canvas.height !== ch) {
@@ -7106,34 +7262,103 @@
     }
 
     projectTo2D(x, y, h = 0) {
-      const p3 = this.to3D(x, y, h);
-      const v = new THREE.Vector3(p3.x, p3.y, p3.z).project(this.camera);
+      const v = this._tmpVec3;
+      v.set(
+        (x - CANVAS_W / 2) * this.scale,
+        h * this.scale,
+        (y - CANVAS_H / 2) * this.scale,
+      ).project(this.camera);
       return {
         x: (v.x * 0.5 + 0.5) * window.innerWidth,
         y: (-v.y * 0.5 + 0.5) * window.innerHeight,
       };
     }
 
-    getMat(color, opts = {}) {
-      const key = `${color}_${opts.emissive || ""}_${opts.emissiveInt ?? 0.7}_${opts.opacity ?? 1}_${opts.rough ?? 0.78}_${opts.metal ?? 0.08}_${opts.side || 0}`;
-      if (!this.matCache.has(key)) {
-        this.matCache.set(
-          key,
-          new THREE.MeshStandardMaterial({
-            color,
-            emissive: opts.emissive || "#000000",
-            emissiveIntensity: opts.emissive
-              ? (opts.emissiveInt ?? 0.7)
-              : 0,
-            roughness: opts.rough ?? 0.78,
-            metalness: opts.metal ?? 0.08,
-            transparent: (opts.opacity ?? 1) < 1,
-            opacity: opts.opacity ?? 1,
-            side: opts.side || THREE.FrontSide,
-          }),
-        );
+    getFloorMat(colA, colB) {
+      const key = `${colA}_${colB}`;
+      let mat = this.floorMatCache.get(key);
+      if (!mat) {
+        const c = document.createElement("canvas");
+        c.width = GRID_COLS * 32;
+        c.height = GRID_ROWS * 32;
+        const g = c.getContext("2d");
+        g.fillStyle = colA;
+        g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = colB;
+        for (let r = 0; r < GRID_ROWS; r++) {
+          for (let col = 0; col < GRID_COLS; col++) {
+            if ((r + col) % 2 === 1) {
+              g.fillRect(col * 32, r * 32, 32, 32);
+            }
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.LinearFilter;
+        mat = new THREE.MeshLambertMaterial({ map: tex });
+        this.floorMatCache.set(key, mat);
       }
-      return this.matCache.get(key);
+      return mat;
+    }
+
+    getMat(color, opts = {}) {
+      // Квантуем opacity до шага 0.1, чтобы кэш материалов никогда не разрастался в утечку GPU-памяти
+      const op =
+        opts.opacity === undefined
+          ? 1
+          : Math.round(clamp(opts.opacity, 0.1, 1) * 10) / 10;
+      const side = opts.side || THREE.FrontSide;
+      if (opts.unlit) {
+        const key = `u_${color}_${op}_${side}`;
+        let mat = this.matCache.get(key);
+        if (!mat) {
+          mat = new THREE.MeshBasicMaterial({
+            color,
+            transparent: op < 1,
+            opacity: op,
+            side,
+          });
+          this.matCache.set(key, mat);
+        }
+        return mat;
+      }
+      const metal = opts.metal ?? 0.08;
+      const em = opts.emissive || "";
+      const emInt = em ? Math.round((opts.emissiveInt ?? 0.7) * 10) / 10 : 0;
+      if (metal <= 0.15) {
+        // MeshLambertMaterial в ~2.5 раза быстрее PBR StandardMaterial на GPU при сохранении теней и света
+        const key = `l_${color}_${em}_${emInt}_${op}_${side}`;
+        let mat = this.matCache.get(key);
+        if (!mat) {
+          mat = new THREE.MeshLambertMaterial({
+            color,
+            emissive: em || "#000000",
+            emissiveIntensity: emInt,
+            transparent: op < 1,
+            opacity: op,
+            side,
+          });
+          this.matCache.set(key, mat);
+        }
+        return mat;
+      }
+      const rough = Math.round((opts.rough ?? 0.78) * 10) / 10;
+      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}`;
+      let mat = this.matCache.get(key);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          color,
+          emissive: em || "#000000",
+          emissiveIntensity: emInt,
+          roughness: rough,
+          metalness: metal,
+          transparent: op < 1,
+          opacity: op,
+          side,
+        });
+        this.matCache.set(key, mat);
+      }
+      return mat;
     }
 
     // Процедурная текстура грани игрального кубика (5 точек)
@@ -7255,14 +7480,69 @@
           }),
         );
       }
-      const sp = new THREE.Sprite(this.labelCache.get(key));
+      const mat = this.labelCache.get(key);
+      const sp = this._usePool ? this.allocSprite(mat) : new THREE.Sprite(mat);
       const w = scaleW * 1.5;
       sp.scale.set(w, w * 0.25, 1);
       return sp;
     }
 
+    allocGroup() {
+      if (!this._usePool) return new THREE.Group();
+      let g = this._groupPool[this._groupPoolIdx];
+      if (!g) {
+        g = new THREE.Group();
+        this._groupPool[this._groupPoolIdx] = g;
+      }
+      this._groupPoolIdx++;
+      g.position.set(0, 0, 0);
+      g.rotation.set(0, 0, 0);
+      g.scale.set(1, 1, 1);
+      g.visible = true;
+      g.children.length = 0;
+      g.parent = null;
+      return g;
+    }
+
+    allocSprite(mat) {
+      let sp = this._spritePool[this._spritePoolIdx];
+      if (!sp) {
+        sp = new THREE.Sprite(mat);
+        this._spritePool[this._spritePoolIdx] = sp;
+      } else {
+        sp.material = mat;
+      }
+      this._spritePoolIdx++;
+      sp.position.set(0, 0, 0);
+      sp.visible = true;
+      sp.parent = null;
+      return sp;
+    }
+
+    resetDynamicPool() {
+      for (let i = 0; i < this._usedGroups; i++) {
+        const g = this._groupPool[i];
+        g.children.length = 0;
+        g.parent = null;
+      }
+      for (let i = 0; i < this._usedMeshes; i++) {
+        this._meshPool[i].parent = null;
+      }
+      for (let i = 0; i < this._usedSprites; i++) {
+        this._spritePool[i].parent = null;
+      }
+      const dKids = this.dynamicGroup.children;
+      for (let i = 0; i < dKids.length; i++) dKids[i].parent = null;
+      dKids.length = 0;
+      this._groupPoolIdx = 0;
+      this._meshPoolIdx = 0;
+      this._spritePoolIdx = 0;
+    }
+
     clearGroup(group) {
-      while (group.children.length > 0) group.remove(group.children[0]);
+      const kids = group.children;
+      for (let i = 0; i < kids.length; i++) kids[i].parent = null;
+      kids.length = 0;
     }
 
     addPart(
@@ -7277,17 +7557,35 @@
       pz = 0,
       cast = true,
     ) {
-      const m = new THREE.Mesh(geo, mat);
+      let m;
+      if (this._usePool) {
+        m = this._meshPool[this._meshPoolIdx];
+        if (!m) {
+          m = new THREE.Mesh(geo, mat);
+          this._meshPool[this._meshPoolIdx] = m;
+        } else {
+          m.geometry = geo;
+          m.material = mat;
+        }
+        this._meshPoolIdx++;
+        m.rotation.set(0, 0, 0);
+        m.visible = true;
+        m.receiveShadow = false;
+        m.parent = null;
+      } else {
+        m = new THREE.Mesh(geo, mat);
+      }
       m.scale.set(sx, sy, sz);
       m.position.set(px, py, pz);
       m.castShadow = cast;
-      parent.add(m);
+      m.parent = parent;
+      parent.children.push(m);
       return m;
     }
 
     // --- 3D-МОДЕЛЬ ГЕРОЯ ---
     buildHero3D(charId, p, t) {
-      const g = new THREE.Group();
+      const g = this.allocGroup();
       const bobY = p.isGhost
         ? 0.85 + Math.sin(t * 3.2) * 0.16
         : p.flying
@@ -7938,6 +8236,27 @@
         mRing.rotation.x = -Math.PI / 2;
       }
 
+      if (p.counterTimer > 0 && !p.isGhost) {
+        const cRing = this.addPart(
+          g,
+          this.geo.ring,
+          this.getMat("#72efdd", {
+            emissive: "#ffd166",
+            emissiveInt: 1.2,
+            opacity: 0.85,
+            side: THREE.DoubleSide,
+          }),
+          1.12,
+          1.12,
+          1,
+          0,
+          -0.26,
+          0,
+          false,
+        );
+        cRing.rotation.x = -Math.PI / 2;
+      }
+
       if (p.brimCharging && p.brimCharge > 0) {
         const bCol = p.homing
           ? "#9d4edd"
@@ -7984,7 +8303,7 @@
 
     // --- 3D-МОДЕЛИ ВРАГОВ, БОССОВ ЭТАЖЕЙ И ФИНАЛЬНЫХ БОССОВ ---
     buildEnemy3D(e, p, t) {
-      const g = new THREE.Group();
+      const g = this.allocGroup();
       const rad = e.r * this.scale;
       const flash = e.hitFlash > 0;
       const iced = !flash && e.slowTimer > 0;
@@ -8350,7 +8669,7 @@
         }
       } else if (e.isBoss) {
         if (e.floorTier === 0) {
-          const bodyG = new THREE.Group();
+          const bodyG = this.allocGroup();
           const squash = 1 + Math.sin(t * 2.8) * 0.08;
           bodyG.scale.set(squash, 2 - squash, squash);
 
@@ -8493,7 +8812,7 @@
             );
           }
 
-          const bodyG = new THREE.Group();
+          const bodyG = this.allocGroup();
           bodyG.scale.set(1 - breath * 0.5, 1 + breath, 1 - breath * 0.5);
           this.addPart(
             bodyG,
@@ -8559,7 +8878,7 @@
           );
           leftArm.rotation.z = 0.22;
 
-          const hammerArm = new THREE.Group();
+          const hammerArm = this.allocGroup();
           hammerArm.position.set(rad * 0.92, rad * 1.15, 0.15);
           hammerArm.rotation.x =
             e.slamWindup > 0
@@ -8636,7 +8955,7 @@
             );
           }
 
-          const bodyG = new THREE.Group();
+          const bodyG = this.allocGroup();
           bodyG.scale.set(1 + breath * 0.6, 1 + breath, 1 + breath * 0.6);
           this.addPart(
             bodyG,
@@ -8676,7 +8995,7 @@
               false,
             );
 
-            const arm = new THREE.Group();
+            const arm = this.allocGroup();
             arm.position.set(s * rad * 0.96, rad * 1.32, 0);
             arm.rotation.x =
               e.slamWindup > 0
@@ -8869,7 +9188,7 @@
           );
         });
       } else if (e.kind === "spitter") {
-        const bodyG = new THREE.Group();
+        const bodyG = this.allocGroup();
         const puff = e.shootTimer < 0.35 ? 1.18 : 1.0;
         bodyG.scale.set(puff, puff, puff);
 
@@ -9405,7 +9724,7 @@
 
     // --- 3D-МОДЕЛЬ ПИКАПА ---
     buildPickup3D(pk, t) {
-      const g = new THREE.Group();
+      const g = this.allocGroup();
       const bob = Math.sin(t * 2.2 + pk.x) * 0.1;
 
       if (pk.kind === "coin") {
@@ -9434,7 +9753,7 @@
           emissiveInt: 0.45,
           rough: 0.35,
         });
-        const hg = new THREE.Group();
+        const hg = this.allocGroup();
         hg.position.y = 0.45 + bob;
         hg.rotation.y = t * 1.4;
         this.addPart(
@@ -9551,6 +9870,40 @@
         const lbl = this.getLabelSprite(u.name, "#f3d5ff", 2.2);
         lbl.position.set(0, 1.48, 0);
         g.add(lbl);
+      } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
+        const isGold = pk.kind === "chest_gold";
+        const bodyMat = this.getMat(isGold ? "#e09f1f" : "#6f4518", {
+          emissive: isGold ? "#b37400" : null,
+          emissiveInt: isGold ? 0.35 : 0,
+          metal: isGold ? 0.65 : 0.15,
+          rough: isGold ? 0.3 : 0.82,
+        });
+        const trimMat = this.getMat(isGold ? "#fff3b0" : "#adb5bd", {
+          metal: 0.78,
+          rough: 0.25,
+        });
+        this.addPart(g, this.geo.box, bodyMat, 1.08, 0.56, 0.76, 0, 0.28, 0);
+        this.addPart(g, this.geo.box, bodyMat, 1.12, 0.2, 0.8, 0, 0.62, 0);
+        this.addPart(g, this.geo.box, trimMat, 1.14, 0.1, 0.82, 0, 0.52, 0, false);
+        this.addPart(
+          g,
+          this.geo.box,
+          this.getMat("#ffd166", { emissive: "#ffd166", emissiveInt: isGold ? 1.1 : 0.4 }),
+          0.18,
+          0.22,
+          0.12,
+          0,
+          0.46,
+          0.4,
+          false,
+        );
+        const cLbl = this.getLabelSprite(
+          isGold ? "ЗОЛОТОЙ СУНДУК" : "СУНДУК",
+          isGold ? "#ffd166" : "#e9d8a6",
+          2.2,
+        );
+        cLbl.position.set(0, 1.32, 0);
+        g.add(cLbl);
       } else if (pk.kind.startsWith("rune_")) {
         const col =
           pk.kind === "rune_dd"
@@ -9582,7 +9935,7 @@
 
     // --- 3D-МОДЕЛИ ПАССИВНЫХ ПРЕДМЕТОВ НА ПЬЕДЕСТАЛАХ ---
     buildItem3D(icon, color, t) {
-      const g = new THREE.Group();
+      const g = this.allocGroup();
       const mainMat = this.getMat(color, {
         emissive: color,
         emissiveInt: 0.32,
@@ -10646,7 +10999,8 @@
       const doorsSig = Object.values(room.doors)
         .map((d) => (d ? (d.opened ? "1" : "0") : "x"))
         .join("");
-      const sig = `${game.floorIndex}_${game.currentRoomKey}_${room.obstacles.length}_${doorsSig}_${inCombat}`;
+      const barrelSig = room.obstacles.filter((o) => o.kind === "barrel").map((o) => o.hp).join("");
+      const sig = `${game.floorIndex}_${game.currentRoomKey}_${room.obstacles.length}_${barrelSig}_${doorsSig}_${inCombat}`;
       if (sig === this.lastRoomSig) return;
       this.lastRoomSig = sig;
 
@@ -10655,35 +11009,16 @@
       const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
 
-      const floorCol = room.type === "secret" ? "#3b2e47" : theme.floorA;
+      const floorColA = room.type === "secret" ? "#3b2e47" : room.type === "altar" ? "#45292d" : theme.floorA;
+      const floorColB = room.type === "secret" ? "#33273d" : room.type === "altar" ? "#3b2226" : theme.floorB;
       const floor = new THREE.Mesh(
         this.geo.box,
-        this.getMat(floorCol, { rough: 0.94 }),
+        this.getFloorMat(floorColA, floorColB),
       );
       floor.scale.set(innerW, 0.4, innerH);
       floor.position.set(0, -0.2, 0);
       floor.receiveShadow = true;
       this.roomGroup.add(floor);
-
-      const tileMatB = this.getMat(
-        room.type === "secret" ? "#33273d" : theme.floorB,
-        { rough: 0.96 },
-      );
-      const tw = TILE_W * this.scale;
-      const th = TILE_H * this.scale;
-      for (let r = 0; r < GRID_ROWS; r++) {
-        for (let c = 0; c < GRID_COLS; c++) {
-          if ((r + c) % 2 === 1) {
-            const wp = tileToWorld(c, r);
-            const p3 = this.to3D(wp.x, wp.y, 0);
-            const tile = new THREE.Mesh(this.geo.box, tileMatB);
-            tile.scale.set(tw * 0.98, 0.04, th * 0.98);
-            tile.position.set(p3.x, 0.01, p3.z);
-            tile.receiveShadow = true;
-            this.roomGroup.add(tile);
-          }
-        }
-      }
 
       const wallMat = this.getMat(theme.wall, { rough: 0.88 });
       const wallH = 2.6;
@@ -10746,6 +11081,7 @@
         if (d.targetType === "treasure") frameCol = "#e9c46a";
         else if (d.targetType === "boss") frameCol = "#b81d1d";
         else if (d.targetType === "shop") frameCol = "#52b788";
+        else if (d.targetType === "altar") frameCol = "#ff6b35";
         else if (d.secret) frameCol = "#c77dff";
 
         const isNS = dir === "N" || dir === "S";
@@ -10894,6 +11230,61 @@
             p3.z,
             false,
           );
+        } else if (o.kind === "barrel") {
+          const bCol = o.hp <= 1 ? "#d62828" : "#8c2620";
+          this.addPart(
+            this.roomGroup,
+            this.geo.cyl,
+            this.getMat(bCol, {
+              emissive: o.hp <= 1 ? "#ff7b00" : "#590d22",
+              emissiveInt: o.hp <= 1 ? 0.9 : 0.25,
+              rough: 0.65,
+            }),
+            ow * 0.44,
+            1.02,
+            oh * 0.44,
+            p3.x,
+            0.51,
+            p3.z,
+            true,
+          );
+          const bandMat = this.getMat("#2b2d42", { metal: 0.72, rough: 0.35 });
+          this.addPart(
+            this.roomGroup,
+            this.geo.cyl,
+            bandMat,
+            ow * 0.47,
+            0.1,
+            oh * 0.47,
+            p3.x,
+            0.25,
+            p3.z,
+            false,
+          );
+          this.addPart(
+            this.roomGroup,
+            this.geo.cyl,
+            bandMat,
+            ow * 0.47,
+            0.1,
+            oh * 0.47,
+            p3.x,
+            0.78,
+            p3.z,
+            false,
+          );
+          this.addPart(
+            this.roomGroup,
+            this.geo.octa,
+            this.getMat("#ff9f1c", { emissive: "#ff7b00", emissiveInt: 1.35 }),
+            0.2,
+            0.22,
+            0.2,
+            p3.x,
+            1.14,
+            p3.z,
+            false,
+          );
         } else if (o.kind === "pit") {
           this.addPart(
             this.roomGroup,
@@ -10932,7 +11323,7 @@
                 p3.x + sx,
                 0.45,
                 p3.z + sz,
-                true,
+                false,
               );
             }
           }
@@ -10949,8 +11340,10 @@
         ? { ...baseTheme, ...ENDINGS[game.finalEndingId].arena }
         : baseTheme;
 
+      this._usePool = false;
       this.syncStaticRoom(game, room, theme);
-      this.clearGroup(this.dynamicGroup);
+      this.resetDynamicPool();
+      this._usePool = true;
 
       const t = performance.now() * 0.005;
       const p = game.player;
@@ -11060,6 +11453,28 @@
           );
           gRing.rotation.x = -Math.PI / 2;
         }
+        if ((game.combo || 0) >= 6) {
+          const isStorm = game.combo >= 10;
+          const fCol = isStorm ? "#ff9f1c" : "#ff4d6d";
+          const fRing = this.addPart(
+            this.dynamicGroup,
+            this.geo.ring,
+            this.getMat(fCol, {
+              emissive: fCol,
+              emissiveInt: isStorm ? 1.15 : 0.7,
+              opacity: isStorm ? 0.72 : 0.48,
+              side: THREE.DoubleSide,
+            }),
+            isStorm ? 1.08 : 0.92,
+            isStorm ? 1.08 : 0.92,
+            1,
+            pl3.x,
+            0.09,
+            pl3.z,
+            false,
+          );
+          fRing.rotation.x = -Math.PI / 2;
+        }
         const baseOrbs = pl.orbitals || 0;
         if (baseOrbs > 0) {
           const hasBladeRing =
@@ -11111,7 +11526,7 @@
           room.rerollMachine.y,
           0,
         );
-        const mg = new THREE.Group();
+        const mg = this.allocGroup();
         mg.position.set(rm.x, 0, rm.z);
         this.addPart(
           mg,
@@ -11196,7 +11611,17 @@
           item3d.position.z = pp.z;
           this.dynamicGroup.add(item3d);
 
-          if (ped.price > 0) {
+          if (ped.bloodCost > 0) {
+            const localP = game.getLocalPlayer ? game.getLocalPlayer() : p;
+            const useSouls = (localP.maxHp || 0) < 4;
+            const pr = this.getLabelSprite(
+              useSouls ? "♦2 ДУШИ" : "♥1 СЕРДЦЕ",
+              useSouls ? "#4cc9f0" : "#ff4d6d",
+              2.2,
+            );
+            pr.position.set(pp.x, 2.2, pp.z);
+            this.dynamicGroup.add(pr);
+          } else if (ped.price > 0) {
             const pr = this.getLabelSprite(
               `${ped.price}$`,
               "#ffd166",
@@ -11214,6 +11639,210 @@
         const pm = this.buildPickup3D(pk, t);
         pm.position.set(pp.x, 0, pp.z);
         this.dynamicGroup.add(pm);
+      }
+
+      // 5.5. Алтари Пепла (Испытание / Кузница / Кровь)
+      if (room.altar) {
+        const alt = room.altar;
+        if (alt.kind === "blood") {
+          const ap = this.to3D(CANVAS_W / 2, WALL_Y + 78, 0);
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.box,
+            this.getMat("#3d141c", { rough: 0.7 }),
+            2.1,
+            0.65,
+            1.05,
+            ap.x,
+            0.33,
+            ap.z,
+          );
+          const orb = this.addPart(
+            this.dynamicGroup,
+            this.geo.octa,
+            this.getMat("#ff2a5f", { emissive: "#ff2a5f", emissiveInt: 1.25 }),
+            0.34,
+            0.52,
+            0.34,
+            ap.x,
+            1.28 + Math.sin(t * 2.5) * 0.12,
+            ap.z,
+            false,
+          );
+          orb.rotation.y = t * 1.4;
+          const aLbl = this.getLabelSprite("АЛТАРЬ КРОВИ (ВЫБЕРИ 1)", "#ff4d6d", 3.4);
+          aLbl.position.set(ap.x, 2.2, ap.z);
+          this.dynamicGroup.add(aLbl);
+        } else if (alt.kind === "challenge") {
+          const ap = this.to3D(alt.x, alt.y, 0);
+          const isReady = alt.state === "ready";
+          const isDone = alt.state === "done";
+          const stCol = isDone ? "#495057" : isReady ? "#ff6b35" : "#ff2a5f";
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.cyl,
+            this.getMat("#2d1f26", { rough: 0.7 }),
+            1.0,
+            0.36,
+            1.0,
+            ap.x,
+            0.18,
+            ap.z,
+          );
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.box,
+            this.getMat("#3d2a34", { rough: 0.6 }),
+            0.72,
+            isDone ? 0.55 : 1.55,
+            0.72,
+            ap.x,
+            isDone ? 0.45 : 0.95,
+            ap.z,
+          );
+          if (!isDone) {
+            const gem = this.addPart(
+              this.dynamicGroup,
+              this.geo.octa,
+              this.getMat(stCol, { emissive: stCol, emissiveInt: 1.3 }),
+              0.36,
+              0.56,
+              0.36,
+              ap.x,
+              2.2 + Math.sin(t * 3) * 0.12,
+              ap.z,
+              false,
+            );
+            gem.rotation.y = t * 2.1;
+          }
+          if (isReady) {
+            const ringR = 56 * this.scale;
+            const ring = this.addPart(
+              this.dynamicGroup,
+              this.geo.ring,
+              this.getMat("#ff9f1c", {
+                emissive: "#ff6b35",
+                opacity: 0.55,
+                side: THREE.DoubleSide,
+              }),
+              ringR,
+              ringR,
+              1,
+              ap.x,
+              0.08,
+              ap.z,
+              false,
+            );
+            ring.rotation.x = -Math.PI / 2;
+            if ((alt.holdTimer || 0) > 0.02) {
+              const progR = Math.max(0.15, ringR * clamp(alt.holdTimer / 0.85, 0, 1));
+              const pRing = this.addPart(
+                this.dynamicGroup,
+                this.geo.ring,
+                this.getMat("#ffd166", {
+                  emissive: "#ffd166",
+                  opacity: 0.95,
+                  side: THREE.DoubleSide,
+                }),
+                progR,
+                progR,
+                1,
+                ap.x,
+                0.12,
+                ap.z,
+                false,
+              );
+              pRing.rotation.x = -Math.PI / 2;
+            }
+            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ (ВСТАНЬ В КРУГ)", "#ffd166", 3.8);
+            cLbl.position.set(ap.x, 3.05, ap.z);
+            this.dynamicGroup.add(cLbl);
+          }
+        } else if (alt.kind === "forge") {
+          const ap = this.to3D(CANVAS_W / 2, WALL_Y + 86, 0);
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.box,
+            this.getMat("#3a3d45", { metal: 0.65, rough: 0.4 }),
+            1.45,
+            0.62,
+            0.85,
+            ap.x,
+            0.31,
+            ap.z,
+          );
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.box,
+            this.getMat("#4e535e", { metal: 0.72, rough: 0.3 }),
+            1.75,
+            0.22,
+            0.95,
+            ap.x,
+            0.72,
+            ap.z,
+          );
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.cone,
+            this.getMat("#ff7b00", { emissive: "#ff9f1c", emissiveInt: 1.4 }),
+            0.42,
+            0.65,
+            0.42,
+            ap.x,
+            1.15 + Math.sin(t * 5) * 0.08,
+            ap.z,
+            false,
+          );
+          const fLbl = this.getLabelSprite(
+            alt.state === "done" ? "КУЗНИЦА ПОГАСЛА" : "КУЗНИЦА ПЕПЛА (ВЫБЕРИ ДАР)",
+            alt.state === "done" ? "#adb5bd" : "#ffd166",
+            3.5,
+          );
+          fLbl.position.set(ap.x, 2.05, ap.z);
+          this.dynamicGroup.add(fLbl);
+
+          for (const opt of alt.options || []) {
+            const def = FORGE_BLESSINGS.find((b) => b.id === opt.id);
+            if (!def) continue;
+            const op = this.to3D(opt.x, opt.y, 0);
+            const active = alt.state === "ready" && !opt.taken;
+            this.addPart(
+              this.dynamicGroup,
+              this.geo.cyl,
+              this.getMat(active ? def.color : "#38343a", {
+                emissive: active ? def.color : null,
+                emissiveInt: active ? 0.7 : 0,
+                rough: 0.55,
+              }),
+              1.05,
+              0.16,
+              1.05,
+              op.x,
+              0.08,
+              op.z,
+              false,
+            );
+            if (active) {
+              const crystal = this.addPart(
+                this.dynamicGroup,
+                this.geo.octa,
+                this.getMat(def.color, { emissive: def.color, emissiveInt: 1.2 }),
+                0.34,
+                0.52,
+                0.34,
+                op.x,
+                1.05 + Math.sin(t * 2.5 + opt.x) * 0.14,
+                op.z,
+                false,
+              );
+              crystal.rotation.y = t * 1.6;
+              const oLbl = this.getLabelSprite(def.short, def.color, 2.3);
+              oLbl.position.set(op.x, 1.95, op.z);
+              this.dynamicGroup.add(oLbl);
+            }
+          }
+        }
       }
 
       // 6. Люк вниз и порталы к финальным боссам
@@ -11297,8 +11926,7 @@
           this.dynamicGroup,
           tr.isSoulSpear ? this.geo.octa : this.geo.sphere,
           this.getMat(c, {
-            emissive: c,
-            emissiveInt: 0.75,
+            unlit: true,
             opacity: tr.isGhostTear ? 0.55 : 1,
           }),
           rad,
@@ -11317,7 +11945,7 @@
         this.addPart(
           this.dynamicGroup,
           this.geo.sphere,
-          this.getMat(s.color, { emissive: s.color, emissiveInt: 0.85 }),
+          this.getMat(s.color, { unlit: true }),
           rad,
           rad,
           rad,
@@ -11387,20 +12015,16 @@
           coreCol = "#fff3b0";
         }
 
-        const outerMat = this.getMat(outerCol, {
-          emissive: midCol,
-          emissiveInt: 0.45,
-          opacity: 0.32,
+        const outerMat = this.getMat(midCol, {
+          unlit: true,
+          opacity: 0.3,
         });
         const midMat = this.getMat(midCol, {
-          emissive: midCol,
-          emissiveInt: 0.85,
-          opacity: 0.86,
+          unlit: true,
+          opacity: 0.85,
         });
         const coreMat = this.getMat(coreCol, {
-          emissive: "#ffffff",
-          emissiveInt: 1.35,
-          opacity: 0.95,
+          unlit: true,
         });
 
         for (let k = 0; k < pts.length - 1; k++) {
@@ -11512,7 +12136,7 @@
           this.dynamicGroup,
           this.geo.ring,
           this.getMat(sw.color, {
-            emissive: sw.color,
+            unlit: true,
             opacity: clamp(sw.life / sw.maxLife, 0, 1),
             side: THREE.DoubleSide,
           }),
@@ -11544,13 +12168,11 @@
         const coreOp = Math.round(clamp(fade * 0.95, 0.2, 1) * 10) / 10;
 
         const outerMat = this.getMat(arc.color || "#4cc9f0", {
-          emissive: arc.color || "#4cc9f0",
-          emissiveInt: 1.2,
+          unlit: true,
           opacity: outerOp,
         });
         const coreMat = this.getMat("#ffffff", {
-          emissive: "#ffffff",
-          emissiveInt: 1.6,
+          unlit: true,
           opacity: coreOp,
         });
 
@@ -11635,8 +12257,7 @@
           this.dynamicGroup,
           this.geo.box,
           this.getMat(pt.color, {
-            emissive: pt.color,
-            emissiveInt: 0.4,
+            unlit: true,
             opacity: clamp(pt.life / pt.maxLife, 0, 1),
           }),
           rad,
@@ -11648,6 +12269,11 @@
           false,
         );
       }
+
+      this._usedGroups = Math.max(this._usedGroups, this._groupPoolIdx);
+      this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
+      this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
+      this._usePool = false;
 
       this.renderer.render(this.scene, this.camera);
     }
@@ -11685,6 +12311,9 @@
       this.roomTransition = 0;
       this.roomGraceTimer = 0;
       this.timeFreezeTimer = 0;
+      this.combo = 0;
+      this.comboTimer = 0;
+      this.roomDamageTaken = false;
       this.renderer3d =
         window.renderer3d || (window.renderer3d = new Renderer3D());
       this.initPlayer();
@@ -11787,6 +12416,8 @@
         rollCd: 0,
         rollDx: 0,
         rollDy: 0,
+        counterTimer: 0,
+        dodgeProcCd: 0,
         bkbTimer: 0,
         bkbSpeedBonus: 1,
         ddTimer: 0,
@@ -11894,6 +12525,8 @@
         rollCd: 0,
         rollDx: 0,
         rollDy: 0,
+        counterTimer: 0,
+        dodgeProcCd: 0,
         bkbTimer: 0,
         bkbSpeedBonus: 1,
         ddTimer: 0,
@@ -11967,6 +12600,8 @@
         if (rp.shootCd > 0) rp.shootCd -= dt;
         if (rp.invuln > 0) rp.invuln -= dt;
         if (rp.rollCd > 0) rp.rollCd -= dt;
+        if (rp.counterTimer > 0) rp.counterTimer = Math.max(0, rp.counterTimer - dt);
+        if (rp.dodgeProcCd > 0) rp.dodgeProcCd = Math.max(0, rp.dodgeProcCd - dt);
         if (rp.bkbTimer > 0) rp.bkbTimer -= dt;
         for (const ab of rp.abilities || []) {
           if (ab && ab.cd > 0) ab.cd = Math.max(0, ab.cd - dt);
@@ -12016,9 +12651,12 @@
           rp.vy = rp.rollDy * rp.speed * 2.15;
         } else {
           const mlen = Math.hypot(inp.mx, inp.my);
+          const cTierR = this.getComboTier();
+          const comboSpdR = cTierR === 3 ? 1.18 : cTierR === 2 ? 1.12 : cTierR === 1 ? 1.06 : 1;
           const haste =
             (rp.hasteTimer > 0 ? 1.45 : 1) *
-            (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
+            (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1) *
+            comboSpdR;
           if (mlen > 0) {
             rp.vx +=
               ((inp.mx / mlen) * rp.speed * haste - rp.vx) *
@@ -12127,7 +12765,9 @@
             dy = inp.sy / slen;
           rp.faceX = dx;
           rp.faceY = dy;
-          rp.shootCd = 1 / rp.fireRate;
+          const cTierRf = this.getComboTier();
+          const comboFrR = cTierRf === 3 ? 1.26 : cTierRf === 2 ? 1.18 : cTierRf === 1 ? 1.1 : 1;
+          rp.shootCd = 1 / (rp.fireRate * comboFrR);
           const baseA = Math.atan2(dy, dx);
           const angles = getShotAngles(rp.multiShot);
           const sizeMult =
@@ -12172,6 +12812,9 @@
         return;
       }
       rp.invuln = 1.0;
+      this.roomDamageTaken = true;
+      this.combo = 0;
+      this.comboTimer = 0;
       sfx.hurt();
       this.spawnParticles(rp.x, rp.y, "#e63946", 12, 130);
       if (rp.frostNovaOnHit) {
@@ -12240,8 +12883,9 @@
         )
         .join(",");
       const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
+      const altSig = room.altar ? `${room.altar.kind}:${room.altar.state}` : "0";
       const spSig = `${this.player.skillPoints || 0}:${this.remotePlayers.map((rp) => rp.skillPoints || 0).join(",")}`;
-      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${pUsable}|${rpItems}|${spSig}`;
+      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${pUsable}|${rpItems}|${spSig}`;
     }
 
     serializeNetState(includeStatic = true) {
@@ -12308,6 +12952,8 @@
         currentRoomKey: this.currentRoomKey,
         kills: this.kills,
         secretsFound: this.secretsFound,
+        combo: this.combo || 0,
+        comboTimer: r1(this.comboTimer),
         roomGraceTimer: Math.round((this.roomGraceTimer || 0) * 100) / 100,
         gameState,
         player: {
@@ -12337,6 +12983,7 @@
           flying: p.flying,
           aegis: p.aegis,
           bkbTimer: r1(p.bkbTimer),
+          counterTimer: r1(p.counterTimer),
           invuln: r1(p.invuln),
           rollTimer: r1(p.rollTimer),
           faceX: r1(p.faceX),
@@ -12385,6 +13032,7 @@
             flying: rp.flying,
             aegis: !!rp.aegis,
             bkbTimer: r1(rp.bkbTimer),
+            counterTimer: r1(rp.counterTimer),
             ddTimer: r1(rp.ddTimer),
             hasteTimer: r1(rp.hasteTimer),
             regenTimer: r1(rp.regenTimer),
@@ -12491,11 +13139,13 @@
         roomOut.trapdoor = room.trapdoor;
         roomOut.endingPortals = room.endingPortals;
         roomOut.rerollMachine = room.rerollMachine;
+        roomOut.altar = room.altar;
         roomOut.pedestals = room.pedestals.map((ped) => ({
           x: ped.x,
           y: ped.y,
           taken: ped.taken,
           price: ped.price,
+          bloodCost: ped.bloodCost || 0,
           itemId: ped.item.id,
         }));
         const roomsMeta = [];
@@ -12573,6 +13223,8 @@
       if (s.kills !== undefined) this.kills = s.kills;
       if (s.secretsFound !== undefined)
         this.secretsFound = s.secretsFound;
+      this.combo = s.combo || 0;
+      this.comboTimer = s.comboTimer || 0;
       this.roomGraceTimer = s.roomGraceTimer || 0;
 
       Object.assign(this.player, s.player);
@@ -12699,6 +13351,7 @@
           trapdoor: rm.trapdoor || null,
           endingPortals: rm.endingPortals || [],
           rerollMachine: rm.rerollMachine || null,
+          altar: rm.altar || null,
           decals: [],
           pedestals: (rm.pedestals || []).map((ped) => ({
             ...ped,
@@ -12883,6 +13536,7 @@
       this.shockwaves = [];
       this.roomGraceTimer = 0;
       this.timeFreezeTimer = 0;
+      this.roomDamageTaken = false;
       const theme = FLOOR_THEMES[index % FLOOR_THEMES.length];
       const suffix = index >= 4 ? ` (NG+${Math.floor(index / 4)})` : "";
       this.showBanner(
@@ -12957,6 +13611,7 @@
       this.shockwaves = [];
       this.roomGraceTimer = 0.5;
       this.timeFreezeTimer = 0;
+      this.roomDamageTaken = false;
       this.showBanner(
         end.bossName.toUpperCase(),
         "Финальный босс",
@@ -12997,7 +13652,14 @@
     }
 
     spawnParticles(x, y, color, count = 8, speed = 120) {
-      for (let i = 0; i < count; i++) {
+      const MAX_PARTICLES = 100;
+      const roomLeft = MAX_PARTICLES - this.particles.length;
+      if (roomLeft < count) {
+        const drop = Math.min(this.particles.length, count - roomLeft);
+        if (drop > 0) this.particles.splice(0, drop);
+      }
+      const n = Math.min(count, 24);
+      for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2;
         const s = Math.random() * speed;
         this.particles.push({
@@ -13526,12 +14188,19 @@
     tryShopReroll(free = false) {
       if (this.netRole === "client") {
         const room = this.currentRoom;
-        if (room && room.type === "shop" && room.rerollMachine) {
+        if (
+          (room && room.type === "shop" && room.rerollMachine) ||
+          (room && room.altar && room.altar.kind === "challenge" && room.altar.state === "ready")
+        ) {
           net.sendAction("reroll");
         }
         return;
       }
       const room = this.currentRoom;
+      if (room && room.altar && room.altar.kind === "challenge" && room.altar.state === "ready") {
+        this.activateChallengeAltar(room);
+        return;
+      }
       if (!room || room.type !== "shop" || !room.rerollMachine) return;
       const rm = room.rerollMachine;
       const p = this.player;
@@ -13606,9 +14275,18 @@
       if (this.timeFreezeTimer > 0)
         this.timeFreezeTimer = Math.max(0, this.timeFreezeTimer - dt);
 
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) {
+          this.combo = 0;
+          this.comboTimer = 0;
+        }
+      }
       if (p.shootCd > 0) p.shootCd -= dt;
       if (p.invuln > 0) p.invuln -= dt;
       if (p.rollCd > 0) p.rollCd -= dt;
+      if (p.counterTimer > 0) p.counterTimer = Math.max(0, p.counterTimer - dt);
+      if (p.dodgeProcCd > 0) p.dodgeProcCd = Math.max(0, p.dodgeProcCd - dt);
       if (p.bkbTimer > 0) p.bkbTimer -= dt;
       for (const ab of p.abilities) {
         if (ab && ab.cd > 0) ab.cd = Math.max(0, ab.cd - dt);
@@ -13631,9 +14309,12 @@
       } else {
         const { mx, my } = getMoveInput();
         const mlen = Math.hypot(mx, my);
+        const cTierP = this.getComboTier();
+        const comboSpdP = cTierP === 3 ? 1.18 : cTierP === 2 ? 1.12 : cTierP === 1 ? 1.06 : 1;
         const haste =
           (p.hasteTimer > 0 ? 1.45 : 1) *
-          (p.bkbTimer > 0 ? p.bkbSpeedBonus || 1 : 1);
+          (p.bkbTimer > 0 ? p.bkbSpeedBonus || 1 : 1) *
+          comboSpdP;
         if (mlen > 0) {
           const tx = (mx / mlen) * p.speed * haste;
           const ty = (my / mlen) * p.speed * haste;
@@ -13726,7 +14407,9 @@
           dy = sy / slen;
         p.faceX = dx;
         p.faceY = dy;
-        p.shootCd = (1 / p.fireRate) * (p.hasteTimer > 0 ? 0.8 : 1);
+        const cTierPf = this.getComboTier();
+        const comboFrP = cTierPf === 3 ? 1.26 : cTierPf === 2 ? 1.18 : cTierPf === 1 ? 1.1 : 1;
+        p.shootCd = (1 / (p.fireRate * comboFrP)) * (p.hasteTimer > 0 ? 0.8 : 1);
         const baseA = Math.atan2(dy, dx);
         const angles = getShotAngles(p.multiShot);
         const sizeMult =
@@ -13799,7 +14482,7 @@
         if (!canFly) {
           for (const o of room.obstacles) {
             if (
-              (o.kind === "rock" || o.kind === "pit") &&
+              (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
               circleRectCollide(cx, cy, ent.r, o.x, o.y, o.w, o.h)
             ) {
               return false;
@@ -13815,6 +14498,14 @@
     }
 
     // --- ХЕЛПЕРЫ УРОНА, СИНЕРГИЙ, ОРБИТАЛЕЙ И ЭФФЕКТОВ ПРЕДМЕТОВ ---
+    getComboTier() {
+      const c = this.combo || 0;
+      if (c >= 10) return 3;
+      if (c >= 6) return 2;
+      if (c >= 3) return 1;
+      return 0;
+    }
+
     getEffectiveDamage(actor) {
       if (!actor) return 3.6;
       let dmg = actor.damage;
@@ -13825,7 +14516,154 @@
         if (actor.synergies.has("bullet_hose")) dmg *= 1.35;
         if (actor.synergies.has("leviathan")) dmg *= 1.25;
       }
+      const tier = this.getComboTier();
+      if (tier === 1) dmg *= 1.08;
+      else if (tier === 2) dmg *= 1.18;
+      else if (tier === 3) dmg *= 1.32;
       return dmg;
+    }
+
+    explodeBarrel(bx, by, room) {
+      const R = 115;
+      const dmg = 38 + this.floorIndex * 14;
+      sfx.bombExplode();
+      this.shake(10, 0.25);
+      this.shockwaves.push({
+        x: bx,
+        y: by,
+        r: 14,
+        maxR: R,
+        color: "#ff7b00",
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.spawnParticles(bx, by, "#ff7b00", 26, 220);
+      this.spawnParticles(bx, by, "#ffd166", 14, 150);
+      room.decals.push({
+        x: bx,
+        y: by,
+        r: 32,
+        color: "#1b0c0c",
+        alpha: 0.5,
+      });
+
+      // Ломаем соседние камни и цепно детонируем другие бочки
+      const chain = [];
+      for (let i = room.obstacles.length - 1; i >= 0; i--) {
+        const o = room.obstacles[i];
+        if (!o || !circleRectCollide(bx, by, R, o.x, o.y, o.w, o.h)) continue;
+        if (o.kind === "rock") {
+          room.obstacles.splice(i, 1);
+        } else if (o.kind === "barrel") {
+          room.obstacles.splice(i, 1);
+          chain.push({ x: o.x + o.w / 2, y: o.y + o.h / 2 });
+        }
+      }
+
+      // Может вскрыть секретную стену, если стоит рядом
+      const doorPositions = {
+        N: { x: CANVAS_W / 2, y: WALL_Y },
+        S: { x: CANVAS_W / 2, y: CANVAS_H - WALL_Y },
+        W: { x: WALL_X, y: CANVAS_H / 2 },
+        E: { x: CANVAS_W - WALL_X, y: CANVAS_H / 2 },
+      };
+      for (const dir of ["N", "S", "E", "W"]) {
+        const d = room.doors[dir];
+        if (d && d.secret && !d.opened) {
+          const dp = doorPositions[dir];
+          if (Math.hypot(bx - dp.x, by - dp.y) < R + 35) {
+            d.opened = true;
+            const target = this.rooms.get(d.targetKey);
+            if (target) {
+              target.secretFound = true;
+              const opp = { N: "S", S: "N", E: "W", W: "E" }[dir];
+              if (target.doors[opp]) target.doors[opp].opened = true;
+            }
+            this.secretsFound++;
+            sfx.secret();
+            this.showBanner("СЕКРЕТНАЯ КОМНАТА", "Бочка пробила тайный проход!", "#c77dff");
+          }
+        }
+      }
+
+      const barrelEnemies = room.enemies.slice();
+      for (let i = barrelEnemies.length - 1; i >= 0; i--) {
+        const e = barrelEnemies[i];
+        if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
+          e.burnTimer = Math.max(e.burnTimer || 0, 3.5);
+          this.damageEnemy(e, dmg, "#ff7b00", true);
+        }
+      }
+
+      for (const cPos of chain) {
+        this.explodeBarrel(cPos.x, cPos.y, room);
+      }
+    }
+
+    activateChallengeAltar(room) {
+      if (!room || !room.altar || room.altar.kind !== "challenge" || room.altar.state !== "ready") {
+        return;
+      }
+      room.altar.state = "active";
+      room.altar.holdTimer = 0;
+      room.cleared = false;
+      this.roomDamageTaken = false;
+      sfx.doorClose();
+      this.shake(9, 0.28);
+      this.shockwaves.push({
+        x: room.altar.x,
+        y: room.altar.y,
+        r: 18,
+        maxR: 260,
+        color: "#ff6b35",
+        life: 0.42,
+        maxLife: 0.42,
+      });
+      this.showBanner(
+        "ИСПЫТАНИЕ ПЕПЛА!",
+        "Одолей волну чемпионов ради редкой награды",
+        "#ff6b35",
+      );
+
+      const coopMult = 1 + (this.getAllPlayers().length - 1) * 0.45;
+      const pool = ["gaper", "spitter", "hopper", "hollow", "cultist", "bomber"];
+      const corners = [
+        [WALL_X + 95, WALL_Y + 85],
+        [CANVAS_W - WALL_X - 95, WALL_Y + 85],
+        [WALL_X + 95, CANVAS_H - WALL_Y - 85],
+        [CANVAS_W - WALL_X - 95, CANVAS_H - WALL_Y - 85],
+      ];
+      const waveCount = this.floorIndex >= 1 ? 4 : 3;
+      const champTypes = ["crimson", "swift", "armored"];
+      for (let k = 0; k < waveCount; k++) {
+        const [ex, ey] = corners[k % corners.length];
+        const e = createEnemy(
+          pool[randInt(0, pool.length - 1)],
+          ex,
+          ey,
+          this.floorIndex,
+          coopMult,
+          false,
+        );
+        const ch = champTypes[k % champTypes.length];
+        e.champion = ch;
+        if (ch === "crimson") {
+          e.hp = e.maxHp = Math.round(e.maxHp * 1.45);
+          e.r = Math.round(e.r * 1.12);
+          e.name = `${e.name} [Алый]`;
+        } else if (ch === "swift") {
+          e.hp = e.maxHp = Math.round(e.maxHp * 1.15);
+          e.speed *= 1.28;
+          e.name = `${e.name} [Быстрый]`;
+        } else {
+          e.hp = e.maxHp = Math.round(e.maxHp * 1.65);
+          e.name = `${e.name} [Броня]`;
+        }
+        e.souls = Math.round(e.souls * 1.6);
+        room.enemies.push(e);
+        this.spawnParticles(ex, ey, "#ff6b35", 14, 130);
+      }
+      this.roomGraceTimer = 0.5;
     }
 
     triggerChainLightning(sourceEnemy, owner, baseDmg, room, isBeam = false) {
@@ -13992,6 +14830,7 @@
       this.spawnParticles(actor.x, actor.y, "#72efdd", 18, 160);
       for (let i = this.enemyShots.length - 1; i >= 0; i--) {
         const s = this.enemyShots[i];
+        if (!s) continue;
         if (Math.hypot(s.x - actor.x, s.y - actor.y) < rad) {
           this.spawnParticles(s.x, s.y, "#72efdd", 3, 60);
           this.enemyShots.splice(i, 1);
@@ -14025,6 +14864,7 @@
           // Сбиваем вражеские снаряды
           for (let i = this.enemyShots.length - 1; i >= 0; i--) {
             const s = this.enemyShots[i];
+            if (!s) continue;
             if (Math.hypot(s.x - bx, s.y - by) < s.r + 14) {
               this.spawnParticles(s.x, s.y, "#e5e5e5", 4, 70);
               this.enemyShots.splice(i, 1);
@@ -14193,8 +15033,10 @@
 
     updateBeams(dt, room) {
       const p = this.player;
-      for (let i = this.beams.length - 1; i >= 0; i--) {
-        const b = this.beams[i];
+      const bSnap = this.beams.slice();
+      for (let i = bSnap.length - 1; i >= 0; i--) {
+        const b = bSnap[i];
+        if (!b || !this.beams.includes(b)) continue;
         b.life -= dt;
         b.tickTimer -= dt;
 
@@ -14235,6 +15077,32 @@
             owner.synergies && owner.synergies.has("crimson_reaper")
               ? 3.2
               : 2.5;
+          const comboTierB = this.getComboTier();
+          const comboCritB = comboTierB === 3 ? 0.14 : comboTierB === 2 ? 0.06 : 0;
+          // Луч Brimstone также подрывает бочки Пепла (безопасный обход через снимок)
+          const obsSnap = room.obstacles.slice();
+          for (let oi = obsSnap.length - 1; oi >= 0; oi--) {
+            const o = obsSnap[oi];
+            if (!o || o.kind !== "barrel") continue;
+            if (room.obstacles.indexOf(o) === -1) continue;
+            const bcx = o.x + o.w / 2, bcy = o.y + o.h / 2;
+            let hitB = false;
+            for (let s = 0; s < pts.length - 1; s++) {
+              const ax = pts[s].x, ay = pts[s].y;
+              const segX = pts[s + 1].x - ax, segY = pts[s + 1].y - ay;
+              const segLenSq = segX * segX + segY * segY || 1;
+              const t = clamp(((bcx - ax) * segX + (bcy - ay) * segY) / segLenSq, 0, 1);
+              if (Math.hypot(bcx - (ax + segX * t), bcy - (ay + segY * t)) < 24 + hitRadius) {
+                hitB = true;
+                break;
+              }
+            }
+            if (hitB) {
+              const idxNow = room.obstacles.indexOf(o);
+              if (idxNow !== -1) room.obstacles.splice(idxNow, 1);
+              this.explodeBarrel(bcx, bcy, room);
+            }
+          }
           for (let j = room.enemies.length - 1; j >= 0; j--) {
             const e = room.enemies[j];
             if (!e || e.jumpHeight > 22) continue;
@@ -14261,7 +15129,10 @@
             if (hit) {
               let dmg = effDmg * 0.42 * ddMult;
               let isCrit = false;
-              if (Math.random() < owner.critChance) {
+              if (owner.counterTimer > 0) {
+                dmg *= critMult * 1.25;
+                isCrit = true;
+              } else if (Math.random() < owner.critChance + comboCritB) {
                 dmg *= critMult;
                 isCrit = true;
               }
@@ -14291,14 +15162,19 @@
             );
           }
         }
-        if (b.life <= 0) this.beams.splice(i, 1);
+        if (b.life <= 0) {
+          const bIdx = this.beams.indexOf(b);
+          if (bIdx !== -1) this.beams.splice(bIdx, 1);
+        }
       }
     }
 
     updateTears(dt, room) {
       const p = this.player;
-      for (let i = this.tears.length - 1; i >= 0; i--) {
-        const t = this.tears[i];
+      const tSnap = this.tears.slice();
+      for (let i = tSnap.length - 1; i >= 0; i--) {
+        const t = tSnap[i];
+        if (!t || !this.tears.includes(t)) continue;
         t.life -= dt;
         const shooter = this.getPlayerBySlot(t.ownerSlot) || p;
 
@@ -14356,6 +15232,27 @@
             t.y = clamp(t.y, WALL_Y + t.r, CANVAS_H - WALL_Y - t.r);
           } else dead = true;
         }
+        if (!dead && !t.isGhostTear) {
+          for (let oi = room.obstacles.length - 1; oi >= 0; oi--) {
+            const o = room.obstacles[oi];
+            if (
+              o &&
+              o.kind === "barrel" &&
+              circleRectCollide(t.x, t.y, t.r, o.x, o.y, o.w, o.h)
+            ) {
+              o.hp = (o.hp ?? 2) - 1;
+              this.spawnParticles(t.x, t.y, "#ff9f1c", 8, 120);
+              sfx.hit();
+              if (o.hp <= 0) {
+                const bcx = o.x + o.w / 2, bcy = o.y + o.h / 2;
+                room.obstacles.splice(oi, 1);
+                this.explodeBarrel(bcx, bcy, room);
+              }
+              if (!t.isSoulSpear) dead = true;
+              break;
+            }
+          }
+        }
         if (
           !dead &&
           !shooter.spectral &&
@@ -14397,7 +15294,15 @@
                 (t.growMult || 1) *
                 ddMult;
               let isCrit = false;
-              if (Math.random() < shooter.critChance) {
+              const cTierT = this.getComboTier();
+              const comboCritT = cTierT === 3 ? 0.14 : cTierT === 2 ? 0.06 : 0;
+              if (shooter.counterTimer > 0 && !t.isGhostTear) {
+                shooter.counterTimer = 0;
+                dmg *= critMult * 1.35;
+                isCrit = true;
+                this.spawnParticles(e.x, e.y, "#72efdd", 14, 160);
+                this.addFloatText(e.x, e.y - e.r - 22, "КОНТРАТАКА!", "#72efdd");
+              } else if (Math.random() < shooter.critChance + comboCritT) {
                 dmg *= critMult;
                 isCrit = true;
               }
@@ -14462,7 +15367,8 @@
             4,
             70,
           );
-          this.tears.splice(i, 1);
+          const curIdx = this.tears.indexOf(t);
+          if (curIdx !== -1) this.tears.splice(curIdx, 1);
         }
       }
     }
@@ -14495,6 +15401,20 @@
 
     onEnemyKilled(e, room) {
       this.kills++;
+      this.combo = (this.combo || 0) + 1;
+      this.comboTimer = 4.6;
+      if (this.combo === 3 || this.combo === 6 || this.combo === 10) {
+        const lbl =
+          this.combo === 10
+            ? "ПОТОК x10: ПЕПЕЛЬНЫЙ ШТОРМ!"
+            : this.combo === 6
+              ? "ПОТОК x6: ПЛАМЯ!"
+              : "ПОТОК x3: ИСКРА";
+        const col =
+          this.combo === 10 ? "#ffd166" : this.combo === 6 ? "#ff7b00" : "#80ed99";
+        this.addFloatText(this.player.x, this.player.y - 36, lbl, col, "combo");
+        this.spawnParticles(this.player.x, this.player.y, col, 14, 140);
+      }
       let sMult = 1;
       for (const pl of this.getLivingPlayers()) {
         if ((pl.soulMult || 1) > sMult) sMult = pl.soulMult;
@@ -14617,6 +15537,12 @@
             readyTimer: 1.2,
           };
           this.reviveGhosts();
+          if (!this.roomDamageTaken) {
+            this.player.coins += 3;
+            this.gainSouls(30);
+            addSafePickup(room, { kind: "soul_heart", x: CANVAS_W / 2, y: CANVAS_H / 2 - 58 });
+            this.addFloatText(CANVAS_W / 2, CANVAS_H / 2 - 80, "БЕЗУПРЕЧНЫЙ БОСС! +3$ +ДУША", "#72efdd");
+          }
 
           if (this.floorIndex >= 3) {
             const secretUnlocked =
@@ -14637,19 +15563,57 @@
               });
             });
           }
+        } else if (room.altar && room.altar.kind === "challenge" && room.altar.state === "active") {
+          room.altar.state = "done";
+          this.shake(9, 0.28);
+          sfx.item();
+          const reward = pickRandomItem(this);
+          room.pedestals.push({
+            x: CANVAS_W / 2,
+            y: CANVAS_H / 2 + 24,
+            item: reward,
+            price: 0,
+            taken: false,
+          });
+          const runes = ["rune_dd", "rune_haste", "rune_regen"];
+          addSafePickup(room, {
+            kind: runes[randInt(0, 2)],
+            x: CANVAS_W / 2 - 95,
+            y: CANVAS_H / 2 + 28,
+          });
+          addSafePickup(room, {
+            kind: "chest_gold",
+            x: CANVAS_W / 2 + 95,
+            y: CANVAS_H / 2 + 28,
+          });
+          this.showBanner(
+            "ИСПЫТАНИЕ ПРОЙДЕНО!",
+            "Алтарь одарил тебя артефактом и золотым сундуком",
+            "#ffd166",
+          );
         } else {
-          const roll = Math.random();
+          const flawless = !this.roomDamageTaken;
           const cx = CANVAS_W / 2,
             cy = CANVAS_H / 2;
-          if (roll < 0.28)
+          if (flawless) {
+            this.player.coins += 2;
+            this.gainSouls(15);
+            this.addFloatText(this.player.x, this.player.y - 34, "БЕЗУПРЕЧНО! +2$ +15 ДУШ", "#72efdd");
+          }
+          const roll = Math.random();
+          if (roll < (flawless ? 0.2 : 0.1)) {
+            addSafePickup(room, { kind: "chest_gold", x: cx, y: cy });
+          } else if (roll < (flawless ? 0.44 : 0.32)) {
+            addSafePickup(room, { kind: "chest_wood", x: cx, y: cy });
+          } else if (roll < 0.56) {
             addSafePickup(room, { kind: "coin", x: cx, y: cy });
-          else if (roll < 0.48)
+          } else if (roll < 0.72) {
             addSafePickup(room, { kind: "heart", x: cx, y: cy });
-          else if (roll < 0.62)
+          } else if (roll < 0.82) {
             addSafePickup(room, { kind: "bomb", x: cx, y: cy });
-          else if (roll < 0.72)
+          } else if (roll < 0.9) {
             addSafePickup(room, { kind: "soul_heart", x: cx, y: cy });
-          else if (roll < 0.88) {
+          } else {
             const runes = ["rune_dd", "rune_haste", "rune_regen"];
             addSafePickup(room, {
               kind: runes[randInt(0, 2)],
@@ -14666,8 +15630,10 @@
       const slowFactor = living.some((pl) => pl.slowShots) ? 0.75 : 1.0;
       const floorSpd = 1 + Math.min(0.42, this.floorIndex * 0.08);
       const effDt = dt * slowFactor * floorSpd;
-      for (let i = this.enemyShots.length - 1; i >= 0; i--) {
-        const s = this.enemyShots[i];
+      const snap = this.enemyShots.slice();
+      for (let i = snap.length - 1; i >= 0; i--) {
+        const s = snap[i];
+        if (!s || !this.enemyShots.includes(s)) continue;
         s.life -= dt;
         if (s.homing) {
           const ht = this.getTargetPlayer(s.x, s.y);
@@ -14693,7 +15659,35 @@
               if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) {
                 this.spawnParticles(s.x, s.y, "#ffd166", 6, 80);
                 dead = true;
-              } else if (pl.rollTimer <= 0) {
+              } else if (pl.rollTimer > 0) {
+                // Идеальный перекат сквозь вражеский снаряд!
+                if ((pl.dodgeProcCd || 0) <= 0) {
+                  pl.dodgeProcCd = 0.35;
+                  pl.rollCd = 0;
+                  pl.stamina = Math.min(pl.maxStamina, pl.stamina + 24);
+                  pl.mana = Math.min(pl.maxMana, pl.mana + 22);
+                  pl.counterTimer = 3.0;
+                  sfx.secret();
+                  this.shockwaves.push({
+                    x: pl.x,
+                    y: pl.y,
+                    r: 10,
+                    maxR: 68,
+                    color: "#72efdd",
+                    life: 0.24,
+                    maxLife: 0.24,
+                  });
+                  this.spawnParticles(s.x, s.y, "#72efdd", 14, 150);
+                  this.addFloatText(
+                    pl.x,
+                    pl.y - 28,
+                    "ИДЕАЛЬНЫЙ ПЕРЕКАТ!",
+                    "#72efdd",
+                    "dodge",
+                  );
+                  dead = true;
+                }
+              } else {
                 if (pl.slot === 0)
                   this.hurtPlayer(1, "Сражён вражеским снарядом");
                 else this.hurtRemotePlayer(pl, 1);
@@ -14704,17 +15698,23 @@
           }
         }
 
-        if (dead) this.enemyShots.splice(i, 1);
+        if (dead) {
+          const curIdx = this.enemyShots.indexOf(s);
+          if (curIdx !== -1) this.enemyShots.splice(curIdx, 1);
+        }
       }
     }
 
     updateBombs(dt, room) {
-      for (let i = this.bombs.length - 1; i >= 0; i--) {
-        const b = this.bombs[i];
+      const snap = this.bombs.slice();
+      for (let i = snap.length - 1; i >= 0; i--) {
+        const b = snap[i];
+        if (!b || !this.bombs.includes(b)) continue;
         b.fuse -= dt;
         if (b.fuse <= 0) {
+          const curIdx = this.bombs.indexOf(b);
+          if (curIdx !== -1) this.bombs.splice(curIdx, 1);
           this.explodeBomb(b.x, b.y, room);
-          this.bombs.splice(i, 1);
         }
       }
     }
@@ -14733,15 +15733,18 @@
         alpha: 0.48,
       });
 
+      const chainBarrels = [];
       for (let i = room.obstacles.length - 1; i >= 0; i--) {
         const o = room.obstacles[i];
-        if (
-          o.kind === "rock" &&
-          circleRectCollide(bx, by, R, o.x, o.y, o.w, o.h)
-        ) {
+        if (!o || !circleRectCollide(bx, by, R, o.x, o.y, o.w, o.h)) continue;
+        if (o.kind === "rock") {
           room.obstacles.splice(i, 1);
+        } else if (o.kind === "barrel") {
+          room.obstacles.splice(i, 1);
+          chainBarrels.push({ x: o.x + o.w / 2, y: o.y + o.h / 2 });
         }
       }
+      for (const cb of chainBarrels) this.explodeBarrel(cb.x, cb.y, room);
 
       if (
         room.type === "shop" &&
@@ -14781,9 +15784,10 @@
         }
       }
 
-      for (let i = room.enemies.length - 1; i >= 0; i--) {
-        const e = room.enemies[i];
-        if (e && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
+      const bombEnemies = room.enemies.slice();
+      for (let i = bombEnemies.length - 1; i >= 0; i--) {
+        const e = bombEnemies[i];
+        if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
           this.damageEnemy(e, 45, "#ff7b00", true);
         }
       }
@@ -14816,16 +15820,25 @@
 
       const living = this.getLivingPlayers();
       const flowBySlot = new Map();
+      if (!this._flowCache) this._flowCache = new Map();
       if (room.enemies.length > 0) {
         for (const pl of living) {
-          flowBySlot.set(pl.slot, computeFlowField(room, pl.x, pl.y));
+          const tile = worldToTile(pl.x, pl.y);
+          const fKey = `${this.currentRoomKey}_${room.obstacles.length}_${tile.c}_${tile.r}`;
+          let cached = this._flowCache.get(pl.slot);
+          if (!cached || cached.key !== fKey) {
+            cached = { key: fKey, field: computeFlowField(room, pl.x, pl.y) };
+            this._flowCache.set(pl.slot, cached);
+          }
+          flowBySlot.set(pl.slot, cached.field);
         }
       }
       const nowSec = performance.now() * 0.001;
 
-      for (let i = room.enemies.length - 1; i >= 0; i--) {
-        const e = room.enemies[i];
-        if (!e) continue;
+      const enemySnap = room.enemies.slice();
+      for (let i = enemySnap.length - 1; i >= 0; i--) {
+        const e = enemySnap[i];
+        if (!e || e.hp <= 0 || !room.enemies.includes(e)) continue;
         if (e.hitFlash > 0) e.hitFlash -= dt;
         if (e.slowTimer > 0) e.slowTimer -= dt;
         if (e._orbCd > 0) e._orbCd -= dt;
@@ -14836,7 +15849,8 @@
           if (Math.random() < dt * 8)
             this.spawnParticles(e.x, e.y, "#ff7b00", 1, 40);
           if (e.hp <= 0) {
-            room.enemies.splice(i, 1);
+            const idx = room.enemies.indexOf(e);
+            if (idx !== -1) room.enemies.splice(idx, 1);
             this.onEnemyKilled(e, room);
             continue;
           }
@@ -14847,7 +15861,8 @@
           if (Math.random() < dt * 7)
             this.spawnParticles(e.x, e.y, "#70e000", 1, 35);
           if (e.hp <= 0) {
-            room.enemies.splice(i, 1);
+            const idx = room.enemies.indexOf(e);
+            if (idx !== -1) room.enemies.splice(idx, 1);
             this.onEnemyKilled(e, room);
             continue;
           }
@@ -15948,11 +16963,38 @@
         );
         if (!actor) continue;
 
-        if (ped.price > 0) {
+        if (ped.bloodCost > 0) {
+          if (actor.maxHp >= 4) {
+            actor.maxHp -= 2;
+            actor.hp = Math.min(actor.hp, actor.maxHp);
+            sfx.hurt();
+            this.spawnParticles(actor.x, actor.y, "#e63946", 18, 150);
+          } else if ((actor.soulHearts || 0) >= 6) {
+            actor.soulHearts -= 4;
+            sfx.hurt();
+            this.spawnParticles(actor.x, actor.y, "#4cc9f0", 18, 150);
+          } else {
+            const nowMs = performance.now();
+            if (!ped._warnTs || nowMs - ped._warnTs > 1100) {
+              ped._warnTs = nowMs;
+              this.addFloatText(ped.x, ped.y - 26, "МАЛО ЗДОРОВЬЯ ДЛЯ СДЕЛКИ!", "#ff4d6d");
+            }
+            continue;
+          }
+        } else if (ped.price > 0) {
           if (p.coins < ped.price) continue;
           p.coins -= ped.price;
         }
         ped.taken = true;
+        if (ped.exclusiveGroup) {
+          for (const otherPed of room.pedestals) {
+            if (otherPed !== ped && otherPed.exclusiveGroup === ped.exclusiveGroup) {
+              otherPed.taken = true;
+              this.spawnParticles(otherPed.x, otherPed.y, "#590d22", 16, 110);
+            }
+          }
+          if (room.altar) room.altar.state = "done";
+        }
         const ownedSet =
           actor.slot === 0
             ? this.ownedItems
@@ -16075,11 +17117,97 @@
             `${whoPk}Быстрое восстановление Маны и Выносл.!`,
             "#52b788",
           );
+        } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
+          const isGold = pk.kind === "chest_gold";
+          sfx.item();
+          this.spawnParticles(pk.x, pk.y, isGold ? "#ffd166" : "#d4a373", 24, 180);
+          const coins = isGold ? randInt(3, 4) : randInt(2, 3);
+          p.coins += coins;
+          if (isGold) {
+            actor.soulHearts += 2;
+            if (Math.random() < 0.38) {
+              const bonusItem = pickRandomItem(this);
+              room.pedestals.push({
+                x: pk.x,
+                y: pk.y,
+                item: bonusItem,
+                price: 0,
+                taken: false,
+              });
+              this.showBanner(
+                "ЗОЛОТОЙ СУНДУК!",
+                `${whoPk}+${coins}$, +1 Душа и артефакт: ${bonusItem.name}!`,
+                "#ffd166",
+              );
+            } else {
+              p.bombs++;
+              const runes = ["rune_dd", "rune_haste", "rune_regen"];
+              addSafePickup(room, {
+                kind: runes[randInt(0, 2)],
+                x: pk.x + 28,
+                y: pk.y,
+              });
+              this.addFloatText(pk.x, pk.y - 18, `ЗОЛОТОЙ СУНДУК! +${coins}$ +ДУША +БОМБА`, "#ffd166");
+            }
+          } else {
+            if (Math.random() < 0.5) {
+              p.bombs++;
+              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${coins}$ +1 БОМБА`, "#e9d8a6");
+            } else {
+              addSafePickup(room, { kind: "heart", x: pk.x + 24, y: pk.y });
+              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${coins}$ +СЕРДЦЕ`, "#e9d8a6");
+            }
+          }
         }
 
         if (taken) {
           if (pk.price) p.coins -= pk.price;
-          room.pickups.splice(i, 1);
+          const pkIdx = room.pickups.indexOf(pk);
+          if (pkIdx !== -1) room.pickups.splice(pkIdx, 1);
+        }
+      }
+
+      // Интерактивные алтари (Испытание Пепла / Кузница Пепла)
+      if (room.altar && room.altar.state === "ready") {
+        if (room.altar.kind === "challenge") {
+          const inCircle = living.some(
+            (a) => Math.hypot(a.x - room.altar.x, a.y - room.altar.y) < 56,
+          );
+          if (inCircle) {
+            room.altar.holdTimer = (room.altar.holdTimer || 0) + dt;
+            if (room.altar.holdTimer >= 0.85) {
+              this.activateChallengeAltar(room);
+            }
+          } else {
+            room.altar.holdTimer = Math.max(0, (room.altar.holdTimer || 0) - dt * 1.5);
+          }
+        } else if (room.altar.kind === "forge" && this.roomTransition <= 0) {
+          for (const opt of room.altar.options || []) {
+            if (opt.taken) continue;
+            const actor = living.find(
+              (a) => Math.hypot(a.x - opt.x, a.y - opt.y) < 28,
+            );
+            if (!actor) continue;
+            const def = FORGE_BLESSINGS.find((b) => b.id === opt.id);
+            if (!def) continue;
+            opt.taken = true;
+            room.altar.state = "done";
+            if (def.id === "greed") {
+              def.apply(actor, this);
+            } else {
+              for (const pl of this.getAllPlayers()) {
+                if (pl && pl.alive) def.apply(pl, this);
+              }
+            }
+            sfx.item();
+            this.spawnParticles(opt.x, opt.y, def.color, 28, 190);
+            this.showBanner(
+              `КУЗНИЦА: ${def.name.toUpperCase()}`,
+              def.desc,
+              def.color,
+            );
+            break;
+          }
         }
       }
 
@@ -16126,8 +17254,27 @@
         if (!actors.some(pred)) return false;
         this.currentRoomKey = d.targetKey;
         const nextRoom = this.currentRoom;
+        const wasVisited = nextRoom.visited;
         nextRoom.visited = true;
+        this.roomDamageTaken = false;
         if (nextRoom.enemies.length > 0) sfx.doorClose();
+        if (!wasVisited && nextRoom.type === "altar" && nextRoom.altar) {
+          const titleMap = {
+            blood: "АЛТАРЬ КРОВИ",
+            challenge: "АЛТАРЬ ИСПЫТАНИЯ",
+            forge: "КУЗНИЦА ПЕПЛА",
+          };
+          const subMap = {
+            blood: "Пожертвуй здоровьем ради редкого артефакта",
+            challenge: "Встань в круг обелиска (или G), чтобы начать волну чемпионов",
+            forge: "Выбери одно из двух благословений для всего отряда",
+          };
+          this.showBanner(
+            titleMap[nextRoom.altar.kind] || "АЛТАРЬ ПЕПЛА",
+            subMap[nextRoom.altar.kind] || "",
+            "#ff9f1c",
+          );
+        }
 
         for (const pl of this.getAllPlayers()) {
           const [ox, oy] = offsets[pl.slot % offsets.length];
@@ -16218,6 +17365,9 @@
         return;
       }
       p.invuln = 1.0;
+      this.roomDamageTaken = true;
+      this.combo = 0;
+      this.comboTimer = 0;
       this.shake(8, 0.22);
       sfx.hurt();
       this.spawnParticles(p.x, p.y, "#e63946", 14, 140);
@@ -16339,11 +17489,10 @@
     render() {
       if (this.renderer3d) this.renderer3d.render(this);
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = this.renderer3d?.dpr || Math.min(window.devicePixelRatio || 1, 1.5);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       // Прозрачный 2D-слой поверх 3D для HUD, всплывающего текста и карты
-      ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       this.renderEnemyHealthBars();
       this.renderBrimChargeBar();
 
@@ -16376,9 +17525,16 @@
     }
 
     renderMinimap() {
-      miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
       const cur = this.currentRoom;
       if (!cur) return;
+      let visCount = 0;
+      for (const rm of this.rooms.values()) {
+        if (rm.visited) visCount++;
+      }
+      const mSig = `${this.floorIndex}|${this.currentRoomKey}|${this.secretsFound}|${this.inFinalArena ? 1 : 0}|${visCount}`;
+      if (mSig === this._lastMinimapSig) return;
+      this._lastMinimapSig = mSig;
+      miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
       const cx = miniCanvas.width / 2,
         cy = miniCanvas.height / 2;
       const rw = 13,
@@ -16400,16 +17556,17 @@
           miniCtx.fillStyle = "#e63946";
         else if (room.type === "treasure") miniCtx.fillStyle = "#ffd166";
         else if (room.type === "shop") miniCtx.fillStyle = "#52b788";
+        else if (room.type === "altar") miniCtx.fillStyle = "#ff6b35";
         else if (room.type === "secret") miniCtx.fillStyle = "#c77dff";
         else if (room.visited) miniCtx.fillStyle = "#8d7b74";
         else miniCtx.fillStyle = "rgba(120, 100, 95, 0.35)";
         miniCtx.fillRect(rx, ry, rw, rh);
 
-        if (room.type === "secret") {
+        if (room.type === "secret" || room.type === "altar") {
           miniCtx.fillStyle = "#140c1a";
           miniCtx.font = "800 8px Rubik";
           miniCtx.textAlign = "center";
-          miniCtx.fillText("?", rx + rw / 2, ry + rh - 1);
+          miniCtx.fillText(room.type === "altar" ? "✦" : "?", rx + rw / 2, ry + rh - 1);
         }
       }
     }
@@ -16449,8 +17606,7 @@
         const rowsS = Math.ceil(stats.length / colsS);
         const colW = 62;
         const rowH = 14;
-        const hudElL = document.getElementById("hud-top");
-        const hudBotL = hudElL ? Math.round(hudElL.getBoundingClientRect().bottom) : 42;
+        const hudBotL = cachedHudRects.hudBottom || 42;
         const sx = 8,
           sy = Math.max(48, hudBotL + 6);
         const boxW = colsS * colW + 10;
@@ -16508,9 +17664,11 @@
         this.netRole === "client"
           ? p.ownedItems || new Set()
           : this.ownedItems;
-      const ownedList = Array.from(myItems)
-        .map((id) => ITEMS_DB.find((it) => it.id === id))
-        .filter(Boolean);
+      const ownedList = [];
+      for (const id of myItems) {
+        const found = ITEMS_BY_ID.get(id);
+        if (found) ownedList.push(found);
+      }
 
       if (ownedList.length > 0) {
         const cols = mobile ? 4 : 2;
@@ -16527,23 +17685,11 @@
         const rows = Math.ceil(totalCells / cols);
         const startX = window.innerWidth - usedCols * cell - (mobile ? 10 : 18);
         let startY = mobile ? 48 : 112;
-        const hudElR = document.getElementById("hud-top");
-        if (hudElR) {
-          const hr = hudElR.getBoundingClientRect();
-          if (hr.bottom > 0 && hr.right > startX - 16) {
-            startY = Math.max(startY, Math.round(hr.bottom + 10));
-          }
+        if (cachedHudRects.hudBottom > 0 && cachedHudRects.hudRight > startX - 16) {
+          startY = Math.max(startY, cachedHudRects.hudBottom + 10);
         }
-        const fpsElR = document.getElementById("fps-counter");
-        if (
-          gameSettings.showFps &&
-          fpsElR &&
-          !fpsElR.classList.contains("hidden")
-        ) {
-          const fr = fpsElR.getBoundingClientRect();
-          if (fr.bottom > 0) {
-            startY = Math.max(startY, Math.round(fr.bottom + 10));
-          }
+        if (gameSettings.showFps && cachedHudRects.fpsBottom > 0) {
+          startY = Math.max(startY, cachedHudRects.fpsBottom + 10);
         }
         const bPad = mobile ? 4 : 6;
 
@@ -16631,9 +17777,13 @@
             icon: ped.item.icon,
             price: ped.price || 0,
             tag:
-              potSyns.length > 0
-                ? "ПАССИВНЫЙ • СИНЕРГИЯ"
-                : "ПАССИВНЫЙ ПРЕДМЕТ",
+              ped.bloodCost > 0
+                ? (p.maxHp || 0) >= 4
+                  ? "СДЕЛКА КРОВИ • ЦЕНА: ♥1 КОНТЕЙНЕР"
+                  : "СДЕЛКА КРОВИ • ЦЕНА: ♦2 ДУШИ"
+                : potSyns.length > 0
+                  ? "ПАССИВНЫЙ • СИНЕРГИЯ"
+                  : "ПАССИВНЫЙ ПРЕДМЕТ",
           };
         }
       }
@@ -16652,6 +17802,42 @@
             price: pk.price || 0,
             tag: "КАРМАННЫЙ ПРЕДМЕТ [F]",
           };
+        }
+      }
+
+      // Проверяем плиты Кузницы Пепла и Алтарь Испытания
+      if (!preview && room.altar && room.altar.state === "ready") {
+        if (room.altar.kind === "forge") {
+          for (const opt of room.altar.options || []) {
+            if (opt.taken) continue;
+            const d = Math.hypot(p.x - opt.x, p.y - opt.y);
+            if (d < bestDist) {
+              const def = FORGE_BLESSINGS.find((b) => b.id === opt.id);
+              if (def) {
+                bestDist = d;
+                preview = {
+                  name: def.name,
+                  desc: def.desc,
+                  color: def.color,
+                  icon: null,
+                  price: 0,
+                  tag: "КУЗНИЦА ПЕПЛА • ВЫБЕРИ ОДИН ДАР",
+                };
+              }
+            }
+          }
+        } else if (room.altar.kind === "challenge") {
+          const d = Math.hypot(p.x - room.altar.x, p.y - room.altar.y);
+          if (d < 145) {
+            preview = {
+              name: "Алтарь Испытания",
+              desc: "Встань в круг (или нажми G): победи волну чемпионов и получи артефакт, руну и золотой сундук!",
+              color: "#ff9f1c",
+              icon: null,
+              price: 0,
+              tag: "ИСПЫТАНИЕ ПЕПЛА",
+            };
+          }
         }
       }
 
@@ -16745,9 +17931,11 @@
         this.netRole === "client"
           ? p.ownedItems || new Set()
           : this.ownedItems;
-      const ownedList = Array.from(myItems)
-        .map((id) => ITEMS_DB.find((it) => it.id === id))
-        .filter(Boolean);
+      const ownedList = [];
+      for (const id of myItems) {
+        const found = ITEMS_BY_ID.get(id);
+        if (found) ownedList.push(found);
+      }
 
       const W = window.innerWidth;
       const H = window.innerHeight;
@@ -17006,6 +18194,7 @@
           ctx.fillStyle = "#e63946";
         else if (room.type === "treasure") ctx.fillStyle = "#ffd166";
         else if (room.type === "shop") ctx.fillStyle = "#52b788";
+        else if (room.type === "altar") ctx.fillStyle = "#ff6b35";
         else if (room.type === "secret") ctx.fillStyle = "#c77dff";
         else if (room.visited) ctx.fillStyle = "#8d7b74";
         else ctx.fillStyle = "rgba(120, 100, 95, 0.45)";
@@ -17020,6 +18209,7 @@
         if (room.type === "boss" || room.type === "final") mark = "BOSS";
         else if (room.type === "treasure") mark = "★";
         else if (room.type === "shop") mark = "$";
+        else if (room.type === "altar") mark = "✦";
         else if (room.type === "secret") mark = "?";
         else if (room.type === "start") mark = "S";
 
@@ -17041,8 +18231,8 @@
       ctx.textBaseline = "alphabetic";
       ctx.fillText(
         mobMap
-          ? "★ Сокровище • $ Магазин • ? Секретка • BOSS Босс • Тап чтобы закрыть"
-          : "★ Сокровище  •  $ Магазин  •  ? Секретка  •  BOSS Босс  •  Отпусти Tab чтобы закрыть",
+          ? "★ Сокровище • $ Магазин • ✦ Алтарь • ? Секретка • BOSS Босс"
+          : "★ Сокровище  •  $ Магазин  •  ✦ Алтарь  •  ? Секретка  •  BOSS Босс  •  Отпусти Tab",
         W / 2,
         py + panelH - (mobMap ? 8 : 14),
       );
@@ -17144,45 +18334,120 @@
       ctx.restore();
     }
 
+    _ensureHudDom() {
+      if (this._hud) return this._hud;
+      const slots = [];
+      for (let i = 0; i < 3; i++) {
+        const pipsEl = document.getElementById(`pips-slot-${i}`);
+        slots.push({
+          btn: document.getElementById(`btn-ab-slot-${i}`),
+          upBtn: document.getElementById(`btn-ab-up-${i}`),
+          costEl: document.getElementById(`cost-slot-${i}`),
+          iconEl: document.getElementById(`icon-slot-${i}`),
+          nameEl: document.getElementById(`name-slot-${i}`),
+          lvlEl: document.getElementById(`lvl-slot-${i}`),
+          dots: pipsEl ? Array.from(pipsEl.querySelectorAll("span")) : [],
+          cdEl: document.getElementById(`cd-slot-${i}`),
+          prevKey: "",
+          prevCd: "",
+        });
+      }
+      this._hud = {
+        heartsEl: document.getElementById("hud-hearts"),
+        staminaBar: document.getElementById("bar-stamina"),
+        manaBar: document.getElementById("bar-mana"),
+        estusEl: document.getElementById("hud-estus"),
+        soulsEl: document.getElementById("hud-souls"),
+        coinsEl: document.getElementById("hud-coins"),
+        bombsEl: document.getElementById("hud-bombs"),
+        levelEl: document.getElementById("hud-level"),
+        floorEl: document.getElementById("hud-floor-name"),
+        buffsEl: document.getElementById("hud-buffs"),
+        spPill: document.getElementById("skill-points-pill"),
+        usableBtn: document.getElementById("btn-ab-usable"),
+        usableIcon: document.getElementById("icon-usable"),
+        usableName: document.getElementById("name-usable"),
+        rollCdEl: document.getElementById("cd-roll"),
+        bossWrap: document.getElementById("boss-bar-wrap"),
+        bossName: document.getElementById("boss-name"),
+        bossFill: document.getElementById("boss-hp-fill"),
+        slots,
+        prev: {},
+      };
+      return this._hud;
+    }
+
     updateHUD() {
+      const h = this._ensureHudDom();
+      const prev = h.prev;
       const p = this.player;
       const me = this.getLocalPlayer();
-      const heartsEl = document.getElementById("hud-hearts");
-      const heartSvg = (fill, stroke) =>
-        `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></svg>`;
-      const halfHeartSvg = `<svg class="svg-icon" viewBox="0 0 24 24"><defs><clipPath id="hc"><rect x="0" y="0" width="12" height="24"/></clipPath></defs><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#2a1d20" stroke="#590d22" stroke-width="1.8"/><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#e63946" clip-path="url(#hc)"/></svg>`;
 
-      let html = "";
-      if (me.isGhost) {
-        html = `<span class="ghost-hud-badge">ПРИЗРАК</span>`;
-      } else {
-        const containers = Math.ceil((me.maxHp || 0) / 2);
-        for (let i = 0; i < containers; i++) {
-          const val = me.hp - i * 2;
-          if (val >= 2) html += heartSvg("#e63946", "#590d22");
-          else if (val === 1) html += halfHeartSvg;
-          else html += heartSvg("#2a1d20", "#593c42");
+      const heartsKey = `${me.isGhost ? 1 : 0}|${me.hp}|${me.maxHp}|${me.soulHearts}|${me.aegis ? 1 : 0}`;
+      if (prev.heartsKey !== heartsKey) {
+        prev.heartsKey = heartsKey;
+        const heartSvg = (fill, stroke) =>
+          `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></svg>`;
+        const halfHeartSvg = `<svg class="svg-icon" viewBox="0 0 24 24"><defs><clipPath id="hc"><rect x="0" y="0" width="12" height="24"/></clipPath></defs><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#2a1d20" stroke="#590d22" stroke-width="1.8"/><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#e63946" clip-path="url(#hc)"/></svg>`;
+        let html = "";
+        if (me.isGhost) {
+          html = `<span class="ghost-hud-badge">ПРИЗРАК</span>`;
+        } else {
+          const containers = Math.ceil((me.maxHp || 0) / 2);
+          for (let i = 0; i < containers; i++) {
+            const val = me.hp - i * 2;
+            if (val >= 2) html += heartSvg("#e63946", "#590d22");
+            else if (val === 1) html += halfHeartSvg;
+            else html += heartSvg("#2a1d20", "#593c42");
+          }
+          for (let i = 0; i < Math.ceil((me.soulHearts || 0) / 2); i++) {
+            html += heartSvg("#4cc9f0", "#023e8a");
+          }
+          if (me.aegis) {
+            html += `<svg class="svg-icon" title="Aegis of the Immortal" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.8"/></svg>`;
+          }
         }
-        for (let i = 0; i < Math.ceil((me.soulHearts || 0) / 2); i++) {
-          html += heartSvg("#4cc9f0", "#023e8a");
-        }
-        if (me.aegis) {
-          html += `<svg class="svg-icon" title="Aegis of the Immortal" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.8"/></svg>`;
-        }
+        h.heartsEl.innerHTML = html;
       }
-      heartsEl.innerHTML = html;
 
-      document.getElementById("bar-stamina").style.width =
-        `${clamp(((me.stamina ?? me.maxStamina) / (me.maxStamina || 100)) * 100, 0, 100)}%`;
-      document.getElementById("bar-mana").style.width =
-        `${clamp(((me.mana ?? me.maxMana) / (me.maxMana || 100)) * 100, 0, 100)}%`;
-      document.getElementById("hud-estus").textContent =
-        `${me.estus ?? 0}/${me.maxEstus ?? 0}`;
-      document.getElementById("hud-souls").textContent =
-        `${p.souls}/${p.nextLevelSouls}`;
-      document.getElementById("hud-coins").textContent = p.coins;
-      document.getElementById("hud-bombs").textContent = p.bombs;
-      document.getElementById("hud-level").textContent = p.level;
+      const stamPct = Math.round(
+        clamp(((me.stamina ?? me.maxStamina) / (me.maxStamina || 100)) * 100, 0, 100),
+      );
+      if (prev.stamPct !== stamPct) {
+        prev.stamPct = stamPct;
+        h.staminaBar.style.width = `${stamPct}%`;
+      }
+      const manaPct = Math.round(
+        clamp(((me.mana ?? me.maxMana) / (me.maxMana || 100)) * 100, 0, 100),
+      );
+      if (prev.manaPct !== manaPct) {
+        prev.manaPct = manaPct;
+        h.manaBar.style.width = `${manaPct}%`;
+      }
+
+      const estusTxt = `${me.estus ?? 0}/${me.maxEstus ?? 0}`;
+      if (prev.estusTxt !== estusTxt) {
+        prev.estusTxt = estusTxt;
+        h.estusEl.textContent = estusTxt;
+      }
+      const soulsTxt = `${p.souls}/${p.nextLevelSouls}`;
+      if (prev.soulsTxt !== soulsTxt) {
+        prev.soulsTxt = soulsTxt;
+        h.soulsEl.textContent = soulsTxt;
+      }
+      if (prev.coins !== p.coins) {
+        prev.coins = p.coins;
+        h.coinsEl.textContent = p.coins;
+      }
+      if (prev.bombs !== p.bombs) {
+        prev.bombs = p.bombs;
+        h.bombsEl.textContent = p.bombs;
+      }
+      if (prev.level !== p.level) {
+        prev.level = p.level;
+        h.levelEl.textContent = p.level;
+      }
+
       const trTag = net.getTransportTag();
       const pingTag =
         this.netRole !== "none" && net.pingMs > 0
@@ -17190,130 +18455,138 @@
           : this.netRole !== "none" && trTag
             ? ` • ${trTag}`
             : "";
-      document.getElementById("hud-floor-name").textContent =
-        this.getFloorTitle() + pingTag;
+      const floorTxt = this.getFloorTitle() + pingTag;
+      if (prev.floorTxt !== floorTxt) {
+        prev.floorTxt = floorTxt;
+        h.floorEl.textContent = floorTxt;
+      }
 
       const buffs = [];
+      if ((this.combo || 0) >= 3) {
+        const cTag = this.combo >= 10 ? "ШТОРМ" : this.combo >= 6 ? "ПЛАМЯ" : "ПОТОК";
+        buffs.push(`${cTag} x${this.combo}`);
+      }
+      if (me.counterTimer > 0) buffs.push(`КОНТР ${me.counterTimer.toFixed(1)}с`);
       if (me.bkbTimer > 0) buffs.push(`BKB ${me.bkbTimer.toFixed(0)}с`);
       if (me.ddTimer > 0) buffs.push(`DD ${me.ddTimer.toFixed(0)}с`);
-      if (me.hasteTimer > 0)
-        buffs.push(`HASTE ${me.hasteTimer.toFixed(0)}с`);
-      if (me.regenTimer > 0)
-        buffs.push(`REGEN ${me.regenTimer.toFixed(0)}с`);
-      document.getElementById("hud-buffs").textContent =
-        buffs.join(" • ");
+      if (me.hasteTimer > 0) buffs.push(`HASTE ${me.hasteTimer.toFixed(0)}с`);
+      if (me.regenTimer > 0) buffs.push(`REGEN ${me.regenTimer.toFixed(0)}с`);
+      const buffsTxt = buffs.join(" • ");
+      if (prev.buffsTxt !== buffsTxt) {
+        prev.buffsTxt = buffsTxt;
+        h.buffsEl.textContent = buffsTxt;
+      }
 
       const slots = me.abilities || [null, null, null];
       const sp = me.isGhost ? 0 : me.skillPoints || 0;
       let anyUpgradable = false;
       for (let i = 0; i < 3; i++) {
         const slot = slots[i];
-        const btn = document.getElementById(`btn-ab-slot-${i}`);
-        const upBtn = document.getElementById(`btn-ab-up-${i}`);
-        const costEl = document.getElementById(`cost-slot-${i}`);
-        const iconEl = document.getElementById(`icon-slot-${i}`);
-        const nameEl = document.getElementById(`name-slot-${i}`);
-        const lvlEl = document.getElementById(`lvl-slot-${i}`);
-        const pipsEl = document.getElementById(`pips-slot-${i}`);
-        const cdEl = document.getElementById(`cd-slot-${i}`);
-
-        if (!slot) {
-          btn.classList.add("empty");
-          btn.classList.remove("unlearned", "can-upgrade");
-          upBtn?.classList.add("hidden");
-          costEl.textContent = "";
-          iconEl.innerHTML = "";
-          nameEl.textContent = "Пусто";
-          lvlEl.textContent = "";
-          cdEl.textContent = "";
-          cdEl.classList.remove("active");
-          if (pipsEl) {
-            pipsEl
-              .querySelectorAll("span")
-              .forEach((s) => s.classList.remove("filled"));
-          }
-        } else {
-          const def = ABILITIES_DB[slot.id];
-          const canUp = sp > 0 && slot.level < 3;
-          if (canUp) anyUpgradable = true;
-          btn.classList.remove("empty");
-          btn.classList.toggle("unlearned", slot.level <= 0);
-          btn.classList.toggle("can-upgrade", canUp);
-          if (upBtn) {
-            upBtn.classList.toggle("hidden", !canUp);
-            upBtn.title = `${def.fullName}: ${def.desc(slot.level + 1)}`;
-          }
-          btn.title = `${def.fullName} (Ур.${slot.level}/3) — ${def.desc(Math.max(1, slot.level))}`;
-          costEl.textContent = def.mana;
-          iconEl.innerHTML = def.svg;
-          nameEl.textContent = def.name;
-          lvlEl.textContent = slot.level > 0 ? `Ур.${slot.level}` : "";
-          if (pipsEl) {
-            const dots = pipsEl.querySelectorAll("span");
-            dots.forEach((dot, idx) =>
+        const ui = h.slots[i];
+        const canUp = !!(slot && sp > 0 && slot.level < 3);
+        if (canUp) anyUpgradable = true;
+        const metaKey = slot ? `${slot.id}|${slot.level}|${canUp ? 1 : 0}` : "empty";
+        if (ui.prevKey !== metaKey) {
+          ui.prevKey = metaKey;
+          if (!slot) {
+            ui.btn.classList.add("empty");
+            ui.btn.classList.remove("unlearned", "can-upgrade");
+            ui.upBtn?.classList.add("hidden");
+            ui.costEl.textContent = "";
+            ui.iconEl.innerHTML = "";
+            ui.nameEl.textContent = "Пусто";
+            ui.lvlEl.textContent = "";
+            ui.dots.forEach((s) => s.classList.remove("filled"));
+          } else {
+            const def = ABILITIES_DB[slot.id];
+            ui.btn.classList.remove("empty");
+            ui.btn.classList.toggle("unlearned", slot.level <= 0);
+            ui.btn.classList.toggle("can-upgrade", canUp);
+            if (ui.upBtn) {
+              ui.upBtn.classList.toggle("hidden", !canUp);
+              ui.upBtn.title = `${def.fullName}: ${def.desc(slot.level + 1)}`;
+            }
+            ui.btn.title = `${def.fullName} (Ур.${slot.level}/3) — ${def.desc(Math.max(1, slot.level))}`;
+            ui.costEl.textContent = def.mana;
+            ui.iconEl.innerHTML = def.svg;
+            ui.nameEl.textContent = def.name;
+            ui.lvlEl.textContent = slot.level > 0 ? `Ур.${slot.level}` : "";
+            ui.dots.forEach((dot, idx) =>
               dot.classList.toggle("filled", idx < slot.level),
             );
           }
-          if (slot.level > 0 && slot.cd > 0.05) {
-            cdEl.textContent = slot.cd.toFixed(1);
-            cdEl.classList.add("active");
+        }
+        const cdStr = slot && slot.level > 0 && slot.cd > 0.05 ? slot.cd.toFixed(1) : "";
+        if (ui.prevCd !== cdStr) {
+          ui.prevCd = cdStr;
+          ui.cdEl.textContent = cdStr;
+          ui.cdEl.classList.toggle("active", cdStr.length > 0);
+        }
+      }
+
+      if (h.spPill) {
+        const showSp = sp > 0 && anyUpgradable && gameState === STATE.PLAYING;
+        const spKey = showSp
+          ? `${sp}|${isMobileLayout() ? "m" : `${keybinds.ab0}${keybinds.ab1}${keybinds.ab2}`}`
+          : "0";
+        if (prev.spKey !== spKey) {
+          prev.spKey = spKey;
+          if (showSp) {
+            if (isMobileLayout()) {
+              h.spPill.textContent = `+${sp} НАВЫК • НАЖМИ [+]`;
+            } else {
+              const k0 = formatKeyCode(keybinds.ab0);
+              const k1 = formatKeyCode(keybinds.ab1);
+              const k2 = formatKeyCode(keybinds.ab2);
+              h.spPill.textContent = `+${sp} НАВЫК • НАЖМИ [+] ИЛИ ${k0}/${k1}/${k2}`;
+            }
+            h.spPill.classList.remove("hidden");
           } else {
-            cdEl.textContent = "";
-            cdEl.classList.remove("active");
+            h.spPill.classList.add("hidden");
           }
         }
       }
 
-      const spPill = document.getElementById("skill-points-pill");
-      if (spPill) {
-        if (sp > 0 && anyUpgradable && gameState === STATE.PLAYING) {
-          if (isMobileLayout()) {
-            spPill.textContent = `+${sp} НАВЫК • НАЖМИ [+]`;
-          } else {
-            const k0 = formatKeyCode(keybinds.ab0);
-            const k1 = formatKeyCode(keybinds.ab1);
-            const k2 = formatKeyCode(keybinds.ab2);
-            spPill.textContent = `+${sp} НАВЫК • НАЖМИ [+] ИЛИ ${k0}/${k1}/${k2}`;
-          }
-          spPill.classList.remove("hidden");
+      const usableId = me.usableItem ? me.usableItem.id : "";
+      if (prev.usableId !== usableId) {
+        prev.usableId = usableId;
+        if (me.usableItem) {
+          h.usableBtn.classList.remove("empty");
+          h.usableIcon.innerHTML = me.usableItem.svg;
+          h.usableName.textContent = me.usableItem.name;
         } else {
-          spPill.classList.add("hidden");
+          h.usableBtn.classList.add("empty");
+          h.usableIcon.innerHTML = "";
+          h.usableName.textContent = "Карман";
         }
       }
 
-      const usableBtn = document.getElementById("btn-ab-usable");
-      const usableIcon = document.getElementById("icon-usable");
-      const usableName = document.getElementById("name-usable");
-      if (me.usableItem) {
-        usableBtn.classList.remove("empty");
-        usableIcon.innerHTML = me.usableItem.svg;
-        usableName.textContent = me.usableItem.name;
-      } else {
-        usableBtn.classList.add("empty");
-        usableIcon.innerHTML = "";
-        usableName.textContent = "Карман";
+      const rollCdStr = me.rollCd > 0.05 ? me.rollCd.toFixed(1) : "";
+      if (prev.rollCdStr !== rollCdStr) {
+        prev.rollCdStr = rollCdStr;
+        h.rollCdEl.textContent = rollCdStr;
+        h.rollCdEl.classList.toggle("active", rollCdStr.length > 0);
       }
 
-      const rollCdEl = document.getElementById("cd-roll");
-      if (me.rollCd > 0.05) {
-        rollCdEl.textContent = me.rollCd.toFixed(1);
-        rollCdEl.classList.add("active");
-      } else {
-        rollCdEl.textContent = "";
-        rollCdEl.classList.remove("active");
-      }
-
-      const boss = this.currentRoom.enemies.find((e) => e.isBoss);
-      const bw = document.getElementById("boss-bar-wrap");
-      if (gameSettings.showFps) syncFpsPosition();
+      const boss = this.currentRoom ? this.currentRoom.enemies.find((e) => e.isBoss) : null;
       if (boss) {
-        bw.classList.add("show");
-        document.getElementById("boss-name").textContent =
-          boss.name + (boss.phase2 ? " [ЯРОСТЬ]" : "");
-        document.getElementById("boss-hp-fill").style.width =
-          `${clamp((boss.hp / boss.maxHp) * 100, 0, 100)}%`;
-      } else {
-        bw.classList.remove("show");
+        if (!prev.bossShown) {
+          prev.bossShown = true;
+          h.bossWrap.classList.add("show");
+        }
+        const bName = boss.name + (boss.phase2 ? " [ЯРОСТЬ]" : "");
+        if (prev.bossName !== bName) {
+          prev.bossName = bName;
+          h.bossName.textContent = bName;
+        }
+        const bPct = Math.round(clamp((boss.hp / boss.maxHp) * 1000, 0, 1000)) / 10;
+        if (prev.bossPct !== bPct) {
+          prev.bossPct = bPct;
+          h.bossFill.style.width = `${bPct}%`;
+        }
+      } else if (prev.bossShown) {
+        prev.bossShown = false;
+        h.bossWrap.classList.remove("show");
       }
     }
   }
@@ -18032,6 +19305,10 @@
   let lastTime = 0;
   let fpsFrameCount = 0;
   let fpsLastReport = 0;
+  let lastRenderedState = "";
+  let lastFadeActive = false;
+  let lastPauseSec = -1;
+  const cachedHudRects = { hudBottom: 42, hudRight: 0, fpsBottom: 0 };
   function gameLoop(timestamp) {
     if (gameSettings.maxFps > 0 && lastTime > 0) {
       const minMs = 1000 / gameSettings.maxFps;
@@ -18075,13 +19352,17 @@
       rHoldTimer = Math.max(0, rHoldTimer - dt * 2.8);
     }
 
-    const fadeEl = document.getElementById("restart-fade");
-    const fillEl = document.getElementById("restart-fade-fill");
-    if (fadeEl && fillEl) {
-      const progress = clamp(rHoldTimer / R_HOLD_DURATION, 0, 1);
-      fadeEl.style.opacity =
-        progress > 0.02 ? String(progress * 0.96) : "0";
-      fillEl.style.width = `${progress * 100}%`;
+    const fadeActive = rHoldTimer > 0.001;
+    if (fadeActive || lastFadeActive) {
+      lastFadeActive = fadeActive;
+      const fadeEl = document.getElementById("restart-fade");
+      const fillEl = document.getElementById("restart-fade-fill");
+      if (fadeEl && fillEl) {
+        const progress = clamp(rHoldTimer / R_HOLD_DURATION, 0, 1);
+        fadeEl.style.opacity =
+          progress > 0.02 ? String(progress * 0.96) : "0";
+        fillEl.style.width = `${progress * 100}%`;
+      }
     }
 
     if (net.role !== "none") {
@@ -18090,21 +19371,31 @@
 
     if (gameState === STATE.PAUSED && net.role === "client" && net.pauseStartTs > 0) {
       const sec = Math.max(0, Math.floor((performance.now() - net.pauseStartTs) / 1000));
-      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-      const ss = String(sec % 60).padStart(2, "0");
-      const tEl = document.getElementById("client-pause-timer");
-      if (tEl) tEl.textContent = `${mm}:${ss}`;
+      if (sec !== lastPauseSec) {
+        lastPauseSec = sec;
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        const tEl = document.getElementById("client-pause-timer");
+        if (tEl) tEl.textContent = `${mm}:${ss}`;
+      }
+    } else {
+      lastPauseSec = -1;
     }
 
-    if (window.game) {
+    if (window.game && !document.hidden) {
       const portraitHold = isPortraitMobile();
       if (portraitHold) {
         clearAllActiveInputs();
       }
       if (gameState === STATE.PLAYING && (!portraitHold || net.role !== "none")) {
         window.game.update(dt);
+        window.game.render();
+        lastRenderedState = STATE.PLAYING;
+      } else if (gameState !== STATE.MENU && lastRenderedState !== gameState) {
+        // В паузе/смерти/победе рендерим кадр один раз и не грузим GPU впустую
+        window.game.render();
+        lastRenderedState = gameState;
       }
-      window.game.render();
     }
     requestAnimationFrame(gameLoop);
   }
@@ -18197,23 +19488,40 @@
 
   function syncFpsPosition() {
     const fpsEl = document.getElementById("fps-counter");
-    if (!fpsEl) return;
     const mobile = isMobileLayout();
     const rightPad = mobile ? 8 : 16;
-    fpsEl.style.right = `${rightPad}px`;
     const hudTop = document.getElementById("hud-top");
+    let hudBottom = mobile ? 42 : 76;
+    let hudRight = 0;
+    let hudTopY = 10;
     if (hudTop) {
       const hr = hudTop.getBoundingClientRect();
       if (hr.width > 0 && hr.bottom > 0) {
-        if (hr.right > window.innerWidth - 115) {
-          fpsEl.style.top = `${Math.round(hr.bottom + 6)}px`;
-        } else {
-          fpsEl.style.top = `${Math.round(hr.top + 4)}px`;
-        }
-        return;
+        hudBottom = Math.round(hr.bottom);
+        hudRight = Math.round(hr.right);
+        hudTopY = Math.round(hr.top);
       }
     }
-    fpsEl.style.top = mobile ? "50px" : "102px";
+    cachedHudRects.hudBottom = hudBottom;
+    cachedHudRects.hudRight = hudRight;
+
+    if (!fpsEl) return;
+    fpsEl.style.right = `${rightPad}px`;
+    if (hudRight > 0) {
+      if (hudRight > window.innerWidth - 115) {
+        fpsEl.style.top = `${hudBottom + 6}px`;
+      } else {
+        fpsEl.style.top = `${hudTopY + 4}px`;
+      }
+    } else {
+      fpsEl.style.top = mobile ? "50px" : "102px";
+    }
+    if (gameSettings.showFps && !fpsEl.classList.contains("hidden")) {
+      const fr = fpsEl.getBoundingClientRect();
+      cachedHudRects.fpsBottom = fr.bottom > 0 ? Math.round(fr.bottom) : 0;
+    } else {
+      cachedHudRects.fpsBottom = 0;
+    }
   }
 
   function handleViewportChange() {
