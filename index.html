@@ -24,7 +24,7 @@
         <div class="hud-left">
           <div id="hud-hearts" class="hearts-row"></div>
           <div class="bars-row">
-            <div class="stat-bar-wrap" title="Выносливость (Перекат Space)">
+            <div class="stat-bar-wrap" data-tip="Выносливость — тратится на перекат (Space)" data-tip-tap="1">
               <div
                 id="bar-stamina"
                 class="stat-bar-fill bar-stamina"
@@ -32,7 +32,7 @@
               ></div>
               <span class="stat-bar-label">ВЫНОСЛ.</span>
             </div>
-            <div class="stat-bar-wrap" title="Мана (Способности 1/2/3)">
+            <div class="stat-bar-wrap" data-tip="Мана — тратится на способности (1 / 2 / 3)" data-tip-tap="1">
               <div
                 id="bar-mana"
                 class="stat-bar-fill bar-mana"
@@ -44,7 +44,7 @@
         </div>
 
         <div class="hud-resources">
-          <span class="res-pill" title="Фляга с Эстусом (Q)">
+          <span class="res-pill" data-tip="Фляга с Эстусом — лечит героя (Q)" data-tip-tap="1">
             <svg class="svg-icon" viewBox="0 0 24 24">
               <path
                 d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
@@ -56,7 +56,7 @@
             </svg>
             <span id="hud-estus">3/3</span>
           </span>
-          <span class="res-pill" title="Золотые монеты (Магазин)">
+          <span class="res-pill" data-tip="Монеты — покупки и реролл в магазине" data-tip-tap="1">
             <svg class="svg-icon" viewBox="0 0 24 24">
               <circle
                 cx="12"
@@ -89,7 +89,8 @@
           </span>
           <span
             class="res-pill"
-            title="Бомбы (E) — разрушают камни и секретные стены"
+            data-tip="Бомбы (E) — взрывают камни, врагов и секретные стены"
+            data-tip-tap="1"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <circle
@@ -112,7 +113,8 @@
           </span>
           <span
             class="res-pill"
-            title="Уровень душ — очки улучшения навыков"
+            data-tip="Уровень душ — даёт очки для прокачки навыков (+)"
+            data-tip-tap="1"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <path
@@ -382,38 +384,48 @@
     <!-- Главное меню и выбор персонажа -->
     <div id="start-screen" class="overlay">
       <div class="parchment menu-wide">
+        <button
+          type="button"
+          id="btn-menu-help"
+          class="menu-help-btn"
+          aria-label="Подсказка по управлению"
+          data-tip-mode="controls"
+          data-tip-tap="1"
+        >
+          ?
+        </button>
         <h1>Подземелье Слёз</h1>
         <div class="subtitle">Выберите героя</div>
 
         <div class="char-grid" id="char-grid"></div>
 
-        <div class="menu-footer-grid">
-          <div class="info-box">
-            <h3>Управление</h3>
-            <div>
-              <b>WASD</b> — движение • <b>Стрелки</b> — стрельба
-            </div>
-            <div>
-              <b>Space</b> — перекат • <b>Q</b> — эстус • <b>E</b> — бомба •
-              <b>F</b> — предмет
-            </div>
-            <div>
-              <b>1 / 2 / 3</b> — навыки • <b>G</b> — реролл • <b>R</b> (удерж.)
-              — рестарт
-            </div>
-            <div class="menu-tip-accent" style="margin-top: 4px">
-              На новом уровне нажмите <b>+</b> или <b>1/2/3</b> для прокачки
-              навыка.
-            </div>
+        <div class="menu-endings-bar">
+          <div class="menu-endings-head">
+            <span class="menu-endings-label">Концовки</span>
+            <button
+              type="button"
+              id="btn-endings-help"
+              class="hint-dot-btn"
+              aria-label="Как открыть концовки"
+              data-tip-title="Концовки"
+              data-tip="После 8-го этажа открываются порталы к финальным боссам. Победите любого, чтобы открыть концовку."
+              data-tip-tap="1"
+            >
+              ?
+            </button>
           </div>
-          <div class="info-box">
-            <h3>Концовки</h3>
-            <div>После 4-го этажа открываются порталы к финальным боссам.</div>
-            <div class="endings-chips" id="menu-endings-chips"></div>
-          </div>
+          <div class="endings-chips" id="menu-endings-chips"></div>
         </div>
 
         <button id="btn-start" class="btn">Начать забег</button>
+        <button
+          id="btn-open-trials"
+          class="btn btn-secondary btn-meta-entry"
+          data-tip-title="Зал Испытаний"
+          data-tip="Печати Тьмы (повышенная сложность), рекорды и подвиги для открытия новых героев."
+        >
+          Испытания <span id="menu-heat-pill" class="heat-pill hidden">0</span>
+        </button>
         <button id="btn-open-mp" class="btn btn-secondary">
           Сетевая игра
         </button>
@@ -427,9 +439,7 @@
     <div id="mp-screen" class="overlay hidden">
       <div class="parchment mp-parchment">
         <h2>Сетевая игра</h2>
-        <div class="subtitle" id="mp-subtitle">
-          Создайте комнату или подключитесь по коду (до 4 игроков)
-        </div>
+        <div class="subtitle" id="mp-subtitle">До 4 игроков</div>
 
         <div id="mp-host-box" class="mp-box">
           <div class="mp-box-title" id="mp-host-title">Новая комната</div>
@@ -512,12 +522,12 @@
       <div class="parchment">
         <h2>Пауза</h2>
         <div class="subtitle" id="pause-subtitle">Игра на паузе</div>
-        <button id="btn-resume" class="btn">Продолжить (Esc)</button>
+        <button id="btn-resume" class="btn" data-tip="Продолжить игру (Esc)">Продолжить</button>
         <button id="btn-pause-controls" class="btn btn-secondary">
           Настройки
         </button>
-        <button id="btn-pause-restart" class="btn btn-secondary">
-          Начать заново (удерж. R)
+        <button id="btn-pause-restart" class="btn btn-secondary" data-tip="Также можно удерживать R во время игры">
+          Начать заново
         </button>
         <button id="btn-pause-menu" class="btn btn-secondary">
           В главное меню
@@ -544,8 +554,8 @@
           <button id="btn-client-pause-controls" class="btn btn-secondary">
             Настройки
           </button>
-          <button id="btn-client-pause-menu" class="btn btn-secondary">
-            Выйти в меню (отключиться)
+          <button id="btn-client-pause-menu" class="btn btn-secondary" data-tip="Отключиться от комнаты и вернуться в меню">
+            Выйти в меню
           </button>
         </div>
       </div>
@@ -571,7 +581,7 @@
             </button>
           </div>
         </div>
-        <div id="items-synergies-bar" class="items-synergies-bar hidden"></div>
+        <div id="items-synergies-bar" class="items-synergies-bar"></div>
         <div id="items-modal-list" class="items-modal-list"></div>
       </div>
     </div>
@@ -674,7 +684,7 @@
         <!-- Вкладка 2: Управление -->
         <div id="tab-panel-controls" class="settings-tab-panel hidden">
           <div class="subtitle settings-ctrl-sub">
-            Выберите действие и нажмите новую клавишу (Esc для отмены)
+            Нажмите на действие, затем новую клавишу
           </div>
           <div class="controls-grid" id="controls-grid"></div>
         </div>
@@ -684,6 +694,61 @@
             Сбросить по умолчанию
           </button>
           <button id="btn-controls-close" class="btn">Готово</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Зал Испытаний: Печати Тьмы (сложность) и Подвиги / Коллекция -->
+    <div id="trials-screen" class="overlay hidden">
+      <div class="parchment menu-wide trials-parchment">
+        <div class="trials-top-bar">
+          <h2>Зал Испытаний</h2>
+          <span
+            id="trials-heat-badge"
+            class="trials-heat-badge"
+            data-tip-title="Печати Тьмы"
+            data-tip="Усложняют забег ради рекордов и подвигов. Не дают пассивных баффов."
+            data-tip-tap="1"
+          >
+            Печати: <b id="trials-heat-val">0</b>
+          </span>
+        </div>
+
+        <div class="settings-tabs trials-tabs" role="tablist">
+          <button
+            class="settings-tab-btn active"
+            id="trials-tab-pacts"
+            data-trials-tab="pacts"
+            role="tab"
+            aria-selected="true"
+          >
+            Печати Тьмы
+          </button>
+          <button
+            class="settings-tab-btn"
+            id="trials-tab-feats"
+            data-trials-tab="feats"
+            role="tab"
+            aria-selected="false"
+          >
+            Подвиги и Рекорды
+          </button>
+        </div>
+
+        <div id="trials-panel-pacts" class="trials-tab-panel">
+          <div class="trials-pacts-grid" id="trials-pacts-grid"></div>
+        </div>
+
+        <div id="trials-panel-feats" class="trials-tab-panel hidden">
+          <div class="trials-records-strip" id="trials-records-strip"></div>
+          <div class="trials-feats-grid" id="trials-feats-grid"></div>
+        </div>
+
+        <div class="settings-footer-btns trials-footer-btns">
+          <button id="btn-trials-clear-pacts" class="btn btn-secondary">
+            Снять все печати
+          </button>
+          <button id="btn-trials-close" class="btn">Готово</button>
         </div>
       </div>
     </div>
@@ -703,6 +768,7 @@
           <div><b>Побеждено врагов:</b> <span id="death-kills">0</span></div>
           <div><b>Секретных комнат:</b> <span id="death-secrets">0</span></div>
         </div>
+        <div id="death-meta-reward" class="run-meta-reward hidden"></div>
 
         <!-- Онлайн-лобби реванша без разрыва сессии -->
         <div id="mp-death-panel" class="mp-death-panel hidden">
@@ -717,8 +783,8 @@
           <div id="mp-death-chars" class="mp-death-chars hidden"></div>
         </div>
 
-        <button id="btn-restart" class="btn">
-          Попробовать снова (удерж. R)
+        <button id="btn-restart" class="btn" data-tip="Также можно удерживать R">
+          Попробовать снова
         </button>
         <button id="btn-death-menu" class="btn btn-secondary">
           Выбрать другого героя
@@ -740,6 +806,7 @@
             <b>Открыто концовок:</b> <span id="victory-unlocked">1 / 4</span>
           </div>
         </div>
+        <div id="victory-meta-reward" class="run-meta-reward hidden"></div>
         <!-- Онлайн-лобби после победы с выбором режима и готовностью -->
         <div id="mp-victory-panel" class="mp-death-panel hidden">
           <div class="mp-mode-title">Режим следующего забега:</div>
@@ -747,8 +814,8 @@
             <button id="btn-mp-mode-new" class="mp-mode-btn" data-mode="new">
               Новый забег
             </button>
-            <button id="btn-mp-mode-ngplus" class="mp-mode-btn active" data-mode="ngplus">
-              Новая игра+ (Этаж+)
+            <button id="btn-mp-mode-ngplus" class="mp-mode-btn active" data-mode="ngplus" data-tip="Продолжить с текущими предметами на следующем этаже">
+              Новая игра+
             </button>
           </div>
           <div id="mp-victory-ready-list" class="mp-ready-list"></div>
@@ -762,8 +829,8 @@
         </div>
 
         <button id="btn-victory-restart" class="btn">Новый забег</button>
-        <button id="btn-ng-plus" class="btn btn-secondary">
-          Новая игра+ (Этаж V+)
+        <button id="btn-ng-plus" class="btn btn-secondary" data-tip="Продолжить с текущими предметами на следующем этаже">
+          Новая игра+
         </button>
         <button id="btn-victory-menu" class="btn btn-secondary">
           В главное меню
@@ -815,6 +882,7 @@
       <div id="restart-fade-bar"><div id="restart-fade-fill"></div></div>
     </div>
 
+    <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
     <div id="voice-audio-rack" style="display:none"></div>
     <script src="game.js"></script>
   </body>
