@@ -5225,11 +5225,9 @@
       document.getElementById("mp-code-row")?.classList.add("hidden");
       document.getElementById("btn-mp-copy")?.classList.add("hidden");
       document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
-      document
-        .getElementById("btn-mp-start-game")
-        ?.classList.add("hidden");
       document.getElementById("mp-join-box")?.classList.remove("hidden");
       document.getElementById("client-pause-screen")?.classList.add("hidden");
+      document.getElementById("btn-pause")?.classList.remove("hidden");
       const hostTitle = document.getElementById("mp-host-title");
       if (hostTitle) hostTitle.textContent = "Новая комната";
       const subEl = document.getElementById("mp-subtitle");
@@ -5316,7 +5314,6 @@
       document.getElementById("mp-code-row")?.classList.remove("hidden");
       document.getElementById("btn-mp-copy")?.classList.remove("hidden");
       document.getElementById("mp-lobby-wrap")?.classList.remove("hidden");
-      document.getElementById("btn-mp-start-game")?.classList.remove("hidden");
       document.getElementById("mp-join-box")?.classList.add("hidden");
       const hostTitle = document.getElementById("mp-host-title");
       if (hostTitle) hostTitle.textContent = "Код комнаты";
@@ -6111,6 +6108,7 @@
       if (this.role === "host") {
         this.lobbyHostReady = !this.lobbyHostReady;
         this.syncLobby();
+        this.checkLobbyStart();
       } else if (this.role === "client" && this.conn && this.conn.open) {
         const me = (this.lobbyPlayers || []).find(
           (x) => x.slot === this.mySlot,
@@ -6166,7 +6164,6 @@
       const countEl = document.getElementById("mp-lobby-count");
       const roomTagEl = document.getElementById("mp-lobby-room-tag");
       const readyBtn = document.getElementById("btn-mp-lobby-ready");
-      const startBtn = document.getElementById("btn-mp-start-game");
       const charsWrap = document.getElementById("mp-lobby-chars");
       if (!wrap || !listEl) return;
 
@@ -6228,29 +6225,26 @@
 
       if (readyBtn) {
         readyBtn.classList.toggle("active", myReady);
-        readyBtn.textContent = myReady ? "Отменить готовность" : "Готов";
-      }
-
-      if (startBtn) {
-        if (this.role === "host") {
-          startBtn.classList.remove("hidden");
-          const guests = players.filter((x) => x.slot !== 0);
-          const readyCount = players.filter((x) => x.ready).length;
-          const allGuestsReady =
-            guests.length > 0 && guests.every((x) => x.ready);
-          const canStart = players.length >= 2 && allGuestsReady;
-          startBtn.disabled = !canStart;
-          if (players.length < 2) {
-            startBtn.textContent = "Ждём игроков";
-          } else if (!allGuestsReady) {
-            startBtn.textContent = `Готовы: ${readyCount}/${players.length}`;
-          } else {
-            startBtn.textContent = `Начать забег (${players.length}/4)`;
-          }
+        const readyCount = players.filter((x) => x.ready).length;
+        if (players.length < 2) {
+          readyBtn.textContent = myReady
+            ? "Отменить готовность (ждём игроков)"
+            : "Готов";
         } else {
-          startBtn.classList.add("hidden");
+          readyBtn.textContent = myReady
+            ? `Отменить готовность (${readyCount}/${players.length})`
+            : `Готов (${readyCount}/${players.length})`;
         }
       }
+    }
+
+    checkLobbyStart() {
+      if (this.role !== "host" || gameState !== STATE.MENU) return;
+      if (this.conns.size === 0 || !this.lobbyHostReady) return;
+      for (const entry of this.conns.values()) {
+        if (!entry.ready) return;
+      }
+      this.hostStartGame();
     }
 
     hostStartGame() {
@@ -6284,6 +6278,7 @@
         }
         if (msg.ready !== undefined) entry.ready = !!msg.ready;
         this.syncLobby();
+        this.checkLobbyStart();
       } else if (msg.type === "need_sync") {
         entry.lastStaticSig = "";
       } else if (msg.type === "pause_req") {
@@ -12318,6 +12313,9 @@
         window.renderer3d || (window.renderer3d = new Renderer3D());
       this.initPlayer();
 
+      document
+        .getElementById("btn-pause")
+        ?.classList.toggle("hidden", this.netRole === "client");
       if (this.netRole !== "none") {
         const roster = opts.roster || [];
         for (const r of roster) {
@@ -18941,13 +18939,6 @@
     });
 
   document
-    .getElementById("btn-mp-start-game")
-    .addEventListener("click", () => {
-      sfx.coin();
-      net.hostStartGame();
-    });
-
-  document
     .getElementById("btn-mp-close")
     .addEventListener("click", () => {
       net.disconnect();
@@ -19162,11 +19153,8 @@
   });
   document.getElementById("btn-pause").addEventListener("click", () => {
     if (gameState === STATE.PLAYING) {
-      if (window.game && window.game.netRole === "client") {
-        net.requestPause(true);
-      } else {
-        setGamePaused(true, "Хост");
-      }
+      if (window.game && window.game.netRole === "client") return;
+      setGamePaused(true, "Хост");
     }
   });
   document
