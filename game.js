@@ -1559,9 +1559,7 @@
         return;
       }
       if (gameState === STATE.PLAYING) {
-        if (window.game && window.game.netRole === "client") {
-          net.requestPause(true);
-        } else {
+        if (!window.game || window.game.netRole !== "client") {
           setGamePaused(true, "Хост");
         }
       } else if (gameState === STATE.PAUSED) {
@@ -1631,18 +1629,18 @@
     if (typeof voice !== "undefined" && voice.setAppMuted) {
       voice.setAppMuted(true);
     }
-    if (gameState === STATE.PLAYING && window.game) {
+    if (
+      gameState === STATE.PLAYING &&
+      window.game &&
+      window.game.netRole !== "client"
+    ) {
       autoPausedByVisibility = true;
-      if (window.game.netRole === "client") {
-        net.requestPause(true);
-      } else {
-        setGamePaused(
-          true,
-          window.game.netRole === "host"
-            ? "Хост (свернул вкладку)"
-            : "Вкладка свёрнута",
-        );
-      }
+      setGamePaused(
+        true,
+        window.game.netRole === "host"
+          ? "Хост (свернул вкладку)"
+          : "Вкладка свёрнута",
+      );
     }
   }
 
@@ -1660,12 +1658,12 @@
       const settingsHidden = document
         .getElementById("controls-screen")
         ?.classList.contains("hidden");
-      if (gameState === STATE.PAUSED && settingsHidden) {
-        if (window.game && window.game.netRole === "client") {
-          net.requestPause(false);
-        } else {
-          setGamePaused(false);
-        }
+      if (
+        gameState === STATE.PAUSED &&
+        settingsHidden &&
+        (!window.game || window.game.netRole !== "client")
+      ) {
+        setGamePaused(false);
       }
     }
   }
@@ -4954,9 +4952,8 @@
       this.broadcast({ type: "pause_sync", paused: !!paused, by });
     }
 
-    requestPause(paused) {
-      if (this.role !== "client" || !this.conn || !this.conn.open) return;
-      this._clientSend({ type: "pause_req", paused: !!paused }, false, false);
+    requestPause() {
+      // Ставить игру на паузу в онлайне может только хост
     }
 
     sendLevelUpStatus(waiting) {
@@ -6282,12 +6279,7 @@
       } else if (msg.type === "need_sync") {
         entry.lastStaticSig = "";
       } else if (msg.type === "pause_req") {
-        const who = `Игрок ${slot + 1}`;
-        if (msg.paused && gameState === STATE.PLAYING) {
-          setGamePaused(true, who);
-        } else if (!msg.paused && gameState === STATE.PAUSED && this.pausedBy === who) {
-          setGamePaused(false);
-        }
+        // Игнорируем запросы паузы от гостей — паузой управляет только хост
       } else if (msg.type === "input") {
         if (msg.seq && entry.lastInputSeq && msg.seq <= entry.lastInputSeq) {
           if (msg.roll) entry.input.roll = true;
