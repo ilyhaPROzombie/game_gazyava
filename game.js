@@ -1766,7 +1766,7 @@
       name: "Астра",
       roleClass: "Стрелок / Маг",
       tag: "Звездочёт",
-      desc: "Дальний боец с самонаводящимися звёздными слезами и кометами.",
+      desc: "Дальний боец с самонаводящимися звёздными зарядами и кометами.",
       unlockHint: "Зачистите Склеп Элиты или активируйте любую синергию предметов.",
       tags: [
         ["+Самонаведение", "p"],
@@ -1955,7 +1955,7 @@
       id: "fragile",
       name: "Печать Хрупкости",
       heat: 2,
-      desc: "−1 макс. сердце (или душа) со старта, Эстус не восполняется между этажами, неуязвимость после удара 0.6с",
+      desc: "−1 макс. сердце (или душа) со старта, Нектар не восполняется между этажами, неуязвимость после удара 0.6с",
     },
   ];
 
@@ -2247,7 +2247,7 @@
     {
       id: "amber_glue",
       name: "Янтарный Клей",
-      desc: "Вязкий рикошет до 3 раз: каждый отскок +22% урона и замедление смолой (−10% скор. слёз)",
+      desc: "Вязкий рикошет до 3 раз: каждый отскок +22% урона и замедление смолой (−10% скор. снарядов)",
       icon: "amber",
       color: "#f4a261",
       apply: (p) => {
@@ -2540,7 +2540,7 @@
     {
       id: "prism_lens",
       name: "Призма",
-      desc: "Снаряды растут в полёте и набирают до +50% урона, +45 скор. слёз",
+      desc: "Снаряды растут в полёте и набирают до +50% урона, +45 скор. снарядов",
       icon: "prism",
       color: "#48cae4",
       apply: (p) => {
@@ -3109,7 +3109,7 @@
     clock_spring: [["+1.0 скоростр.", "p"]],
     ash_seal: [["+1.6 урон", "p"]],
     triple_lens: [["×3 выстрел", "p"], ["−15% скоростр.", "n"]],
-    amber_glue: [["3 рикошета +22%", "p"], ["Замедление", "p"], ["−10% скор. слёз", "n"]],
+    amber_glue: [["3 рикошета +22%", "p"], ["Замедление", "p"], ["−10% скор. снарядов", "n"]],
     compass_star: [["Автонаводка", "p"]],
     crystal_needle: [["Пробивание", "p"], ["+0.4 урон", "p"]],
     kiln_heart: [["Термолуч", "p"], ["Вспышка + Поджог", "p"], ["+1.6 урон", "p"], ["−12% заряд", "n"]],
@@ -3135,7 +3135,7 @@
     phantom_mask: [["Сквозь камни", "p"], ["+1 душа", "p"], ["+0.5 скоростр.", "p"]],
     sand_glass: [["−25% скор. врагов", "p"], ["−15% КД", "p"]],
     abyss_magnet: [["Магнит", "p"], ["+15 скор.", "p"]],
-    prism_lens: [["до +50% урона", "p"], ["+45 скор. слёз", "p"]],
+    prism_lens: [["до +50% урона", "p"], ["+45 скор. снарядов", "p"]],
     frost_core: [["+1 душа", "p"], ["Лёд при ударе", "p"]],
     soul_lantern: [["+20% душ", "p"], ["+60% рег. маны", "p"]],
     dynamo_boots: [["Электро-крит от бега", "p"], ["+18 скор.", "p"]],
@@ -3283,7 +3283,7 @@
     shootLeft: "Стрельба влево",
     shootRight: "Стрельба вправо",
     roll: "Перекат",
-    estus: "Фляга с Эстусом",
+    estus: "Нектар Пепла",
     bomb: "Поставить бомбу",
     usable: "Карманный предмет",
     reroll: "Реролл в магазине",
@@ -5041,8 +5041,8 @@
   // 7. ОТРИСОВКА ГЕРОЕВ И ИКОНОК ПРЕДМЕТОВ (ИЗ 5-Й ВЕРСИИ + BRIMSTONE)
   // ====================================================================
   function drawHeroSprite(c, charId, r = 16, flying = false) {
-    if (flying) {
-      c.fillStyle = charId === "pyro_glass" ? "#ff7b00" : "#e2e8f0";
+    if (flying && charId !== "pyro_glass") {
+      c.fillStyle = "#e2e8f0";
       c.strokeStyle = "#111";
       c.lineWidth = 1.5;
       c.beginPath();
@@ -5097,25 +5097,50 @@
       c.arc(5, -1, 2.5, 0, Math.PI * 2);
       c.fill();
     } else if (charId === "pyro_glass") {
-      // Пирия — обсидиановая маска с трещинами расплавленного стекла
-      c.fillStyle = "#24191e";
-      c.strokeStyle = "#ff7b00";
-      c.lineWidth = 2.2;
+      // Пирия — обсидиановый капюшон, витражная маска горнила и парящие клинки-осколки пламени
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#ff7b00";
+        c.strokeStyle = "#2a1216";
+        c.lineWidth = 1.3;
+        c.beginPath();
+        c.moveTo(s * r * 0.72, 2);
+        c.lineTo(s * r * 1.42, -r * 0.52);
+        c.lineTo(s * r * 1.15, 5);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+      c.fillStyle = "#2b151c";
+      c.strokeStyle = "#ff8c24";
+      c.lineWidth = 2;
       c.beginPath();
-      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.moveTo(0, -r * 1.06);
+      c.quadraticCurveTo(r * 1.02, -r * 0.35, r * 0.84, r * 0.78);
+      c.quadraticCurveTo(0, r * 1.05, -r * 0.84, r * 0.78);
+      c.quadraticCurveTo(-r * 1.02, -r * 0.35, 0, -r * 1.06);
+      c.closePath();
       c.fill();
       c.stroke();
-      c.strokeStyle = "#ffd166";
-      c.lineWidth = 1.6;
+      c.fillStyle = "#140b10";
       c.beginPath();
-      c.moveTo(0, -r + 2);
-      c.lineTo(-3, -4);
-      c.lineTo(2, 4);
-      c.stroke();
-      c.fillStyle = "#ff9f1c";
+      c.moveTo(0, -r * 0.56);
+      c.lineTo(r * 0.58, -r * 0.05);
+      c.lineTo(0, r * 0.62);
+      c.lineTo(-r * 0.58, -r * 0.05);
+      c.closePath();
+      c.fill();
+      c.fillStyle = "#ffe066";
       c.beginPath();
-      c.ellipse(-5.5, -1, 3.5, 2.2, 0.25, 0, Math.PI * 2);
-      c.ellipse(5.5, -1, 3.5, 2.2, -0.25, 0, Math.PI * 2);
+      c.ellipse(-4.8, -0.5, 3.1, 1.8, 0.28, 0, Math.PI * 2);
+      c.ellipse(4.8, -0.5, 3.1, 1.8, -0.28, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "#ff6b00";
+      c.beginPath();
+      c.moveTo(0, -r * 0.52);
+      c.lineTo(2.4, -r * 0.12);
+      c.lineTo(0, r * 0.16);
+      c.lineTo(-2.4, -r * 0.12);
+      c.closePath();
       c.fill();
     } else if (charId === "thornweaver") {
       // Вереск — лесная маска с ветвистыми рогами и споровыми глазами
@@ -7833,7 +7858,7 @@
 
       this.mqtt = bus;
       this.broker = { name: bus.activeNames.join(" + ") };
-      this.roomId = `TEARS-${randInt(1000, 9999)}`;
+      this.roomId = `ASH-${randInt(1000, 9999)}`;
       this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
 
       bus.onMessage = (topic, raw, relayCode) => {
@@ -8218,7 +8243,7 @@
 
     async joinRoom(targetId) {
       let cleanId = (targetId || "").trim().toUpperCase();
-      if (/^\d{4}$/.test(cleanId)) cleanId = `TEARS-${cleanId}`;
+      if (/^\d{4}$/.test(cleanId)) cleanId = `ASH-${cleanId}`;
       if (!cleanId) {
         this.setStatus("Введите код комнаты", true);
         return;
@@ -9714,8 +9739,8 @@
         0.1,
         120,
       );
-      this.camera.position.set(0, 22, 16.5);
-      this.camera.lookAt(0, 0, 0.8);
+      this.camera.position.set(0, 21.5, 18.8);
+      this.camera.lookAt(0, 0, 1.1);
 
       this.renderer = new THREE.WebGLRenderer({
         antialias: true,
@@ -9768,6 +9793,8 @@
         cone: new THREE.ConeGeometry(0.5, 1, 20),
         ring: new THREE.RingGeometry(0.8, 1, 32),
         ringSmooth: new THREE.RingGeometry(0.84, 1, 48),
+        torus: new THREE.TorusGeometry(0.9, 0.1, 12, 32),
+        torusThin: new THREE.TorusGeometry(0.93, 0.07, 10, 32),
         octa: new THREE.OctahedronGeometry(1, 0),
         plane: new THREE.PlaneGeometry(1, 1),
       };
@@ -9797,6 +9824,8 @@
       this.diceMat = this.createDiceMaterial();
       this.crackMat = this.createCrackMaterial();
       this.lastRoomSig = "";
+      this.initWallCutout();
+      this.initAbyssFog();
       this.initPostShader();
       this.resize();
       window.addEventListener("resize", () => this.resize());
@@ -9916,6 +9945,407 @@
       this.grainBumpTex = matte.bumpTex;
       this.metalGrainTex = metal.mapTex;
       this.metalBumpTex = metal.bumpTex;
+
+      // Бесшовные изотропные микро-текстуры для героев (ткань/кожа и сатинированный металл без полос и растяжений)
+      const makeHeroTex = (kind) => {
+        const S = 256;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = kind === "metal" ? "#eeeeee" : "#edeae5";
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#808080";
+        bg.fillRect(0, 0, S, S);
+
+        const drawTiledBlob = (ctx2, x, y, r, colInner) => {
+          for (const ox of [-S, 0, S]) {
+            if (x + ox + r < 0 || x + ox - r > S) continue;
+            for (const oy of [-S, 0, S]) {
+              if (y + oy + r < 0 || y + oy - r > S) continue;
+              const grd = ctx2.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+              grd.addColorStop(0, colInner);
+              grd.addColorStop(1, "rgba(0,0,0,0)");
+              ctx2.fillStyle = grd;
+              ctx2.beginPath();
+              ctx2.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+              ctx2.fill();
+            }
+          }
+        };
+
+        if (kind === "cloth") {
+          for (let i = 0; i < 84; i++) {
+            const x = this._hash2D(i, 7, 811) * S;
+            const y = this._hash2D(i, 13, 821) * S;
+            const r = 14 + this._hash2D(i, 19, 827) * 32;
+            const dark = this._hash2D(i, 23, 829) > 0.5;
+            drawTiledBlob(g, x, y, r, dark ? "rgba(0,0,0,0.048)" : "rgba(255,250,242,0.04)");
+          }
+          for (let i = 0; i < 240; i++) {
+            const x = this._hash2D(i, 29, 853) * S;
+            const y = this._hash2D(i, 31, 857) * S;
+            const r = 2.0 + this._hash2D(i, 37, 859) * 4.8;
+            const light = this._hash2D(i, 41, 863) > 0.5;
+            drawTiledBlob(g, x, y, r, light ? "rgba(255,252,245,0.05)" : "rgba(0,0,0,0.055)");
+          }
+        } else {
+          for (let i = 0; i < 76; i++) {
+            const x = this._hash2D(i, 5, 907) * S;
+            const y = this._hash2D(i, 11, 911) * S;
+            const r = 12 + this._hash2D(i, 17, 919) * 28;
+            const light = this._hash2D(i, 29, 929) > 0.48;
+            drawTiledBlob(g, x, y, r, light ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.065)");
+          }
+          for (let i = 0; i < 160; i++) {
+            const x = this._hash2D(i, 31, 937) * S;
+            const y = this._hash2D(i, 37, 941) * S;
+            const r = 2.2 + this._hash2D(i, 43, 953) * 5.2;
+            const light = i % 2 === 0;
+            drawTiledBlob(g, x, y, r, light ? "rgba(255,255,255,0.055)" : "rgba(0,0,0,0.055)");
+          }
+        }
+
+        return {
+          mapTex: this._prepTex(c, true, 1, 1),
+          bumpTex: this._prepTex(bc, true, 1, 1),
+        };
+      };
+
+      const hCloth = makeHeroTex("cloth");
+      const hMetal = makeHeroTex("metal");
+      this.heroClothTex = hCloth.mapTex;
+      this.heroClothBumpTex = hCloth.bumpTex;
+      this.heroMetalTex = hMetal.mapTex;
+      this.heroMetalBumpTex = hMetal.bumpTex;
+    }
+
+    initWallCutout() {
+      this._wallCutCache = new WeakMap();
+      this._tmpVec3Edge = new THREE.Vector3();
+      const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      this.wallCutUniforms = {
+        uCutRes: { value: new THREE.Vector2(1, 1) },
+        uCutZ0: { value: innerH / 2 - 0.06 },
+        uCut0: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
+        uCut1: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
+        uCut2: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
+        uCut3: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
+      };
+    }
+
+    getWallCutoutMat(baseMat, keepDepthWrite = true) {
+      if (!baseMat) return baseMat;
+      let pair = this._wallCutCache.get(baseMat);
+      if (!pair) {
+        pair = {};
+        this._wallCutCache.set(baseMat, pair);
+      }
+      const key = keepDepthWrite ? "dw1" : "dw0";
+      if (pair[key]) return pair[key];
+
+      const mat = baseMat.clone();
+      mat.transparent = true;
+      mat.depthWrite = keepDepthWrite;
+      const uniforms = this.wallCutUniforms;
+      const showDots = keepDepthWrite;
+      mat.customProgramCacheKey = () => `south_wall_cutout_v3_${baseMat.type}_${key}`;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uCutRes = uniforms.uCutRes;
+        shader.uniforms.uCutZ0 = uniforms.uCutZ0;
+        shader.uniforms.uCut0 = uniforms.uCut0;
+        shader.uniforms.uCut1 = uniforms.uCut1;
+        shader.uniforms.uCut2 = uniforms.uCut2;
+        shader.uniforms.uCut3 = uniforms.uCut3;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            "#include <common>",
+            `#include <common>
+            varying vec3 vCutWorldPos;
+            varying vec3 vCutWorldNorm;`,
+          )
+          .replace(
+            "#include <project_vertex>",
+            `#include <project_vertex>
+            vCutWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vCutWorldNorm = normalize(mat3(modelMatrix) * normal);`,
+          );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <common>",
+          `#include <common>
+          varying vec3 vCutWorldPos;
+          varying vec3 vCutWorldNorm;
+          uniform vec2 uCutRes;
+          uniform float uCutZ0;
+          uniform vec4 uCut0;
+          uniform vec4 uCut1;
+          uniform vec4 uCut2;
+          uniform vec4 uCut3;
+          float calcWallCutFactor(vec2 fragUv, float asp, vec4 c) {
+            if (c.w <= 0.001 || c.z <= 0.001) return 0.0;
+            vec2 d = (fragUv - c.xy) * vec2(asp, 1.0);
+            float dist = length(d);
+            float inside = 1.0 - smoothstep(c.z * 0.50, c.z, dist);
+            return inside * c.w;
+          }`,
+        );
+
+        const anchor = shader.fragmentShader.includes("#include <dithering_fragment>")
+          ? "#include <dithering_fragment>"
+          : "#include <premultiplied_alpha_fragment>";
+        const dotsBlock = showDots
+          ? `
+            if (cut > 0.001) {
+              vec3 wn = abs(normalize(vCutWorldNorm));
+              vec2 dUV;
+              if (wn.y > 0.5) {
+                dUV = vec2(vCutWorldPos.x / 0.34, (vCutWorldPos.z - uCutZ0) / 0.34);
+              } else if (wn.z > 0.5) {
+                dUV = vec2(vCutWorldPos.x / 0.34, vCutWorldPos.y / 0.42);
+              } else {
+                dUV = vec2((vCutWorldPos.z - uCutZ0) / 0.34, vCutWorldPos.y / 0.42);
+              }
+              // Шахматное смещение рядов, чтобы точки мягко передавали 3D-объём без ощущения сетки
+              dUV.x += mod(floor(dUV.y), 2.0) * 0.5;
+              float distDot = length(fract(dUV) - 0.5);
+              float dotMask = 1.0 - smoothstep(0.11, 0.20, distDot);
+
+              float cellA = mix(1.0, 0.04, cut);
+              float dotA = mix(1.0, 0.72, cut);
+              float cutA = mix(cellA, dotA, dotMask);
+
+              vec3 dotTint = gl_FragColor.rgb * 1.22 + vec3(0.12, 0.09, 0.07);
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, dotTint, dotMask * cut * 0.58);
+              gl_FragColor.a *= cutA;
+            }`
+          : `
+            if (cut > 0.001) {
+              gl_FragColor.a *= mix(1.0, 0.12, cut);
+              if (gl_FragColor.a < 0.015) discard;
+            }`;
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          anchor,
+          `${anchor}
+          {
+            vec2 cutUv = gl_FragCoord.xy / max(uCutRes, vec2(1.0));
+            float cutAsp = uCutRes.x / max(uCutRes.y, 1.0);
+            float cut = 0.0;
+            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut0));
+            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut1));
+            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut2));
+            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut3));
+            ${dotsBlock}
+          }`,
+        );
+      };
+      mat.needsUpdate = true;
+      pair[key] = mat;
+      return mat;
+    }
+
+    updateWallCutout(game) {
+      if (!this.wallCutUniforms) return;
+      const u = this.wallCutUniforms;
+      const slots = [u.uCut0.value, u.uCut1.value, u.uCut2.value, u.uCut3.value];
+      for (const s of slots) s.set(0.5, 0.5, 0.16, 0.0);
+      if (!game) return;
+
+      const rw = this.rt ? this.rt.width : this.renderer.domElement.width;
+      const rh = this.rt ? this.rt.height : this.renderer.domElement.height;
+      u.uCutRes.value.set(Math.max(1, rw), Math.max(1, rh));
+      const aspect = rw / Math.max(1, rh);
+
+      this.camera.updateMatrixWorld();
+      const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      const worldRadius = 3.6;
+
+      const list = [];
+      const me = game.getLocalPlayer ? game.getLocalPlayer() : game.player;
+      if (me) list.push(me);
+      if (game.getAllPlayers) {
+        for (const pl of game.getAllPlayers()) {
+          if (pl && !list.includes(pl) && (pl.alive !== false || pl === game.player)) {
+            list.push(pl);
+          }
+        }
+      }
+
+      for (let i = 0; i < Math.min(4, list.length); i++) {
+        const pl = list[i];
+        const p3 = this.to3D(pl.x, pl.y, 0);
+        const distToSouth = innerH / 2 - p3.z;
+        let s = clamp((5.8 - distToSouth) / 3.0, 0, 1);
+        s = s * s * (3 - 2 * s);
+        if (s <= 0.001) continue;
+
+        const c = this._tmpVec3.set(p3.x, 0.72, p3.z).project(this.camera);
+        const e = this._tmpVec3Edge
+          .set(p3.x + worldRadius, 0.72, p3.z)
+          .project(this.camera);
+        const ux = c.x * 0.5 + 0.5;
+        const uy = c.y * 0.5 + 0.5;
+        const ur = Math.max(0.08, Math.abs(e.x * 0.5 + 0.5 - ux) * aspect);
+        slots[i].set(ux, uy, ur, s);
+      }
+    }
+
+    initAbyssFog() {
+      const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
+      const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      const wallT = 1.4;
+      const halfW = innerW / 2 + wallT;
+      const halfH = innerH / 2 + wallT;
+
+      this.abyssFogGroup = new THREE.Group();
+      this.abyssFogMats = [];
+
+      const vertShader = `
+        varying vec2 vWorldXZ;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldXZ = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `;
+
+      const fragShader = `
+        precision highp float;
+        uniform float uTime;
+        uniform vec2 uRoomHalf;
+        uniform vec3 uFogColor;
+        uniform vec3 uFogDeep;
+        uniform vec2 uDrift;
+        uniform float uInnerPad;
+        uniform float uRamp;
+        uniform float uLayerAlpha;
+        uniform float uDensity;
+        uniform float uSeed;
+        varying vec2 vWorldXZ;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.53);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float amp = 0.52;
+          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          for (int i = 0; i < 4; i++) {
+            v += amp * vnoise(p);
+            p = rot * p * 2.02 + vec2(13.7, 9.2);
+            amp *= 0.5;
+          }
+          return v;
+        }
+
+        float sdBox(vec2 p, vec2 b) {
+          vec2 d = abs(p) - b;
+          return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+        }
+
+        void main() {
+          float dist = sdBox(vWorldXZ, uRoomHalf);
+          if (dist < uInnerPad - 0.05) discard;
+
+          // Плавное появление сразу за внешними стенами и растворение вдали
+          float innerMask = smoothstep(uInnerPad, uInnerPad + uRamp, dist);
+          float outerMask = smoothstep(32.0, 4.5, dist);
+
+          // Мягкий вырез перед порогом южной двери, чтобы не перекрывать проём
+          float southDoorCut = 1.0;
+          if (vWorldXZ.y > uRoomHalf.y - 0.1) {
+            float dx = abs(vWorldXZ.x);
+            float dz = vWorldXZ.y - uRoomHalf.y;
+            float doorZone = (1.0 - smoothstep(1.35, 2.35, dx)) * (1.0 - smoothstep(0.1, 1.45, dz));
+            southDoorCut = 1.0 - doorZone * 0.72;
+          }
+
+          vec2 uv = vWorldXZ * 0.14 + vec2(uSeed * 3.7, uSeed * 2.1);
+          vec2 warp = vec2(
+            fbm(uv + uDrift * uTime * 0.65),
+            fbm(uv * 1.15 - uDrift.yx * uTime * 0.55 + vec2(4.3, 1.9))
+          );
+          float clouds = fbm(uv * 1.15 + warp * 1.15 + uDrift * uTime);
+          float wisps = smoothstep(0.24, 0.82, clouds);
+
+          // Тёплый отблеск света комнаты у самых стен + глубокая дымка дальше
+          float wallGlow = exp(-max(0.0, dist - uInnerPad) * 0.24);
+          vec3 col = mix(uFogDeep, uFogColor, clamp(wisps * 0.85 + wallGlow * 0.35, 0.0, 1.0));
+
+          float alpha = innerMask * outerMask * southDoorCut * (0.28 + 0.72 * wisps) * uLayerAlpha * uDensity;
+          if (alpha < 0.008) discard;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+        }
+      `;
+
+      const fogGeo = new THREE.PlaneGeometry(120, 100);
+      const layers = [
+        { y: 0.08, pad: 0.02, ramp: 2.3, alpha: 0.72, drift: [0.048, -0.024], seed: 1.0, order: 1 },
+        { y: 1.15, pad: 1.05, ramp: 3.9, alpha: 0.44, drift: [-0.036, 0.028], seed: 5.4, order: 2 },
+      ];
+
+      for (const l of layers) {
+        const mat = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          uniforms: {
+            uTime: { value: 0 },
+            uRoomHalf: { value: new THREE.Vector2(halfW, halfH) },
+            uFogColor: { value: new THREE.Color("#7d5c50") },
+            uFogDeep: { value: new THREE.Color("#3b2724") },
+            uDrift: { value: new THREE.Vector2(l.drift[0], l.drift[1]) },
+            uInnerPad: { value: l.pad },
+            uRamp: { value: l.ramp },
+            uLayerAlpha: { value: l.alpha },
+            uDensity: { value: 1.0 },
+            uSeed: { value: l.seed },
+          },
+          vertexShader: vertShader,
+          fragmentShader: fragShader,
+        });
+        const mesh = new THREE.Mesh(fogGeo, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(0, l.y, 0);
+        mesh.renderOrder = l.order;
+        mesh.frustumCulled = false;
+        this.abyssFogGroup.add(mesh);
+        this.abyssFogMats.push(mat);
+      }
+
+      this.scene.add(this.abyssFogGroup);
+    }
+
+    updateAbyssFog(timeSec, fogColorHex, fogDeepHex, density = 1.0) {
+      if (!this.abyssFogMats || !this.abyssFogMats.length) return;
+      for (let i = 0; i < this.abyssFogMats.length; i++) {
+        const u = this.abyssFogMats[i].uniforms;
+        u.uTime.value = timeSec;
+        u.uFogColor.value.set(fogColorHex);
+        u.uFogDeep.value.set(fogDeepHex);
+        u.uDensity.value = density;
+      }
     }
 
     initPostShader() {
@@ -10695,7 +11125,7 @@
     }
 
     getRockMat(rockCol) {
-      const key = `rock_${rockCol}`;
+      const key = `rock_v2_${rockCol}`;
       let mat = this.propMatCache.get(key);
       if (!mat) {
         const S = 256;
@@ -10708,63 +11138,94 @@
         bc.height = S;
         const bg = bc.getContext("2d");
 
-        g.fillStyle = this._shadeHex(rockCol, -10);
+        g.fillStyle = this._shadeHex(rockCol, -6);
         g.fillRect(0, 0, S, S);
-        bg.fillStyle = "#848484";
+        bg.fillStyle = "#909090";
         bg.fillRect(0, 0, S, S);
 
-        for (let i = 0; i < 84; i++) {
-          const px = this._hash2D(i, 1, 91) * S;
-          const py = this._hash2D(i, 2, 91) * S;
-          const r = 10 + this._hash2D(i, 3, 91) * 28;
-          const d = Math.round((this._hash2D(i, 5, 91) - 0.5) * 26) - 4;
-          const grd = g.createRadialGradient(px, py, 0, px, py, r);
-          grd.addColorStop(0, this._shadeHex(rockCol, d));
-          grd.addColorStop(1, "rgba(0,0,0,0)");
-          g.fillStyle = grd;
+        // Тёсаные каменные блоки со сколами и фасками
+        for (let row = 0; row < 4; row++) {
+          const y0 = row * 64;
+          const off = (row % 2) * 38;
+          for (let col = -1; col < 3; col++) {
+            const x0 = col * 128 + off;
+            const shift = Math.round((this._hash2D(col + 5, row + 2, 191) - 0.5) * 16) - 4;
+            g.fillStyle = this._shadeHex(rockCol, shift);
+            g.fillRect(x0 + 2, y0 + 2, 124, 60);
+            g.fillStyle = "rgba(255,244,228,0.08)";
+            g.fillRect(x0 + 2, y0 + 2, 124, 3);
+            g.fillRect(x0 + 2, y0 + 2, 3, 60);
+            g.fillStyle = "rgba(0,0,0,0.28)";
+            g.fillRect(x0 + 2, y0 + 59, 124, 3);
+            g.fillRect(x0 + 123, y0 + 2, 3, 60);
+
+            const bv = clamp(152 + shift * 2, 105, 200);
+            bg.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bg.fillRect(x0 + 2, y0 + 2, 124, 60);
+            bg.fillStyle = "#262626";
+            bg.fillRect(x0, y0, 128, 2.5);
+            bg.fillRect(x0, y0, 2.5, 64);
+          }
+        }
+
+        // Мелкое минеральное зерно гранита
+        for (let i = 0; i < 240; i++) {
+          const px = this._hash2D(i, 1, 291) * S;
+          const py = this._hash2D(i, 2, 291) * S;
+          const r = 1.2 + this._hash2D(i, 3, 291) * 3.2;
+          const light = this._hash2D(i, 5, 291) > 0.55;
+          g.fillStyle = light ? "rgba(255,246,232,0.065)" : "rgba(0,0,0,0.095)";
           g.beginPath();
           g.arc(px, py, r, 0, Math.PI * 2);
           g.fill();
-
-          const bv = clamp(132 + d * 2, 55, 210);
-          const bgrd = bg.createRadialGradient(px, py, 0, px, py, r * 0.9);
-          bgrd.addColorStop(0, `rgba(${bv},${bv},${bv},0.55)`);
-          bgrd.addColorStop(1, "rgba(128,128,128,0)");
-          bg.fillStyle = bgrd;
+          bg.fillStyle = light ? "rgba(210,210,210,0.22)" : "rgba(50,50,50,0.26)";
           bg.beginPath();
-          bg.arc(px, py, r * 0.9, 0, Math.PI * 2);
+          bg.arc(px, py, r, 0, Math.PI * 2);
           bg.fill();
         }
-        g.strokeStyle = "rgba(0,0,0,0.34)";
-        g.lineWidth = 2.4;
-        g.lineCap = "round";
-        g.beginPath();
-        g.moveTo(42, 28);
-        g.lineTo(108, 96);
-        g.lineTo(192, 76);
-        g.moveTo(108, 96);
-        g.lineTo(132, 204);
-        g.stroke();
 
-        bg.strokeStyle = "#222222";
-        bg.lineWidth = 3.2;
+        // Тонкие естественные микротрещины
+        const cracks = [
+          [[24, 18], [46, 36], [58, 56], [76, 62]],
+          [[182, 92], [164, 118], [174, 146], [156, 168]],
+          [[68, 196], [98, 210], [116, 232]],
+        ];
+        g.lineCap = "round";
+        g.lineJoin = "round";
         bg.lineCap = "round";
-        bg.beginPath();
-        bg.moveTo(42, 28);
-        bg.lineTo(108, 96);
-        g.lineTo(192, 76);
-        bg.moveTo(108, 96);
-        bg.lineTo(132, 204);
-        bg.stroke();
+        bg.lineJoin = "round";
+        for (const pts of cracks) {
+          g.strokeStyle = "rgba(12, 8, 10, 0.36)";
+          g.lineWidth = 1.4;
+          g.beginPath();
+          pts.forEach(([x, y], idx) => (idx === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
+          g.stroke();
+
+          g.strokeStyle = "rgba(255, 244, 228, 0.08)";
+          g.lineWidth = 1;
+          g.beginPath();
+          pts.forEach(([x, y], idx) => (idx === 0 ? g.moveTo(x + 1.2, y + 1.2) : g.lineTo(x + 1.2, y + 1.2)));
+          g.stroke();
+
+          bg.strokeStyle = "#202020";
+          bg.lineWidth = 2.0;
+          bg.beginPath();
+          pts.forEach(([x, y], idx) => (idx === 0 ? bg.moveTo(x, y) : bg.lineTo(x, y)));
+          bg.stroke();
+        }
+
+        g.strokeStyle = "rgba(0,0,0,0.22)";
+        g.lineWidth = 6;
+        g.strokeRect(3, 3, S - 6, S - 6);
 
         const tex = this._prepTex(c, true);
         const bump = this._prepTex(bc, true);
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.16,
-          roughness: 0.94,
-          metalness: 0.04,
+          bumpScale: 0.14,
+          roughness: 0.92,
+          metalness: 0.05,
         });
         this.propMatCache.set(key, mat);
       }
@@ -11189,17 +11650,31 @@
       const metal = opts.metal ?? 0.06;
       const em = opts.emissive || "";
       const emInt = em ? Math.round((opts.emissiveInt ?? 0.7) * 10) / 10 : 0;
-      // Чистые PBR-материалы для героев (hero: true) — исключают растяжение UV на ремнях, мантиях и конусах
+      // Разумные фактурные PBR-материалы для героев: ткань/кожа, сатинированный металл и гладкие светящиеся/стеклянные детали
       if (opts.hero) {
+        const isSmooth = !!opts.smooth || op < 0.95 || emInt >= 0.9;
+        const isMetallic = metal >= 0.35;
         const rough = Math.round(
-          clamp(opts.rough ?? (metal > 0.25 ? 0.36 : 0.84), 0.2, 0.96) * 10,
+          clamp(
+            opts.rough ?? (isMetallic ? 0.44 : isSmooth ? 0.35 : 0.88),
+            0.22,
+            0.96,
+          ) * 10,
         ) / 10;
-        const mVal = Math.round(clamp(metal, 0, 0.85) * 100) / 100;
-        const key = `h_${color}_${em}_${emInt}_${op}_${rough}_${mVal}_${side}`;
+        const mVal = Math.round(clamp(metal, 0, 0.82) * 100) / 100;
+        const texKind = isSmooth ? "s" : isMetallic ? "m" : "c";
+        const key = `h_${texKind}_${color}_${em}_${emInt}_${op}_${rough}_${mVal}_${side}`;
         let mat = this.matCache.get(key);
         if (!mat) {
+          const mapTex =
+            texKind === "m"
+              ? this.heroMetalTex || null
+              : texKind === "c"
+                ? this.heroClothTex || null
+                : null;
           mat = new THREE.MeshStandardMaterial({
             color,
+            map: mapTex,
             emissive: em || "#000000",
             emissiveIntensity: emInt,
             roughness: rough,
@@ -11208,6 +11683,50 @@
             opacity: op,
             side,
           });
+          if (mapTex) {
+            mat.customProgramCacheKey = () => `hero_triplanar_v1_${texKind}`;
+            mat.onBeforeCompile = (shader) => {
+              shader.vertexShader = shader.vertexShader
+                .replace(
+                  "#include <common>",
+                  `#include <common>
+                  varying vec3 vTriPos;
+                  varying vec3 vTriNorm;`,
+                )
+                .replace(
+                  "#include <begin_vertex>",
+                  `#include <begin_vertex>
+                  vec3 triScale = vec3(
+                    length(modelMatrix[0].xyz),
+                    length(modelMatrix[1].xyz),
+                    length(modelMatrix[2].xyz)
+                  );
+                  vTriPos = transformed * triScale;
+                  vTriNorm = normalize(objectNormal / max(triScale, vec3(0.001)));`,
+                );
+              shader.fragmentShader = shader.fragmentShader
+                .replace(
+                  "#include <common>",
+                  `#include <common>
+                  varying vec3 vTriPos;
+                  varying vec3 vTriNorm;`,
+                )
+                .replace(
+                  "#include <map_fragment>",
+                  `#ifdef USE_MAP
+                    vec3 triW = pow(abs(normalize(vTriNorm)), vec3(4.0));
+                    triW /= max(triW.x + triW.y + triW.z, 0.0001);
+                    float triFreq = 1.35;
+                    vec4 tx = texture2D(map, vTriPos.zy * triFreq);
+                    vec4 ty = texture2D(map, vTriPos.xz * triFreq);
+                    vec4 tz = texture2D(map, vTriPos.xy * triFreq);
+                    vec4 texelColor = tx * triW.x + ty * triW.y + tz * triW.z;
+                    texelColor = mapTexelToLinear(texelColor);
+                    diffuseColor *= texelColor;
+                  #endif`,
+                );
+            };
+          }
           this.matCache.set(key, mat);
         }
         return mat;
@@ -11296,35 +11815,85 @@
       });
     }
 
-    // Процедурная текстура трещины на секретной стене
+    // Реалистичный 256px разлом в каменной кладке для секретных стен (органично вписывается в антураж)
     createCrackMaterial() {
+      const S = 256;
       const c = document.createElement("canvas");
-      c.width = 128;
-      c.height = 128;
+      c.width = S;
+      c.height = S;
       const g = c.getContext("2d");
-      g.clearRect(0, 0, 128, 128);
-      g.strokeStyle = "rgba(18, 8, 16, 0.88)";
-      g.lineWidth = 6;
-      g.lineCap = "round";
-      g.lineJoin = "round";
+      g.clearRect(0, 0, S, S);
+
+      const shadow = g.createRadialGradient(128, 128, 8, 128, 128, 96);
+      shadow.addColorStop(0, "rgba(10, 7, 9, 0.62)");
+      shadow.addColorStop(0.55, "rgba(14, 10, 12, 0.24)");
+      shadow.addColorStop(1, "rgba(10, 7, 9, 0)");
+      g.fillStyle = shadow;
       g.beginPath();
-      g.moveTo(64, 18);
-      g.lineTo(54, 48);
-      g.lineTo(72, 68);
-      g.lineTo(58, 108);
-      g.moveTo(54, 48);
-      g.lineTo(26, 36);
-      g.moveTo(72, 68);
-      g.lineTo(102, 56);
-      g.moveTo(64, 84);
-      g.lineTo(90, 98);
-      g.moveTo(60, 74);
-      g.lineTo(32, 88);
-      g.stroke();
-      g.strokeStyle = "rgba(199, 125, 255, 0.32)";
-      g.lineWidth = 2;
-      g.stroke();
-      const tex = new THREE.CanvasTexture(c);
+      g.arc(128, 128, 96, 0, Math.PI * 2);
+      g.fill();
+
+      // Тёмный выбитый пролом в кладке
+      g.fillStyle = "rgba(9, 6, 8, 0.92)";
+      g.beginPath();
+      g.moveTo(124, 52);
+      g.lineTo(138, 76);
+      g.lineTo(132, 106);
+      g.lineTo(150, 132);
+      g.lineTo(136, 168);
+      g.lineTo(124, 206);
+      g.lineTo(116, 174);
+      g.lineTo(124, 142);
+      g.lineTo(108, 112);
+      g.lineTo(119, 82);
+      g.closePath();
+      g.fill();
+
+      const branches = [
+        { w: 6.5, pts: [[126, 36], [122, 68], [134, 96], [118, 128], [140, 158], [126, 218]] },
+        { w: 4.5, pts: [[122, 74], [92, 74], [84, 58], [58, 58]] },
+        { w: 4.5, pts: [[134, 104], [166, 104], [178, 88], [206, 88]] },
+        { w: 4.0, pts: [[118, 134], [86, 134], [74, 154], [48, 156]] },
+        { w: 3.8, pts: [[138, 156], [170, 156], [184, 174], [208, 178]] },
+        { w: 2.6, pts: [[126, 184], [102, 198], [84, 198]] },
+      ];
+
+      g.lineCap = "round";
+      g.lineJoin = "miter";
+      for (const br of branches) {
+        g.strokeStyle = "rgba(235, 214, 188, 0.28)";
+        g.lineWidth = br.w + 2.5;
+        g.beginPath();
+        br.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x + 2.5, y + 2.5) : g.lineTo(x + 2.5, y + 2.5)));
+        g.stroke();
+      }
+      for (const br of branches) {
+        g.strokeStyle = "rgba(12, 8, 9, 0.94)";
+        g.lineWidth = br.w;
+        g.beginPath();
+        br.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
+        g.stroke();
+      }
+
+      for (let i = 0; i < 28; i++) {
+        const a = this._hash2D(i, 3, 613) * Math.PI * 2;
+        const d = 16 + this._hash2D(i, 7, 617) * 68;
+        const rx = 128 + Math.cos(a) * d;
+        const ry = 128 + Math.sin(a) * d;
+        const rs = 2 + this._hash2D(i, 11, 619) * 3.8;
+        g.fillStyle = i % 3 === 0 ? "rgba(220, 196, 168, 0.34)" : "rgba(18, 12, 13, 0.55)";
+        g.fillRect(rx, ry, rs, rs * 0.8);
+      }
+
+      const glint = g.createRadialGradient(128, 126, 1, 128, 126, 26);
+      glint.addColorStop(0, "rgba(245, 198, 108, 0.36)");
+      glint.addColorStop(1, "rgba(245, 198, 108, 0)");
+      g.fillStyle = glint;
+      g.beginPath();
+      g.arc(128, 126, 26, 0, Math.PI * 2);
+      g.fill();
+
+      const tex = this._prepTex(c, false);
       return new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
@@ -11548,15 +12117,19 @@
       return m;
     }
 
-    // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ + IDLE / ХОДЬБА / ОТДАЧА / СМЕРТЬ / ПОБЕДА) ---
+    // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ + IDLE / КУВЫРОК / ВЫПИВАНИЕ / ВЫСТРЕЛ / СМЕРТЬ / ПОБЕДА) ---
     buildHero3D(charId, p, t) {
       const g = this.allocGroup();
       const hMat = (col, o = {}) => this.getMat(col, { ...o, hero: true });
       const speedLen = Math.hypot(p.vx || 0, p.vy || 0);
-      const isMoving = speedLen > 18;
+      const isMoving = speedLen > 18 && !(p.drinkTimer > 0);
       const isMenu = !!p.isMenuIdle;
       const isDead = p.animState === "dead";
       const isWin = p.animState === "victory";
+      const isDrinking = (p.drinkTimer || 0) > 0 && !isDead;
+      const drinkProg = isDrinking ? 1 - clamp(p.drinkTimer / 0.68, 0, 1) : 0;
+      const shootFrac = !isDead && !isDrinking ? clamp((p.shootAnim || 0) / 0.16, 0, 1) : 0;
+      const shootHand = p.shootHand || 1;
       const breath = Math.sin(t * (charId === "warden" ? 1.55 : charId === "mirage" ? 2.75 : 2.1));
       const walkCycle = isMoving ? Math.sin(t * 10.5) : 0;
       const walk = walkCycle * 0.16;
@@ -11564,7 +12137,7 @@
       const bobY = p.isGhost
         ? 0.85 + Math.sin(t * 3.2) * 0.16
         : p.flying
-          ? 0.88 + Math.sin(t * 2.15) * 0.14
+          ? 0.78 + Math.sin(t * 2.15) * 0.12
           : isMenu && charId === "stargazer"
             ? 0.18 + Math.sin(t * 1.9) * 0.08
             : isMenu && charId === "chronomancer"
@@ -11572,12 +12145,17 @@
               : isMenu && charId === "mirage"
                 ? Math.abs(Math.sin(t * 2.4)) * 0.045
                 : 0;
-      const faceAngle = Math.atan2(p.faceX || 0, p.faceY === undefined ? 1 : p.faceY);
+      // Во время переката модель всегда повёрнута строго вдоль направления переката/взгляда
+      const useRollDir = (p.rollTimer || 0) > 0 && Math.hypot(p.rollDx || 0, p.rollDy || 0) > 0.1;
+      const faceXVal = useRollDir ? p.rollDx : (p.faceX ?? 0);
+      const faceYVal = useRollDir ? p.rollDy : (p.faceY === undefined ? 1 : p.faceY);
+      const faceAngle = Math.atan2(faceXVal, faceYVal);
 
       g.position.set(0, 0.55 + bobY + stepHop, 0);
+      g.rotation.order = "YXZ";
       g.rotation.y = faceAngle;
 
-      // Лёгкое дыхание (squash & stretch без нагрузки на GPU)
+      // Лёгкое дыхание (squash & stretch)
       const bAmt = isDead ? 0 : breath * (isMenu ? 0.028 : 0.018);
       g.scale.set(1 - bAmt * 0.45, 1 + bAmt, 1 - bAmt * 0.45);
 
@@ -11591,15 +12169,37 @@
         g.position.y += Math.abs(Math.sin(t * 3.8)) * 0.26;
         g.rotation.z = Math.sin(t * 1.9) * 0.09;
         g.rotation.x = -0.06;
-      } else if (p.rollTimer > 0) {
-        const rp = 1 - clamp(p.rollTimer / 0.28, 0, 1);
-        g.rotation.x = rp * Math.PI * 2;
-        g.position.y += Math.sin(rp * Math.PI) * 0.28;
+      } else if ((p.rollTimer || 0) > 0) {
+        // Проработанный кувырок вперёд: группировка -> дуга 360° по направлению -> мягкое приземление
+        const rp = 1 - clamp(p.rollTimer / 0.32, 0, 1);
+        if (rp < 0.14) {
+          const k = rp / 0.14;
+          g.rotation.x = k * 0.48;
+          g.position.y -= k * 0.12;
+          g.scale.set(1 + k * 0.12, 1 - k * 0.22, 1 + k * 0.1);
+        } else if (rp < 0.84) {
+          const k = (rp - 0.14) / 0.7;
+          const easeFlip = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+          g.rotation.x = 0.48 + easeFlip * (Math.PI * 2 - 0.48);
+          g.position.y += Math.sin(k * Math.PI) * 0.42;
+          g.scale.set(0.94, 0.82, 1.12);
+        } else {
+          const k = (rp - 0.84) / 0.16;
+          const landSq = Math.sin(k * Math.PI);
+          g.rotation.x = (1 - k) * 0.22;
+          g.position.y -= landSq * 0.08;
+          g.scale.set(1 + landSq * 0.12, 1 - landSq * 0.16, 1 + landSq * 0.12);
+        }
+      } else if (isDrinking) {
+        // Анимация выпивания Нектара: остановка, запрокидывание головы, подъём фляги
+        const tip = Math.sin(drinkProg * Math.PI);
+        g.rotation.x = -tip * 0.34;
+        g.rotation.z = Math.sin(drinkProg * Math.PI * 2) * 0.04;
+        g.scale.set(1 + tip * 0.03, 1 + tip * 0.05, 1 + tip * 0.03);
       } else {
-        const recoil = clamp((p.shootAnim || 0) / 0.12, 0, 1);
         const menuLean = isMenu
           ? charId === "pyro_glass"
-            ? 0.06 + Math.sin(t * 1.6) * 0.04
+            ? 0.05 + Math.sin(t * 1.6) * 0.035
             : charId === "mirage"
               ? 0.09 + Math.sin(t * 2.4) * 0.03
               : 0
@@ -11611,8 +12211,12 @@
               ? Math.sin(t * 1.2) * 0.045
               : 0
           : 0;
-        g.rotation.x = (isMoving ? 0.11 : menuLean) - recoil * 0.15;
+        g.rotation.x = (isMoving ? 0.11 : menuLean) - shootFrac * 0.19;
+        g.rotation.y += shootFrac * 0.14 * shootHand;
         g.rotation.z = isMoving ? walkCycle * 0.05 : menuSway;
+        if (shootFrac > 0.02) {
+          g.scale.set(1 + shootFrac * 0.06, 1 - shootFrac * 0.05, 1 + shootFrac * 0.08);
+        }
       }
 
       if (charId === "warden") {
@@ -11669,9 +12273,11 @@
         const brass = hMat("#e6b84c", { metal: 0.72, rough: 0.32 });
         const cyan = hMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.45 });
         this.addPart(g, this.geo.cone, coat, 0.94, 0.92, 0.94, 0, -0.12, 0);
-        this.addPart(g, this.geo.box, trim, 0.26, 0.72, 0.1, 0, -0.16, 0.32);
-        this.addPart(g, this.geo.cyl, brass, 0.39, 0.09, 0.39, 0, -0.16, 0);
+        // Золотой пояс точно по талии камзола, а борода/шарф ложится поверх без пересечений
+        this.addPart(g, this.geo.cyl, brass, 0.33, 0.085, 0.33, 0, -0.16, 0);
         this.addPart(g, this.geo.cyl, brass, 0.46, 0.06, 0.46, 0, -0.52, 0, false);
+        const scarf = this.addPart(g, this.geo.box, trim, 0.25, 0.62, 0.08, 0, -0.12, 0.38);
+        scarf.rotation.x = -0.18;
         // Капюшон и воротник
         this.addPart(g, this.geo.cyl, trim, 0.38, 0.14, 0.38, 0, 0.15, 0);
         this.addPart(g, this.geo.sphere, hMat("#0c111f"), 0.42, 0.42, 0.42, 0, 0.4, 0);
@@ -11679,11 +12285,11 @@
         hood.rotation.x = -0.32;
         this.addPart(g, this.geo.sphere, cyan, 0.075, 0.075, 0.06, -0.15, 0.42, 0.4, false);
         this.addPart(g, this.geo.sphere, cyan, 0.085, 0.085, 0.06, 0.15, 0.42, 0.4, false);
-        const mono = this.addPart(g, this.geo.ring, brass, 0.17, 0.17, 1, 0.15, 0.42, 0.44, false);
+        const mono = this.addPart(g, this.geo.torus, brass, 0.17, 0.17, 0.17, 0.15, 0.42, 0.44, false);
         mono.rotation.z = t * 1.4;
-        // Вращающийся циферблат с тикающей секундной стрелкой за спиной
+        // Вращающийся объёмный циферблат с тикающей секундной стрелкой за спиной
         const tickStep = Math.floor(t * 2.2) + Math.pow(t * 2.2 - Math.floor(t * 2.2), 6);
-        const halo = this.addPart(g, this.geo.ring, brass, 0.58, 0.58, 1, 0, 0.62, -0.38, false);
+        const halo = this.addPart(g, this.geo.torus, brass, 0.58, 0.58, 0.58, 0, 0.62, -0.38, false);
         halo.rotation.z = isDead ? 0 : t * 0.9;
         const hHand = this.addPart(g, this.geo.box, cyan, 0.05, 0.46, 0.04, 0, 0.62, -0.36, false);
         hHand.rotation.z = isDead ? 0 : -tickStep * 0.5236;
@@ -11697,33 +12303,62 @@
         pend.rotation.y = t * 2.8;
         pend.rotation.x = Math.sin(t * 2.4) * 0.25;
       } else if (charId === "pyro_glass") {
-        // Пирия — стеклодув пепла с обсидиановой маской, плащом и тиглем за спиной
-        const obs = hMat("#24191f", { rough: 0.62, metal: 0.28 });
-        const mantle = hMat("#3d1e24", { rough: 0.9 });
-        const magma = hMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.5 });
-        const amber = hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.15 });
-        this.addPart(g, this.geo.cone, mantle, 0.78, 0.68, 0.76, 0, -0.2, 0);
-        this.addPart(g, this.geo.cyl, obs, 0.32, 0.5, 0.3, 0, -0.16, 0);
-        this.addPart(g, this.geo.cyl, magma, 0.36, 0.07, 0.36, 0, -0.26, 0, false);
-        // Обсидиановая маска с трещинами расплавленного стекла
-        this.addPart(g, this.geo.sphere, obs, 0.47, 0.48, 0.45, 0, 0.38, 0);
-        this.addPart(g, this.geo.box, magma, 0.06, 0.46, 0.12, 0, 0.41, 0.41, false);
-        const crack = this.addPart(g, this.geo.box, magma, 0.28, 0.04, 0.08, 0.1, 0.52, 0.42, false);
-        crack.rotation.z = 0.48;
-        // Тигель с кипящей лавой за спиной
-        this.addPart(g, this.geo.cyl, obs, 0.24, 0.4, 0.22, 0, -0.02, -0.38);
-        const lavaPulse = isDead ? 1 : 1 + Math.sin(t * 4.6) * 0.14;
-        this.addPart(g, this.geo.sphere, amber, 0.2 * lavaPulse, 0.14 * lavaPulse, 0.18 * lavaPulse, 0, 0.2 + (lavaPulse - 1) * 0.12, -0.38, false);
+        // Пирия (переработанная) — стеклодув пепла в обсидиановом капюшоне с витражными огненными перьями-клинками
+        const obs = hMat("#221920", { metal: 0.48, rough: 0.38 });
+        const mantle = hMat("#4a1b22", { rough: 0.9 });
+        const trimGold = hMat("#c98a38", { metal: 0.72, rough: 0.32 });
+        const magma = hMat("#ff6b00", { emissive: "#ff4d1a", emissiveInt: 1.45, smooth: true });
+        const amber = hMat("#ffe066", { emissive: "#ff9f1c", emissiveInt: 1.35, smooth: true });
+        const coal = hMat("#120c10", { smooth: true, rough: 0.5 });
+
+        this.addPart(g, this.geo.cone, mantle, 0.88, 0.86, 0.86, 0, -0.18, 0);
+        this.addPart(g, this.geo.cyl, obs, 0.34, 0.48, 0.32, 0, -0.12, 0);
+        this.addPart(g, this.geo.cyl, trimGold, 0.44, 0.08, 0.44, 0, 0.12, 0);
+        this.addPart(g, this.geo.cyl, trimGold, 0.39, 0.07, 0.39, 0, -0.25, 0);
+        const coreS = isDead ? 0.13 : 0.13 + Math.sin(t * 4.2) * 0.018;
+        this.addPart(g, this.geo.octa, amber, coreS, coreS * 1.35, coreS * 0.7, 0, -0.02, 0.34, false);
+
+        this.addPart(g, this.geo.sphere, coal, 0.4, 0.42, 0.38, 0, 0.4, 0.02);
+        const cowl = this.addPart(g, this.geo.cone, mantle, 0.94, 0.74, 0.94, 0, 0.54, -0.1);
+        cowl.rotation.x = -0.34;
+        this.addPart(g, this.geo.octa, obs, 0.33, 0.42, 0.24, 0, 0.4, 0.28);
+        this.addPart(g, this.geo.box, trimGold, 0.055, 0.42, 0.07, 0, 0.44, 0.47, false);
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, amber, 0.1, 0.065, 0.06, s * 0.18, 0.41, 0.44, false);
-          this.addPart(g, this.geo.sphere, obs, 0.18, 0.15, 0.18, s * 0.38, 0.04, 0);
-          const armSwing = isMenu ? Math.sin(t * 2.2 + s) * 0.08 : -walk * s;
-          this.addPart(g, this.geo.cyl, obs, 0.09, 0.28, 0.09, s * 0.38, -0.17, armSwing);
+          const eye = this.addPart(g, this.geo.octa, amber, 0.095, 0.055, 0.06, s * 0.15, 0.41, 0.44, false);
+          eye.rotation.z = -s * 0.25;
+          const sh = this.addPart(g, this.geo.cone, obs, 0.28, 0.34, 0.28, s * 0.44, 0.08, 0);
+          sh.rotation.z = -s * 0.95;
+          const armZ = isMenu ? Math.sin(t * 2.2 + s) * 0.06 : -walk * s;
+          this.addPart(g, this.geo.cyl, mantle, 0.095, 0.3, 0.095, s * 0.41, -0.15, armZ);
         }
-        const crownPulse = isDead ? 0.44 : 0.44 + Math.sin(t * 3.2) * 0.035;
-        const crown = this.addPart(g, this.geo.ring, magma, crownPulse, crownPulse, 1, 0, 0.9 + Math.sin(t * 3) * 0.065, 0, false);
-        crown.rotation.x = Math.PI / 2 + Math.sin(t * 1.9) * 0.14;
-        crown.rotation.z = t * 1.8;
+
+        // Парящие витражные перья-осколки за спиной (вместо плоских жёлтых крыльев)
+        const plumeWave = isDead ? 0 : Math.sin(t * (isWin ? 6.0 : 3.2));
+        for (const s of [-1, 1]) {
+          const tiers = [
+            { ox: 0.48, oy: 0.46, oz: -0.32, len: 0.72, w: 0.14, rz: 0.56, ry: 0.38 },
+            { ox: 0.62, oy: 0.22, oz: -0.36, len: 0.62, w: 0.12, rz: 0.92, ry: 0.32 },
+            { ox: 0.5, oy: -0.02, oz: -0.34, len: 0.48, w: 0.1, rz: 1.24, ry: 0.26 },
+          ];
+          tiers.forEach((ft, fi) => {
+            const lag = isDead ? 0 : Math.sin(t * 3.2 - fi * 0.55) * 0.12;
+            const px = s * (ft.ox + lag * 0.16);
+            const py = ft.oy + lag * 0.18;
+            const quill = this.addPart(g, this.geo.octa, obs, ft.w, ft.len * 0.54, 0.055, px, py, ft.oz);
+            quill.rotation.z = -s * (ft.rz + plumeWave * 0.12);
+            quill.rotation.y = s * ft.ry;
+            const edge = this.addPart(g, this.geo.octa, fi === 0 ? amber : magma, ft.w * 0.55, ft.len * 0.48, 0.065, px + s * 0.03, py + 0.03, ft.oz + 0.02, false);
+            edge.rotation.z = quill.rotation.z;
+            edge.rotation.y = quill.rotation.y;
+          });
+        }
+
+        const halo = this.addPart(g, this.geo.torus, trimGold, 0.44, 0.44, 0.44, 0, 0.62, -0.36, false);
+        halo.rotation.z = t * 1.4;
+        const levR = 0.46 + plumeWave * 0.04;
+        const levRing = this.addPart(g, this.geo.torusThin, magma, levR, levR, levR, 0, -0.62, 0, false);
+        levRing.rotation.x = Math.PI / 2;
+        levRing.rotation.z = -t * 1.8;
       } else if (charId === "thornweaver") {
         // Вереск — лесной друид с накидкой из мха, ветвистыми рогами и посохом спор
         const moss = hMat("#2b4a34", { rough: 0.94 });
@@ -11818,13 +12453,13 @@
         const cowl = this.addPart(g, this.geo.cone, robe, 0.9, 0.64, 0.9, 0, 0.56, -0.1);
         cowl.rotation.x = -0.28;
         this.addPart(g, this.geo.cyl, gold, 0.38, 0.07, 0.38, 0, 0.74, 0.04);
-        const cres = this.addPart(g, this.geo.ring, gold, 0.22, 0.22, 1, 0, 0.84 + Math.sin(t * 2.6) * 0.025, 0.26, false);
+        const cres = this.addPart(g, this.geo.torus, gold, 0.22, 0.22, 0.22, 0, 0.84 + Math.sin(t * 2.6) * 0.025, 0.26, false);
         cres.rotation.z = 0.2 + Math.sin(t * 1.8) * 0.16;
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.sphere, star, 0.085, 0.085, 0.06, s * 0.15, 0.4, 0.42, false);
         }
-        // Прецессирующая золотая астролябия и наклонная орбита звезды
-        const astro = this.addPart(g, this.geo.ring, gold, 0.66, 0.66, 1, 0, 0.42, 0, false);
+        // Объёмная прецессирующая золотая астролябия и наклонная орбита звезды
+        const astro = this.addPart(g, this.geo.torus, gold, 0.66, 0.66, 0.66, 0, 0.42, 0, false);
         astro.rotation.x = Math.PI / 2 + 0.35 + Math.sin(t * 1.4) * 0.14;
         astro.rotation.y = t * 1.25;
         const orbA = t * 2.3;
@@ -11876,57 +12511,113 @@
         this.addPart(g, this.geo.cyl, leather, 0.1, 0.06, 0.1, 0, 0.29, -0.4, false);
       }
 
-      if (p.flying) {
-        const wMat = hMat(
-          charId === "pyro_glass" ? "#ff7b00" : "#f8f9fa",
-          {
-            rough: 0.45,
-            emissive: charId === "pyro_glass" ? "#ff595e" : null,
-            emissiveInt: charId === "pyro_glass" ? 0.55 : 0,
-            opacity: charId === "pyro_glass" ? 0.85 : 1,
-          },
-        );
+      if (p.flying && charId !== "pyro_glass") {
+        const wMat = hMat("#e8f4fa", {
+          rough: 0.55,
+          emissive: "#a8dadc",
+          emissiveInt: 0.22,
+        });
         const flap = Math.sin(t * (isWin ? 7.2 : 4.4));
-        const tipLag = Math.sin(t * (isWin ? 7.2 : 4.4) - 0.55);
         for (const s of [-1, 1]) {
-          const wing = this.addPart(
-            g,
-            this.geo.box,
-            wMat,
-            0.86,
-            0.07,
-            0.44,
-            s * 0.7,
-            0.12,
-            -0.2,
-          );
-          wing.rotation.z = s * (0.24 + flap * 0.26);
-          const tip = this.addPart(
-            g,
-            this.geo.cone,
-            wMat,
-            0.32,
-            0.42,
-            0.08,
-            s * 1.12,
-            0.24 + tipLag * 0.16,
-            -0.2,
-          );
-          tip.rotation.z = -s * (1.08 - tipLag * 0.18);
+          for (let fi = 0; fi < 3; fi++) {
+            const lag = Math.sin(t * (isWin ? 7.2 : 4.4) - fi * 0.45);
+            const fMesh = this.addPart(
+              g,
+              this.geo.octa,
+              wMat,
+              0.15 - fi * 0.02,
+              0.56 - fi * 0.1,
+              0.05,
+              s * (0.52 + fi * 0.12),
+              0.28 - fi * 0.16 + lag * 0.1,
+              -0.28,
+            );
+            fMesh.rotation.z = -s * (0.72 + fi * 0.26 - flap * 0.22);
+            fMesh.rotation.y = s * 0.28;
+          }
         }
+      }
+
+      // 3D-анимация выпивания Нектара Пепла (поднятая янтарная фляга + аура исцеления)
+      if (isDrinking) {
+        const lift = Math.sin(drinkProg * Math.PI);
+        const flaskBody = hMat("#ffb703", {
+          emissive: "#ff9f1c",
+          emissiveInt: 1.45,
+          smooth: true,
+        });
+        const flaskNeck = hMat("#d97706", { metal: 0.55, rough: 0.35 });
+        const fy = 0.06 + lift * 0.36;
+        const fz = 0.42 + lift * 0.14;
+        const bottle = this.addPart(g, this.geo.sphere, flaskBody, 0.16, 0.19, 0.16, 0.12 * (1 - lift), fy, fz, false);
+        bottle.rotation.x = -lift * 1.15;
+        const neck = this.addPart(g, this.geo.cyl, flaskNeck, 0.06, 0.14, 0.06, 0.12 * (1 - lift), fy + 0.14 * (1 - lift * 0.45), fz - lift * 0.12, false);
+        neck.rotation.x = -lift * 1.15;
+        const healRing = this.addPart(
+          g,
+          this.geo.ring,
+          this.getMat("#ffd166", {
+            unlit: true,
+            opacity: clamp(lift * 0.85, 0.1, 0.9),
+            side: THREE.DoubleSide,
+          }),
+          0.42 + drinkProg * 0.52,
+          0.42 + drinkProg * 0.52,
+          1,
+          0,
+          -0.44 + drinkProg * 0.95,
+          0,
+          false,
+        );
+        healRing.rotation.x = Math.PI / 2;
+      }
+
+      // 3D-анимация выстрела героя (короткая вспышка заряда)
+      if (shootFrac > 0.08 && !isMenu) {
+        const flashCol = p.pyro
+          ? "#ff9f1c"
+          : p.poison
+            ? "#80ed99"
+            : p.skadi
+              ? "#72efdd"
+              : p.homing
+                ? "#e0aaff"
+                : charId === "warden"
+                  ? "#ffd166"
+                  : charId === "volt_smith"
+                    ? "#38bdf8"
+                    : charId === "mirage"
+                      ? "#6ee7b7"
+                      : charId === "alchemist"
+                        ? "#80ed99"
+                        : "#90e0ef";
+        const flScale = shootFrac * 0.28;
+        const muzzle = this.addPart(
+          g,
+          this.geo.octa,
+          this.getMat(flashCol, { unlit: true, opacity: clamp(shootFrac * 1.1, 0.2, 1) }),
+          flScale,
+          flScale,
+          flScale * 1.5,
+          shootHand * 0.14,
+          0.2,
+          0.56 + (1 - shootFrac) * 0.16,
+          false,
+        );
+        muzzle.rotation.z = t * 14;
       }
 
       if (p.aegis) {
         const halo = this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torusThin,
           hMat("#ffd166", {
             emissive: "#ffd166",
-            side: THREE.DoubleSide,
+            smooth: true,
           }),
           0.45,
           0.45,
-          1,
+          0.45,
           0,
           1.12,
           0,
@@ -11953,15 +12644,15 @@
       if (p.refractTimer > 0 && !p.isGhost) {
         const refRing = this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torusThin,
           hMat("#6ee7b7", {
             emissive: "#34d399",
             opacity: 0.72,
-            side: THREE.DoubleSide,
+            smooth: true,
           }),
           1.05,
           1.05,
-          1,
+          1.05,
           0,
           0.25 + Math.sin(t * 6) * 0.12,
           0,
@@ -12103,7 +12794,8 @@
           const hov = Math.sin(t * 2.4) * 0.14;
           this.addPart(g, this.geo.sphere, cocoon, rad * 0.92, rad * 1.22, rad * 0.88, 0, rad * 1.15 + hov, 0);
           for (let k = 0; k < 4; k++) {
-            const band = this.addPart(g, this.geo.ring, silk, rad * (0.98 - k * 0.06), rad * (0.98 - k * 0.06), 1, 0, rad * (0.75 + k * 0.26) + hov, 0, false);
+            const bR = rad * (0.98 - k * 0.06);
+            const band = this.addPart(g, this.geo.torusThin, silk, bR, bR, bR, 0, rad * (0.75 + k * 0.26) + hov, 0, false);
             band.rotation.x = Math.PI / 2 + (k % 2 ? 0.2 : -0.2);
           }
           for (let k = 0; k < 6; k++) {
@@ -12123,7 +12815,7 @@
           this.addPart(g, this.geo.cone, cloak, rad * 1.35, rad * 1.85, rad * 1.35, 0, rad * 0.92, 0);
           this.addPart(g, this.geo.box, armor, rad * 0.92, rad * 0.9, rad * 0.62, 0, rad * 1.25, 0);
           this.addPart(g, this.geo.sphere, this.getMat(col("#3a221c"), { metal: 0.5 }), rad * 0.44, rad * 0.48, rad * 0.44, 0, rad * 1.98, 0);
-          const halo = this.addPart(g, this.geo.ring, solar, rad * 1.05, rad * 1.05, 1, 0, rad * 2.02, -0.35, false);
+          const halo = this.addPart(g, this.geo.torus, solar, rad * 1.05, rad * 1.05, rad * 1.05, 0, rad * 2.02, -0.35, false);
           halo.rotation.z = t * 1.3;
           for (let k = 0; k < 8; k++) {
             const a = t * 1.3 + (k * Math.PI * 2) / 8;
@@ -12142,10 +12834,10 @@
           const gold = this.getMat("#ffd166", { metal: 0.78, rough: 0.22 });
           const core = this.addPart(g, this.geo.octa, eyeGlow("#4cc9f0"), rad * 0.78, rad * 1.35, rad * 0.78, 0, rad * 1.45 + Math.sin(t * 2.2) * 0.18, 0);
           core.rotation.y = t * 1.1;
-          const g1 = this.addPart(g, this.geo.ring, gold, rad * 1.25, rad * 1.25, 1, 0, rad * 1.45, 0, false);
+          const g1 = this.addPart(g, this.geo.torus, gold, rad * 1.25, rad * 1.25, rad * 1.25, 0, rad * 1.45, 0, false);
           g1.rotation.x = t * 0.9;
           g1.rotation.y = t * 0.7;
-          const g2 = this.addPart(g, this.geo.ring, this.getMat("#72efdd", { emissive: "#72efdd", opacity: 0.78, side: THREE.DoubleSide }), rad * 1.5, rad * 1.5, 1, 0, rad * 1.45, 0, false);
+          const g2 = this.addPart(g, this.geo.torusThin, this.getMat("#72efdd", { emissive: "#72efdd", opacity: 0.78 }), rad * 1.5, rad * 1.5, rad * 1.5, 0, rad * 1.45, 0, false);
           g2.rotation.x = -t * 0.8 + 0.8;
           g2.rotation.z = t * 0.6;
           for (let k = 0; k < 4; k++) {
@@ -12233,7 +12925,7 @@
           const cyan = this.getMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.3 });
           this.addPart(g, this.geo.cyl, body, rad * 0.62, rad * 1.35, rad * 0.56, 0, rad * 0.85, 0);
           this.addPart(g, this.geo.sphere, brass, rad * 0.42, rad * 0.42, rad * 0.42, 0, rad * 1.82, 0);
-          const dial = this.addPart(g, this.geo.ring, brass, rad * 1.38, rad * 1.38, 1, 0, rad * 1.35, -0.45, false);
+          const dial = this.addPart(g, this.geo.torus, brass, rad * 1.38, rad * 1.38, rad * 1.38, 0, rad * 1.35, -0.45, false);
           dial.rotation.z = t * 0.7;
           const hand1 = this.addPart(g, this.geo.box, cyan, 0.12, rad * 1.25, 0.08, 0, rad * 1.35, -0.42, false);
           hand1.rotation.z = t * 1.8;
@@ -12290,7 +12982,7 @@
           const hov = 0.35 + Math.sin(t * 2.4) * 0.15;
           this.addPart(g, this.geo.cone, robe, rad * 1.15, rad * 1.8, rad * 1.15, 0, rad * 0.9 + hov, 0);
           this.addPart(g, this.geo.sphere, voidM, rad * 0.48, rad * 0.48, rad * 0.48, 0, rad * 1.95 + hov, 0);
-          const eclipse = this.addPart(g, this.geo.ring, gold, rad * 0.85, rad * 0.85, 1, 0, rad * 1.95 + hov, -0.25, false);
+          const eclipse = this.addPart(g, this.geo.torus, gold, rad * 0.85, rad * 0.85, rad * 0.85, 0, rad * 1.95 + hov, -0.25, false);
           eclipse.rotation.z = t * 1.4;
           for (const s of [-1, 1]) {
             const wing = this.addPart(g, this.geo.box, this.getMat("#4c2c85", { emissive: "#9d4edd", emissiveInt: 0.45 }), rad * 1.45, 0.14, 0.52, s * rad * 1.15, rad * 1.35 + hov, -0.3);
@@ -12307,7 +12999,7 @@
           const rift = this.getMat("#c77dff", { emissive: "#f72585", emissiveInt: 1.25 });
           const hov = 0.25 + Math.sin(t * 2.8) * 0.16;
           this.addPart(g, this.geo.sphere, abyss, rad * 1.05, rad * 0.92, rad * 1.15, 0, rad * 1.05 + hov, 0);
-          const r1 = this.addPart(g, this.geo.ring, rift, rad * 1.48, rad * 1.48, 1, 0, rad * 1.05 + hov, 0, false);
+          const r1 = this.addPart(g, this.geo.torus, rift, rad * 1.48, rad * 1.48, rad * 1.48, 0, rad * 1.05 + hov, 0, false);
           r1.rotation.x = Math.PI / 2 + Math.sin(t * 1.5) * 0.35;
           r1.rotation.y = t * 1.4;
           for (let k = 0; k < 5; k++) {
@@ -12368,17 +13060,24 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#ffbe0b"), er, er, er, ex, rad * 0.62 + ey, rad * 1.16, false);
         });
       } else if (e.kind === "spitter") {
-        // Плевака: горбатая ядовитая жаба с пузырями на спине, клыками и лапами
+        // Плевака: надувается перед плевком с ядовитым шаром в пасти и резко бросается вперёд при выстреле
         const bodyG = this.allocGroup();
-        const puff = e.shootTimer < 0.35 ? 1.18 : 1.0;
-        bodyG.scale.set(puff, puff, puff);
+        const wind = e.shootTimer < 0.42 ? clamp((0.42 - e.shootTimer) / 0.42, 0, 1) : 0;
+        const recoil = clamp((e.shootAnim || 0) / 0.24, 0, 1);
+        bodyG.scale.set(
+          1 + wind * 0.22 - recoil * 0.14,
+          1 - wind * 0.12 + recoil * 0.1,
+          1 + wind * 0.18 + recoil * 0.22,
+        );
+        bodyG.position.z = recoil * 0.18 - wind * 0.08;
         const bodyMat = this.getMat(col("#4d754c"), { rough: 0.86 });
         const bellyMat = this.getMat(col("#7a9e68"), { rough: 0.9 });
-        const pustuleMat = this.getMat("#c7e872", { emissive: "#9ef01a", emissiveInt: 0.55 });
+        const pustuleMat = this.getMat("#c7e872", { emissive: "#9ef01a", emissiveInt: 0.55 + wind * 0.9 });
         this.addPart(bodyG, this.geo.sphere, bodyMat, rad * 1.02, rad * 0.74, rad * 1.05, 0, rad * 0.72, 0);
         this.addPart(bodyG, this.geo.sphere, bellyMat, rad * 0.72, rad * 0.42, rad * 0.74, 0, rad * 0.42, 0.14);
         for (const [px, py, pz, pr] of [[-0.36, 1.12, -0.14, 0.16], [0.34, 1.08, -0.2, 0.14], [0, 1.26, -0.32, 0.18]]) {
-          this.addPart(bodyG, this.geo.sphere, pustuleMat, pr, pr * 0.85, pr, px, rad * py, pz, false);
+          const ps = pr * (1 + wind * 0.28);
+          this.addPart(bodyG, this.geo.sphere, pustuleMat, ps, ps * 0.85, ps, px, rad * py, pz, false);
         }
         for (const s of [-1, 1]) {
           this.addPart(bodyG, this.geo.box, bodyMat, 0.24, 0.14, 0.38, s * rad * 0.72, 0.12, 0.22);
@@ -12386,15 +13085,26 @@
           this.addPart(bodyG, this.geo.sphere, eyeDark, 0.07, 0.07, 0.06, s * 0.25, rad * 1.12, rad * 0.78, false);
           this.addPart(bodyG, this.geo.cone, whiteMat, 0.07, 0.14, 0.07, s * 0.14, rad * 0.56, rad * 0.94, false);
         }
-        this.addPart(bodyG, this.geo.box, eyeDark, 0.46, 0.18, 0.14, 0, rad * 0.54, rad * 0.92, false);
+        this.addPart(bodyG, this.geo.box, eyeDark, 0.46, 0.18 + (wind + recoil) * 0.16, 0.14, 0, rad * 0.54, rad * 0.92, false);
+        if (wind > 0.12 || recoil > 0.1) {
+          const orbR = 0.14 + wind * 0.14 + recoil * 0.12;
+          this.addPart(bodyG, this.geo.sphere, eyeGlow("#9ef01a"), orbR, orbR, orbR, 0, rad * 0.54, rad * 1.08, false);
+        }
         g.add(bodyG);
       } else if (e.kind === "clotty") {
-        // Сгусток: слоистая органическая масса с торчащими осколками костей
-        const pulse = 1 + Math.sin(t * 4) * 0.07;
-        const blob = this.getMat(col("#9e192a"), { rough: 0.76 });
+        // Сгусток: набухает и дрожит перед 4-сторонним залпом, затем резко выстреливает
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const recoil = clamp((e.shootAnim || 0) / 0.24, 0, 1);
+        const pulse = 1 + Math.sin(t * 4) * 0.07 + wind * 0.2 + recoil * 0.24;
+        const pulseY = 0.84 - wind * 0.14 - recoil * 0.18;
+        const blob = this.getMat(col("#9e192a"), { rough: 0.76, emissive: wind > 0.1 ? "#ff2a5f" : null, emissiveInt: wind * 0.55 });
         const darkBlob = this.getMat(col("#660e1a"), { rough: 0.84 });
         const bone = this.getMat("#dfd3c3", { rough: 0.88 });
-        this.addPart(g, this.geo.sphere, blob, rad * pulse, rad * 0.84, rad * pulse, 0, rad * 0.8, 0);
+        this.addPart(g, this.geo.sphere, blob, rad * pulse, rad * pulseY, rad * pulse, Math.sin(t * 32) * wind * 0.04, rad * 0.8, 0);
+        if (recoil > 0.12) {
+          const burst = this.addPart(g, this.geo.ring, eyeGlow("#ff4d6d"), rad * (1.2 + (1 - recoil) * 0.9), rad * (1.2 + (1 - recoil) * 0.9), 1, 0, rad * 0.8, 0, false);
+          burst.rotation.x = -Math.PI / 2;
+        }
         this.addPart(g, this.geo.sphere, darkBlob, rad * 0.58, rad * 0.52, rad * 0.58, -0.34, rad * 0.62, 0.22);
         this.addPart(g, this.geo.sphere, blob, rad * 0.52, rad * 0.48, rad * 0.52, 0.34, rad * 0.68, -0.18);
         this.addPart(g, this.geo.sphere, darkBlob, rad * 0.44, rad * 0.42, rad * 0.44, 0, rad * 1.24, -0.1);
@@ -12433,10 +13143,12 @@
         const guard = this.addPart(g, this.geo.box, armor, 0.34, 0.08, 0.09, 0.52, 0.38, 0.12);
         guard.rotation.x = e.dashTimer > 0 ? 1.3 : 0.42;
       } else if (e.kind === "cultist") {
-        // Культист: ритуальная роба с алой каймой, костяная маска и посох с кристаллом
+        // Культист: поднимает посох и заряжает кристалл перед залпом, затем резко направляет посох вперёд
+        const wind = e.shootTimer < 0.46 ? clamp((0.46 - e.shootTimer) / 0.46, 0, 1) : 0;
+        const recoil = clamp((e.shootAnim || 0) / 0.26, 0, 1);
         const robe = this.getMat(col("#420d28"), { rough: 0.92 });
         const bone = this.getMat("#dfd0be", { rough: 0.85 });
-        const trim = this.getMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 0.85 });
+        const trim = this.getMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 0.85 + wind * 0.85 + recoil * 0.7 });
         this.addPart(g, this.geo.cone, robe, 0.94, 0.96, 0.94, 0, 0.48, 0);
         this.addPart(g, this.geo.cyl, trim, 0.54, 0.07, 0.54, 0, 0.1, 0, false);
         this.addPart(g, this.geo.box, trim, 0.16, 0.72, 0.06, 0, 0.48, 0.36, false);
@@ -12444,26 +13156,39 @@
         this.addPart(g, this.geo.box, bone, 0.34, 0.36, 0.1, 0, 0.98, 0.32);
         this.addPart(g, this.geo.cone, robe, 0.68, 0.52, 0.68, 0, 1.3, -0.06);
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), 0.075, 0.075, 0.06, s * 0.11, 1.01, 0.37, false);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), 0.075 + wind * 0.025, 0.075 + wind * 0.025, 0.06, s * 0.11, 1.01, 0.37, false);
         }
-        this.addPart(g, this.geo.cyl, this.getMat("#3d2a22"), 0.05, 1.22, 0.05, 0.48, 0.62, 0.16);
-        const halo = this.addPart(g, this.geo.ring, trim, 0.24, 0.24, 1, 0.48, 1.24, 0.16, false);
-        halo.rotation.y = t * 2.2;
-        this.addPart(g, this.geo.octa, trim, 0.15, 0.22, 0.15, 0.48, 1.24 + Math.sin(t * 4) * 0.05, 0.16, false);
+        const stLift = wind * 0.34;
+        const stPitch = recoil * 0.75 - wind * 0.2;
+        const stZ = 0.16 + recoil * 0.26;
+        const staff = this.addPart(g, this.geo.cyl, this.getMat("#3d2a22"), 0.05, 1.22, 0.05, 0.48, 0.62 + stLift, stZ);
+        staff.rotation.x = stPitch;
+        const tipY = 1.24 + stLift - recoil * 0.16;
+        const tipZ = stZ + recoil * 0.36;
+        const haloR = 0.24 + wind * 0.18 + recoil * 0.22;
+        const halo = this.addPart(g, this.geo.torus, trim, haloR, haloR, haloR, 0.48, tipY, tipZ, false);
+        halo.rotation.y = t * (2.2 + wind * 6);
+        const crysS = 1 + wind * 0.45 + recoil * 0.35;
+        this.addPart(g, this.geo.octa, trim, 0.15 * crysS, 0.22 * crysS, 0.15 * crysS, 0.48, tipY + Math.sin(t * 4) * 0.05, tipZ, false);
       } else if (e.kind === "turret") {
-        // Обелиск: ступенчатый резной постамент с рунными кольцами и левитирующим кристаллом
+        // Обелиск: кристалл взмывает и раскручивается перед залпом, затем с импульсом выстреливает кольцом
+        const wind = e.shootTimer < 0.44 ? clamp((0.44 - e.shootTimer) / 0.44, 0, 1) : 0;
+        const recoil = clamp((e.shootAnim || 0) / 0.26, 0, 1);
         const stone = this.getMat(col("#363140"), { rough: 0.88, metal: 0.18 });
         const trimS = this.getMat(col("#524a61"), { rough: 0.8, metal: 0.28 });
-        const orb = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.3 });
+        const orb = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.3 + wind * 0.9 + recoil * 0.8 });
         this.addPart(g, this.geo.cyl, stone, rad * 0.94, 0.26, rad * 0.94, 0, 0.13, 0);
         this.addPart(g, this.geo.box, stone, rad * 0.88, 1.25, rad * 0.88, 0, 0.88, 0);
         this.addPart(g, this.geo.box, trimS, rad * 1.0, 0.14, rad * 1.0, 0, 1.48, 0);
-        this.addPart(g, this.geo.box, orb, rad * 0.94, 0.08, rad * 0.94, 0, 0.9, 0, false);
-        const ring = this.addPart(g, this.geo.ring, orb, 0.54, 0.54, 1, 0, 1.98, 0, false);
-        ring.rotation.x = Math.PI / 2 + Math.sin(t * 1.8) * 0.3;
-        ring.rotation.y = t * 1.6;
-        const crystal = this.addPart(g, this.geo.octa, orb, 0.3, 0.48, 0.3, 0, 1.98 + Math.sin(t * 3) * 0.1, 0, false);
-        crystal.rotation.y = t * 2.2;
+        this.addPart(g, this.geo.box, orb, rad * (0.94 + wind * 0.08), 0.08 + wind * 0.06, rad * (0.94 + wind * 0.08), 0, 0.9, 0, false);
+        const cy = 1.98 + Math.sin(t * 3) * 0.1 + wind * 0.32 - recoil * 0.24;
+        const ringR = 0.54 + wind * 0.24 + recoil * 0.38;
+        const ring = this.addPart(g, this.geo.torus, orb, ringR, ringR, ringR, 0, cy, 0, false);
+        ring.rotation.x = Math.PI / 2 + Math.sin(t * (1.8 + wind * 4)) * 0.3;
+        ring.rotation.y = t * (1.6 + wind * 5);
+        const cs = 1 + wind * 0.25 + recoil * 0.3;
+        const crystal = this.addPart(g, this.geo.octa, orb, 0.3 * cs, 0.48 * cs, 0.3 * cs, 0, cy, 0, false);
+        crystal.rotation.y = t * (2.2 + wind * 8);
       } else if (e.kind === "bomber") {
         // Подрывник: окованная железом бомба-существо с трещиной пламени и лапками
         const pulse = 1 + Math.sin(t * 9) * 0.08;
@@ -12480,10 +13205,10 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#ff7b00"), 0.13, 0.13, 0.09, s * 0.22, rad * 1.06, rad * 0.88, false);
         }
       } else {
-        // Бродяга: обтрёпанный плащ, сгорбленная поза, впалые глаза и подтёки слёз
+        // Бродяга: обтрёпанный плащ, сгорбленная поза, впалые глаза и пепельные трещины
         const skin = this.getMat(col("#c78184"), { rough: 0.92 });
         const rag = this.getMat(col("#4d383b"), { rough: 0.95 });
-        const tearM = this.getMat("#74c7ff", { opacity: 0.7 });
+        const scarM = this.getMat("#4a1822", { rough: 0.9 });
         const bob = Math.sin(t * 7) * 0.08;
         this.addPart(g, this.geo.cyl, rag, 0.34, 0.48, 0.28, 0, 0.32, 0);
         this.addPart(g, this.geo.sphere, skin, 0.47, 0.45, 0.45, 0, 0.88 + bob * 0.3, 0);
@@ -12491,7 +13216,7 @@
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.box, skin, 0.11, 0.11, 0.48, s * 0.38, 0.46 + s * bob, 0.28);
           this.addPart(g, this.geo.sphere, eyeDark, 0.11, 0.11, 0.06, s * 0.17, 0.92, 0.41, false);
-          this.addPart(g, this.geo.box, tearM, 0.05, 0.18, 0.04, s * 0.17, 0.78, 0.42, false);
+          this.addPart(g, this.geo.box, scarM, 0.04, 0.14, 0.04, s * 0.17, 0.79, 0.42, false);
         }
         this.addPart(g, this.geo.sphere, eyeDark, 0.15, 0.13, 0.06, 0, 0.72, 0.43, false);
       }
@@ -12849,23 +13574,23 @@
         );
         l2.rotation.z = -0.35;
       } else if (icon === "star") {
-        const ring = this.addPart(
+        this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torus,
           this.getMat(color, {
             emissive: color,
             emissiveInt: 0.6,
-            side: THREE.DoubleSide,
+            metal: 0.35,
+            rough: 0.32,
           }),
           0.56,
           0.56,
-          1,
+          0.56,
           0,
           0.05,
           0,
           false,
         );
-        ring.scale.set(0.56, 0.56, 1);
         // Два скрещённых квадрата-ромба + центральный рубин-октаэдр
         const sq1 = this.addPart(g, this.geo.box, mainMat, 0.52, 0.52, 0.08, 0, 0.05, 0);
         sq1.rotation.z = 0;
@@ -13173,14 +13898,15 @@
         );
         const r1 = this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torusThin,
           this.getMat("#f3d5ff", {
             emissive: color,
-            side: THREE.DoubleSide,
+            metal: 0.35,
+            rough: 0.3,
           }),
           0.56,
           0.56,
-          1,
+          0.56,
           0,
           0.05,
           0,
@@ -13189,14 +13915,15 @@
         r1.rotation.x = Math.PI / 3;
         const r2 = this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torusThin,
           this.getMat("#f3d5ff", {
             emissive: color,
-            side: THREE.DoubleSide,
+            metal: 0.35,
+            rough: 0.3,
           }),
           0.56,
           0.56,
-          1,
+          0.56,
           0,
           0.05,
           0,
@@ -13527,18 +14254,22 @@
           );
         }
       } else if (icon === "ring") {
-        const r = this.addPart(
+        this.addPart(
           g,
-          this.geo.ring,
-          this.getMat(color, { emissive: color, side: THREE.DoubleSide }),
-          0.44,
-          0.44,
-          1,
+          this.geo.torus,
+          this.getMat(color, {
+            emissive: color,
+            emissiveInt: 0.45,
+            metal: 0.55,
+            rough: 0.28,
+          }),
+          0.46,
+          0.46,
+          0.46,
           0,
           0,
           0,
         );
-        r.scale.set(0.46, 0.46, 1);
         this.addPart(
           g,
           this.geo.octa,
@@ -13692,19 +14423,23 @@
           0.12,
         );
       } else if (icon === "mantle" || icon === "orbit") {
-        const ring = this.addPart(
+        this.addPart(
           g,
-          this.geo.ring,
-          this.getMat(color, { emissive: color, side: THREE.DoubleSide }),
+          this.geo.torus,
+          this.getMat(color, {
+            emissive: color,
+            emissiveInt: 0.5,
+            metal: 0.45,
+            rough: 0.3,
+          }),
           0.5,
           0.5,
-          1,
+          0.5,
           0,
           0.04,
           0,
           false,
         );
-        ring.scale.set(0.5, 0.5, 1);
         this.addPart(g, this.geo.box, whiteMat, 0.12, 0.48, 0.08, 0, 0.04, 0);
         this.addPart(g, this.geo.box, whiteMat, 0.48, 0.12, 0.08, 0, 0.04, 0);
       } else if (icon === "mask") {
@@ -13820,11 +14555,11 @@
         this.addPart(g, this.geo.octa, mainMat, 0.36, 0.52, 0.36, 0, 0.04, 0);
         const r1 = this.addPart(
           g,
-          this.geo.ring,
+          this.geo.torusThin,
           goldMat,
           0.56,
           0.56,
-          1,
+          0.56,
           0,
           0.04,
           0,
@@ -13835,19 +14570,23 @@
         this.addPart(g, this.geo.octa, mainMat, 0.42, 0.48, 0.36, 0, 0.02, 0);
         this.addPart(g, this.geo.sphere, goldMat, 0.16, 0.16, 0.16, 0, 0.04, 0, false);
       } else if (icon === "spring" || icon === "flywheel" || icon === "thorns") {
-        const ring = this.addPart(
+        this.addPart(
           g,
-          this.geo.ring,
-          this.getMat(color, { emissive: color, side: THREE.DoubleSide }),
+          this.geo.torus,
+          this.getMat(color, {
+            emissive: color,
+            emissiveInt: 0.45,
+            metal: 0.5,
+            rough: 0.3,
+          }),
           0.48,
           0.48,
-          1,
+          0.48,
           0,
           0.04,
           0,
           false,
         );
-        ring.scale.set(0.48, 0.48, 1);
         this.addPart(g, this.geo.cyl, goldMat, 0.14, 0.24, 0.14, 0, 0.04, 0);
       } else if (icon === "scales") {
         this.addPart(g, this.geo.cyl, goldMat, 0.06, 0.72, 0.06, 0, 0, 0);
@@ -13915,26 +14654,66 @@
 
       const wallMat = this.getWallMat(theme.wall, theme.wallDark);
       const capMat = this.getCapMat(theme.wallDark, theme.wall);
+      const southWallMat = this.getWallCutoutMat(wallMat, true);
+      const southCapMat = this.getWallCutoutMat(capMat, true);
       const wallH = 2.6;
       const wallT = 1.4;
       const capH = 0.16;
+      // Все 4 стены цельные и ровные; южная стена поддерживает прозрачный круг обзора
+      const fullNS = innerW + wallT * 2;
       const walls = [
-        [0, wallH / 2, -innerH / 2 - wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
-        [0, wallH / 2, innerH / 2 + wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
-        [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
-        [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
+        [0, wallH / 2, -innerH / 2 - wallT / 2, fullNS, wallH, wallT, fullNS + 0.12, wallT + 0.12, false],
+        [0, wallH / 2, innerH / 2 + wallT / 2, fullNS, wallH, wallT, fullNS + 0.12, wallT + 0.12, true],
+        [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14, false],
+        [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14, false],
       ];
-      for (const [wx, wy, wz, sx, sy, sz, csx, csz] of walls) {
+      for (const [wx, wy, wz, sx, sy, sz, csx, csz, isSouth] of walls) {
         // Стены и карнизы с мировыми 1:1 UV — никаких растяжений на боковых и торцевых стенах
-        this.addTiledBox(this.roomGroup, wallMat, sx, sy, sz, wx, wy, wz, 3.8, 1.9, true, true);
-        this.addTiledBox(this.roomGroup, capMat, csx, capH, csz, wx, wallH + capH / 2, wz, 2.6, 2.6, false, true);
+        const wm = this.addTiledBox(
+          this.roomGroup,
+          isSouth ? southWallMat : wallMat,
+          sx,
+          sy,
+          sz,
+          wx,
+          wy,
+          wz,
+          3.8,
+          1.9,
+          true,
+          true,
+        );
+        const cm = this.addTiledBox(
+          this.roomGroup,
+          isSouth ? southCapMat : capMat,
+          csx,
+          capH,
+          csz,
+          wx,
+          wallH + capH / 2,
+          wz,
+          2.6,
+          2.6,
+          false,
+          true,
+        );
+        if (isSouth) {
+          wm.renderOrder = 23;
+          cm.renderOrder = 22;
+        }
       }
 
-      // Угловые каменные пилястры с навершием (мировые 1:1 UV)
+      // Угловые каменные пилястры с навершием (южные тоже просвечивают в круге обзора)
       for (const cx of [-innerW / 2, innerW / 2]) {
         for (const cz of [-innerH / 2, innerH / 2]) {
-          this.addTiledBox(this.roomGroup, capMat, 0.74, wallH + 0.28, 0.74, cx, (wallH + 0.28) / 2, cz, 1.8, 1.8, false, true);
-          this.addTiledBox(this.roomGroup, capMat, 0.88, 0.14, 0.88, cx, wallH + 0.34, cz, 1.8, 1.8, false, true);
+          const isSouthCorner = cz > 0;
+          const pMat = isSouthCorner ? southCapMat : capMat;
+          const p1 = this.addTiledBox(this.roomGroup, pMat, 0.74, wallH + 0.28, 0.74, cx, (wallH + 0.28) / 2, cz, 1.8, 1.8, false, true);
+          const p2 = this.addTiledBox(this.roomGroup, pMat, 0.88, 0.14, 0.88, cx, wallH + 0.34, cz, 1.8, 1.8, false, true);
+          if (isSouthCorner) {
+            p1.renderOrder = 22;
+            p2.renderOrder = 22;
+          }
         }
       }
 
@@ -13975,7 +14754,7 @@
 
       const doorPos = {
         N: [0, -innerH / 2, 2.2, 2.1, 0.5, 0],
-        S: [0, innerH / 2, 2.2, 2.1, 0.5, Math.PI],
+        S: [0, innerH / 2 + wallT, 2.2, 2.1, 0.5, 0],
         W: [-innerW / 2, 0, 0.5, 2.1, 2.2, Math.PI / 2],
         E: [innerW / 2, 0, 0.5, 2.1, 2.2, -Math.PI / 2],
       };
@@ -13985,44 +14764,54 @@
         emissive: "#232738",
         emissiveInt: 0.22,
       });
+      const southBarMat = this.getWallCutoutMat(barMat, true);
+      const openBaseMat = this.getMat("#060408", { unlit: true });
+      const southOpenMat = this.getWallCutoutMat(openBaseMat, true);
+      const southCrackMat = this.getWallCutoutMat(this.crackMat, false);
       for (const dir of ["N", "S", "E", "W"]) {
         const d = room.doors[dir];
         if (!d) continue;
         const [dx, dz, sx, sy, sz, rotY] = doorPos[dir];
+        const isNS = dir === "N" || dir === "S";
+        const isSouth = dir === "S";
 
         if (d.secret && !d.opened) {
-          const crack = new THREE.Mesh(this.geo.plane, this.crackMat);
+          const crack = new THREE.Mesh(
+            this.geo.plane,
+            isSouth ? southCrackMat : this.crackMat,
+          );
           crack.scale.set(1.65, 1.65, 1);
-          const inset = 0.05;
+          const inset = 0.04;
           crack.position.set(
             dx + (dir === "W" ? inset : dir === "E" ? -inset : 0),
-            1.15,
-            dz + (dir === "N" ? inset : dir === "S" ? -inset : 0),
+            1.18,
+            dz + (isNS ? inset : 0),
           );
           crack.rotation.y = rotY;
+          if (isSouth) crack.renderOrder = 24;
           this.roomGroup.add(crack);
           continue;
         }
 
         let frameCol = "#7f5539";
-        if (d.targetType === "treasure") frameCol = "#d9a944";
-        else if (d.targetType === "boss") frameCol = "#a81c22";
-        else if (d.targetType === "shop") frameCol = "#3d9970";
-        else if (d.targetType === "altar") frameCol = "#d95d30";
-        else if (d.targetType === "crypt") frameCol = "#9d1c88";
-        else if (d.secret) frameCol = "#a663cc";
+        if (d.targetType === "treasure") frameCol = "#c79638";
+        else if (d.targetType === "boss") frameCol = "#962026";
+        else if (d.targetType === "shop") frameCol = "#368863";
+        else if (d.targetType === "altar") frameCol = "#b8502b";
+        else if (d.targetType === "crypt") frameCol = "#762869";
+        else if (d.secret) frameCol = "#6d4885";
 
-        const frameMat = this.getDoorFrameMat(frameCol);
-        const isNS = dir === "N" || dir === "S";
+        const baseFrameMat = this.getDoorFrameMat(frameCol);
+        const frameMat = isSouth ? this.getWallCutoutMat(baseFrameMat, true) : baseFrameMat;
+
         const ox = dir === "W" ? -0.1 : dir === "E" ? 0.1 : 0;
-        const oz = dir === "N" ? -0.1 : dir === "S" ? 0.1 : 0;
+        const oz = isNS ? -0.1 : 0;
         const px = dx + ox;
         const pz = dz + oz;
 
-        // Резная арка с 1:1 UV на всех гранях (никаких растяжений!)
         const postSpan = (isNS ? sx : sz) * 0.5 + 0.08;
         for (const sideS of [-1, 1]) {
-          this.addTiledBox(
+          const postMesh = this.addTiledBox(
             this.roomGroup,
             frameMat,
             isNS ? 0.34 : 0.52,
@@ -14036,9 +14825,9 @@
             false,
             true,
           );
+          if (isSouth) postMesh.renderOrder = 21;
         }
-        // Верхняя перемычка арки
-        this.addTiledBox(
+        const lintelMesh = this.addTiledBox(
           this.roomGroup,
           frameMat,
           isNS ? sx + 0.58 : 0.58,
@@ -14052,16 +14841,16 @@
           false,
           true,
         );
+        if (isSouth) lintelMesh.renderOrder = 21;
 
-        // Чёрный проём, смещённый на 0.04 внутрь от плоскости рамы — исключает мерцание граней
         const openW = isNS ? sx * 0.86 : 0.44;
         const openD = isNS ? 0.44 : sz * 0.86;
         const openShiftX = dir === "W" ? 0.06 : dir === "E" ? -0.06 : 0;
-        const openShiftZ = dir === "N" ? 0.06 : dir === "S" ? -0.06 : 0;
-        this.addPart(
+        const openShiftZ = isNS ? 0.06 : 0;
+        const openMesh = this.addPart(
           this.roomGroup,
           this.geo.box,
-          this.getMat("#060408", { unlit: true }),
+          isSouth ? southOpenMat : openBaseMat,
           openW,
           sy * 0.92,
           openD,
@@ -14070,33 +14859,36 @@
           pz + openShiftZ,
           false,
         );
+        if (isSouth) openMesh.renderOrder = 21;
 
-        // Верхний замковый камень с руной типа комнаты
         if (d.targetType !== "normal" && d.targetType !== "start") {
-          this.addPart(
+          const baseGemMat = this.getMat(frameCol, { emissive: frameCol, emissiveInt: 1.3 });
+          const gemMesh = this.addPart(
             this.roomGroup,
             this.geo.octa,
-            this.getMat(frameCol, { emissive: frameCol, emissiveInt: 1.3 }),
+            isSouth ? this.getWallCutoutMat(baseGemMat, true) : baseGemMat,
             0.22,
             0.22,
             0.22,
             px + (dir === "W" ? 0.32 : dir === "E" ? -0.32 : 0),
             sy + 0.12,
-            pz + (dir === "N" ? 0.32 : dir === "S" ? -0.32 : 0),
+            pz + (isNS ? 0.32 : 0),
             false,
           );
+          if (isSouth) gemMesh.renderOrder = 20;
         }
 
         if (inCombat) {
           const insetX = dir === "W" ? 0.34 : dir === "E" ? -0.34 : 0;
-          const insetZ = dir === "N" ? 0.34 : dir === "S" ? -0.34 : 0;
+          const insetZ = isNS ? 0.34 : 0;
           const span = (isNS ? sx : sz) * 0.72;
+          const activeBarMat = isSouth ? southBarMat : barMat;
           for (let i = 0; i < 4; i++) {
             const off = (i / 3 - 0.5) * span;
-            this.addPart(
+            const barV = this.addPart(
               this.roomGroup,
               this.geo.cyl,
-              barMat,
+              activeBarMat,
               0.075,
               sy * 0.88,
               0.075,
@@ -14105,12 +14897,13 @@
               pz + insetZ + (isNS ? 0 : off),
               false,
             );
+            if (isSouth) barV.renderOrder = 20;
           }
           for (const hy of [sy * 0.28, sy * 0.62]) {
-            this.addPart(
+            const barH = this.addPart(
               this.roomGroup,
               this.geo.box,
-              barMat,
+              activeBarMat,
               isNS ? span + 0.24 : 0.14,
               0.12,
               isNS ? 0.14 : span + 0.24,
@@ -14119,100 +14912,7 @@
               pz + insetZ,
               false,
             );
-          }
-        }
-
-        // Южная (нижняя) дверь: маркер прохода строго ПОВЕРХ карниза стены (y > wallH + capH, 0 Z-fighting, 0 растяжений!)
-        if (dir === "S") {
-          const capTop = wallH + capH; // 2.76
-          this.addTiledBox(
-            this.roomGroup,
-            frameMat,
-            sx + 0.48,
-            0.1,
-            1.02,
-            px,
-            capTop + 0.06,
-            dz + wallT * 0.48,
-            1.4,
-            1.4,
-            false,
-            true,
-          );
-          for (const sideS of [-1, 1]) {
-            this.addTiledBox(
-              this.roomGroup,
-              frameMat,
-              0.26,
-              0.18,
-              1.12,
-              px + sideS * (sx * 0.5 + 0.12),
-              capTop + 0.1,
-              dz + wallT * 0.48,
-              1.4,
-              1.4,
-              false,
-              true,
-            );
-          }
-          // Чёрный проход строго выше рамки (top = capTop + 0.145)
-          this.addPart(
-            this.roomGroup,
-            this.geo.box,
-            this.getMat("#060408", { unlit: true }),
-            sx * 0.86,
-            0.05,
-            0.84,
-            px,
-            capTop + 0.125,
-            dz + wallT * 0.44,
-            false,
-          );
-          // В бою поверх южного прохода рисуются чёткие железные прутья решётки
-          if (inCombat) {
-            const spanS = sx * 0.72;
-            for (let i = 0; i < 4; i++) {
-              const off = (i / 3 - 0.5) * spanS;
-              this.addPart(
-                this.roomGroup,
-                this.geo.box,
-                barMat,
-                0.09,
-                0.05,
-                0.82,
-                px + off,
-                capTop + 0.165,
-                dz + wallT * 0.44,
-                false,
-              );
-            }
-            this.addPart(
-              this.roomGroup,
-              this.geo.box,
-              barMat,
-              spanS + 0.24,
-              0.05,
-              0.1,
-              px,
-              capTop + 0.175,
-              dz + wallT * 0.44,
-              false,
-            );
-          }
-          // Светящаяся руна на южном проходе для особых комнат
-          if (d.targetType !== "normal" && d.targetType !== "start") {
-            this.addPart(
-              this.roomGroup,
-              this.geo.octa,
-              this.getMat(frameCol, { emissive: frameCol, emissiveInt: 1.35 }),
-              0.2,
-              0.2,
-              0.2,
-              px,
-              capTop + 0.22,
-              dz + wallT * 0.9,
-              false,
-            );
+            if (isSouth) barH.renderOrder = 20;
           }
         }
       }
@@ -14231,46 +14931,93 @@
         const ow = o.w * this.scale;
         const oh = o.h * this.scale;
         if (o.kind === "rock") {
+          const rockDarkMat = this.getRockMat(this._shadeHex(theme.rock, -18));
+          // Ступенчатый цоколь основания
+          this.addTiledBox(
+            this.roomGroup,
+            rockDarkMat,
+            ow * 0.98,
+            0.18,
+            oh * 0.98,
+            p3.x,
+            0.09,
+            p3.z,
+            1.6,
+            1.6,
+            true,
+            true,
+          );
+          // Основной тёсаный монолит
           this.addTiledBox(
             this.roomGroup,
             rockMat,
-            ow * 0.96,
-            0.74,
-            oh * 0.96,
+            ow * 0.9,
+            0.66,
+            oh * 0.9,
             p3.x,
-            0.37,
+            0.5,
             p3.z,
-            1.8,
-            1.8,
+            1.5,
+            1.5,
             true,
             true,
           );
-          const cap = this.addPart(
+          // Верхняя скошенная каменная плита с той же проработанной текстурой
+          this.addTiledBox(
             this.roomGroup,
-            this.geo.box,
-            rockTopMat,
-            ow * 0.76,
-            0.14,
-            oh * 0.76,
+            rockMat,
+            ow * 0.74,
+            0.16,
+            oh * 0.74,
             p3.x,
-            0.8,
+            0.9,
             p3.z,
-            false,
+            1.5,
+            1.5,
+            true,
+            true,
           );
-          cap.receiveShadow = true;
-          // Мелкие осколки у основания камня
-          this.addPart(
+          // Каменные сколы и обломки у основания (детерминированные по позиции)
+          const rSeed = Math.abs(Math.round(o.x * 7 + o.y * 13));
+          const ch1 = this.addPart(
             this.roomGroup,
             this.geo.octa,
-            rockTopMat,
-            0.16,
-            0.1,
-            0.16,
-            p3.x - ow * 0.42,
-            0.06,
+            rockDarkMat,
+            0.22,
+            0.14,
+            0.2,
+            p3.x + ow * 0.45,
+            0.08,
+            p3.z + oh * 0.38,
+            false,
+          );
+          ch1.rotation.y = (rSeed % 7) * 0.5;
+          const ch2 = this.addPart(
+            this.roomGroup,
+            this.geo.octa,
+            rockMat,
+            0.18,
+            0.12,
+            0.17,
+            p3.x - ow * 0.44,
+            0.07,
             p3.z + oh * 0.34,
             false,
           );
+          ch2.rotation.y = ((rSeed + 3) % 7) * 0.6;
+          const ch3 = this.addPart(
+            this.roomGroup,
+            this.geo.octa,
+            rockDarkMat,
+            0.15,
+            0.1,
+            0.15,
+            p3.x + ow * 0.22,
+            0.99,
+            p3.z - oh * 0.16,
+            false,
+          );
+          ch3.rotation.y = (rSeed % 5) * 0.7;
         } else if (o.kind === "barrel") {
           this.addPart(
             this.roomGroup,
@@ -14416,23 +15163,23 @@
       if (endKind === "death") {
         const k = 1 - Math.pow(1 - clamp(endT / 1.8, 0, 1), 3);
         const desX = cam3.x * (0.22 / zScale) + (cam3.x * 0.72 - cam3.x * (0.22 / zScale)) * k + Math.sin(endT * 0.55) * 0.9 * k;
-        const desY = (22 - k * 8.5) * zScale;
-        const desZ = (16.5 - k * 5.8) * zScale + cam3.z * (0.18 / zScale + k * 0.45);
+        const desY = (21.5 - k * 8.2) * zScale;
+        const desZ = (18.8 - k * 7.2) * zScale + cam3.z * (0.18 / zScale + k * 0.45);
         this.camera.position.x += (desX - this.camera.position.x) * 0.1;
         this.camera.position.y += (desY - this.camera.position.y) * 0.1;
         this.camera.position.z += (desZ - this.camera.position.z) * 0.1;
         this.camera.lookAt(
           cam3.x * (0.12 + k * 0.78) + shakeX,
           0.18 * k,
-          cam3.z * (0.12 + k * 0.78) + 0.6 * (1 - k * 0.5) + shakeZ,
+          cam3.z * (0.12 + k * 0.78) + 1.1 * (1 - k * 0.5) + shakeZ,
         );
       } else if (endKind === "victory") {
         const k = 1 - Math.pow(1 - clamp(endT / 1.6, 0, 1), 3);
         const orbit = endT * 0.68;
         const radius = (11.5 - k * 2.2) * Math.min(1.4, zScale);
         const desX = cam3.x + Math.sin(orbit) * radius * k + (cam3.x * (0.22 / zScale) - cam3.x) * (1 - k);
-        const desY = (22 - k * 10.5) * zScale;
-        const desZ = cam3.z + Math.cos(orbit) * radius * k + (16.5 * zScale - cam3.z) * (1 - k);
+        const desY = (21.5 - k * 10.0) * zScale;
+        const desZ = cam3.z + Math.cos(orbit) * radius * k + (18.8 * zScale - cam3.z) * (1 - k);
         this.camera.position.x += (desX - this.camera.position.x) * 0.08;
         this.camera.position.y += (desY - this.camera.position.y) * 0.08;
         this.camera.position.z += (desZ - this.camera.position.z) * 0.08;
@@ -14442,8 +15189,8 @@
           cam3.z * (0.12 + k * 0.88),
         );
       } else {
-        const targetCamY = (22 - kick * 1.15) * zScale;
-        const targetCamZ = (16.5 - kick * 0.75) * zScale + cam3.z * (0.18 / zScale);
+        const targetCamY = (21.5 - kick * 1.15) * zScale;
+        const targetCamZ = (18.8 - kick * 0.75) * zScale + cam3.z * (0.18 / zScale);
         this.camera.position.x +=
           (cam3.x * (0.22 / zScale) - this.camera.position.x) * 0.14;
         this.camera.position.y += (targetCamY - this.camera.position.y) * 0.18;
@@ -14451,7 +15198,7 @@
         this.camera.lookAt(
           cam3.x * 0.12 + shakeX,
           0,
-          cam3.z * 0.12 + 0.6 + shakeZ,
+          cam3.z * 0.12 + 1.1 + shakeZ,
         );
       }
 
@@ -14803,14 +15550,15 @@
             false,
           );
           orb.rotation.y = t * 1.4;
-          const aLbl = this.getLabelSprite("АЛТАРЬ КРОВИ (ВЫБЕРИ 1)", "#ff4d6d", 2.8, 14);
+          const aLbl = this.getLabelSprite("АЛТАРЬ КРОВИ", "#ff4d6d", 2.8, 16);
           aLbl.position.set(ap.x, 2.38, ap.z);
           this.dynamicGroup.add(aLbl);
         } else if (alt.kind === "challenge") {
           const ap = this.to3D(alt.x, alt.y, 0);
           const isReady = alt.state === "ready";
           const isDone = alt.state === "done";
-          const stCol = isDone ? "#495057" : isReady ? "#ff6b35" : "#ff2a5f";
+          const gemCol = isReady ? "#e85d1a" : "#e0244a";
+          const gemEm = isReady ? "#a33208" : "#9c1230";
           this.addPart(
             this.dynamicGroup,
             this.geo.cyl,
@@ -14837,10 +15585,16 @@
             const gem = this.addPart(
               this.dynamicGroup,
               this.geo.octa,
-              this.getMat(stCol, { emissive: stCol, emissiveInt: 1.3 }),
-              0.36,
-              0.56,
-              0.36,
+              this.getMat(gemCol, {
+                metal: 0.38,
+                rough: 0.28,
+                emissive: gemEm,
+                emissiveInt: 0.32,
+                flat: true,
+              }),
+              0.38,
+              0.58,
+              0.38,
               ap.x,
               2.2 + Math.sin(t * 3) * 0.12,
               ap.z,
@@ -14852,11 +15606,13 @@
             const ringR = 56 * this.scale;
             const ring = this.addPart(
               this.dynamicGroup,
-              this.geo.ring,
-              this.getMat("#ff9f1c", {
-                emissive: "#ff6b35",
-                opacity: 0.55,
+              this.geo.ringSmooth,
+              this.getMat("#d9771c", {
+                emissive: "#a33208",
+                emissiveInt: 0.4,
+                opacity: 0.58,
                 side: THREE.DoubleSide,
+                flat: true,
               }),
               ringR,
               ringR,
@@ -14871,11 +15627,13 @@
               const progR = Math.max(0.15, ringR * clamp(alt.holdTimer / 0.85, 0, 1));
               const pRing = this.addPart(
                 this.dynamicGroup,
-                this.geo.ring,
-                this.getMat("#ffd166", {
-                  emissive: "#ffd166",
-                  opacity: 0.95,
+                this.geo.ringSmooth,
+                this.getMat("#d99212", {
+                  emissive: "#996106",
+                  emissiveInt: 0.45,
+                  opacity: 0.84,
                   side: THREE.DoubleSide,
+                  flat: true,
                 }),
                 progR,
                 progR,
@@ -14887,7 +15645,7 @@
               );
               pRing.rotation.x = -Math.PI / 2;
             }
-            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ (ВСТАНЬ В КРУГ)", "#ffd166", 2.8, 17);
+            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ", "#ffd166", 2.8, 17);
             cLbl.position.set(ap.x, 3.2, ap.z);
             this.dynamicGroup.add(cLbl);
           }
@@ -14928,51 +15686,99 @@
             false,
           );
           const fLbl = this.getLabelSprite(
-            alt.state === "done" ? "КУЗНИЦА ПОГАСЛА" : "КУЗНИЦА ПЕПЛА (ВЫБЕРИ ДАР)",
+            alt.state === "done" ? "КУЗНИЦА ПОГАСЛА" : "КУЗНИЦА ПЕПЛА",
             alt.state === "done" ? "#adb5bd" : "#ffd166",
             2.8,
-            15,
+            16,
           );
           fLbl.position.set(ap.x, 2.25, ap.z);
           this.dynamicGroup.add(fLbl);
+
+          const forgeCrystalPalette = {
+            fury: { col: "#e0244a", em: "#a81434" },
+            wind: { col: "#22b862", em: "#127d40" },
+            vessel: { col: "#1d94d8", em: "#106096" },
+            greed: { col: "#d99212", em: "#996106" },
+          };
+          const forgeBaseMat = this.getMat("#2b2630", { metal: 0.42, rough: 0.68 });
+          const forgeCoreMat = this.getMat("#19151e", { metal: 0.52, rough: 0.56 });
 
           for (const opt of alt.options || []) {
             const def = FORGE_BLESSINGS.find((b) => b.id === opt.id);
             if (!def) continue;
             const op = this.to3D(opt.x, opt.y, 0);
             const active = alt.state === "ready" && !opt.taken;
+            const pal = forgeCrystalPalette[opt.id] || {
+              col: def.color,
+              em: def.color,
+            };
+            // Тёмный каменный постамент без пересвета, чтобы кристалл и его грани чётко читались
             this.addPart(
               this.dynamicGroup,
               this.geo.cyl,
-              this.getMat(active ? def.color : "#38343a", {
-                emissive: active ? def.color : null,
-                emissiveInt: active ? 0.7 : 0,
-                rough: 0.55,
-              }),
-              1.05,
+              forgeBaseMat,
+              0.94,
               0.16,
-              1.05,
+              0.94,
               op.x,
               0.08,
               op.z,
               false,
             );
+            this.addPart(
+              this.dynamicGroup,
+              this.geo.cyl,
+              forgeCoreMat,
+              0.64,
+              0.08,
+              0.64,
+              op.x,
+              0.19,
+              op.z,
+              false,
+            );
             if (active) {
+              const rim = this.addPart(
+                this.dynamicGroup,
+                this.geo.ringSmooth,
+                this.getMat(pal.col, {
+                  emissive: pal.em,
+                  emissiveInt: 0.4,
+                  opacity: 0.78,
+                  side: THREE.DoubleSide,
+                  flat: true,
+                }),
+                0.96,
+                0.96,
+                1,
+                op.x,
+                0.175,
+                op.z,
+                false,
+              );
+              rim.rotation.x = -Math.PI / 2;
+
               const crystal = this.addPart(
                 this.dynamicGroup,
                 this.geo.octa,
-                this.getMat(def.color, { emissive: def.color, emissiveInt: 1.2 }),
-                0.34,
-                0.52,
-                0.34,
+                this.getMat(pal.col, {
+                  metal: 0.38,
+                  rough: 0.28,
+                  emissive: pal.em,
+                  emissiveInt: 0.3,
+                  flat: true,
+                }),
+                0.38,
+                0.58,
+                0.38,
                 op.x,
-                1.05 + Math.sin(t * 2.5 + opt.x) * 0.14,
+                1.08 + Math.sin(t * 2.5 + opt.x) * 0.12,
                 op.z,
                 false,
               );
               crystal.rotation.y = t * 1.6;
               const oLbl = this.getLabelSprite(def.short, def.color, 2.3);
-              oLbl.position.set(op.x, 1.95, op.z);
+              oLbl.position.set(op.x, 2.02, op.z);
               this.dynamicGroup.add(oLbl);
             }
           }
@@ -15018,11 +15824,11 @@
         );
         const r1 = this.addPart(
           this.dynamicGroup,
-          this.geo.ring,
-          this.getMat(pCol, { emissive: pCol, emissiveInt: 1.4, opacity: 0.85, side: THREE.DoubleSide }),
+          this.geo.torusThin,
+          this.getMat(pCol, { emissive: pCol, emissiveInt: 1.4, opacity: 0.85 }),
           1.28,
           1.28,
-          1,
+          1.28,
           pp.x,
           0.35 + ((t * 0.4) % 1.6),
           pp.z,
@@ -15034,12 +15840,24 @@
         this.dynamicGroup.add(lbl);
       }
 
-      // 7. Слёзы, снаряды врагов, бомбы, термолучи и ударные волны
+      // 7. Энергетические снаряды героев (светящееся ядро + ореол + шлейф), снаряды врагов, бомбы, лучи
+      const heroBoltColors = {
+        alchemist: "#80ed99",
+        warden: "#ffd166",
+        chronomancer: "#72efdd",
+        pyro_glass: "#ff8c24",
+        thornweaver: "#9ef01a",
+        mirage: "#5eead4",
+        volt_smith: "#38bdf8",
+        stargazer: "#c77dff",
+      };
       for (const tr of game.tears) {
         const tp = this.to3D(tr.x, tr.y, 0);
         const rad = tr.r * this.scale;
         const trOwner = game.getPlayerBySlot(tr.ownerSlot) || p;
-        const ownerTearCol = trOwner.explosive
+        const ownerCharId =
+          trOwner.slot === 0 ? game.charConfig.id : trOwner.charId || "warden";
+        const ownerBoltCol = trOwner.explosive
           ? "#80b918"
           : trOwner.poison
             ? "#70e000"
@@ -15049,29 +15867,81 @@
                 ? "#72efdd"
                 : trOwner.homing
                   ? "#c77dff"
-                  : "#74c7ff";
+                  : heroBoltColors[ownerCharId] || "#7dd3fc";
         const c = tr.isGhostTear
           ? "#bde0fe"
           : tr.color
             ? tr.color
             : tr.isSoulSpear
               ? "#90e0ef"
-              : ownerTearCol;
-        this.addPart(
+              : ownerBoltCol;
+        const ang = Math.atan2(tr.vx || 0, tr.vy || 1);
+        const ghostOp = tr.isGhostTear ? 0.55 : 1;
+
+        const outer = this.addPart(
           this.dynamicGroup,
           tr.isSoulSpear ? this.geo.octa : this.geo.sphere,
           this.getMat(c, {
             unlit: true,
-            opacity: tr.isGhostTear ? 0.55 : 1,
+            opacity: tr.isGhostTear ? 0.35 : 0.42,
           }),
-          rad,
-          rad,
-          rad * (tr.isSoulSpear ? 1.8 : 1),
+          rad * 1.42,
+          rad * 1.25,
+          rad * (tr.isSoulSpear ? 2.4 : 1.9),
           tp.x,
           0.82,
           tp.z,
           false,
         );
+        outer.rotation.y = ang;
+
+        const body = this.addPart(
+          this.dynamicGroup,
+          this.geo.octa,
+          this.getMat(c, {
+            unlit: true,
+            opacity: ghostOp,
+          }),
+          rad * 0.92,
+          rad * 0.92,
+          rad * (tr.isSoulSpear ? 1.85 : 1.42),
+          tp.x,
+          0.82,
+          tp.z,
+          false,
+        );
+        body.rotation.y = ang;
+        body.rotation.z = t * 9;
+
+        if (!tr.isGhostTear) {
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.sphere,
+            this.getMat("#ffffff", { unlit: true }),
+            rad * 0.46,
+            rad * 0.46,
+            rad * 0.62,
+            tp.x,
+            0.82,
+            tp.z,
+            false,
+          );
+          const vLen = Math.hypot(tr.vx || 0, tr.vy || 0) || 1;
+          const tailX = tp.x - ((tr.vx || 0) / vLen) * rad * 1.55;
+          const tailZ = tp.z - ((tr.vy || 0) / vLen) * rad * 1.55;
+          this.addPart(
+            this.dynamicGroup,
+            this.geo.sphere,
+            this.getMat(c, { unlit: true, opacity: 0.5 }),
+            rad * 0.52,
+            rad * 0.52,
+            rad * 0.52,
+            tailX,
+            0.82,
+            tailZ,
+            false,
+          );
+        }
       }
 
       for (const s of game.enemyShots) {
@@ -15572,6 +16442,7 @@
       this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
       this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
       this._usePool = false;
+      this.updateWallCutout(game);
 
       if (this.rt && this.postMat && this.postScene && this.postCamera) {
         const u = this.postMat.uniforms;
@@ -15585,19 +16456,22 @@
         );
 
         const biomePalette = [
-          { tint: "#ffca8a", shadow: "#1b1014" }, // Подвал
-          { tint: "#a8cde8", shadow: "#0f1520" }, // Пещеры
-          { tint: "#a7ddb6", shadow: "#0e1a14" }, // Катакомбы
-          { tint: "#d0a8f5", shadow: "#1a1024" }, // Глубины
-          { tint: "#9cecf8", shadow: "#0a1726" }, // Ледяной Чертог
-          { tint: "#ff9b5e", shadow: "#220c0c" }, // Багровое Горнило
-          { tint: "#c29eff", shadow: "#160d26" }, // Собор Теней
-          { tint: "#d99cff", shadow: "#14081c" }, // Бездна
+          { tint: "#ffca8a", shadow: "#1b1014", fog: "#7d5c50", fogDeep: "#362321" }, // Подвал
+          { tint: "#a8cde8", shadow: "#0f1520", fog: "#54738f", fogDeep: "#213140" }, // Пещеры
+          { tint: "#a7ddb6", shadow: "#0e1a14", fog: "#51785d", fogDeep: "#203328" }, // Катакомбы
+          { tint: "#d0a8f5", shadow: "#1a1024", fog: "#74528c", fogDeep: "#2d1d3b" }, // Глубины
+          { tint: "#9cecf8", shadow: "#0a1726", fog: "#5892ad", fogDeep: "#1e3a4d" }, // Ледяной Чертог
+          { tint: "#ff9b5e", shadow: "#220c0c", fog: "#8c4a35", fogDeep: "#3d1a13" }, // Багровое Горнило
+          { tint: "#c29eff", shadow: "#160d26", fog: "#664d94", fogDeep: "#281c42" }, // Собор Теней
+          { tint: "#d99cff", shadow: "#14081c", fog: "#783f7d", fogDeep: "#2b1430" }, // Бездна
         ];
         const bCfg = biomePalette[game.floorIndex % biomePalette.length];
         const tintHex = game.inFinalArena
           ? (ENDINGS[game.finalEndingId]?.portalColor || bCfg.tint)
           : bCfg.tint;
+        const fogCol = game.inFinalArena ? tintHex : bCfg.fog;
+        const fogDens = game.floorModId === "abyss_fog" ? 1.28 : 1.0;
+        this.updateAbyssFog(u.uTime.value, fogCol, bCfg.fogDeep, fogDens);
         u.uBiomeTint.value.set(tintHex);
         u.uShadowTint.value.set(bCfg.shadow);
 
@@ -15622,6 +16496,12 @@
         this.renderer.setRenderTarget(null);
         this.renderer.render(this.postScene, this.postCamera);
       } else {
+        this.updateAbyssFog(
+          performance.now() * 0.001,
+          "#7d5c50",
+          "#362321",
+          game.floorModId === "abyss_fog" ? 1.28 : 1.0,
+        );
         this.renderer.render(this.scene, this.camera);
       }
     }
@@ -15845,6 +16725,8 @@
       this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
       this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
 
+      this.updateWallCutout(null);
+      this.updateAbyssFog(now * 0.001, "#6b4f4a", "#261a1e", 0.72);
       if (this.rt && this.postMat) {
         const u = this.postMat.uniforms;
         u.uTime.value = now * 0.001;
@@ -16331,10 +17213,12 @@
         );
         rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * dt);
 
+        const rpDrinking = this.tickDrinkFor(rp, dt);
         const wantRoll = inp.roll;
         if (inp.roll) inp.roll = false;
         if (
           !rp.isGhost &&
+          !rpDrinking &&
           wantRoll &&
           rp.rollTimer <= 0 &&
           rp.rollCd <= 0 &&
@@ -16343,24 +17227,31 @@
           let dx = inp.mx,
             dy = inp.my;
           if (dx === 0 && dy === 0) {
-            dx = rp.faceX;
-            dy = rp.faceY;
+            dx = rp.faceX ?? 0;
+            dy = rp.faceY ?? 1;
           }
           const len = Math.hypot(dx, dy) || 1;
           rp.rollDx = dx / len;
           rp.rollDy = dy / len;
-          rp.rollTimer = 0.28;
-          rp.rollCd = 0.45;
-          rp.invuln = Math.max(rp.invuln, 0.34);
+          rp.faceX = rp.rollDx;
+          rp.faceY = rp.rollDy;
+          rp.rollTimer = 0.32;
+          rp.rollCd = 0.48;
+          rp.invuln = Math.max(rp.invuln, 0.38);
           rp.stamina -= 28;
           sfx.roll();
           this.spawnParticles(rp.x, rp.y, "#d8c3a5", 8, 90);
         }
 
-        if (rp.rollTimer > 0) {
-          rp.rollTimer -= dt;
+        if (rpDrinking) {
+          rp.vx = 0;
+          rp.vy = 0;
+        } else if (rp.rollTimer > 0) {
+          rp.rollTimer = Math.max(0, rp.rollTimer - dt);
           rp.vx = rp.rollDx * rp.speed * 2.15;
           rp.vy = rp.rollDy * rp.speed * 2.15;
+          rp.faceX = rp.rollDx;
+          rp.faceY = rp.rollDy;
         } else {
           const mlen = Math.hypot(inp.mx, inp.my);
           const cTierR = this.getComboTier();
@@ -16416,7 +17307,9 @@
           }
         }
 
-        if (rp.isGhost) {
+        if (rpDrinking || rp.rollTimer > 0) {
+          // Во время выпивания или кувырка союзник не стреляет
+        } else if (rp.isGhost) {
           if ((inp.sx !== 0 || inp.sy !== 0) && rp.shootCd <= 0) {
             const slen = Math.hypot(inp.sx, inp.sy);
             const dx = inp.sx / slen,
@@ -16689,7 +17582,8 @@
           if (e.jumpHeight > 0.5) eo.jumpHeight = ri(e.jumpHeight);
           if (e.hitFlash > 0) eo.hitFlash = r1(e.hitFlash);
           if (e.slowTimer > 0) eo.slowTimer = r1(e.slowTimer);
-          if (e.shootTimer < 0.45) eo.shootTimer = r1(e.shootTimer);
+          if (e.shootTimer < 0.5) eo.shootTimer = r1(e.shootTimer);
+          if ((e.shootAnim || 0) > 0) eo.shootAnim = r1(e.shootAnim);
           if (e.dashTimer > 0) eo.dashTimer = r1(e.dashTimer);
           if (e.slamWindup > 0) eo.slamWindup = r1(e.slamWindup);
           if (e.burrowed > 0) eo.burrowed = r1(e.burrowed);
@@ -16756,6 +17650,10 @@
           counterTimer: r1(p.counterTimer),
           invuln: r1(p.invuln),
           rollTimer: r1(p.rollTimer),
+          rollDx: r1(p.rollDx || 0),
+          rollDy: r1(p.rollDy || 0),
+          drinkTimer: r1(p.drinkTimer || 0),
+          shootAnim: r1(p.shootAnim || 0),
           faceX: r1(p.faceX),
           faceY: r1(p.faceY),
           brimCharging: p.brimCharging,
@@ -16813,6 +17711,10 @@
             ),
             invuln: r1(rp.invuln),
             rollTimer: r1(rp.rollTimer),
+            rollDx: r1(rp.rollDx || 0),
+            rollDy: r1(rp.rollDy || 0),
+            drinkTimer: r1(rp.drinkTimer || 0),
+            shootAnim: r1(rp.shootAnim || 0),
             faceX: r1(rp.faceX),
             faceY: r1(rp.faceY),
             brimstone: rp.brimstone || null,
@@ -17231,7 +18133,7 @@
           const { sx, sy } = getShootInput();
           const mlen = Math.hypot(mx, my);
 
-          if (rp.rollTimer <= 0) {
+          if (rp.rollTimer <= 0 && (rp.drinkTimer || 0) <= 0) {
             const haste =
               (rp.hasteTimer > 0 ? 1.45 : 1) *
               (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
@@ -17374,11 +18276,15 @@
       if (this.player) {
         this.player.animState = null;
         this.player.deathFall = 0;
+        this.player.drinkTimer = 0;
+        this.player.drinkHealed = false;
       }
       for (const rp of this.remotePlayers || []) {
         if (rp) {
           rp.animState = null;
           rp.deathFall = 0;
+          rp.drinkTimer = 0;
+          rp.drinkHealed = false;
         }
       }
       this.roomTransition = 0.24;
@@ -17480,11 +18386,15 @@
       if (this.player) {
         this.player.animState = null;
         this.player.deathFall = 0;
+        this.player.drinkTimer = 0;
+        this.player.drinkHealed = false;
       }
       for (const rp of this.remotePlayers || []) {
         if (rp) {
           rp.animState = null;
           rp.deathFall = 0;
+          rp.drinkTimer = 0;
+          rp.drinkHealed = false;
         }
       }
       this.roomTransition = 0.24;
@@ -17701,23 +18611,27 @@
 
     tryRoll() {
       if (this.netRole === "client") {
+        const me = this.getLocalPlayer();
+        if (me && (me.drinkTimer || 0) > 0) return;
         net.queueRoll();
         return;
       }
       if (this.player.isGhost) return;
       const p = this.player;
-      if (p.rollTimer > 0 || p.rollCd > 0 || p.stamina < 28) return;
+      if (p.rollTimer > 0 || p.rollCd > 0 || (p.drinkTimer || 0) > 0 || p.stamina < 28) return;
       let { mx: dx, my: dy } = getMoveInput();
       if (dx === 0 && dy === 0) {
-        dx = p.faceX;
-        dy = p.faceY;
+        dx = p.faceX ?? 0;
+        dy = p.faceY ?? 1;
       }
       const len = Math.hypot(dx, dy) || 1;
       p.rollDx = dx / len;
       p.rollDy = dy / len;
-      p.rollTimer = 0.28;
-      p.rollCd = 0.45;
-      p.invuln = Math.max(p.invuln, 0.34);
+      p.faceX = p.rollDx;
+      p.faceY = p.rollDy;
+      p.rollTimer = 0.32;
+      p.rollCd = 0.48;
+      p.invuln = Math.max(p.invuln, 0.38);
       p.stamina -= 28;
       sfx.roll();
       this.spawnParticles(p.x, p.y, "#e8d5b7", 12, 115);
@@ -17735,8 +18649,9 @@
     tryEstus() {
       if (this.netRole === "client") {
         const me = this.getLocalPlayer();
-        if (!me || me.isGhost || me.estus <= 0) return;
+        if (!me || me.isGhost || me.estus <= 0 || (me.drinkTimer || 0) > 0 || (me.rollTimer || 0) > 0) return;
         if (me.maxHp > 0 && me.hp >= me.maxHp) return;
+        if (me.maxHp === 0 && (me.soulHearts || 0) >= getMaxSoulHearts(me)) return;
         net.sendAction("estus");
         sfx.estus();
         return;
@@ -17747,20 +18662,54 @@
     tryEstusFor(actor) {
       if (!actor || !actor.alive || actor.isGhost || actor.estus <= 0)
         return;
+      if ((actor.drinkTimer || 0) > 0 || (actor.rollTimer || 0) > 0) return;
       if (actor.maxHp > 0 && actor.hp >= actor.maxHp) return;
       if (actor.maxHp === 0 && (actor.soulHearts || 0) >= getMaxSoulHearts(actor)) return;
-      actor.estus--;
-      if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
-      else addSoulHearts(actor, 2);
+      // Анимация выпивания Нектара Пепла (0.68с — герой останавливается и пьёт)
+      actor.drinkTimer = 0.68;
+      actor.drinkHealed = false;
+      actor.vx = 0;
+      actor.vy = 0;
+      actor.brimCharging = false;
+      actor.brimCharge = 0;
       sfx.estus();
-      this.spawnParticles(actor.x, actor.y, "#ffb703", 18, 130);
-      this.addFloatText(actor.x, actor.y - 24, "+ЭСТУС", "#ffd166");
+      this.spawnParticles(actor.x, actor.y, "#ffd166", 10, 85);
+    }
+
+    tickDrinkFor(actor, dt) {
+      if (!actor || (actor.drinkTimer || 0) <= 0) return false;
+      actor.drinkTimer = Math.max(0, actor.drinkTimer - dt);
+      actor.vx *= Math.pow(0.0005, dt);
+      actor.vy *= Math.pow(0.0005, dt);
+      if (Math.random() < dt * 16) {
+        this.spawnParticles(actor.x + randRange(-8, 8), actor.y + randRange(-8, 8), "#ffd166", 1, 55);
+      }
+      if (!actor.drinkHealed && actor.drinkTimer <= 0.22) {
+        actor.drinkHealed = true;
+        if (actor.estus > 0) {
+          actor.estus--;
+          if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
+          else addSoulHearts(actor, 2);
+          this.spawnParticles(actor.x, actor.y, "#ffb703", 20, 140);
+          this.shockwaves.push({
+            x: actor.x,
+            y: actor.y,
+            r: 8,
+            maxR: 58,
+            color: "#ffd166",
+            life: 0.3,
+            maxLife: 0.3,
+          });
+          this.addFloatText(actor.x, actor.y - 26, "+НЕКТАР", "#ffd166");
+        }
+      }
+      return true;
     }
 
     placeBomb() {
       if (this.netRole === "client") {
         const me = this.getLocalPlayer();
-        if (!me || me.isGhost || this.player.bombs <= 0) return;
+        if (!me || me.isGhost || (me.drinkTimer || 0) > 0 || this.player.bombs <= 0) return;
         net.sendAction("bomb");
         sfx.bombPlace();
         return;
@@ -17769,7 +18718,7 @@
     }
 
     placeBombFor(actor) {
-      if (!actor || !actor.alive || actor.isGhost) return;
+      if (!actor || !actor.alive || actor.isGhost || (actor.drinkTimer || 0) > 0) return;
       if (this.player.bombs <= 0) return;
       this.player.bombs--;
       this.bombs.push({ x: actor.x, y: actor.y, fuse: 1.55 });
@@ -17779,7 +18728,7 @@
     castAbilitySlot(slotIdx) {
       if (this.netRole === "client") {
         const me = this.getLocalPlayer();
-        if (!me || me.isGhost) return;
+        if (!me || me.isGhost || (me.drinkTimer || 0) > 0) return;
         const slot = (me.abilities || [])[slotIdx];
         if (!slot || slot.level <= 0 || slot.cd > 0) return;
         const def = ABILITIES_DB[slot.id];
@@ -17792,7 +18741,7 @@
     }
 
     castAbilityFor(actor, slotIdx) {
-      if (!actor || actor.isGhost || actor.alive === false) return;
+      if (!actor || actor.isGhost || actor.alive === false || (actor.drinkTimer || 0) > 0) return;
       const slot = (actor.abilities || [])[slotIdx];
       if (!slot || slot.level <= 0 || slot.cd > 0) return;
       const def = ABILITIES_DB[slot.id];
@@ -17802,7 +18751,45 @@
       const ddMult = actor.ddTimer > 0 ? 2 : 1;
       const lvl = slot.level;
       const room = this.currentRoom;
-      const baseA = Math.atan2(actor.faceY || 1, actor.faceX || 0);
+
+      // Точное направление способности (исправлен баг faceY || 1 при горизонтальном взгляде!)
+      const isMoveDash = slot.id === "mercury_dash" || slot.id === "prism_blink";
+      let dirX = Number.isFinite(actor.faceX) ? actor.faceX : 0;
+      let dirY = Number.isFinite(actor.faceY) ? actor.faceY : 1;
+      if (actor.slot === 0) {
+        const mv = getMoveInput();
+        const sh = getShootInput();
+        if (isMoveDash && (mv.mx !== 0 || mv.my !== 0)) {
+          dirX = mv.mx;
+          dirY = mv.my;
+        } else if (!isMoveDash && (sh.sx !== 0 || sh.sy !== 0)) {
+          dirX = sh.sx;
+          dirY = sh.sy;
+        } else if (isMoveDash && (sh.sx !== 0 || sh.sy !== 0)) {
+          dirX = sh.sx;
+          dirY = sh.sy;
+        }
+      } else {
+        const inp = net.getInput(actor.slot);
+        if (isMoveDash && (inp.mx !== 0 || inp.my !== 0)) {
+          dirX = inp.mx;
+          dirY = inp.my;
+        } else if (!isMoveDash && (inp.sx !== 0 || inp.sy !== 0)) {
+          dirX = inp.sx;
+          dirY = inp.sy;
+        }
+      }
+      const dLen = Math.hypot(dirX, dirY);
+      if (dLen > 0.01) {
+        dirX /= dLen;
+        dirY /= dLen;
+        actor.faceX = dirX;
+        actor.faceY = dirY;
+      } else {
+        dirX = 0;
+        dirY = 1;
+      }
+      const baseA = Math.atan2(dirY, dirX);
       let casted = false;
 
       const findNearestEnemy = (maxJump = 30) => {
@@ -18631,7 +19618,9 @@
       }
 
       if (casted) {
-        actor.mana -= reqMana;
+        actor.shootAnim = Math.max(actor.shootAnim || 0, 0.16);
+        actor.shootHand = -(actor.shootHand || 1);
+        actor.mana = Math.max(0, actor.mana - reqMana);
         const lvlCdFactor = 1 - (lvl - 1) * 0.14;
         const tfCd =
           actor.synergies &&
@@ -18646,7 +19635,7 @@
     usePocketItem() {
       if (this.netRole === "client") {
         const me = this.getLocalPlayer();
-        if (!me || me.isGhost || !me.usableItem) return;
+        if (!me || me.isGhost || (me.drinkTimer || 0) > 0 || !me.usableItem) return;
         net.sendAction("usable");
         sfx.item();
         return;
@@ -18655,7 +19644,7 @@
     }
 
     usePocketItemFor(actor) {
-      if (!actor || actor.alive === false || actor.isGhost) return;
+      if (!actor || actor.alive === false || actor.isGhost || (actor.drinkTimer || 0) > 0) return;
       if (!actor.usableItem) return;
       const u = actor.usableItem;
       const room = this.currentRoom;
@@ -18792,6 +19781,18 @@
     // --- ОБНОВЛЕНИЕ ---
     update(dt) {
       if (this.netRole === "client") {
+        if (this.roomTransition > 0) {
+          this.roomTransition = Math.max(0, this.roomTransition - dt);
+        }
+        if (this.shakeTimer > 0) {
+          this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        }
+        if (this.camKick > 0) {
+          this.camKick = Math.max(0, this.camKick - dt * 5.2);
+        }
+        if (this.lightFlashTimer > 0) {
+          this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
+        }
         if (this.bannerTimer > 0) {
           this.bannerTimer -= dt;
           if (this.bannerTimer <= 0)
@@ -18897,10 +19898,19 @@
       p.stamina = Math.min(p.maxStamina, p.stamina + p.staminaRegen * dt);
       p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * dt);
 
-      if (p.rollTimer > 0) {
-        p.rollTimer -= dt;
+      const pDrinking = this.tickDrinkFor(p, dt);
+      if (pDrinking) {
+        p.vx = 0;
+        p.vy = 0;
+      } else if (p.rollTimer > 0) {
+        p.rollTimer = Math.max(0, p.rollTimer - dt);
         p.vx = p.rollDx * p.speed * 2.15;
         p.vy = p.rollDy * p.speed * 2.15;
+        p.faceX = p.rollDx;
+        p.faceY = p.rollDy;
+        if (Math.random() < dt * 22) {
+          this.spawnParticles(p.x, p.y, "#d8c3a5", 1, 55);
+        }
       } else {
         const { mx, my } = getMoveInput();
         const mlen = Math.hypot(mx, my);
@@ -18942,13 +19952,9 @@
         }
       }
 
-      // Стрельба слезами или зарядка Термолуча
-      const { sx, sy } = getShootInput();
-      if (sx !== 0 || sy !== 0) {
-        const slen = Math.hypot(sx, sy);
-        p.faceX = sx / slen;
-        p.faceY = sy / slen;
-      }
+      // Стрельба зарядами или зарядка Термолуча (во время выпивания Нектара и кувырка стрельба на паузе)
+      const rawSh = pDrinking || p.rollTimer > 0 ? { sx: 0, sy: 0 } : getShootInput();
+      const { sx, sy } = rawSh;
       if (sx !== 0 || sy !== 0) {
         const slen = Math.hypot(sx, sy);
         p.faceX = sx / slen;
@@ -19017,7 +20023,8 @@
           p.shootCd =
             (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP)) *
             (p.hasteTimer > 0 ? 0.8 : 1);
-          p.shootAnim = 0.12;
+          p.shootAnim = 0.16;
+          p.shootHand = -(p.shootHand || 1);
           const baseA = Math.atan2(dy, dx);
           const angles = getShotAngles(p.multiShot);
           const sizeMult =
@@ -21028,6 +22035,7 @@
           e.vx = 0;
           e.vy = 0;
           if (e.hitFlash > 0) e.hitFlash -= dt;
+        if (e.shootAnim > 0) e.shootAnim = Math.max(0, e.shootAnim - dt);
           if (e._orbCd > 0) e._orbCd -= dt;
           if (e._shockCd > 0) e._shockCd -= dt;
         }
@@ -21056,6 +22064,7 @@
         const e = enemySnap[i];
         if (!e || e.hp <= 0 || !room.enemies.includes(e)) continue;
         if (e.hitFlash > 0) e.hitFlash -= dt;
+        if (e.shootAnim > 0) e.shootAnim = Math.max(0, e.shootAnim - dt);
         if (e.slowTimer > 0) e.slowTimer -= dt;
         if (e._orbCd > 0) e._orbCd -= dt;
         if (e._shockCd > 0) e._shockCd -= dt;
@@ -21188,6 +22197,7 @@
           e.shootTimer -= dt * slowMult;
           if (e.shootTimer <= 0) {
             e.shootTimer = 1.65;
+            e.shootAnim = 0.24;
             e.strafeDir *= -1;
             const leadX = target.x + target.vx * 0.22 - e.x;
             const leadY = target.y + target.vy * 0.22 - e.y;
@@ -21210,6 +22220,7 @@
           e.shootTimer -= dt * slowMult;
           if (e.shootTimer <= 0) {
             e.shootTimer = 1.95;
+            e.shootAnim = 0.24;
             e.shotToggle = (e.shotToggle + 1) % 2;
             const dirs =
               e.shotToggle === 0
@@ -21282,6 +22293,7 @@
           e.shootTimer -= dt * slowMult * (e.cdRate || 1);
           if (e.shootTimer <= 0) {
             e.shootTimer = 1.75;
+            e.shootAnim = 0.26;
             e.strafeDir *= -1;
             const baseA = Math.atan2(
               target.y + target.vy * 0.2 - e.y,
@@ -21305,6 +22317,7 @@
           e.shootTimer -= dt * slowMult * (e.cdRate || 1);
           if (e.shootTimer <= 0) {
             e.shootTimer = 1.45;
+            e.shootAnim = 0.26;
             e.shotToggle = (e.shotToggle + 1) % 8;
             const arms = this.floorIndex >= 2 ? 6 : 4;
             const baseOff = e.shotToggle * 0.39;
@@ -23932,6 +24945,15 @@
 
     showDeath(cause) {
       gameState = STATE.DEAD;
+      if (this._hud) {
+        this._hud.prev.bossShown = false;
+        this._hud.prev.bossName = "";
+        this._hud.prev.bossPct = -1;
+        this._hud.bossWrap?.classList.remove("show");
+        if (this._hud.bossFill) this._hud.bossFill.style.width = "0%";
+      } else {
+        document.getElementById("boss-bar-wrap")?.classList.remove("show");
+      }
       this.endAnimKind = "death";
       this.endAnimTimer = 2.6;
       this.endAnimElapsed = 0;
@@ -24008,6 +25030,15 @@
 
     showVictory(end) {
       gameState = STATE.VICTORY;
+      if (this._hud) {
+        this._hud.prev.bossShown = false;
+        this._hud.prev.bossName = "";
+        this._hud.prev.bossPct = -1;
+        this._hud.bossWrap?.classList.remove("show");
+        if (this._hud.bossFill) this._hud.bossFill.style.width = "0%";
+      } else {
+        document.getElementById("boss-bar-wrap")?.classList.remove("show");
+      }
       this.endAnimKind = "victory";
       this.endAnimTimer = 3.4;
       this.endAnimElapsed = 0;
@@ -24603,7 +25634,7 @@
                   color: def.color,
                   icon: null,
                   price: 0,
-                  tag: "КУЗНИЦА ПЕПЛА • ВЫБЕРИ ОДИН ДАР",
+                  tag: "КУЗНИЦА ПЕПЛА",
                 };
               }
             }
@@ -25300,6 +26331,11 @@
       const slots = [];
       for (let i = 0; i < 3; i++) {
         const pipsEl = document.getElementById(`pips-slot-${i}`);
+        const cdEl = document.getElementById(`cd-slot-${i}`);
+        if (cdEl) {
+          cdEl.textContent = "";
+          cdEl.classList.remove("active");
+        }
         slots.push({
           btn: document.getElementById(`btn-ab-slot-${i}`),
           upBtn: document.getElementById(`btn-ab-up-${i}`),
@@ -25308,11 +26344,23 @@
           nameEl: document.getElementById(`name-slot-${i}`),
           lvlEl: document.getElementById(`lvl-slot-${i}`),
           dots: pipsEl ? Array.from(pipsEl.querySelectorAll("span")) : [],
-          cdEl: document.getElementById(`cd-slot-${i}`),
-          prevKey: "",
-          prevCd: "",
+          cdEl,
+          prevKey: null,
+          prevCd: null,
         });
       }
+      const rollCdEl = document.getElementById("cd-roll");
+      if (rollCdEl) {
+        rollCdEl.textContent = "";
+        rollCdEl.classList.remove("active");
+      }
+      const bossWrap = document.getElementById("boss-bar-wrap");
+      const bossName = document.getElementById("boss-name");
+      const bossFill = document.getElementById("boss-hp-fill");
+      if (bossWrap) bossWrap.classList.remove("show");
+      if (bossName) bossName.textContent = "";
+      if (bossFill) bossFill.style.width = "0%";
+
       this._hud = {
         heartsEl: document.getElementById("hud-hearts"),
         staminaBar: document.getElementById("bar-stamina"),
@@ -25330,12 +26378,18 @@
         usableBtn: document.getElementById("btn-ab-usable"),
         usableIcon: document.getElementById("icon-usable"),
         usableName: document.getElementById("name-usable"),
-        rollCdEl: document.getElementById("cd-roll"),
-        bossWrap: document.getElementById("boss-bar-wrap"),
-        bossName: document.getElementById("boss-name"),
-        bossFill: document.getElementById("boss-hp-fill"),
+        rollCdEl,
+        bossWrap,
+        bossName,
+        bossFill,
         slots,
-        prev: {},
+        prev: {
+          bossShown: false,
+          bossName: "",
+          bossPct: -1,
+          rollCdStr: null,
+          usableId: null,
+        },
       };
       return this._hud;
     }
@@ -25351,7 +26405,10 @@
         prev.heartsKey = heartsKey;
         const heartSvg = (fill, stroke) =>
           `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></svg>`;
-        const halfHeartSvg = `<svg class="svg-icon" viewBox="0 0 24 24"><defs><clipPath id="hc"><rect x="0" y="0" width="12" height="24"/></clipPath></defs><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#2a1d20" stroke="#590d22" stroke-width="1.8"/><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="#e63946" clip-path="url(#hc)"/></svg>`;
+        const halfSvg = (fill, emptyFill, stroke) =>
+          `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="${emptyFill}" stroke="${stroke}" stroke-width="1.8"/><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4z" fill="${fill}"/><path d="M12 21s-8-5.2-8-11a5 5 0 0 1 8-4 5 5 0 0 1 8 4c0 5.8-8 11-8 11z" fill="none" stroke="${stroke}" stroke-width="1.8"/></svg>`;
+        const halfHeartSvg = halfSvg("#e63946", "#2a1d20", "#590d22");
+        const halfSoulSvg = halfSvg("#4cc9f0", "#102136", "#023e8a");
         let html = "";
         if (me.isGhost) {
           html = `<span class="ghost-hud-badge">ПРИЗРАК</span>`;
@@ -25363,8 +26420,11 @@
             else if (val === 1) html += halfHeartSvg;
             else html += heartSvg("#2a1d20", "#593c42");
           }
-          for (let i = 0; i < Math.ceil((me.soulHearts || 0) / 2); i++) {
-            html += heartSvg("#4cc9f0", "#023e8a");
+          const soulContainers = Math.ceil((me.soulHearts || 0) / 2);
+          for (let i = 0; i < soulContainers; i++) {
+            const sval = (me.soulHearts || 0) - i * 2;
+            if (sval >= 2) html += heartSvg("#4cc9f0", "#023e8a");
+            else if (sval === 1) html += halfSoulSvg;
           }
           if (me.aegis) {
             html += `<svg class="svg-icon" title="Печать Феникса" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.8"/></svg>`;
@@ -25549,9 +26609,11 @@
         h.rollCdEl.classList.toggle("active", rollCdStr.length > 0);
       }
 
-      const boss = this.currentRoom ? this.currentRoom.enemies.find((e) => e.isBoss) : null;
+      const boss = this.currentRoom
+        ? this.currentRoom.enemies.find((e) => e.isBoss && e.hp > 0)
+        : null;
       if (boss) {
-        if (!prev.bossShown) {
+        if (prev.bossShown !== true) {
           prev.bossShown = true;
           h.bossWrap.classList.add("show");
         }
@@ -25565,9 +26627,12 @@
           prev.bossPct = bPct;
           h.bossFill.style.width = `${bPct}%`;
         }
-      } else if (prev.bossShown) {
+      } else if (prev.bossShown !== false) {
         prev.bossShown = false;
+        prev.bossName = "";
+        prev.bossPct = -1;
         h.bossWrap.classList.remove("show");
+        h.bossFill.style.width = "0%";
       }
     }
   }
@@ -25649,6 +26714,58 @@
     if (nameEl) nameEl.textContent = ch.name;
     if (roleEl) roleEl.textContent = ch.roleClass || ch.tag;
     if (descEl) descEl.textContent = ch.desc || "";
+
+    const statsCard = document.getElementById("menu-hero-stats-card");
+    if (statsCard) {
+      const unlocked = isCharUnlocked(ch.id);
+      const rows = [];
+      if (ch.maxHp > 0) {
+        rows.push([STAT_SVG.heart, "Здоровье", `${fmtHalf(ch.hp)}/${fmtHalf(ch.maxHp)}`]);
+      }
+      if (ch.soulHearts > 0) {
+        rows.push([STAT_SVG.soul, "Души", `${fmtHalf(ch.soulHearts)}`]);
+      }
+      rows.push(
+        [STAT_SVG.dmg, "Урон", ch.damage.toFixed(1)],
+        [STAT_SVG.rate, "Скоростр.", ch.fireRate.toFixed(1)],
+        [STAT_SVG.speed, "Скорость", String(ch.speed)],
+        [STAT_SVG.mana, "Мана", String(ch.mana)],
+        [STAT_SVG.estus, "Нектар", String(ch.estus)],
+        [STAT_SVG.bomb, "Бомбы", String(ch.bombs)],
+      );
+      const statsHtml = rows
+        .map(
+          ([ic, lbl, val]) =>
+            `<div class="mh-stat-cell">${ic}<span class="mh-stat-lbl">${lbl}</span><b class="mh-stat-val">${val}</b></div>`,
+        )
+        .join("");
+
+      const traitsHtml = (ch.tags || [])
+        .map(
+          ([txt, kind]) =>
+            `<span class="hero-trait ${kind === "n" ? "neg" : "pos"}">${escapeTipText(txt)}</span>`,
+        )
+        .join("");
+
+      const skillsHtml = (ch.kit || [])
+        .map((id, idx) => {
+          const ab = ABILITIES_DB[id];
+          if (!ab) return "";
+          return `<div class="mh-skill-pill"><svg class="st-ic" viewBox="0 0 24 24">${ab.svg}</svg><span>${idx + 1}. ${escapeTipText(ab.name)}</span></div>`;
+        })
+        .join("");
+
+      statsCard.innerHTML = `
+        <div class="mh-card-head">
+          <span class="mh-card-title">Характеристики</span>
+          <span class="mh-card-tag">${escapeTipText(ch.tag)}${!unlocked ? " · Закрыт" : ""}</span>
+        </div>
+        ${!unlocked && ch.unlockHint ? `<div class="mh-card-lock">${escapeTipText(ch.unlockHint)}</div>` : ""}
+        <div class="mh-stats-grid">${statsHtml}</div>
+        <div class="mh-traits-row">${traitsHtml}</div>
+        <div class="mh-skills-row">${skillsHtml}</div>
+      `;
+    }
   }
 
   function syncMenuBodyClass() {
@@ -25714,9 +26831,19 @@
 
     let pageCount = 1;
 
-    const getStepPx = () => Math.max(180, vp.clientWidth * 0.86);
+    const getStepPx = () =>
+      viewportId === "char-slider-viewport" && window.innerWidth > 920
+        ? Math.max(240, vp.clientWidth + 14)
+        : Math.max(180, vp.clientWidth * 0.86);
 
     const refresh = () => {
+      if (viewportId === "char-slider-viewport" && window.innerWidth > 920 && vp.clientWidth > 200) {
+        const innerW = Math.max(120, vp.clientWidth - 8);
+        const cardW = Math.floor((innerW - 14 * 3) / 4);
+        vp.style.setProperty("--hero-card-w", `${cardW}px`);
+      } else {
+        vp.style.removeProperty("--hero-card-w");
+      }
       const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
       const canPrev = vp.scrollLeft > 4;
       const canNext = vp.scrollLeft < maxScroll - 4;
@@ -26213,7 +27340,7 @@
         `<span class="hero-stat-chip" data-tip="Скорострельность">${STAT_SVG.rate}<b>${(p.fireRate || 0).toFixed(1)}</b></span>`,
         `<span class="hero-stat-chip" data-tip="Скорость движения">${STAT_SVG.speed}<b>${Math.round(p.speed || 0)}</b></span>`,
         `<span class="hero-stat-chip" data-tip="Шанс крита">${STAT_SVG.crit}<b>${critPct}%</b></span>`,
-        `<span class="hero-stat-chip" data-tip="Фляги Эстуса">${STAT_SVG.estus}<b>${p.estus || 0}/${p.maxEstus || 0}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Нектар Пепла">${STAT_SVG.estus}<b>${p.estus || 0}/${p.maxEstus || 0}</b></span>`,
         `<span class="hero-stat-chip" data-tip="Бомбы отряда">${STAT_SVG.bomb}<b>${window.game.player.bombs || 0}</b></span>`,
         `<span class="hero-stat-chip" data-tip="Монеты отряда">${STAT_SVG.coin}<b>${window.game.player.coins || 0}</b></span>`,
       );
@@ -26459,6 +27586,7 @@
     document.getElementById("death-screen").classList.add("hidden");
     document.getElementById("victory-screen").classList.add("hidden");
     document.getElementById("skill-points-pill")?.classList.add("hidden");
+    document.getElementById("boss-bar-wrap")?.classList.remove("show");
   }
 
   function openMainMenu() {
@@ -27240,7 +28368,7 @@
         <span class="ui-tip-kbd">${mv}</span><span class="ui-tip-desc">Движение</span>
         <span class="ui-tip-kbd">${sh}</span><span class="ui-tip-desc">Стрельба (4 стороны)</span>
         <span class="ui-tip-kbd">${formatKeyCode(keybinds.roll)}</span><span class="ui-tip-desc">Перекат (неуязвимость)</span>
-        <span class="ui-tip-kbd">${formatKeyCode(keybinds.estus)} / ${formatKeyCode(keybinds.bomb)} / ${formatKeyCode(keybinds.usable)}</span><span class="ui-tip-desc">Эстус / Бомба / Карман</span>
+        <span class="ui-tip-kbd">${formatKeyCode(keybinds.estus)} / ${formatKeyCode(keybinds.bomb)} / ${formatKeyCode(keybinds.usable)}</span><span class="ui-tip-desc">Нектар / Бомба / Карман</span>
         <span class="ui-tip-kbd">${abs}</span><span class="ui-tip-desc">Навыки и прокачка</span>
         <span class="ui-tip-kbd">${formatKeyCode(keybinds.map)} / Клик мини-карты</span><span class="ui-tip-desc">Карта этажа</span>
         <span class="ui-tip-kbd">Esc</span><span class="ui-tip-desc">Пауза, инвентарь и меню</span>
