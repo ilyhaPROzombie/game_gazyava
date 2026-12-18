@@ -23,7 +23,7 @@
   };
 
   let gameState = STATE.MENU;
-  let selectedCharId = "isaac";
+  let selectedCharId = "alchemist";
 
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
@@ -185,6 +185,72 @@
     room.pickups.push({ ...pk, x: pos.x, y: pos.y });
   }
 
+  // Жёсткие лимиты ресурсов (исключают раздувание сердец, монет и бомб к финалу)
+  const MAX_RED_HP = 16; // 8 красных сердец
+  const MAX_SOUL_HEARTS_NORMAL = 8; // 4 синих сердца для героев с красным HP
+  const MAX_SOUL_HEARTS_SPIRIT = 14; // 7 синих сердец для чистых духов
+  const MAX_COINS = 45;
+  const MAX_BOMBS = 9;
+  const MAX_ESTUS = 4;
+
+  function getMaxSoulHearts(actor) {
+    return actor && (actor.maxHp || 0) === 0
+      ? MAX_SOUL_HEARTS_SPIRIT
+      : MAX_SOUL_HEARTS_NORMAL;
+  }
+
+  function addSoulHearts(actor, amount) {
+    if (!actor || amount <= 0) return 0;
+    const cap = getMaxSoulHearts(actor);
+    const before = actor.soulHearts || 0;
+    const next = Math.min(cap, before + amount);
+    actor.soulHearts = next;
+    return next - before;
+  }
+
+  function addCoins(player, amount) {
+    if (!player || amount <= 0) return 0;
+    const before = player.coins || 0;
+    const next = Math.min(MAX_COINS, before + amount);
+    player.coins = next;
+    return next - before;
+  }
+
+  function addBombs(player, amount) {
+    if (!player || amount <= 0) return 0;
+    const before = player.bombs || 0;
+    const next = Math.min(MAX_BOMBS, before + amount);
+    player.bombs = next;
+    return next - before;
+  }
+
+  function clampPlayerResources(actor, sharedPlayer = null) {
+    if (!actor) return;
+    if ((actor.maxHp || 0) > MAX_RED_HP) actor.maxHp = MAX_RED_HP;
+    if ((actor.hp || 0) > (actor.maxHp || 0)) actor.hp = actor.maxHp || 0;
+    const sCap = getMaxSoulHearts(actor);
+    if ((actor.soulHearts || 0) > sCap) actor.soulHearts = sCap;
+    if ((actor.soulHearts || 0) < 0) actor.soulHearts = 0;
+    if ((actor.maxEstus || 0) > MAX_ESTUS) actor.maxEstus = MAX_ESTUS;
+    if ((actor.estus || 0) > (actor.maxEstus || 0)) actor.estus = actor.maxEstus || 0;
+    const wallet = sharedPlayer || actor;
+    if (wallet.coins !== undefined) {
+      wallet.coins = clamp(wallet.coins || 0, 0, MAX_COINS);
+    }
+    if (wallet.bombs !== undefined) {
+      wallet.bombs = clamp(wallet.bombs || 0, 0, MAX_BOMBS);
+    }
+  }
+
+  function getTotalItemStacks(stacksObj, ownedSet = null) {
+    if (stacksObj && typeof stacksObj === "object") {
+      let sum = 0;
+      for (const v of Object.values(stacksObj)) sum += Number(v) || 0;
+      if (sum > 0) return sum;
+    }
+    return ownedSet ? ownedSet.size : 0;
+  }
+
   // ====================================================================
   // 2. ПРОЦЕДУРНЫЙ ЗВУК (WEB AUDIO API)
   // ====================================================================
@@ -246,68 +312,393 @@
     return audioCtx;
   }
 
-  function tone(freq, endFreq, dur, type = "sine", gainVal = 0.12) {
-    const volMult = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
-    if (volMult <= 0.001) return;
+  let audioMaster = null;
+  let audioDryBus = null;
+  let audioDelayBus = null;
+  let audioBank = null;
+  const audioLastPlay = new Map();
+
+  function _seedRand(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  // Тёплая челеста / маримба: чистые гармоники с быстрым затуханием обертонов и мягким ударом молоточка
+  function _addWarmNote(out, sr, startSec, freq, durSec, amp, style = "marimba", rnd = Math.random) {
+    const startIdx = Math.floor(startSec * sr);
+    const len = Math.floor(durSec * sr);
+    const harmonics =
+      style === "celesta"
+        ? [
+            [1.0, 1.0, 1.0],
+            [2.0, 0.34, 0.45],
+            [3.0, 0.12, 0.24],
+            [4.0, 0.05, 0.14],
+          ]
+        : style === "glass"
+          ? [
+              [1.0, 1.0, 1.0],
+              [2.0, 0.22, 0.6],
+              [3.0, 0.08, 0.32],
+            ]
+          : [
+              // marimba / kalimba
+              [1.0, 1.0, 1.0],
+              [2.0, 0.18, 0.32],
+              [4.0, 0.09, 0.12],
+            ];
+    const atkSec = style === "glass" ? 0.014 : 0.004;
+    const decBase = Math.max(0.03, durSec * 0.34);
+
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= out.length) break;
+      const t = i / sr;
+      const atk = Math.min(1, t / atkSec);
+      const tail = Math.min(1, (len - i) / (sr * 0.025));
+      let s = 0;
+      for (let h = 0; h < harmonics.length; h++) {
+        const [mult, weight, dMul] = harmonics[h];
+        const f = freq * mult;
+        if (f > sr * 0.42) continue;
+        s += Math.sin(2 * Math.PI * f * t) * weight * Math.exp(-t / (decBase * dMul));
+      }
+      // Едва заметный деревянный/войлочный щелчок молоточка в первые 3 мс
+      if (style !== "glass" && t < 0.0035) {
+        s += (rnd() * 2 - 1) * 0.12 * (1 - t / 0.0035);
+      }
+      out[idx] += s * amp * atk * tail;
+    }
+  }
+
+  // Плавный сглаженный фоли-шум (2-полюсный низкочастотный / полосовой фильтр без резкого свиста)
+  function _addSoftNoise(out, sr, startSec, durSec, fLow, fHigh, amp, atkSec = 0.006, rnd = Math.random) {
+    const startIdx = Math.floor(startSec * sr);
+    const len = Math.floor(durSec * sr);
+    let lp1 = 0, lp2 = 0, hpLp = 0;
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= out.length) break;
+      const u = i / Math.max(1, len);
+      const t = i / sr;
+      const w = rnd() * 2 - 1;
+      const fcHi = clamp(fHigh * (1 - u * 0.45), 80, sr * 0.35);
+      const aHi = 1 - Math.exp((-2 * Math.PI * fcHi) / sr);
+      lp1 += aHi * (w - lp1);
+      lp2 += aHi * (lp1 - lp2);
+
+      let sig = lp2;
+      if (fLow > 25) {
+        const aLo = 1 - Math.exp((-2 * Math.PI * clamp(fLow, 25, fcHi * 0.8)) / sr);
+        hpLp += aLo * (lp2 - hpLp);
+        sig = lp2 - hpLp;
+      }
+
+      const atk = Math.min(1, t / Math.max(0.002, atkSec));
+      const rel = Math.pow(Math.max(0, 1 - u), 1.65);
+      out[idx] += sig * amp * atk * rel;
+    }
+  }
+
+  // Плотный короткий ударный импульс (body thump) с плавным спадом частоты
+  function _addBodyThump(out, sr, startSec, durSec, fStart, fEnd, amp) {
+    const startIdx = Math.floor(startSec * sr);
+    const len = Math.floor(durSec * sr);
+    let phase = 0;
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= out.length) break;
+      const u = i / Math.max(1, len);
+      const t = i / sr;
+      const f = fEnd + (fStart - fEnd) * Math.exp(-u * 5.2);
+      phase += (2 * Math.PI * f) / sr;
+      const env = Math.min(1, t / 0.003) * Math.exp(-u * 4.4);
+      out[idx] += Math.sin(phase) * amp * env;
+    }
+  }
+
+  function _bakeBuf(ac, durSec, fn) {
+    const sr = ac.sampleRate;
+    const len = Math.max(64, Math.ceil(durSec * sr));
+    const buf = ac.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    fn(data, sr);
+    // Нормализация при необходимости и мягкое ограничение без искажений
+    let peak = 0;
+    for (let i = 0; i < len; i++) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+    }
+    const norm = peak > 0.88 ? 0.88 / peak : 1;
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.tanh(data[i] * norm);
+    }
+    return buf;
+  }
+
+  function _initAudioEngine(ac) {
+    if (audioMaster && audioBank) return;
+    // Чистая мастер-шина: мягкий компрессор + очень деликатное эхо только для мелодических событий
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 18;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.12;
+    comp.connect(ac.destination);
+
+    const dry = ac.createGain();
+    dry.gain.value = 0.96;
+    dry.connect(comp);
+
+    // Аккуратное мягкое эхо (95 мс, срезанное сверху на 1800 Гц) — без грязного «ведра»
+    const delIn = ac.createGain();
+    delIn.gain.value = 0.22;
+    const del = ac.createDelay(0.25);
+    del.delayTime.value = 0.095;
+    const delFlt = ac.createBiquadFilter();
+    delFlt.type = "lowpass";
+    delFlt.frequency.value = 1800;
+    const delFb = ac.createGain();
+    delFb.gain.value = 0.22;
+    delIn.connect(del);
+    del.connect(delFlt);
+    delFlt.connect(comp);
+    delFlt.connect(delFb);
+    delFb.connect(del);
+
+    audioMaster = comp;
+    audioDryBus = dry;
+    audioDelayBus = delIn;
+
+    const rnd = _seedRand(9042);
+    audioBank = {
+      // 1. Выстрел слезой: сверхкороткий мягкий воздушный «чпок» (не утомляет даже при высокой скорострельности)
+      tear: _bakeBuf(ac, 0.055, (d, sr) => {
+        _addBodyThump(d, sr, 0, 0.042, 370, 175, 0.22);
+        _addSoftNoise(d, sr, 0, 0.036, 420, 1350, 0.24, 0.003, rnd);
+      }),
+
+      // 2. Попадание по врагу: сухой, чёткий и мягкий «тук» (дерево/кожа, без резины и писка)
+      hit: _bakeBuf(ac, 0.07, (d, sr) => {
+        _addBodyThump(d, sr, 0, 0.052, 175, 68, 0.34);
+        _addSoftNoise(d, sr, 0, 0.04, 240, 1100, 0.32, 0.002, rnd);
+      }),
+
+      // 3. Крит: плотный удар + чистая хрустальная квинта (сразу читается)
+      crit: _bakeBuf(ac, 0.24, (d, sr) => {
+        _addBodyThump(d, sr, 0, 0.06, 195, 72, 0.34);
+        _addWarmNote(d, sr, 0.004, 880, 0.16, 0.24, "celesta", rnd);
+        _addWarmNote(d, sr, 0.016, 1318.51, 0.2, 0.22, "celesta", rnd);
+      }),
+
+      // 4. Урон по герою: глухой сердечный импульс + приглушённый удар по доспеху
+      hurt: _bakeBuf(ac, 0.22, (d, sr) => {
+        _addBodyThump(d, sr, 0, 0.18, 108, 42, 0.5);
+        _addSoftNoise(d, sr, 0, 0.12, 80, 480, 0.38, 0.004, rnd);
+        _addWarmNote(d, sr, 0.008, 185, 0.13, 0.14, "marimba", rnd);
+      }),
+
+      // 5. Монета: чистый, узнаваемый и тёплый двойной перезвон челесты (B5 -> E6, приятно слушать)
+      coin: _bakeBuf(ac, 0.34, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 987.77, 0.14, 0.34, "celesta", rnd);
+        _addWarmNote(d, sr, 0.058, 1318.51, 0.26, 0.38, "celesta", rnd);
+      }),
+
+      // 6. Артефакт: благородная тёплая мелодия на челесте/маримбе (Ре-мажор 9)
+      item: _bakeBuf(ac, 0.78, (d, sr) => {
+        const notes = [
+          [0.0, 587.33, 0.34],
+          [0.075, 739.99, 0.36],
+          [0.15, 880.0, 0.42],
+          [0.23, 1174.66, 0.52],
+        ];
+        for (const [st, f, dur] of notes) {
+          _addWarmNote(d, sr, st, f, dur, 0.26, "celesta", rnd);
+          _addWarmNote(d, sr, st, f * 0.5, dur * 0.85, 0.14, "marimba", rnd);
+        }
+      }),
+
+      // 7. Перекат: тихий и естественный взмах плаща + лёгкий шаг
+      roll: _bakeBuf(ac, 0.19, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.13, 240, 1150, 0.32, 0.022, rnd);
+        _addBodyThump(d, sr, 0.075, 0.06, 95, 48, 0.16);
+      }),
+
+      // 8. Эстус: мягкий хлопок пробки + тёплый восходящий аккорд исцеления
+      estus: _bakeBuf(ac, 0.58, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.038, 420, 210, 0.2);
+        _addWarmNote(d, sr, 0.045, 523.25, 0.28, 0.22, "glass", rnd);
+        _addWarmNote(d, sr, 0.11, 659.25, 0.32, 0.24, "glass", rnd);
+        _addWarmNote(d, sr, 0.18, 783.99, 0.38, 0.26, "celesta", rnd);
+      }),
+
+      // 9. Красное сердце: мягкий тёплый двойной тон маримбы (F4 -> A4)
+      heart: _bakeBuf(ac, 0.32, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 349.23, 0.18, 0.34, "marimba", rnd);
+        _addWarmNote(d, sr, 0.075, 440.0, 0.23, 0.34, "marimba", rnd);
+      }),
+
+      // 10. Сердце души: нежный воздушный стеклянный аккорд (E5 + B5)
+      soulHeart: _bakeBuf(ac, 0.46, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 659.25, 0.34, 0.26, "glass", rnd);
+        _addWarmNote(d, sr, 0.065, 987.77, 0.38, 0.24, "glass", rnd);
+      }),
+
+      // 11. Постановка бомбы: плотный щелчок постановки + тихий фитиль
+      bombPlace: _bakeBuf(ac, 0.26, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.055, 130, 56, 0.32);
+        _addSoftNoise(d, sr, 0.025, 0.21, 900, 2400, 0.18, 0.015, rnd);
+      }),
+
+      // 12. Взрыв бомбы/бочки: чистый кинематографичный низкий «бум» без режущего треска
+      bombExplode: _bakeBuf(ac, 0.56, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.42, 88, 26, 0.56);
+        _addSoftNoise(d, sr, 0.0, 0.48, 45, 560, 0.48, 0.006, rnd);
+        _addSoftNoise(d, sr, 0.02, 0.22, 320, 1200, 0.18, 0.01, rnd);
+      }),
+
+      // 13. Сундук: мягкий щелчок замка + три радостные ноты сокровища
+      chest: _bakeBuf(ac, 0.48, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.045, 220, 110, 0.24);
+        _addSoftNoise(d, sr, 0.0, 0.05, 300, 900, 0.2, 0.004, rnd);
+        _addWarmNote(d, sr, 0.055, 783.99, 0.18, 0.26, "celesta", rnd);
+        _addWarmNote(d, sr, 0.125, 987.77, 0.2, 0.28, "celesta", rnd);
+        _addWarmNote(d, sr, 0.195, 1174.66, 0.27, 0.3, "celesta", rnd);
+      }),
+
+      // 14. Защитный барьер / Набат: глубокий тёплый аккорд-резонанс
+      bkb: _bakeBuf(ac, 0.62, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 220.0, 0.56, 0.3, "glass", rnd);
+        _addWarmNote(d, sr, 0.012, 329.63, 0.52, 0.22, "glass", rnd);
+        _addWarmNote(d, sr, 0.024, 440.0, 0.44, 0.16, "celesta", rnd);
+      }),
+
+      // 15. Магический/электрический разряд: чистый быстрый свуш + мягкий щелчок
+      finger: _bakeBuf(ac, 0.26, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.12, 320, 95, 0.26);
+        _addSoftNoise(d, sr, 0.0, 0.18, 650, 2200, 0.3, 0.005, rnd);
+        _addWarmNote(d, sr, 0.01, 587.33, 0.16, 0.16, "celesta", rnd);
+      }),
+
+      // 16. Луч Горнила: ровный бархатный гул пламени (приятный, не жужжит)
+      brimstone: _bakeBuf(ac, 0.5, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.45, 140, 1050, 0.44, 0.028, rnd);
+        _addBodyThump(d, sr, 0.0, 0.42, 92, 58, 0.28);
+      }),
+
+      // 17. Секретная комната: таинственная мелодия на челесте
+      secret: _bakeBuf(ac, 0.85, (d, sr) => {
+        [587.33, 739.99, 880.0, 1108.73].forEach((f, idx) => {
+          _addWarmNote(d, sr, idx * 0.095, f, 0.44, 0.26, "celesta", rnd);
+        });
+      }),
+
+      // 18. Повышение уровня: светлый мягкий мажорный перелив
+      levelUp: _bakeBuf(ac, 0.9, (d, sr) => {
+        [523.25, 659.25, 783.99, 987.77, 1174.66].forEach((f, idx) => {
+          _addWarmNote(d, sr, idx * 0.068, f, 0.46, 0.24, "celesta", rnd);
+        });
+      }),
+
+      // 19. Закрытие дверей: глухой сдвиг тяжёлого камня
+      doorClose: _bakeBuf(ac, 0.28, (d, sr) => {
+        _addBodyThump(d, sr, 0.02, 0.2, 86, 38, 0.38);
+        _addSoftNoise(d, sr, 0.0, 0.22, 60, 380, 0.32, 0.015, rnd);
+      }),
+
+      // 20. Открытие дверей: мягкий откат камня + лёгкий деревянный щелчок
+      doorOpen: _bakeBuf(ac, 0.3, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.2, 90, 460, 0.22, 0.025, rnd);
+        _addWarmNote(d, sr, 0.04, 392.0, 0.16, 0.2, "marimba", rnd);
+        _addWarmNote(d, sr, 0.105, 523.25, 0.19, 0.18, "marimba", rnd);
+      }),
+    };
+  }
+
+  function _playSample(name, gainVal = 0.65, rateJitter = 0.05, delaySend = 0, minGapMs = 0) {
+    const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
+    if (vol <= 0.001) return;
+    if (minGapMs > 0) {
+      const nowMs = performance.now();
+      const last = audioLastPlay.get(name) || 0;
+      if (nowMs - last < minGapMs) return;
+      audioLastPlay.set(name, nowMs);
+    }
     const ac = ensureAudio();
     if (!ac) return;
     try {
+      _initAudioEngine(ac);
+      const buf = audioBank && audioBank[name];
+      if (!buf) return;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      if (rateJitter > 0) {
+        src.playbackRate.value = 1 + (Math.random() * 2 - 1) * rateJitter;
+      }
+      const gDry = ac.createGain();
+      gDry.gain.value = gainVal * vol;
+      src.connect(gDry);
+      gDry.connect(audioDryBus);
+      if (delaySend > 0 && audioDelayBus) {
+        const gDel = ac.createGain();
+        gDel.gain.value = gainVal * vol * delaySend;
+        src.connect(gDel);
+        gDel.connect(audioDelayBus);
+      }
+      src.start(ac.currentTime);
+    } catch (e) {}
+  }
+
+  function tone(freq, endFreq, dur, type = "sine", gainVal = 0.06) {
+    const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
+    if (vol <= 0.001) return;
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      _initAudioEngine(ac);
       const now = ac.currentTime;
       const osc = ac.createOscillator();
       const g = ac.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(freq, now);
-      if (endFreq !== freq)
-        osc.frequency.exponentialRampToValueAtTime(
-          Math.max(20, endFreq),
-          now + dur,
-        );
-      g.gain.setValueAtTime(gainVal * volMult, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.frequency.setValueAtTime(Math.max(30, freq), now);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + dur);
+      }
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gainVal * vol, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0006, now + dur);
       osc.connect(g);
-      g.connect(ac.destination);
+      g.connect(audioDryBus);
       osc.start(now);
-      osc.stop(now + dur);
+      osc.stop(now + dur + 0.02);
     } catch (e) {}
   }
 
   const sfx = {
-    tear: () => tone(520, 290, 0.08, "triangle", 0.09),
-    brimstone: () => {
-      tone(170, 62, 0.42, "sawtooth", 0.16);
-      tone(340, 110, 0.36, "square", 0.09);
-    },
-    hit: () => tone(210, 95, 0.07, "square", 0.08),
-    crit: () => tone(740, 320, 0.14, "sawtooth", 0.11),
-    hurt: () => tone(180, 65, 0.22, "sawtooth", 0.16),
-    coin: () => tone(880, 1320, 0.09, "sine", 0.11),
-    item: () => {
-      tone(440, 440, 0.12, "triangle", 0.12);
-      setTimeout(() => tone(660, 660, 0.14, "triangle", 0.12), 90);
-      setTimeout(() => tone(880, 1100, 0.22, "triangle", 0.13), 180);
-    },
-    roll: () => tone(190, 90, 0.14, "sine", 0.1),
-    estus: () => tone(360, 720, 0.25, "sine", 0.12),
-    bkb: () => tone(280, 560, 0.3, "triangle", 0.14),
-    finger: () => tone(640, 80, 0.32, "sawtooth", 0.17),
-    bombExplode: () => tone(110, 32, 0.35, "sawtooth", 0.2),
-    secret: () => {
-      tone(392, 392, 0.1, "triangle", 0.12);
-      setTimeout(() => tone(523, 523, 0.1, "triangle", 0.12), 100);
-      setTimeout(() => tone(659, 784, 0.28, "triangle", 0.14), 200);
-    },
-    levelUp: () => {
-      tone(523, 784, 0.16, "sine", 0.13);
-      setTimeout(() => tone(784, 1046, 0.24, "sine", 0.13), 120);
-    },
-    doorClose: () => {
-      tone(135, 48, 0.16, "sawtooth", 0.15);
-      setTimeout(() => tone(80, 35, 0.14, "square", 0.12), 45);
-    },
-    doorOpen: () => {
-      tone(160, 290, 0.15, "triangle", 0.12);
-      setTimeout(() => tone(290, 420, 0.18, "triangle", 0.11), 90);
-    },
+    tear: () => _playSample("tear", 0.44, 0.09, 0.0, 42),
+    brimstone: () => _playSample("brimstone", 0.6, 0.04, 0.14, 90),
+    hit: () => _playSample("hit", 0.5, 0.11, 0.0, 34),
+    crit: () => _playSample("crit", 0.58, 0.05, 0.12, 36),
+    hurt: () => _playSample("hurt", 0.66, 0.04, 0.0, 90),
+    coin: () => _playSample("coin", 0.56, 0.04, 0.16, 30),
+    item: () => _playSample("item", 0.66, 0.01, 0.32, 90),
+    roll: () => _playSample("roll", 0.48, 0.08, 0.0, 65),
+    estus: () => _playSample("estus", 0.62, 0.02, 0.24, 90),
+    heart: () => _playSample("heart", 0.56, 0.03, 0.14, 45),
+    soulHeart: () => _playSample("soulHeart", 0.56, 0.03, 0.26, 45),
+    bombPlace: () => _playSample("bombPlace", 0.54, 0.05, 0.0, 65),
+    chest: () => _playSample("chest", 0.62, 0.02, 0.22, 70),
+    bkb: () => _playSample("bkb", 0.6, 0.02, 0.28, 90),
+    finger: () => _playSample("finger", 0.56, 0.06, 0.12, 55),
+    bombExplode: () => _playSample("bombExplode", 0.72, 0.05, 0.14, 65),
+    secret: () => _playSample("secret", 0.66, 0.01, 0.36, 100),
+    levelUp: () => _playSample("levelUp", 0.66, 0.01, 0.32, 100),
+    doorClose: () => _playSample("doorClose", 0.58, 0.04, 0.08, 80),
+    doorOpen: () => _playSample("doorOpen", 0.56, 0.04, 0.14, 80),
   };
 
   const ICON_SOUND_ON =
@@ -359,152 +750,452 @@
   // 3. БАЗЫ ДАННЫХ: СПОСОБНОСТИ, КАРМАННЫЕ ПРЕДМЕТЫ, ГЕРОИ, ЭТАЖИ, ПРЕДМЕТЫ
   // ====================================================================
   const ABILITIES_DB = {
-    bkb: {
-      id: "bkb",
-      name: "BKB",
-      fullName: "Black King Bar",
-      mana: 35,
-      cd: 12.5,
+    // --- 1. СОЛЬВЕР (АЛХИМИК) ---
+    acid_flask: {
+      id: "acid_flask",
+      name: "Кислота",
+      fullName: "Кислотная колба",
+      mana: 30,
+      cd: 7.0,
+      color: "#80ed99",
+      svg: '<path d="M9 3h6v4l4 8a4 4 0 0 1-3.6 6H8.6A4 4 0 0 1 5 15l4-8V3z" fill="#38b000" stroke="#ccff33" stroke-width="1.6"/><circle cx="11" cy="14" r="1.6" fill="#ccff33"/><circle cx="14.5" cy="16.5" r="1.2" fill="#ccff33"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Бросает колбу в ближайшего врага: взрыв по области, сильный яд и разъедание брони."
+          : lvl === 2
+            ? "Урон и радиус +45%, дольше отравление всех задетых врагов."
+            : "Урон +90% и разлёт 4 кислотных брызг вокруг места взрыва!",
+    },
+    mercury_dash: {
+      id: "mercury_dash",
+      name: "Ртуть",
+      fullName: "Ртутный сдвиг",
+      mana: 26,
+      cd: 6.5,
+      color: "#a8dadc",
+      svg: '<path d="M4 12h12m-4-5l6 5-6 5" fill="none" stroke="#a8dadc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="12" r="2.2" fill="#80ed99"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Мгновенный рывок вперёд сквозь снаряды; оставляет ядовитую вспышку позади."
+          : lvl === 2
+            ? "Дальше рывок, шире ядовитый взрыв и ускорение шага на 3с."
+            : "Стирает снаряды на старте и финише, травит врагов и даёт +0.5с неуязвимости!",
+    },
+    philosopher_transmute: {
+      id: "philosopher_transmute",
+      name: "Алембик",
+      fullName: "Трансмутация",
+      mana: 36,
+      cd: 10.5,
       color: "#ffd166",
-      svg: '<path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#fff3b0" stroke-width="1.4"/>',
+      svg: '<circle cx="12" cy="12" r="8" fill="none" stroke="#ffd166" stroke-width="2"/><polygon points="12,5 18,16 6,16" fill="rgba(255,209,102,0.35)" stroke="#fff3b0" stroke-width="1.5"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Золотой щит на 4.2с: уничтожает вражеские снаряды и защищает от шипов."
+          ? "Превращает вражеские снаряды вокруг в монеты (+1$) и ману, раня ближайших врагов."
           : lvl === 2
-            ? "Щит на 5.5с, меньше КД и +20% к скорости движения."
-            : "Щит на 7с, быстрый КД, +30% скорости и отталкивающая волна!",
+            ? "Огромный радиус, +50% урона и двойная выгода маны за снаряды."
+            : "Если поглощено 4+ снаряда — восстанавливает +0.5 сердца (или души)!",
     },
-    finger: {
-      id: "finger",
-      name: "Finger",
-      fullName: "Finger of Death",
-      mana: 48,
+
+    // --- 2. БАСТИОН (СТРАЖ КОЛОКОЛА) ---
+    bell_aegis: {
+      id: "bell_aegis",
+      name: "Набат",
+      fullName: "Покров Набата",
+      mana: 34,
+      cd: 12.0,
+      color: "#e9c46a",
+      svg: '<path d="M12 3a6 6 0 0 1 6 6v5l2 2H4l2-2V9a6 6 0 0 1 6-6z" fill="#e9c46a" stroke="#fff3b0" stroke-width="1.5"/><circle cx="12" cy="19" r="2" fill="#f4a261"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Бронзовый барьер на 3.8с: сносит вражеские снаряды и защищает от шипов."
+          : lvl === 2
+            ? "Барьер на 5.0с и +20% скорости движения под куполом."
+            : "Барьер на 6.2с, +30% скорости и отбрасывающая ударная волна!",
+    },
+    iron_toll: {
+      id: "iron_toll",
+      name: "Звон",
+      fullName: "Погребальный звон",
+      mana: 32,
+      cd: 8.0,
+      color: "#f4a261",
+      svg: '<circle cx="12" cy="12" r="4" fill="#f4a261"/><circle cx="12" cy="12" r="8" fill="none" stroke="#ffd166" stroke-width="2" stroke-dasharray="4 3"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Тяжёлая звуковая волна вокруг героя: урон, отброс и замедление врагов."
+          : lvl === 2
+            ? "Больше радиус (260), урон +50% и снос всех снарядов в зоне."
+            : "Сокрушительный звон (320): пробивает броню и сбивает снаряды по всей арене!",
+    },
+    bastion_oath: {
+      id: "bastion_oath",
+      name: "Бастион",
+      fullName: "Удар Твердыни",
+      mana: 28,
+      cd: 6.0,
+      color: "#adb5bd",
+      svg: '<polygon points="12,3 20,8 17,20 7,20 4,8" fill="#8d99ae" stroke="#e9c46a" stroke-width="1.8"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Запускает 3 тяжёлых резонансных валуна веером с сильным отбрасыванием."
+          : lvl === 2
+            ? "5 пробивающих валунов с повышенным уроном и разрушением брони."
+            : "7 тяжёлых валунов и мгновенный заряд Контратаки!",
+    },
+
+    // --- 3. ХРОНАР (ЧАСОВЩИК) ---
+    time_snare: {
+      id: "time_snare",
+      name: "Стазис",
+      fullName: "Хроностазис",
+      mana: 38,
+      cd: 11.5,
+      color: "#72efdd",
+      svg: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="#72efdd" stroke-width="2"/><path d="M12 7v5l3.5 2.5" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Останавливает время для всех врагов на 2.2с и замедляет их после выхода."
+          : lvl === 2
+            ? "Заморозка на 3.1с и уничтожение всех вражеских снарядов в комнате."
+            : "Заморозка на 4.0с, снос снарядов и временной урон по всем врагам!",
+    },
+    pendulum_ray: {
+      id: "pendulum_ray",
+      name: "Маятник",
+      fullName: "Луч Маятника",
+      mana: 34,
+      cd: 7.5,
+      color: "#ffd166",
+      svg: '<path d="M12 3v12" stroke="#ffd166" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17" r="4" fill="#4cc9f0" stroke="#ffd166" stroke-width="1.6"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Золотой часовой луч через всю комнату в сторону прицела."
+          : lvl === 2
+            ? "Более широкий луч с пробитием брони и +45% урона."
+            : "Тройной веер золотых лучей, разрезающий всю комнату!",
+    },
+    clock_rewind: {
+      id: "clock_rewind",
+      name: "Откат",
+      fullName: "Перемотка времени",
+      mana: 28,
       cd: 9.0,
-      color: "#ff2a5f",
-      svg: '<path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#ff2a5f" stroke="#ffb3c6" stroke-width="1.3"/>',
+      color: "#90e0ef",
+      svg: '<path d="M7 8a7 7 0 1 1-1.5 7.5" fill="none" stroke="#90e0ef" stroke-width="2.2" stroke-linecap="round"/><path d="M4 5v5h5" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Алый разряд молнии по ближайшему врагу (огромный урон)."
+          ? "Возвращает героя на позицию 2с назад, восполняя выносливость и взрывая точку старта."
           : lvl === 2
-            ? "Урон +45% и разряд бьёт по области вокруг цели!"
-            : "Сокрушительный урон +90%, большой радиус взрыва и сниженный КД!",
+            ? "Сильнее временной взрыв, снос снарядов и сброс КД переката."
+            : "Сбрасывает КД переката, сносит снаряды и даёт 0.7с неуязвимости +25 маны!",
     },
-    shiva: {
-      id: "shiva",
-      name: "Shiva",
-      fullName: "Shiva's Guard",
+
+    // --- 4. ПИРИЯ (СТЕКЛОДУВ ПЕПЛА) ---
+    molten_lance: {
+      id: "molten_lance",
+      name: "Стекло",
+      fullName: "Копьё Расплава",
+      mana: 28,
+      cd: 5.8,
+      color: "#ff7b00",
+      svg: '<path d="M4 20L20 4m-7 0h7v7" fill="none" stroke="#ff7b00" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15" cy="9" r="2.2" fill="#ffe066"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Пробивающее копьё жидкого стекла: поджигает врагов и взрывается у стены."
+          : lvl === 2
+            ? "Запускает 3 раскалённых копья веером с поджогом."
+            : "5 огненных копий с гарантированным критом и взрывами!",
+    },
+    cinder_ring: {
+      id: "cinder_ring",
+      name: "Горн",
+      fullName: "Кольцо Горна",
+      mana: 34,
+      cd: 8.5,
+      color: "#ff595e",
+      svg: '<circle cx="12" cy="12" r="5" fill="#ff595e"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3" stroke="#ffd166" stroke-width="1.8" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Разбрасывает 8 раскалённых осколков стекла вокруг и поджигает ближайших врагов."
+          : lvl === 2
+            ? "12 рикошетящих осколков и уничтожение вражеских снарядов рядом."
+            : "16 огненных осколков с двойным рикошетом и взрывной волной!",
+    },
+    kiln_overdrive: {
+      id: "kiln_overdrive",
+      name: "Закалка",
+      fullName: "Перекал Горнила",
+      mana: 42,
+      cd: 13.0,
+      color: "#ffb703",
+      svg: '<path d="M12 2c3.5 4.2 6.5 7 6.5 11.5a6.5 6.5 0 1 1-13 0c0-3 1.5-5.5 3-7.5 0 2 1 3 2.5 3.5-.5-2.5 0-5 1-7.5z" fill="#ff7b00" stroke="#ffe066" stroke-width="1.4"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "На 4.5с даёт двойной урон и вспышку жара вокруг героя."
+          : lvl === 2
+            ? "Двойной урон на 6.0с, ускорение шага и поджог врагов рядом."
+            : "Двойной урон и ускорение на 7.5с + мощный взрыв пепла вокруг!",
+    },
+
+    // --- 5. ВЕРЕСК (ТКАЧ ТЕРНИЙ) ---
+    briar_volley: {
+      id: "briar_volley",
+      name: "Тернии",
+      fullName: "Залп Терний",
+      mana: 26,
+      cd: 5.5,
+      color: "#70e000",
+      svg: '<path d="M4 18L19 5M8 10l4 1M13 6l4 1M10 15l4 1" stroke="#70e000" stroke-width="2.2" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Выпускает веер из 5 колючих шипов, отравляющих врагов."
+          : lvl === 2
+            ? "7 пробивающих шипов с повышенным уроном и долгим ядом."
+            : "9 самонаводящихся пробивающих шипов с разъеданием брони!",
+    },
+    spore_bloom: {
+      id: "spore_bloom",
+      name: "Споры",
+      fullName: "Цветение Спор",
+      mana: 34,
+      cd: 8.5,
+      color: "#b5e48c",
+      svg: '<circle cx="12" cy="12" r="4" fill="#70e000"/><circle cx="7" cy="7" r="2.2" fill="#d9ed92"/><circle cx="17" cy="8" r="2" fill="#d9ed92"/><circle cx="8" cy="17" r="2" fill="#d9ed92"/><circle cx="17" cy="16" r="2.2" fill="#d9ed92"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Взрывает споровый бутон под ближайшим врагом: яд и замедление по области."
+          : lvl === 2
+            ? "Взрывает 2 бутона под разными врагами с +40% урона."
+            : "Взрывает 3 бутона, разрушает броню и замедляет всю группу!",
+    },
+    root_carapace: {
+      id: "root_carapace",
+      name: "Кора",
+      fullName: "Панцирь Корней",
+      mana: 38,
+      cd: 12.5,
+      color: "#52b788",
+      svg: '<path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" fill="#2d6a4f" stroke="#95d5b2" stroke-width="1.8"/><path d="M12 7v9M9 11l3-2 3 2" stroke="#d8f3dc" stroke-width="1.6" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Окружает героя щитом Святой мантии на 1 удар и ускоряет регенерацию на 5с."
+          : lvl === 2
+            ? "Щит мантии, регенерация 7с и кольцевой выброс 6 шипов."
+            : "Щит мантии, регенерация 9с, снос снарядов и 10 ядовитых шипов!",
+    },
+
+    // --- 6. МИРАЖ (ЗЕРКАЛЬЩИК) ---
+    prism_blink: {
+      id: "prism_blink",
+      name: "Блик",
+      fullName: "Зеркальный блик",
+      mana: 26,
+      cd: 6.0,
+      color: "#34d399",
+      svg: '<polygon points="12,3 20,12 12,21 4,12" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="#fff"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Телепорт вперёд с зарядом Контратаки (суперкрит) и взрывом на старте."
+          : lvl === 2
+            ? "Дальше телепорт, 4 хрустальных осколка и 0.45с неуязвимости."
+            : "6 самонаводящихся осколков, 0.7с неуязвимости и заряд Контратаки!",
+    },
+    shard_fan: {
+      id: "shard_fan",
+      name: "Осколки",
+      fullName: "Веер Зеркал",
+      mana: 30,
+      cd: 6.5,
+      color: "#6ee7b7",
+      svg: '<path d="M12 19L5 5l5 7 2-8 2 8 5-7-7 14z" fill="#6ee7b7" stroke="#065f46" stroke-width="1.2"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Выпускает 6 рикошетящих зеркальных клинков с высоким шансом крита."
+          : lvl === 2
+            ? "9 клинков с двойным рикошетом и повышенным уроном."
+            : "12 пробивающих зеркальных клинков с гарантированным критом!",
+    },
+    refraction: {
+      id: "refraction",
+      name: "Сдвиг",
+      fullName: "Преломление света",
+      mana: 34,
+      cd: 11.0,
+      color: "#a7f3d0",
+      svg: '<circle cx="9" cy="12" r="5.5" fill="none" stroke="#6ee7b7" stroke-width="2"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="#f5c451" stroke-width="2"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "На 4.5с даёт +40% уклонения, ускорение и сносит снаряды рядом."
+          : lvl === 2
+            ? "Действует 6.0с, заряжает Контратаку и отбрасывает врагов."
+            : "Действует 7.5с, сносит снаряды, заряжает Контратаку и восполняет 50% выносл.!",
+    },
+
+    // --- 7. ГРОМОБОЙ (МЕХАНИК ИСКР) ---
+    arc_pylon: {
+      id: "arc_pylon",
+      name: "Разряд",
+      fullName: "Дуговой разряд",
+      mana: 34,
+      cd: 7.5,
+      color: "#38bdf8",
+      svg: '<path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.3"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Бьёт цепной молнией по 3 ближайшим врагам с высоким уроном."
+          : lvl === 2
+            ? "Поражает до 5 врагов, урон +45% и короткое замедление."
+            : "Поражает до 7 врагов, урон +90%, пробивает броню и оглушает!",
+    },
+    magnetic_pulse: {
+      id: "magnetic_pulse",
+      name: "Магнит",
+      fullName: "Магнитный импульс",
       mana: 32,
       cd: 8.5,
-      color: "#72efdd",
-      svg: '<circle cx="12" cy="12" r="8" fill="none" stroke="#72efdd" stroke-width="2.2"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18" stroke="#caf0f8" stroke-width="1.4"/>',
+      color: "#60a5fa",
+      svg: '<path d="M6 5v7a6 6 0 0 0 12 0V5" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/><path d="M4 5h4M16 5h4" stroke="#f5c451" stroke-width="2.4" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Ледяная волна вокруг героя: наносит урон, замедляет врагов и сносит снаряды."
+          ? "Стягивает врагов к центру разряда и бьёт током по области."
           : lvl === 2
-            ? "Больше радиус (265), урон +50% и долгое замораживание."
-            : "Огромная волна (335), двойной урон и пробивание брони!",
+            ? "Сильнее стяжка, шире радиус и снос вражеских снарядов."
+            : "Мощная стяжка всей комнаты, двойной разряд и пробитие брони!",
     },
-    meteor: {
-      id: "meteor",
-      name: "Meteor",
-      fullName: "Chaos Meteor",
-      mana: 42,
+    overcharge_coil: {
+      id: "overcharge_coil",
+      name: "Катушка",
+      fullName: "Шаровые молнии",
+      mana: 36,
+      cd: 9.0,
+      color: "#7dd3fc",
+      svg: '<circle cx="12" cy="12" r="5" fill="#0284c7" stroke="#bae6fd" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Выпускает 4 пробивающие шаровые молнии вокруг героя."
+          : lvl === 2
+            ? "6 самонаводящихся шаровых молний с замедлением."
+            : "8 самонаводящихся шаровых молний и +40% выносливости!",
+    },
+
+    // --- 8. АСТРА (ЗВЕЗДОЧЁТ) ---
+    gravity_well: {
+      id: "gravity_well",
+      name: "Воронка",
+      fullName: "Гравитационная воронка",
+      mana: 36,
+      cd: 9.0,
+      color: "#c77dff",
+      svg: '<circle cx="12" cy="12" r="3.5" fill="#1b0d26" stroke="#e0aaff" stroke-width="2"/><circle cx="12" cy="12" r="8" fill="none" stroke="#c77dff" stroke-width="1.8" stroke-dasharray="5 3"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Открывает воронку у ближайшего врага, стягивая и раня всех вокруг."
+          : lvl === 2
+            ? "Радиус +45%, урон +50% и уничтожение снарядов в воронке."
+            : "Схлопывание с критом, разрушением брони и огромной стяжкой!",
+    },
+    comet_rain: {
+      id: "comet_rain",
+      name: "Кометы",
+      fullName: "Звездопад",
+      mana: 38,
       cd: 9.5,
-      color: "#ff7b00",
-      svg: '<circle cx="13" cy="13" r="6.5" fill="#ff7b00" stroke="#ffe066" stroke-width="1.6"/><path d="M4 4l5 5M8 2l3 4M2 8l4 3" stroke="#ffb703" stroke-width="1.8" stroke-linecap="round"/>',
+      color: "#f5c451",
+      svg: '<polygon points="15,4 17,9 22,9.5 18,13 19.5,18 15,15 10.5,18 12,13 8,9.5 13,9" fill="#f5c451"/><path d="M9 15l-5 5M6 12l-3 3" stroke="#e0aaff" stroke-width="1.8" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Обрушивает пылающий метеор на ближайшего врага с уроном по области и поджогом."
+          ? "Обрушивает 3 падающие кометы на врагов в комнате."
           : lvl === 2
-            ? "Урон и радиус +45%, сильное горение врагов."
-            : "Огромный метеоритный удар с критом и мощным поджогом!",
+            ? "5 комет с расширенным радиусом взрыва и поджогом."
+            : "7 звёздных комет с критическим уроном и ударными волнами!",
     },
-    soulspear: {
-      id: "soulspear",
-      name: "Spear",
-      fullName: "Crystal Soul Spear",
-      mana: 28,
-      cd: 5.5,
-      color: "#90e0ef",
-      svg: '<path d="M4 20L20 4M13 4h7v7" fill="none" stroke="#90e0ef" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    eclipse_nova: {
+      id: "eclipse_nova",
+      name: "Затмение",
+      fullName: "Нова Затмения",
+      mana: 34,
+      cd: 8.5,
+      color: "#e0aaff",
+      svg: '<circle cx="12" cy="12" r="7" fill="#3c096c" stroke="#f5c451" stroke-width="2"/><circle cx="14.5" cy="10.5" r="5" fill="#14171f"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Выпускает пробивающее кристальное копьё души сквозь всех врагов и камни."
+          ? "Стирает снаряды вокруг и выпускает кольцо из 10 самонаводящихся звёзд."
           : lvl === 2
-            ? "Запускает 3 копья веером с повышенным уроном!"
-            : "Запускает 5 самонаводящихся копий души сквозь всю комнату!",
+            ? "14 самонаводящихся звёзд и ускорение на 3.5с."
+            : "18 пробивающих звёзд, снос снарядов и +25 маны!",
     },
   };
 
   const USABLE_ITEMS_DB = [
     {
-      id: "refresher",
-      name: "Refresher",
-      fullName: "Refresher Shard",
-      price: 7,
+      id: "reset_seal",
+      name: "Обнуление",
+      fullName: "Печать Обнуления",
+      price: 9,
       color: "#52b788",
-      desc: "Сбрасывает перезарядку всех способностей и +60% маны",
+      desc: "Сбрасывает перезарядку всех способностей и восполняет +60% маны",
       svg: '<circle cx="12" cy="12" r="8" fill="#2d6a4f" stroke="#80ed99" stroke-width="2"/><path d="M9 12a3 3 0 1 1 1 2.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
     },
     {
-      id: "tome",
-      name: "Том душ",
-      fullName: "Tome of Knowledge",
-      price: 8,
+      id: "ash_grimoire",
+      name: "Гримуар",
+      fullName: "Гримуар Пепла",
+      price: 11,
       color: "#ffd166",
-      desc: "Мгновенно повышает Уровень душ (новый выбор способности!)",
+      desc: "Даёт +45% прогресса душ до следующего уровня",
       svg: '<rect x="5" y="4" width="14" height="16" rx="2" fill="#d97706" stroke="#ffe066" stroke-width="1.6"/><path d="M9 9h6M9 13h6" stroke="#fff" stroke-width="1.6"/>',
     },
     {
-      id: "salve",
-      name: "Эликсир",
-      fullName: "Healing Salve",
-      price: 5,
+      id: "amber_balm",
+      name: "Бальзам",
+      fullName: "Янтарный Бальзам",
+      price: 7,
       color: "#80ed99",
-      desc: "Восстанавливает +2 сердца (или души) и +1 заряд Эстуса",
+      desc: "Восстанавливает +2 красных сердца (или +1 душу) и +1 заряд фляги",
       svg: '<path d="M9 4h6v3l3 4v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-7l3-4V4z" fill="#38b000" stroke="#ccff33" stroke-width="1.5"/>',
     },
     {
-      id: "midas",
-      name: "Мидас",
-      fullName: "Hand of Midas",
-      price: 6,
+      id: "gold_stamp",
+      name: "Штамп",
+      fullName: "Золотой Штамп",
+      price: 7,
       color: "#f4b400",
-      desc: "Обращает ближайшего врага в золото (+8$ и +35 душ) или даёт +6$",
+      desc: "Обращает ближайшего врага в золото (+5$ и +30 душ) или даёт +4$",
       svg: '<path d="M7 13V7a1.5 1.5 0 0 1 3 0v3m0-4a1.5 1.5 0 0 1 3 0v4m0-3a1.5 1.5 0 0 1 3 0v6a5 5 0 0 1-5 5H9a4 4 0 0 1-4-4v-2a1.5 1.5 0 0 1 2-1z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.4"/>',
     },
     {
-      id: "chaos",
-      name: "Свиток",
-      fullName: "Свиток Хаоса",
-      price: 6,
+      id: "rift_scroll",
+      name: "Разлом",
+      fullName: "Свиток Разлома",
+      price: 8,
       color: "#c77dff",
-      desc: "Наносит 45 урона всем врагам в комнате и уничтожает снаряды",
+      desc: "Наносит 45 урона всем врагам в комнате и стирает вражеские снаряды",
       svg: '<rect x="6" y="4" width="12" height="16" rx="2" fill="#7b2cbf" stroke="#e0aaff" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="#ffd166"/>',
     },
     {
-      id: "aegis_pot",
-      name: "Зелье щита",
-      fullName: "Зелье Неуязвимости",
-      price: 5,
+      id: "prism_ward",
+      name: "Барьер",
+      fullName: "Призменный Барьер",
+      price: 7,
       color: "#4cc9f0",
-      desc: "Даёт 6 секунд полной неуязвимости и ускорения",
+      desc: "Даёт 6 секунд полной неуязвимости и ускорения шага",
       svg: '<path d="M12 3l7 3.5v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6.5L12 3z" fill="#4cc9f0" stroke="#caf0f8" stroke-width="1.5"/>',
     },
     {
-      id: "time_freeze",
-      name: "Хронос",
-      fullName: "Остановка времени",
-      price: 7,
+      id: "stasis_flask",
+      name: "Стазис",
+      fullName: "Колба Стазиса",
+      price: 9,
       color: "#90e0ef",
       desc: "Замораживает всех врагов на 4 сек и очищает комнату от снарядов",
       svg: '<path d="M7 3h10v3l-4 6 4 6v3H7v-3l4-6-4-6V3z" fill="#90e0ef" stroke="#023e8a" stroke-width="1.5"/>',
     },
     {
-      id: "blood_chalice",
+      id: "crimson_chalice",
       name: "Сосуд",
-      fullName: "Кровавый сосуд",
-      price: 6,
+      fullName: "Багровый Сосуд",
+      price: 8,
       color: "#e63946",
       desc: "Даёт +1 сердце души и двойной урон на 10 секунд",
       svg: '<path d="M6 4h12v4a6 6 0 0 1-12 0V4zM12 14v5M8 20h8" fill="#e63946" stroke="#ffd166" stroke-width="1.6" stroke-linecap="round"/>',
@@ -513,59 +1204,59 @@
 
   const CHARACTERS = [
     {
-      id: "isaac",
-      name: "Айзек",
-      tag: "Слёзы",
-      desc: "3 сердца, 3 бомбы, быстрая стрельба. Навыки: Shiva, Spear, Meteor.",
+      id: "alchemist",
+      name: "Сольвер",
+      tag: "Алхимия",
+      desc: "3 сердца, 3 бомбы, бонус к монетам. Уникальные навыки: Кислота, Ртуть, Алембик.",
       hp: 6,
       maxHp: 6,
       soulHearts: 0,
       damage: 3.6,
       fireRate: 3.4,
-      speed: 235,
-      stamina: 100,
-      mana: 100,
+      speed: 236,
+      stamina: 105,
+      mana: 105,
       estus: 3,
       bombs: 3,
       coins: 4,
       flying: false,
       startItem: null,
-      startAbility: null,
-      kit: ["shiva", "soulspear", "meteor"],
-      coinBonus: 0.2,
+      startAbility: "acid_flask",
+      kit: ["acid_flask", "mercury_dash", "philosopher_transmute"],
+      coinBonus: 0.18,
     },
     {
-      id: "knight",
-      name: "Рыцарь Пепла",
-      tag: "Щит и броня",
-      desc: "4 сердца, 130 выносливости, 4 Эстуса. Старт: BKB. Навыки: BKB, Shiva, Meteor.",
+      id: "warden",
+      name: "Бастион",
+      tag: "Страж Колокола",
+      desc: "4 сердца, 130 выносл., тяжёлый шаг и мощный удар. Навыки: Набат, Звон, Бастион.",
       hp: 8,
       maxHp: 8,
       soulHearts: 0,
-      damage: 3.9,
+      damage: 4.25,
       fireRate: 2.9,
-      speed: 222,
+      speed: 218,
       stamina: 130,
       mana: 95,
-      estus: 4,
+      estus: 3,
       bombs: 1,
       coins: 2,
       flying: false,
       startItem: null,
-      startAbility: "bkb",
-      kit: ["bkb", "shiva", "meteor"],
+      startAbility: "bell_aegis",
+      kit: ["bell_aegis", "iron_toll", "bastion_oath"],
       coinBonus: 0,
     },
     {
-      id: "mage",
-      name: "Маг Древних",
-      tag: "Магия",
-      desc: "2.5 сердца, 1 душа, 145 маны, −22% к КД. Старт: Finger. Навыки: Finger, Spear, Shiva.",
+      id: "chronomancer",
+      name: "Хронар",
+      tag: "Часовщик",
+      desc: "2.5 сердца, 1 душа, 145 маны, −18% КД. Навыки: Стазис, Маятник, Откат.",
       hp: 5,
       maxHp: 6,
       soulHearts: 2,
-      damage: 3.3,
-      fireRate: 3.2,
+      damage: 3.55,
+      fireRate: 3.3,
       speed: 232,
       stamina: 95,
       mana: 145,
@@ -574,22 +1265,22 @@
       coins: 4,
       flying: false,
       startItem: null,
-      startAbility: "finger",
-      kit: ["finger", "soulspear", "shiva"],
-      cdMult: 0.78,
+      startAbility: "time_snare",
+      kit: ["time_snare", "pendulum_ray", "clock_rewind"],
+      cdMult: 0.82,
       coinBonus: 0,
     },
     {
-      id: "azazel",
-      name: "Азазель",
-      tag: "Полёт и луч",
-      desc: "4 души, полёт, короткий луч Brimstone. Навыки: Meteor, Finger, BKB.",
+      id: "pyro_glass",
+      name: "Пирия",
+      tag: "Стеклодув",
+      desc: "4 души, полёт, короткий луч расплавленного стекла. Навыки: Стекло, Горн, Закалка.",
       hp: 0,
       maxHp: 0,
       soulHearts: 8,
-      damage: 5.2,
+      damage: 3.9,
       fireRate: 2.6,
-      speed: 245,
+      speed: 244,
       stamina: 110,
       mana: 110,
       estus: 2,
@@ -599,23 +1290,46 @@
       spectral: true,
       brimstone: "short",
       startItem: null,
-      startAbility: null,
-      kit: ["meteor", "finger", "bkb"],
+      startAbility: "molten_lance",
+      kit: ["molten_lance", "cinder_ring", "kiln_overdrive"],
       coinBonus: 0,
     },
     {
-      id: "shadow",
-      name: "Тень",
-      tag: "Крит и скорость",
-      desc: "2 сердца, 1 душа, +25% крит, высокая скорость, ниже базовый урон. Навыки: Spear, Finger, BKB.",
+      id: "thornweaver",
+      name: "Вереск",
+      tag: "Ткач Терний",
+      desc: "3 сердца, 1 душа, ядовитые атаки по умолчанию. Навыки: Тернии, Споры, Кора.",
+      hp: 6,
+      maxHp: 6,
+      soulHearts: 2,
+      damage: 3.25,
+      fireRate: 3.25,
+      speed: 240,
+      stamina: 110,
+      mana: 115,
+      estus: 3,
+      bombs: 2,
+      coins: 3,
+      poison: true,
+      flying: false,
+      startItem: null,
+      startAbility: "briar_volley",
+      kit: ["briar_volley", "spore_bloom", "root_carapace"],
+      coinBonus: 0,
+    },
+    {
+      id: "mirage",
+      name: "Мираж",
+      tag: "Зеркальщик",
+      desc: "2 сердца, 1 душа, +25% крит, высокая скорость, ниже базовый урон. Навыки: Блик, Осколки, Сдвиг.",
       unlockHint: "Убейте любого босса без урона или 150 врагов за все забеги.",
       hp: 4,
       maxHp: 4,
       soulHearts: 2,
-      damage: 3.1,
+      damage: 3.0,
       fireRate: 3.65,
       speed: 262,
-      stamina: 120,
+      stamina: 125,
       mana: 100,
       estus: 2,
       bombs: 2,
@@ -623,32 +1337,56 @@
       critChance: 0.25,
       flying: false,
       startItem: null,
-      startAbility: null,
-      kit: ["soulspear", "finger", "bkb"],
+      startAbility: "prism_blink",
+      kit: ["prism_blink", "shard_fan", "refraction"],
       coinBonus: 0.1,
     },
     {
-      id: "lich",
-      name: "Лич",
-      tag: "Души и молния",
-      desc: "3.5 души, 145 маны, старт с Maelstrom и Shiva, медленнее шаг. Навыки: Shiva, Spear, Finger.",
+      id: "volt_smith",
+      name: "Громобой",
+      tag: "Механик Искр",
+      desc: "3.5 души, 140 маны, встроенная цепная молния, медленнее шаг. Навыки: Разряд, Магнит, Катушка.",
       unlockHint: "Дойдите до 5-го этажа или откройте любую концовку.",
       hp: 0,
       maxHp: 0,
       soulHearts: 7,
-      damage: 3.0,
-      fireRate: 2.95,
-      speed: 208,
-      stamina: 95,
-      mana: 145,
+      damage: 3.55,
+      fireRate: 3.25,
+      speed: 215,
+      stamina: 100,
+      mana: 140,
+      estus: 2,
+      bombs: 2,
+      coins: 3,
+      flying: false,
+      startItem: "spark_coil",
+      startAbility: "arc_pylon",
+      kit: ["arc_pylon", "magnetic_pulse", "overcharge_coil"],
+      cdMult: 0.88,
+      coinBonus: 0,
+    },
+    {
+      id: "stargazer",
+      name: "Астра",
+      tag: "Звездочёт",
+      desc: "2 сердца, 2 души, звёздное самонаведение слёз, 135 маны. Навыки: Воронка, Кометы, Затмение.",
+      unlockHint: "Зачистите Склеп Элиты или активируйте любую синергию предметов.",
+      hp: 4,
+      maxHp: 4,
+      soulHearts: 4,
+      damage: 3.55,
+      fireRate: 3.15,
+      speed: 230,
+      stamina: 105,
+      mana: 135,
       estus: 2,
       bombs: 1,
-      coins: 2,
+      coins: 3,
+      homing: true,
       flying: false,
-      startItem: "maelstrom",
-      startAbility: "shiva",
-      kit: ["shiva", "soulspear", "finger"],
-      cdMult: 0.88,
+      startItem: null,
+      startAbility: "gravity_well",
+      kit: ["gravity_well", "comet_rain", "eclipse_nova"],
       coinBonus: 0,
     },
   ];
@@ -662,7 +1400,7 @@
       floorB: "#715440",
       rock: "#59483e",
       pit: "#191214",
-      bossName: "Великий Сгусток",
+      bossName: "Матка Ржавчины",
     },
     {
       name: "Пещеры II",
@@ -672,7 +1410,7 @@
       floorB: "#525f69",
       rock: "#3e4a52",
       pit: "#11161c",
-      bossName: "Демон Прибежища",
+      bossName: "Обсидиановый Бурильщик",
     },
     {
       name: "Катакомбы III",
@@ -682,7 +1420,7 @@
       floorB: "#505c4d",
       rock: "#414c3f",
       pit: "#101611",
-      bossName: "Костяной Страж",
+      bossName: "Плакальщик Склепа",
     },
     {
       name: "Глубины IV",
@@ -692,7 +1430,7 @@
       floorB: "#553e50",
       rock: "#402f3d",
       pit: "#120c14",
-      bossName: "Рошан, Повелитель Пепла",
+      bossName: "Часовщик Бездны",
     },
     {
       name: "Ледяной Чертог V",
@@ -702,7 +1440,7 @@
       floorB: "#39576f",
       rock: "#2d4a61",
       pit: "#0a131c",
-      bossName: "Владыка Инея",
+      bossName: "Хрустальная Вдова",
     },
     {
       name: "Багровое Горнило VI",
@@ -712,7 +1450,7 @@
       floorB: "#673225",
       rock: "#4d231b",
       pit: "#170907",
-      bossName: "Инфернальный Титан",
+      bossName: "Кузнец Шлака",
     },
     {
       name: "Собор Теней VII",
@@ -722,7 +1460,7 @@
       floorB: "#41305e",
       rock: "#34274f",
       pit: "#0d0917",
-      bossName: "Архонт Затмения",
+      bossName: "Инквизитор Затмения",
     },
     {
       name: "Бездна VIII",
@@ -732,7 +1470,7 @@
       floorB: "#352231",
       rock: "#2b1b29",
       pit: "#08050a",
-      bossName: "Тёмный Рошан",
+      bossName: "Левиафан Пустоты",
     },
   ];
 
@@ -749,7 +1487,7 @@
       name: "Туман бездны",
       short: "ТУМАН",
       color: "#94a3b8",
-      desc: "Непосещённые комнаты скрыты на карте, но враги дают +25% душ",
+      desc: "Непосещённые комнаты скрыты на карте, но враги дают +18% душ",
     },
     {
       id: "gold_rush",
@@ -777,7 +1515,7 @@
       name: "Лабиринт",
       short: "ЛАБИРИНТ",
       color: "#c77dff",
-      desc: "+3 комнаты на этаже и дополнительная сокровищница",
+      desc: "+3 комнаты на этаже и повышенный шанс секретной комнаты",
     },
   ];
 
@@ -785,37 +1523,37 @@
     FLOOR_MODIFIERS.map((m) => [m.id, m]),
   );
 
-  // Печати Тьмы: чистая сложность (0 казуальных баффов!)
+  // Печати Тьмы: суровые модификаторы хардкора (ощутимо меняют каждый бой)
   const PACTS_DB = [
     {
       id: "fury",
       name: "Печать Ярости",
       heat: 1,
-      desc: "Враги получают +22% HP и +12% скорости",
+      desc: "Враги +45% HP, +22% скорости, их снаряды на 22% быстрее; +1 враг в каждой комнате",
     },
     {
       id: "blood",
       name: "Печать Крови",
       heat: 1,
-      desc: "Двойной шанс чемпионов и −18% КД стрельбы врагов",
+      desc: "Утроенный шанс чемпионов (минимум 1 в комнате), враги бьют на 38% чаще и сжигают по 15 маны и выносл. при ударе",
     },
     {
       id: "greed",
       name: "Печать Алчности",
       heat: 1,
-      desc: "Цены в магазине +35%, реролл дороже на 2$",
+      desc: "Цены в магазине +65%, реролл +4$, вдвое меньше монет с врагов, при ударе теряете 2$",
     },
     {
       id: "titan",
       name: "Печать Титана",
       heat: 2,
-      desc: "Боссы +35% HP и переходят во 2-ю фазу уже на 65% HP",
+      desc: "Боссы +65% HP, +15% скорости, на 25% чаще атакуют, Фаза II с 70% HP и двойной урон боссов (1 целое сердце)",
     },
     {
       id: "fragile",
       name: "Печать Хрупкости",
       heat: 2,
-      desc: "Эстус не восполняется между этажами (+1 заряд только за босса)",
+      desc: "−1 макс. сердце (или душа) со старта, Эстус не восполняется между этажами, неуязвимость после удара 0.6с",
     },
   ];
 
@@ -828,9 +1566,9 @@
     },
     {
       id: "floor_5",
-      title: "Владыка Инея",
-      desc: "Доберитесь до 5-го этажа — открывает героя «Лич»",
-      unlocks: "Герой: Лич",
+      title: "Хрустальная Вдова",
+      desc: "Доберитесь до 5-го этажа — открывает героя «Громобой»",
+      unlocks: "Герой: Громобой",
     },
     {
       id: "floor_8",
@@ -841,20 +1579,20 @@
     {
       id: "flawless_boss",
       title: "Неприкасаемый",
-      desc: "Победите любого босса без урона — открывает героя «Тень»",
-      unlocks: "Герой: Тень",
+      desc: "Победите любого босса без урона — открывает героя «Мираж»",
+      unlocks: "Герой: Мираж",
     },
     {
       id: "slayer_150",
       title: "Жнец подземелья",
-      desc: "Убейте 150 врагов за все забеги — открывает героя «Тень»",
-      unlocks: "Герой: Тень",
+      desc: "Убейте 150 врагов за все забеги — открывает героя «Мираж»",
+      unlocks: "Герой: Мираж",
     },
     {
       id: "synergy_1",
-      title: "Алхимик",
-      desc: "Активируйте любую синергию предметов в забеге",
-      unlocks: null,
+      title: "Слияние стихий",
+      desc: "Активируйте любую синергию — открывает героя «Астра»",
+      unlocks: "Герой: Астра",
     },
     {
       id: "secrets_5",
@@ -865,14 +1603,14 @@
     {
       id: "crypt_1",
       title: "Гроза Склепа",
-      desc: "Одолейте обе волны в Склепе Элиты",
-      unlocks: null,
+      desc: "Одолейте обе волны в Склепе Элиты — открывает героя «Астра»",
+      unlocks: "Герой: Астра",
     },
     {
       id: "victory_1",
       title: "Свет в конце",
-      desc: "Победите финального босса — открывает героя «Лич»",
-      unlocks: "Герой: Лич",
+      desc: "Победите финального босса — открывает героя «Громобой»",
+      unlocks: "Герой: Громобой",
     },
     {
       id: "heat_3_win",
@@ -946,7 +1684,7 @@
   }
 
   function isCharUnlocked(charId) {
-    if (charId === "shadow") {
+    if (charId === "mirage") {
       return (
         trialsProfile.feats.includes("flawless_boss") ||
         trialsProfile.feats.includes("slayer_150") ||
@@ -954,13 +1692,22 @@
         trialsProfile.totalKills >= 150
       );
     }
-    if (charId === "lich") {
+    if (charId === "volt_smith") {
       return (
         trialsProfile.feats.includes("floor_5") ||
         trialsProfile.feats.includes("victory_1") ||
         trialsProfile.bestFloor >= 5 ||
         trialsProfile.wins > 0 ||
         getUnlockedEndings().length > 0
+      );
+    }
+    if (charId === "stargazer") {
+      return (
+        trialsProfile.feats.includes("crypt_1") ||
+        trialsProfile.feats.includes("synergy_1") ||
+        trialsProfile.cryptsCleared > 0 ||
+        (trialsProfile.discoveredSynergies &&
+          trialsProfile.discoveredSynergies.length > 0)
       );
     }
     return true;
@@ -997,13 +1744,13 @@
   const ENDINGS = {
     mother: {
       id: "mother",
-      short: "I. Мать Бездны",
+      short: "I. Матриарх Кокона",
       badge: "КОНЦОВКА I",
-      bossName: "Мать Бездны",
+      bossName: "Матриарх Кокона",
       portalColor: "#ff4d6d",
-      portalLabel: "Мать Бездны",
-      title: "Пробуждение",
-      desc: "Мать Бездны повержена. Золотой сундук открыт, и кошмар подвала отступил.",
+      portalLabel: "Матриарх Кокона",
+      title: "Разорванный Кокон",
+      desc: "Матриарх Кокона повержена. Нити Улья рассыпались, и подземелье перестало порождать чудовищ.",
       arena: {
         wall: "#52222c",
         wallDark: "#2c1016",
@@ -1013,13 +1760,13 @@
     },
     gwyn: {
       id: "gwyn",
-      short: "II. Повелитель Пепла",
+      short: "II. Солярис Пепла",
       badge: "КОНЦОВКА II",
-      bossName: "Гвин, Повелитель Пепла",
+      bossName: "Солярис, Король Пепла",
       portalColor: "#ff9f1c",
-      portalLabel: "Повелитель Пепла",
-      title: "Первое Пламя",
-      desc: "Гвин пал в поединке. Угли Горнила вновь разгорелись, продлив Эру Огня.",
+      portalLabel: "Солярис Пепла",
+      title: "Рассвет над Пеплом",
+      desc: "Солярис сложил клинок зари. Холодный пепел вспыхнул чистым светом нового утра.",
       arena: {
         wall: "#45281c",
         wallDark: "#24120c",
@@ -1029,13 +1776,13 @@
     },
     ancient: {
       id: "ancient",
-      short: "III. Трон Древних",
+      short: "III. Архитектор Монолита",
       badge: "КОНЦОВКА III",
-      bossName: "Трон Древних",
+      bossName: "Архитектор Монолита",
       portalColor: "#4cc9f0",
-      portalLabel: "Трон Древних",
-      title: "Крушение Трона",
-      desc: "Кристалл Древних раскололся на осколки. Последняя твердыня подземелья пала.",
+      portalLabel: "Архитектор Монолита",
+      title: "Крушение Монолита",
+      desc: "Ядро Архитектора раскололось. Вечная обсерватория обрушилась, освободив пленённые этажи.",
       arena: {
         wall: "#1d3247",
         wallDark: "#0e1b29",
@@ -1045,13 +1792,13 @@
     },
     delirium: {
       id: "delirium",
-      short: "IV. Делириум",
+      short: "IV. Архив Безумия",
       badge: "КОНЦОВКА IV",
-      bossName: "Делириум",
+      bossName: "Архив Безумия",
       portalColor: "#c77dff",
-      portalLabel: "Делириум",
-      title: "Конец безумия",
-      desc: "Делириум повержен в глубине подземелья. Границы между мирами замкнулись.",
+      portalLabel: "Архив Безумия",
+      title: "Тишина за Гранью",
+      desc: "Архив Безумия стёрт из реальности. Искажения пространства схлопнулись навсегда.",
       arena: {
         wall: "#3a224a",
         wallDark: "#1b0d26",
@@ -1061,53 +1808,56 @@
     },
   };
 
-  // 25 пассивных предметов (включая Brimstone, все со своими спрайтами)
+  // 54 оригинальных пассивных артефакта (36 боевых/универсальных + 18 рисковых с + и −)
   const ITEMS_DB = [
+    // === ОСНОВНЫЕ И СТИХИЙНЫЕ АРТЕФАКТЫ (36) ===
     {
-      id: "sad_onion",
-      name: "Грустная луковица",
+      id: "clock_spring",
+      name: "Заводная Пружина",
       desc: "+1.0 к скорострельности",
-      icon: "onion",
+      icon: "spring",
       color: "#ffd166",
       apply: (p) => {
         p.fireRate += 1.0;
       },
     },
     {
-      id: "pentagram",
-      name: "Пентаграмма",
-      desc: "+1.5 к урону",
+      id: "ash_seal",
+      name: "Печать Пепла",
+      desc: "+1.6 к урону",
       icon: "star",
       color: "#e63946",
       apply: (p) => {
-        p.damage += 1.5;
+        p.damage += 1.6;
       },
     },
     {
-      id: "triple_shot",
-      name: "Третий глаз",
-      desc: "Тройной выстрел слезами (или 3 луча Brimstone!)",
+      id: "triple_lens",
+      name: "Тройная Линза",
+      desc: "Тройной веер выстрелов (или 3 луча Горнила), −15% скорострельности",
       icon: "eye",
       color: "#90e0ef",
       apply: (p) => {
-        p.multiShot = Math.min(3, p.multiShot + 2);
-        p.fireRate = Math.max(1.6, p.fireRate * 0.85);
+        p.multiShot = Math.min(5, Math.max(3, (p.multiShot || 1) + 2));
+        p.fireRate = Math.max(1.5, p.fireRate * 0.85);
       },
     },
     {
-      id: "rubber_cement",
-      name: "Резиновый клей",
-      desc: "Слёзы рикошетят от стен и камней",
-      icon: "bounce",
+      id: "amber_glue",
+      name: "Янтарный Клей",
+      desc: "Вязкий рикошет до 3 раз: каждый отскок +22% урона и замедление смолой (−10% скор. слёз)",
+      icon: "amber",
       color: "#f4a261",
       apply: (p) => {
         p.bouncing = true;
+        p.glueRicochet = true;
+        p.tearSpeed = Math.max(260, p.tearSpeed * 0.9);
       },
     },
     {
-      id: "homing",
-      name: "Ложка Гнутая",
-      desc: "Сильная автонаводка для слёз и искривление Brimstone!",
+      id: "compass_star",
+      name: "Магнитный Компас",
+      desc: "Сильная автонаводка снарядов и искривление луча к целям",
       icon: "spoon",
       color: "#c77dff",
       apply: (p) => {
@@ -1115,31 +1865,35 @@
       },
     },
     {
-      id: "pierce",
-      name: "Стрела Купидона",
-      desc: "Слёзы пробивают врагов",
+      id: "crystal_needle",
+      name: "Хрустальная Игла",
+      desc: "Снаряды пробивают врагов насквозь, +0.4 к урону",
       icon: "arrow",
       color: "#ff758f",
       apply: (p) => {
         p.piercing = true;
+        p.damage += 0.4;
       },
     },
     {
-      id: "brimstone",
-      name: "Brimstone (Сера)",
-      desc: "Заряжаемый спектральный кровавый лазер через всю комнату!",
-      icon: "brimstone",
-      color: "#ff2a5f",
+      id: "kiln_heart",
+      name: "Сердце Горнила",
+      desc: "Заряжаемый термолуч сквозь стены: поджигает врагов и создаёт плазменную вспышку (+1.6 урона, −12% заряд)",
+      icon: "kilncore",
+      color: "#ff6b00",
       apply: (p) => {
         p.brimstone = "full";
         p.spectral = true;
-        p.damage += 1.2;
+        p.pyro = true;
+        p.beamBurst = true;
+        p.chargeMult = (p.chargeMult || 1) * 1.12;
+        p.damage += 1.6;
       },
     },
     {
-      id: "wings",
-      name: "Крылья Ангела",
-      desc: "Полёт +25 к скорости",
+      id: "wind_wings",
+      name: "Крылья Ветра",
+      desc: "Полёт над ямами и шипами, +25 к скорости",
       icon: "wings",
       color: "#e0fbfc",
       apply: (p) => {
@@ -1148,33 +1902,21 @@
       },
     },
     {
-      id: "meat",
-      name: "Сырое мясо",
-      desc: "+1 сердце и +0.7 урона",
+      id: "oak_core",
+      name: "Сердцевина Дуба",
+      desc: "+1 сердце и +0.8 к урону",
       icon: "heart",
       color: "#e63946",
       apply: (p) => {
-        p.maxHp += 2;
-        p.hp = Math.min(p.maxHp, p.hp + 2);
-        p.damage += 0.7;
+        p.maxHp = Math.min(MAX_RED_HP, (p.maxHp || 0) + 2);
+        p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
+        p.damage += 0.8;
       },
     },
     {
-      id: "polyphemus",
-      name: "Глаз Полифема",
-      desc: "Огромные слёзы (+3.5 урона)",
-      icon: "megaeye",
-      color: "#ff595e",
-      apply: (p) => {
-        p.damage += 3.5;
-        p.tearSize += 4;
-        p.fireRate = Math.max(1.4, p.fireRate * 0.72);
-      },
-    },
-    {
-      id: "cricket",
-      name: "Голова Крикета",
-      desc: "Урон x1.35 +0.8",
+      id: "sun_diadem",
+      name: "Солнечная Диадема",
+      desc: "Урон ×1.35 и ещё +0.8 к урону",
       icon: "crown",
       color: "#ffb703",
       apply: (p) => {
@@ -1182,31 +1924,21 @@
       },
     },
     {
-      id: "vampire",
-      name: "Клык Вампира",
-      desc: "Лечение за каждые 8 убийств",
-      icon: "fang",
-      color: "#d00000",
-      apply: (p) => {
-        p.vampire = true;
-      },
-    },
-    {
-      id: "pyro",
-      name: "Пламя Пиромантии",
-      desc: "Атаки поджигают врагов и дают +2 бомбы",
+      id: "ember_hearth",
+      name: "Угольный Очаг",
+      desc: "Атаки поджигают врагов, +0.7 урона и +1 бомба",
       icon: "flame",
       color: "#ff7b00",
       apply: (p) => {
         p.pyro = true;
-        p.damage += 0.6;
-        p.bombs += 2;
+        p.damage += 0.7;
+        addBombs(p, 1);
       },
     },
     {
-      id: "cloranthy",
-      name: "Кольцо с зелёноцветом",
-      desc: "Быстрая регенерация выносливости",
+      id: "breath_ring",
+      name: "Кольцо Выдоха",
+      desc: "+65% регенерации выносливости и +25 к её запасу",
       icon: "ring",
       color: "#52b788",
       apply: (p) => {
@@ -1215,44 +1947,44 @@
       },
     },
     {
-      id: "estus_shard",
-      name: "Осколок Эстуса",
-      desc: "+2 заряда Эстуса и лечение",
+      id: "flame_vessel",
+      name: "Сосуд Пламени",
+      desc: "+1 заряд фляги (до 4) и полное восстановление здоровья",
       icon: "flask",
       color: "#ff9f1c",
       apply: (p) => {
-        p.maxEstus += 2;
+        p.maxEstus = Math.min(MAX_ESTUS, (p.maxEstus || 2) + 1);
         p.estus = p.maxEstus;
         if (p.maxHp > 0) p.hp = p.maxHp;
-        else p.soulHearts += 2;
+        else addSoulHearts(p, 2);
       },
     },
     {
-      id: "havel",
-      name: "Кольцо Хавела",
-      desc: "+2 сердца души и +20 скорости",
+      id: "iron_shell",
+      name: "Железный Панцирь",
+      desc: "+1 сердце души и +18 к скорости",
       icon: "shield",
       color: "#adb5bd",
       apply: (p) => {
-        p.soulHearts += 4;
-        p.speed += 20;
+        addSoulHearts(p, 2);
+        p.speed += 18;
       },
     },
     {
-      id: "daedalus",
-      name: "Daedalus",
-      desc: "28% шанс критического урона x2.5",
+      id: "obsidian_fang",
+      name: "Обсидиановый Клык",
+      desc: "+22% шанс критического удара (×2.5) и +1.0 к урону",
       icon: "crossbow",
       color: "#e63946",
       apply: (p) => {
-        p.critChance = Math.min(0.75, p.critChance + 0.28);
+        p.critChance = Math.min(0.8, p.critChance + 0.22);
         p.damage += 1.0;
       },
     },
     {
-      id: "maelstrom",
-      name: "Maelstrom",
-      desc: "Цепная молния при попадании",
+      id: "spark_coil",
+      name: "Катушка Искр",
+      desc: "Попадания вызывают цепную молнию по соседним врагам",
       icon: "bolt",
       color: "#4cc9f0",
       apply: (p) => {
@@ -1260,9 +1992,9 @@
       },
     },
     {
-      id: "desolator",
-      name: "Desolator",
-      desc: "Снижает броню врагов (+30% урона)",
+      id: "rust_monolith",
+      name: "Ржавый Монолит",
+      desc: "Раскалывает броню врагов (+30% входящего урона) и +1.2 к урону",
       icon: "scythe",
       color: "#ff4d6d",
       apply: (p) => {
@@ -1271,9 +2003,9 @@
       },
     },
     {
-      id: "skadi",
-      name: "Eye of Skadi",
-      desc: "Ледяные атаки замедляют врагов, +30 маны",
+      id: "glacier_eye",
+      name: "Око Ледника",
+      desc: "Ледяные атаки замедляют врагов и дают +30 маны",
       icon: "ice",
       color: "#72efdd",
       apply: (p) => {
@@ -1283,9 +2015,9 @@
       },
     },
     {
-      id: "aegis",
-      name: "Aegis of the Immortal",
-      desc: "Воскрешает после смертельного удара",
+      id: "phoenix_seal",
+      name: "Печать Феникса",
+      desc: "Один раз за забег воскрешает героя после смертельного удара",
       icon: "aegis",
       color: "#ffd166",
       apply: (p) => {
@@ -1293,31 +2025,21 @@
       },
     },
     {
-      id: "rapier",
-      name: "Divine Rapier",
-      desc: "+5.5 к урону (легендарный клинок)",
-      icon: "sword",
-      color: "#ffe066",
-      apply: (p) => {
-        p.damage += 5.5;
-      },
-    },
-    {
-      id: "butterfly",
-      name: "Butterfly",
-      desc: "25% уклонение +35 скорости +0.8 скоростр.",
+      id: "moth_cloak",
+      name: "Плащ Мотылька",
+      desc: "+25% уклонения, +35 скорости и +0.8 к скорострельности",
       icon: "butterfly",
       color: "#80ed99",
       apply: (p) => {
-        p.evasion = Math.min(0.6, p.evasion + 0.25);
+        p.evasion = Math.min(0.65, p.evasion + 0.25);
         p.speed += 35;
         p.fireRate += 0.8;
       },
     },
     {
-      id: "octarine",
-      name: "Octarine Core",
-      desc: "-30% перезарядка способностей +40 маны",
+      id: "chrono_core",
+      name: "Хроно-Ядро",
+      desc: "−30% к перезарядке способностей и +40 маны",
       icon: "orb",
       color: "#c77dff",
       apply: (p) => {
@@ -1327,44 +2049,21 @@
       },
     },
     {
-      id: "tarrasque",
-      name: "Heart of Tarrasque",
-      desc: "+2 сердца и регенерация в новых комнатах",
+      id: "living_heart",
+      name: "Живое Сердце",
+      desc: "+1 сердце и восстановление +0.5 сердца в каждой новой комнате",
       icon: "tarrasque",
       color: "#ff006e",
       apply: (p) => {
-        p.maxHp += 4;
-        p.hp = p.maxHp;
+        p.maxHp = Math.min(MAX_RED_HP, (p.maxHp || 0) + 2);
+        p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
         p.tarrasque = true;
       },
     },
     {
-      id: "mutant_spider",
-      name: "Паук-мутант",
-      desc: "Четверной выстрел слезами (или 4 луча Brimstone), -20% скорострельности",
-      icon: "spider",
-      color: "#a8dadc",
-      apply: (p) => {
-        p.multiShot = Math.min(5, Math.max(4, (p.multiShot || 1) + 3));
-        p.fireRate = Math.max(1.3, p.fireRate * 0.8);
-      },
-    },
-    {
-      id: "soy_milk",
-      name: "Соевое молоко",
-      desc: "Скорострельность x2.4, урон x0.45",
-      icon: "milk",
-      color: "#f8f9fa",
-      apply: (p) => {
-        p.soyMilk = true;
-        p.fireRate *= 2.4;
-        p.damage = Math.max(1.1, p.damage * 0.45);
-      },
-    },
-    {
-      id: "parasite",
-      name: "Паразит",
-      desc: "Слёзы раскалываются на 2 осколка при попадании",
+      id: "split_seed",
+      name: "Семя Раскола",
+      desc: "Снаряды раскалываются на 2 боковых осколка при попадании",
       icon: "parasite",
       color: "#e07a5f",
       apply: (p) => {
@@ -1372,21 +2071,9 @@
       },
     },
     {
-      id: "explosive_tears",
-      name: "Ипекак",
-      desc: "Взрывные слёзы по области, +2.5 к урону, -20% скоростр.",
-      icon: "ipecac",
-      color: "#80b918",
-      apply: (p) => {
-        p.explosive = true;
-        p.damage += 2.5;
-        p.fireRate = Math.max(1.2, p.fireRate * 0.8);
-      },
-    },
-    {
-      id: "poison_touch",
-      name: "Скорпион",
-      desc: "Атаки отравляют врагов периодическим уроном",
+      id: "nightshade_thorn",
+      name: "Шип Паслёна",
+      desc: "Все атаки отравляют врагов сильным периодическим ядом",
       icon: "venom",
       color: "#70e000",
       apply: (p) => {
@@ -1394,8 +2081,8 @@
       },
     },
     {
-      id: "holy_mantle",
-      name: "Святая мантия",
+      id: "ether_cloak",
+      name: "Эфирный Плащ",
       desc: "Поглощает первый полученный удар в каждой комнате",
       icon: "mantle",
       color: "#90e0ef",
@@ -1406,8 +2093,8 @@
     },
     {
       id: "orbit_blade",
-      name: "Орбитальный клинок",
-      desc: "Вращающийся клинок рубит врагов и сбивает снаряды",
+      name: "Орбитальный Клинок",
+      desc: "Вращающийся клинок рубит врагов и сбивает вражеские снаряды",
       icon: "orbit",
       color: "#e5e5e5",
       apply: (p) => {
@@ -1415,32 +2102,21 @@
       },
     },
     {
-      id: "spectral_mask",
-      name: "Маска призрака",
-      desc: "Слёзы летят сквозь камни, +1 душа и +0.5 скорострельности",
+      id: "phantom_mask",
+      name: "Маска Фантома",
+      desc: "Снаряды летят сквозь камни, +1 сердце души и +0.5 скорострельности",
       icon: "mask",
       color: "#caf0f8",
       apply: (p) => {
         p.spectral = true;
-        p.soulHearts += 2;
+        addSoulHearts(p, 2);
         p.fireRate += 0.5;
       },
     },
     {
-      id: "blood_oath",
-      name: "Кровавый пакт",
-      desc: "+1.2 к урону и ещё +2.8 к урону при низком здоровье",
-      icon: "chalice",
-      color: "#e63946",
-      apply: (p) => {
-        p.bloodOath = true;
-        p.damage += 1.2;
-      },
-    },
-    {
-      id: "chrono_hour",
-      name: "Песочные часы",
-      desc: "Снаряды врагов на 25% медленнее, -15% КД способностей",
+      id: "sand_glass",
+      name: "Песочные Часы",
+      desc: "Снаряды врагов на 25% медленнее, −15% КД способностей",
       icon: "hourglass",
       color: "#e9c46a",
       apply: (p) => {
@@ -1449,8 +2125,8 @@
       },
     },
     {
-      id: "magnet_stone",
-      name: "Магнит бездны",
+      id: "abyss_magnet",
+      name: "Магнит Бездны",
       desc: "Притягивает монеты, сердца и бомбы, +15 к скорости",
       icon: "magnet",
       color: "#ff6b6b",
@@ -1460,9 +2136,9 @@
       },
     },
     {
-      id: "mirror_lens",
+      id: "prism_lens",
       name: "Призма",
-      desc: "Слёзы растут в полёте и набирают до +50% урона",
+      desc: "Снаряды растут в полёте и набирают до +50% урона, +45 скор. слёз",
       icon: "prism",
       color: "#48cae4",
       apply: (p) => {
@@ -1471,177 +2147,637 @@
       },
     },
     {
-      id: "frost_heart",
-      name: "Ледяное ядро",
-      desc: "+2 души; получение урона замораживает врагов и сносит снаряды",
+      id: "frost_core",
+      name: "Ледяное Ядро",
+      desc: "+1 душа; получение урона замораживает врагов и сносит снаряды",
       icon: "frostcore",
       color: "#4cc9f0",
       apply: (p) => {
-        p.soulHearts += 4;
+        addSoulHearts(p, 2);
         p.frostNovaOnHit = true;
       },
     },
     {
       id: "soul_lantern",
-      name: "Фонарь душ",
-      desc: "+35% душ с врагов и +60% регенерации маны",
+      name: "Фонарь Душ",
+      desc: "+20% душ с врагов и +60% к регенерации маны",
       icon: "lantern",
       color: "#c77dff",
       apply: (p) => {
-        p.soulMult = (p.soulMult || 1) + 0.35;
+        p.soulMult = (p.soulMult || 1) + 0.2;
         p.manaRegen *= 1.6;
       },
     },
+    {
+      id: "dynamo_boots",
+      name: "Динамо-Сапоги",
+      desc: "+18 к скорости; бег накапливает заряд гарантированного электро-крита",
+      icon: "boots",
+      color: "#38bdf8",
+      apply: (p) => {
+        p.dynamoBoots = (p.dynamoBoots || 0) + 1;
+        p.speed += 18;
+      },
+    },
+    {
+      id: "mirror_charm",
+      name: "Зеркальный Оберег",
+      desc: "+1 сердце души и +15% уклонения от атак",
+      icon: "ring",
+      color: "#a7f3d0",
+      apply: (p) => {
+        addSoulHearts(p, 2);
+        p.evasion = Math.min(0.65, p.evasion + 0.15);
+      },
+    },
+    {
+      id: "coin_bellows",
+      name: "Монетный Мех",
+      desc: "+5 монет сразу и +10% шанс выпадения золота с врагов",
+      icon: "bellows",
+      color: "#f5c451",
+      apply: (p) => {
+        p.coinBonus = (p.coinBonus || 0) + 0.1;
+        addCoins(p, 5);
+      },
+    },
+    {
+      id: "sapphire_filter",
+      name: "Сапфировый Фильтр",
+      desc: "+45 к запасу маны и +45% скорости её восстановления",
+      icon: "filter",
+      color: "#60a5fa",
+      apply: (p) => {
+        p.maxMana += 45;
+        p.mana = Math.min(p.maxMana, p.mana + 45);
+        p.manaRegen *= 1.45;
+      },
+    },
+
+    // === 18 РИСКОВЫХ (ДВУЛИКИХ) АРТЕФАКТОВ: ВЫБОР «БРАТЬ ИЛИ ОБОЙТИ» ===
+    {
+      id: "crystal_crown",
+      name: "Хрустальная Корона",
+      risky: true,
+      desc: "+4.5 урона и +20% крит, НО получаемый урон удваивается (×2)",
+      icon: "crown",
+      color: "#e0fbfc",
+      apply: (p) => {
+        p.damage += 4.5;
+        p.critChance = Math.min(0.85, p.critChance + 0.2);
+        p.doubleDmgTaken = true;
+      },
+    },
+    {
+      id: "changer_scales",
+      name: "Весы Менялы",
+      risky: true,
+      desc: "+0.16 урона за каждую монету (до +5.6), НО при ударе теряете 3$",
+      icon: "scales",
+      color: "#f4b400",
+      apply: (p) => {
+        p.coinDamage = true;
+      },
+    },
+    {
+      id: "flint_fan",
+      name: "Кремнёвый Веер",
+      risky: true,
+      desc: "Залп из 5 снарядов веером и +1.2 урона, НО дальность выстрела −48%",
+      icon: "fan",
+      color: "#fb923c",
+      apply: (p) => {
+        p.multiShot = Math.max(5, p.multiShot || 1);
+        p.damage += 1.2;
+        p.shortRange = true;
+      },
+    },
+    {
+      id: "rigged_die",
+      name: "Шулерская Кость",
+      risky: true,
+      desc: "+35% крит и +0.6 к множителю крита, НО 18% выстрелов — пустышки (×0.5 урона)",
+      icon: "dice",
+      color: "#f43f5e",
+      apply: (p) => {
+        p.critChance = Math.min(0.85, p.critChance + 0.35);
+        p.critBonusMult = (p.critBonusMult || 0) + 0.6;
+        p.dudChance = 0.18;
+      },
+    },
+    {
+      id: "bastion_anchor",
+      name: "Якорь Бастиона",
+      risky: true,
+      desc: "Стоя на месте: +55% урона и +35% скоростр., НО скорость шага −28",
+      icon: "anchor",
+      color: "#94a3b8",
+      apply: (p) => {
+        p.anchorStance = true;
+        p.speed = Math.max(155, p.speed - 28);
+      },
+    },
+    {
+      id: "shrink_draught",
+      name: "Зелье Уменьшения",
+      risky: true,
+      desc: "Хитбокс 11px, +38 скорости и +20% уклонения, НО базовый урон −22%",
+      icon: "potion",
+      color: "#34d399",
+      apply: (p) => {
+        p.r = 11;
+        p.speed += 38;
+        p.evasion = Math.min(0.7, p.evasion + 0.2);
+        p.shrinkDmgPenalty = true;
+      },
+    },
+    {
+      id: "mercury_vial",
+      name: "Склянка Ртути",
+      risky: true,
+      desc: "Скорострельность ×2.4, НО урон ×0.48 (идеально для синергий эффектов)",
+      icon: "milk",
+      color: "#cbd5e1",
+      apply: (p) => {
+        p.soyMilk = true;
+        p.fireRate *= 2.4;
+        p.damage = Math.max(1.1, p.damage * 0.48);
+      },
+    },
+    {
+      id: "golem_maul",
+      name: "Кувалда Голема",
+      risky: true,
+      desc: "+3.4 урона, гигантские снаряды и отброс, НО −30% скоростр. и −22 скорости",
+      icon: "maul",
+      color: "#ff595e",
+      apply: (p) => {
+        p.damage += 3.4;
+        p.tearSize += 4.5;
+        p.heavyKnockback = true;
+        p.fireRate = Math.max(1.3, p.fireRate * 0.7);
+        p.speed = Math.max(160, p.speed - 22);
+      },
+    },
+    {
+      id: "alch_mortar",
+      name: "Алхимическая Мортира",
+      risky: true,
+      desc: "Взрывные снаряды по области и +2.5 урона, НО −20% скорострельности",
+      icon: "ipecac",
+      color: "#80b918",
+      apply: (p) => {
+        p.explosive = true;
+        p.damage += 2.5;
+        p.fireRate = Math.max(1.2, p.fireRate * 0.8);
+      },
+    },
+    {
+      id: "mana_reactor",
+      name: "Реактор Маны",
+      risky: true,
+      desc: "При мане выше 70%: +45% урона, НО навыки расходуют на 25% больше маны",
+      icon: "reactor",
+      color: "#38bdf8",
+      apply: (p) => {
+        p.manaOvercharge = true;
+        p.manaCostMult = (p.manaCostMult || 1) * 1.25;
+      },
+    },
+    {
+      id: "abyss_leech",
+      name: "Пиявка Бездны",
+      risky: true,
+      desc: "Лечение за каждые 6 убийств и +1.8 урона, НО −1 макс. сердце (или −1 фляга)",
+      icon: "leech",
+      color: "#d00000",
+      apply: (p) => {
+        p.vampire = true;
+        p.leechEnhanced = true;
+        p.damage += 1.8;
+        if (p.maxHp >= 4) {
+          p.maxHp -= 2;
+          p.hp = Math.min(p.hp, p.maxHp);
+        } else {
+          p.maxEstus = Math.max(1, (p.maxEstus || 2) - 1);
+          p.estus = Math.min(p.estus, p.maxEstus);
+        }
+      },
+    },
+    {
+      id: "boomerang_sickle",
+      name: "Серп Бумеранга",
+      risky: true,
+      desc: "Снаряды пробивают врагов и возвращаются обратно (двойной удар!), НО −20% скоростр.",
+      icon: "sickle",
+      color: "#f5c451",
+      apply: (p) => {
+        p.boomerang = true;
+        p.piercing = true;
+        p.fireRate = Math.max(1.4, p.fireRate * 0.8);
+      },
+    },
+    {
+      id: "ash_guillotine",
+      name: "Гильотина Пепла",
+      risky: true,
+      desc: "Мгновенная казнь врагов ниже 22% HP (боссов ниже 12%), НО скорость −18",
+      icon: "guillotine",
+      color: "#ff2a5f",
+      apply: (p) => {
+        p.executeThresh = 0.22;
+        p.speed = Math.max(165, p.speed - 18);
+      },
+    },
+    {
+      id: "rage_flywheel",
+      name: "Маховик Ярости",
+      risky: true,
+      desc: "Непрерывный огонь разгоняет скорострельность до +65%, НО −20 макс. маны",
+      icon: "flywheel",
+      color: "#ff9f1c",
+      apply: (p) => {
+        p.flywheel = true;
+        p.maxMana = Math.max(50, p.maxMana - 20);
+        p.mana = Math.min(p.mana, p.maxMana);
+      },
+    },
+    {
+      id: "thorn_crown",
+      name: "Терновый Венец",
+      risky: true,
+      desc: "+1.5 сердца души и выброс 8 ядовитых шипов при ударе, НО скорость −16",
+      icon: "thorns",
+      color: "#80ed99",
+      apply: (p) => {
+        addSoulHearts(p, 3);
+        p.thornBurstOnHit = true;
+        p.speed = Math.max(165, p.speed - 16);
+      },
+    },
+    {
+      id: "oath_blade",
+      name: "Клинок Клятвы",
+      risky: true,
+      desc: "+5.2 к урону, НО −15% скорострельности и −1 макс. сердце (или душа)",
+      icon: "sword",
+      color: "#ffe066",
+      apply: (p) => {
+        p.damage += 5.2;
+        p.fireRate = Math.max(1.4, p.fireRate * 0.85);
+        if (p.maxHp >= 4) {
+          p.maxHp -= 2;
+          p.hp = Math.min(p.hp, p.maxHp);
+        } else if (p.soulHearts >= 4) {
+          p.soulHearts -= 2;
+        }
+      },
+    },
+    {
+      id: "crimson_vessel",
+      name: "Багровый Сосуд",
+      risky: true,
+      desc: "+1.4 урона и ещё +3.0 урона при низком здоровье, НО −1 заряд фляги",
+      icon: "chalice",
+      color: "#e63946",
+      apply: (p) => {
+        p.bloodOath = true;
+        p.damage += 1.4;
+        p.maxEstus = Math.max(1, (p.maxEstus || 2) - 1);
+        p.estus = Math.min(p.estus, p.maxEstus);
+      },
+    },
+    {
+      id: "quad_lens",
+      name: "Четырёхгранная Линза",
+      risky: true,
+      desc: "Четверной выстрел (или 4 луча Горнила), НО −22% скорострельности",
+      icon: "spider",
+      color: "#a8dadc",
+      apply: (p) => {
+        p.multiShot = Math.min(5, Math.max(4, (p.multiShot || 1) + 3));
+        p.fireRate = Math.max(1.3, p.fireRate * 0.78);
+      },
+    },
   ];
+
+  const ITEM_RARITIES = {
+    common: { id: "common", label: "Обычный", color: "#cbd5e1", price: 12 },
+    rare: { id: "rare", label: "Редкий", color: "#38bdf8", price: 16 },
+    epic: { id: "epic", label: "Эпический", color: "#c084fc", price: 21 },
+    legendary: { id: "legendary", label: "Легендарный", color: "#fbbf24", price: 28 },
+  };
+
+  const ITEM_RARITY_MAP = {
+    // Обычные (18)
+    clock_spring: "common",
+    ash_seal: "common",
+    crystal_needle: "common",
+    oak_core: "common",
+    ember_hearth: "common",
+    breath_ring: "common",
+    flame_vessel: "common",
+    iron_shell: "common",
+    sand_glass: "common",
+    abyss_magnet: "common",
+    soul_lantern: "common",
+    mirror_charm: "common",
+    coin_bellows: "common",
+    sapphire_filter: "common",
+    nightshade_thorn: "common",
+    prism_lens: "common",
+    dynamo_boots: "common",
+    rage_flywheel: "common",
+    // Редкие (24)
+    amber_glue: "rare",
+    compass_star: "rare",
+    wind_wings: "rare",
+    obsidian_fang: "rare",
+    spark_coil: "rare",
+    rust_monolith: "rare",
+    glacier_eye: "rare",
+    moth_cloak: "rare",
+    split_seed: "rare",
+    orbit_blade: "rare",
+    phantom_mask: "rare",
+    frost_core: "rare",
+    changer_scales: "rare",
+    rigged_die: "rare",
+    bastion_anchor: "rare",
+    shrink_draught: "rare",
+    mercury_vial: "rare",
+    alch_mortar: "rare",
+    mana_reactor: "rare",
+    abyss_leech: "rare",
+    boomerang_sickle: "rare",
+    ash_guillotine: "rare",
+    thorn_crown: "rare",
+    crimson_vessel: "rare",
+    // Эпические (8)
+    triple_lens: "epic",
+    quad_lens: "epic",
+    crystal_crown: "epic",
+    living_heart: "epic",
+    oath_blade: "epic",
+    ether_cloak: "epic",
+    golem_maul: "epic",
+    flint_fan: "epic",
+    // Легендарные (4)
+    kiln_heart: "legendary",
+    sun_diadem: "legendary",
+    phoenix_seal: "legendary",
+    chrono_core: "legendary",
+  };
+
+  // Предметы, которые могут стакаться (повторное выпадение усиливает характеристики)
+  const STACKABLE_ITEMS = {
+    clock_spring: 4,
+    ash_seal: 4,
+    oak_core: 3,
+    breath_ring: 3,
+    iron_shell: 3,
+    sapphire_filter: 3,
+    mirror_charm: 3,
+    coin_bellows: 3,
+    flame_vessel: 2,
+    ember_hearth: 3,
+    orbit_blade: 3,
+    dynamo_boots: 2,
+    rust_monolith: 2,
+    obsidian_fang: 2,
+  };
+
+  for (const it of ITEMS_DB) {
+    it.rarity = ITEM_RARITY_MAP[it.id] || "common";
+    it.maxStacks = STACKABLE_ITEMS[it.id] || 1;
+  }
 
   const ITEMS_BY_ID = new Map(ITEMS_DB.map((it) => [it.id, it]));
 
   const SYNERGIES_DB = [
     {
+      id: "amber_prism",
+      name: "Янтарная Призма",
+      requires: ["kiln_heart", "amber_glue"],
+      color: "#f4a261",
+      desc: "Термолуч отражается от стен до 2 раз, а точки отскока разбрызгивают янтарь",
+    },
+    {
       id: "thermal_shock",
       name: "Термошок",
-      requires: ["pyro", "skadi"],
+      anyPairs: [
+        ["ember_hearth", "glacier_eye"],
+        ["kiln_heart", "glacier_eye"],
+      ],
       color: "#72efdd",
       desc: "Огонь + лёд вызывают паровой взрыв по области (+65% урона)",
     },
     {
       id: "storm_beam",
-      name: "Грозовой шторм",
+      name: "Грозовой Шторм",
       anyPairs: [
-        ["maelstrom", "skadi"],
-        ["brimstone", "maelstrom"],
+        ["spark_coil", "glacier_eye"],
+        ["kiln_heart", "spark_coil"],
       ],
       color: "#4cc9f0",
       desc: "Цепная молния бьёт до 3 целей и срабатывает вдвое чаще",
     },
     {
-      id: "ricochet_laser",
-      name: "Отражающий лазер",
-      requires: ["brimstone", "rubber_cement"],
-      color: "#f4a261",
-      desc: "Луч Brimstone отражается от стен комнаты",
-    },
-    {
-      id: "cluster_bomb",
-      name: "Кластерный залп",
+      id: "cluster_salvo",
+      name: "Кассетный Залп",
       anyPairs: [
-        ["explosive_tears", "parasite"],
-        ["explosive_tears", "triple_shot"],
-        ["explosive_tears", "mutant_spider"],
+        ["alch_mortar", "split_seed"],
+        ["alch_mortar", "triple_lens"],
+        ["alch_mortar", "quad_lens"],
+        ["alch_mortar", "flint_fan"],
       ],
       color: "#9ef01a",
-      desc: "+30% к радиусу взрывов и разлёт осколков",
+      desc: "+35% к радиусу взрывов и разлёт осколков при детонации",
     },
     {
-      id: "bullet_hose",
-      name: "Шквал эффектов",
+      id: "barrage_calib",
+      name: "Калибровка Шквала",
       anyPairs: [
-        ["soy_milk", "maelstrom"],
-        ["soy_milk", "explosive_tears"],
-        ["soy_milk", "poison_touch"],
+        ["mercury_vial", "spark_coil"],
+        ["mercury_vial", "alch_mortar"],
+        ["mercury_vial", "nightshade_thorn"],
       ],
       color: "#ffd166",
-      desc: "Компенсирует штраф Соевого молока (+35% к урону)",
+      desc: "Компенсирует штраф Склянки Ртути (+40% к урону)",
     },
     {
       id: "plague_swarm",
-      name: "Чумной рой",
-      requires: ["poison_touch", "parasite"],
+      name: "Чумной Рой",
+      requires: ["nightshade_thorn", "split_seed"],
       color: "#70e000",
       desc: "Отравленные враги взрываются ядовитым облаком при гибели",
     },
     {
       id: "crimson_reaper",
-      name: "Алый жнец",
-      requires: ["daedalus", "desolator"],
+      name: "Алый Жнец",
+      requires: ["obsidian_fang", "rust_monolith"],
       color: "#ff2a5f",
-      desc: "Критический множитель усилен до x3.2",
+      desc: "Критический множитель усилен до ×3.2",
     },
     {
-      id: "bastion",
-      name: "Бастион",
+      id: "unbreakable_bastion",
+      name: "Несокрушимый Бастион",
       anyPairs: [
-        ["holy_mantle", "havel"],
-        ["holy_mantle", "frost_heart"],
+        ["ether_cloak", "iron_shell"],
+        ["ether_cloak", "frost_core"],
+        ["ether_cloak", "crystal_crown"],
       ],
       color: "#90e0ef",
-      desc: "Срабатывание мантии сносит снаряды и замораживает врагов",
+      desc: "Щит выпускает ледяную волну и снимает хрупкость ×2 с Хрустальной Короны!",
     },
     {
-      id: "leviathan",
-      name: "Левиафан",
+      id: "ash_titan",
+      name: "Титан Пепла",
       anyPairs: [
-        ["polyphemus", "brimstone"],
-        ["polyphemus", "cricket"],
+        ["golem_maul", "kiln_heart"],
+        ["golem_maul", "sun_diadem"],
       ],
       color: "#ff595e",
       desc: "+40% к размеру атак и +25% к урону",
     },
     {
       id: "blade_ring",
-      name: "Кольцо клинков",
+      name: "Кольцо Клинков",
       anyPairs: [
-        ["orbit_blade", "wings"],
-        ["orbit_blade", "butterfly"],
+        ["orbit_blade", "wind_wings"],
+        ["orbit_blade", "moth_cloak"],
       ],
       color: "#80ed99",
       desc: "Удваивает число орбитальных клинков и ускоряет вращение",
     },
+    {
+      id: "golden_fever",
+      name: "Золотая Лихорадка",
+      anyPairs: [
+        ["changer_scales", "abyss_magnet"],
+        ["changer_scales", "coin_bellows"],
+      ],
+      color: "#f5c451",
+      desc: "Монеты больше не теряются при ударе, а шанс золота +25%",
+    },
+    {
+      id: "prism_volley",
+      name: "Залп Призмы",
+      anyPairs: [
+        ["flint_fan", "prism_lens"],
+        ["flint_fan", "amber_glue"],
+      ],
+      color: "#48cae4",
+      desc: "Снимает штраф дальности Кремнёвого Веера и даёт +25% урона",
+    },
+    {
+      id: "fate_dice",
+      name: "Кость Судьбы",
+      requires: ["rigged_die", "ash_guillotine"],
+      color: "#f43f5e",
+      desc: "Убирает пустышки Кости и поднимает порог казни до 30% (16% босс)",
+    },
+    {
+      id: "thunder_fortress",
+      name: "Крепость Грома",
+      anyPairs: [
+        ["bastion_anchor", "rage_flywheel"],
+        ["bastion_anchor", "mana_reactor"],
+      ],
+      color: "#38bdf8",
+      desc: "Стоя на месте получаете +30% уклонения и −15% КД способностей",
+    },
+    {
+      id: "running_storm",
+      name: "Бегущая Буря",
+      requires: ["shrink_draught", "dynamo_boots"],
+      color: "#34d399",
+      desc: "Снимает штраф урона Уменьшения и удваивает заряд Динамо-Сапог",
+    },
+    {
+      id: "blood_whirl",
+      name: "Кровавый Вихрь",
+      requires: ["abyss_leech", "boomerang_sickle"],
+      color: "#e63946",
+      desc: "Ускоряет возврат Бумеранга и удваивает лечение Пиявки",
+    },
   ];
 
   const ITEM_STAT_TAGS = {
-    sad_onion: [["+1.0 скоростр.", "p"]],
-    pentagram: [["+1.5 урон", "p"]],
-    triple_shot: [["×3 выстрел", "p"], ["−15% скоростр.", "n"]],
-    rubber_cement: [["Рикошет", "p"]],
-    homing: [["Автонаводка", "p"]],
-    pierce: [["Пробивание", "p"]],
-    brimstone: [["Лазер", "p"], ["+1.2 урон", "p"]],
-    wings: [["Полёт", "p"], ["+25 скор.", "p"]],
-    meat: [["+1 ♥", "p"], ["+0.7 урон", "p"]],
-    polyphemus: [["+3.5 урон", "p"], ["+размер", "p"], ["−28% скоростр.", "n"]],
-    cricket: [["×1.35 урон", "p"], ["+0.8 урон", "p"]],
-    vampire: [["Вампиризм", "p"]],
-    pyro: [["Поджог", "p"], ["+0.6 урон", "p"], ["+2 бомбы", "p"]],
-    cloranthy: [["+65% рег. вын.", "p"], ["+25 вын.", "p"]],
-    estus_shard: [["+2 Эстуса", "p"], ["Лечение", "p"]],
-    havel: [["+2 души", "p"], ["+20 скор.", "p"]],
-    daedalus: [["+28% крит", "p"], ["+1.0 урон", "p"]],
-    maelstrom: [["Цепная молния", "p"]],
-    desolator: [["+30% по цели", "p"], ["+1.2 урон", "p"]],
-    skadi: [["Замедление", "p"], ["+30 маны", "p"]],
-    aegis: [["Воскрешение", "p"]],
-    rapier: [["+5.5 урон", "p"]],
-    butterfly: [["+25% укл.", "p"], ["+35 скор.", "p"], ["+0.8 скоростр.", "p"]],
-    octarine: [["−30% КД", "p"], ["+40 маны", "p"]],
-    tarrasque: [["+2 ♥", "p"], ["Реген HP", "p"]],
-    mutant_spider: [["×4 выстрел", "p"], ["−20% скоростр.", "n"]],
-    soy_milk: [["×2.4 скоростр.", "p"], ["×0.45 урон", "n"]],
-    parasite: [["Раскол ×2", "p"]],
-    explosive_tears: [["Взрывы", "p"], ["+2.5 урон", "p"], ["−20% скоростр.", "n"]],
-    poison_touch: [["Яд", "p"]],
-    holy_mantle: [["Щит на комнату", "p"]],
+    clock_spring: [["+1.0 скоростр.", "p"]],
+    ash_seal: [["+1.6 урон", "p"]],
+    triple_lens: [["×3 выстрел", "p"], ["−15% скоростр.", "n"]],
+    amber_glue: [["3 рикошета +22%", "p"], ["Замедление", "p"], ["−10% скор. слёз", "n"]],
+    compass_star: [["Автонаводка", "p"]],
+    crystal_needle: [["Пробивание", "p"], ["+0.4 урон", "p"]],
+    kiln_heart: [["Термолуч", "p"], ["Вспышка + Поджог", "p"], ["+1.6 урон", "p"], ["−12% заряд", "n"]],
+    wind_wings: [["Полёт", "p"], ["+25 скор.", "p"]],
+    oak_core: [["+1 ♥", "p"], ["+0.8 урон", "p"]],
+    sun_diadem: [["×1.35 урон", "p"], ["+0.8 урон", "p"]],
+    ember_hearth: [["Поджог", "p"], ["+0.7 урон", "p"], ["+1 бомба", "p"]],
+    breath_ring: [["+65% рег. вын.", "p"], ["+25 вын.", "p"]],
+    flame_vessel: [["+1 фляга", "p"], ["Полное лечение", "p"]],
+    iron_shell: [["+1 душа", "p"], ["+18 скор.", "p"]],
+    obsidian_fang: [["+22% крит", "p"], ["+1.0 урон", "p"]],
+    spark_coil: [["Цепная молния", "p"]],
+    rust_monolith: [["+30% по цели", "p"], ["+1.2 урон", "p"]],
+    glacier_eye: [["Замедление", "p"], ["+30 маны", "p"]],
+    phoenix_seal: [["Воскрешение", "p"]],
+    moth_cloak: [["+25% укл.", "p"], ["+35 скор.", "p"], ["+0.8 скоростр.", "p"]],
+    chrono_core: [["−30% КД", "p"], ["+40 маны", "p"]],
+    living_heart: [["+1 ♥", "p"], ["Реген HP", "p"]],
+    split_seed: [["Раскол ×2", "p"]],
+    nightshade_thorn: [["Яд", "p"]],
+    ether_cloak: [["Щит на комнату", "p"]],
     orbit_blade: [["+1 клинок", "p"]],
-    spectral_mask: [["Сквозь камни", "p"], ["+1 душа", "p"], ["+0.5 скоростр.", "p"]],
-    blood_oath: [["+1.2 урон", "p"], ["+2.8 при низк. HP", "p"]],
-    chrono_hour: [["−25% скор. врагов", "p"], ["−15% КД", "p"]],
-    magnet_stone: [["Магнит", "p"], ["+15 скор.", "p"]],
-    mirror_lens: [["до +50% урона", "p"], ["+45 скор. слёз", "p"]],
-    frost_heart: [["+2 души", "p"], ["Лёд при ударе", "p"]],
-    soul_lantern: [["+35% душ", "p"], ["+60% рег. маны", "p"]],
+    phantom_mask: [["Сквозь камни", "p"], ["+1 душа", "p"], ["+0.5 скоростр.", "p"]],
+    sand_glass: [["−25% скор. врагов", "p"], ["−15% КД", "p"]],
+    abyss_magnet: [["Магнит", "p"], ["+15 скор.", "p"]],
+    prism_lens: [["до +50% урона", "p"], ["+45 скор. слёз", "p"]],
+    frost_core: [["+1 душа", "p"], ["Лёд при ударе", "p"]],
+    soul_lantern: [["+20% душ", "p"], ["+60% рег. маны", "p"]],
+    dynamo_boots: [["Электро-крит от бега", "p"], ["+18 скор.", "p"]],
+    mirror_charm: [["+1 душа", "p"], ["+15% укл.", "p"]],
+    coin_bellows: [["+5$", "p"], ["+10% дроп золота", "p"]],
+    sapphire_filter: [["+45 маны", "p"], ["+45% рег. маны", "p"]],
+
+    crystal_crown: [["+4.5 урон", "p"], ["+20% крит", "p"], ["Урон по вам ×2", "n"]],
+    changer_scales: [["+0.16 урон/$", "p"], ["−3$ при ударе", "n"]],
+    flint_fan: [["×5 веер", "p"], ["+1.2 урон", "p"], ["−48% дальность", "n"]],
+    rigged_die: [["+35% крит", "p"], ["+0.6 множ.", "p"], ["18% пустышек", "n"]],
+    bastion_anchor: [["Стоя: +55% урон", "p"], ["Стоя: +35% скоростр.", "p"], ["−28 скор.", "n"]],
+    shrink_draught: [["Хитбокс 11px", "p"], ["+38 скор.", "p"], ["+20% укл.", "p"], ["−22% урон", "n"]],
+    mercury_vial: [["×2.4 скоростр.", "p"], ["×0.48 урон", "n"]],
+    golem_maul: [["+3.4 урон", "p"], ["Отброс + разм.", "p"], ["−30% скоростр.", "n"], ["−22 скор.", "n"]],
+    alch_mortar: [["Взрывы", "p"], ["+2.5 урон", "p"], ["−20% скоростр.", "n"]],
+    mana_reactor: [["Мана>70%: +45% урон", "p"], ["+25% цена навыков", "n"]],
+    abyss_leech: [["Вампиризм (6)", "p"], ["+1.8 урон", "p"], ["−1 макс. ♥", "n"]],
+    boomerang_sickle: [["Бумеранг ×2", "p"], ["Пробивание", "p"], ["−20% скоростр.", "n"]],
+    ash_guillotine: [["Казнь ≤22% HP", "p"], ["−18 скор.", "n"]],
+    rage_flywheel: [["Разгон до +65%", "p"], ["−20 макс. маны", "n"]],
+    thorn_crown: [["+1.5 души", "p"], ["8 шипов при ударе", "p"], ["−16 скор.", "n"]],
+    oath_blade: [["+5.2 урон", "p"], ["−15% скоростр.", "n"], ["−1 макс. ♥", "n"]],
+    crimson_vessel: [["+1.4 урон", "p"], ["+3.0 низк. HP", "p"], ["−1 фляга", "n"]],
+    quad_lens: [["×4 выстрел", "p"], ["−22% скоростр.", "n"]],
   };
 
   const SYNERGY_STAT_TAGS = {
+    amber_prism: "2× рикошет луча",
     thermal_shock: "+65% пар. взрыв",
     storm_beam: "Молния ×3",
-    ricochet_laser: "Рикошет лазера",
-    cluster_bomb: "+30% взрыв",
-    bullet_hose: "+35% урон",
+    cluster_salvo: "+35% взрыв + осколки",
+    barrage_calib: "+40% урон",
     plague_swarm: "Яд. облако",
     crimson_reaper: "Крит ×3.2",
-    bastion: "Лёд от щита",
-    leviathan: "+40% разм. · +25% урон",
+    unbreakable_bastion: "Лёд + без хрупкости",
+    ash_titan: "+40% разм. · +25% урон",
     blade_ring: "Клинки ×2",
+    golden_fever: "Без потерь $ · +25%",
+    prism_volley: "Полн. дальность +25%",
+    fate_dice: "Без пустышек · Казнь 30%",
+    thunder_fortress: "Стоя: +30% укл. · −15% КД",
+    running_storm: "Без штрафа · Заряд ×2",
+    blood_whirl: "Бумеранг+ · Хилка ×2",
   };
 
   function getSynergyPairLabel(syn, ownedSet) {
@@ -2399,14 +3535,14 @@
   ) {
     const pacts = opts && opts.pacts ? opts.pacts : null;
     const modId = opts && opts.modId ? opts.modId : null;
-    const pactHp = pacts && pacts.has("fury") ? 1.22 : 1;
-    const pactSpd = pacts && pacts.has("fury") ? 1.12 : 1;
+    const pactHp = pacts && pacts.has("fury") ? 1.45 : 1;
+    const pactSpd = pacts && pacts.has("fury") ? 1.22 : 1;
     const modSpd = modId === "blood_moon" ? 1.14 : 1;
     const hpMult = Math.pow(1.36, floorIndex) * coopMult * pactHp;
     const spdMult = (1 + Math.min(0.52, floorIndex * 0.06)) * pactSpd * modSpd;
-    const soulMult = Math.pow(1.24, floorIndex) * (modId === "abyss_fog" ? 1.25 : 1);
+    const soulMult = Math.pow(1.16, floorIndex) * (modId === "abyss_fog" ? 1.18 : 1);
     const cdBoost =
-      (pacts && pacts.has("blood") ? 1.22 : 1) *
+      (pacts && pacts.has("blood") ? 1.38 : 1) *
       (modId === "dark_pact" ? 1.22 : modId === "blood_moon" ? 1.12 : 1);
     const base = {
       kind,
@@ -2440,7 +3576,7 @@
       poisonTimer: 0,
       _shockCd: 0,
       armorBroken: false,
-      souls: Math.round(8 * soulMult),
+      souls: Math.round(5 * soulMult),
       isBoss: false,
       isFinalBoss: false,
     };
@@ -2451,7 +3587,7 @@
       base.hp = base.maxHp = Math.round(9 * hpMult);
       base.speed = 130 * spdMult;
       base.flying = true;
-      base.souls = Math.round(6 * soulMult);
+      base.souls = Math.round(4 * soulMult);
     } else if (kind === "gaper") {
       base.name = "Бродяга";
       base.r = 17;
@@ -2462,32 +3598,32 @@
       base.r = 17;
       base.hp = base.maxHp = Math.round(15 * hpMult);
       base.speed = 88 * spdMult;
-      base.souls = Math.round(10 * soulMult);
+      base.souls = Math.round(6 * soulMult);
     } else if (kind === "hopper") {
       base.name = "Паук-прыгун";
       base.r = 14;
       base.hp = base.maxHp = Math.round(14 * hpMult);
       base.speed = 240 * spdMult;
-      base.souls = Math.round(9 * soulMult);
+      base.souls = Math.round(6 * soulMult);
     } else if (kind === "clotty") {
       base.name = "Сгусток";
       base.r = 19;
       base.hp = base.maxHp = Math.round(21 * hpMult);
       base.speed = 76 * spdMult;
-      base.souls = Math.round(11 * soulMult);
+      base.souls = Math.round(7 * soulMult);
     } else if (kind === "hollow") {
       base.name = "Полый рыцарь";
       base.r = 19;
       base.hp = base.maxHp = Math.round(26 * hpMult);
       base.speed = 108 * spdMult;
-      base.souls = Math.round(14 * soulMult);
+      base.souls = Math.round(9 * soulMult);
     } else if (kind === "cultist") {
       base.name = "Культист";
       base.r = 18;
       base.hp = base.maxHp = Math.round(20 * hpMult);
       base.speed = 86 * spdMult;
       base.shootTimer = randRange(0.9, 1.5);
-      base.souls = Math.round(14 * soulMult);
+      base.souls = Math.round(9 * soulMult);
     } else if (kind === "turret") {
       base.name = "Обелиск";
       base.r = 21;
@@ -2495,20 +3631,20 @@
       base.speed = 0;
       base.immobile = true;
       base.shootTimer = randRange(0.8, 1.35);
-      base.souls = Math.round(13 * soulMult);
+      base.souls = Math.round(8 * soulMult);
     } else if (kind === "bomber") {
       base.name = "Подрывник";
       base.r = 16;
       base.hp = base.maxHp = Math.round(15 * hpMult);
       base.speed = 126 * spdMult;
-      base.souls = Math.round(12 * soulMult);
+      base.souls = Math.round(8 * soulMult);
     }
 
     if (allowChampion && !base.isBoss) {
       const champMult =
-        (pacts && pacts.has("blood") ? 1.85 : 1) *
+        (pacts && pacts.has("blood") ? 2.8 : 1) *
         (modId === "champion_call" ? 1.85 : 1);
-      const champChance = Math.min(0.68, (0.14 + floorIndex * 0.045) * champMult);
+      const champChance = Math.min(0.82, (0.14 + floorIndex * 0.045) * champMult);
       if (Math.random() < champChance) {
         const types = ["crimson", "swift", "armored"];
         const ch = types[randInt(0, types.length - 1)];
@@ -2536,13 +3672,17 @@
 
   function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null) {
     const theme = FLOOR_THEMES[floorIndex % FLOOR_THEMES.length];
-    const titanMult = pacts && pacts.has("titan") ? 1.35 : 1;
+    const tier = floorIndex % FLOOR_THEMES.length;
+    const titanMult = pacts && pacts.has("titan") ? 1.65 : 1;
+    const titanSpd = pacts && pacts.has("titan") ? 1.15 : 1;
     const hpMult =
-      Math.pow(1.42, floorIndex) * (1 + itemCount * 0.1) * coopMult * titanMult;
+      Math.pow(1.42, floorIndex) * (1 + itemCount * 0.08) * coopMult * titanMult;
     const spdMult =
-      (1 + Math.min(0.52, floorIndex * 0.06)) *
-      (pacts && pacts.has("fury") ? 1.1 : 1);
-    const soulMult = Math.pow(1.24, floorIndex);
+      (1 + Math.min(0.48, floorIndex * 0.055)) *
+      (pacts && pacts.has("fury") ? 1.18 : 1) *
+      titanSpd;
+    const soulMult = Math.pow(1.16, floorIndex);
+    const flyingBoss = tier === 2 || tier === 6 || tier === 7;
     return {
       kind: "boss",
       bossStyle: "standard",
@@ -2556,15 +3696,22 @@
       vx: 0,
       vy: 0,
       r: 40,
-      hp: Math.round(205 * hpMult),
-      maxHp: Math.round(205 * hpMult),
-      speed: 120 * spdMult,
-      flying: false,
+      hp: Math.round(215 * hpMult),
+      maxHp: Math.round(215 * hpMult),
+      speed: 122 * spdMult,
+      flying: flyingBoss,
       immobile: false,
       champion: null,
       cdRate: 1,
-      phaseTimer: 1.05,
-      attackIndex: 0,
+      phaseTimer: 1.0,
+      attackIndex: -1,
+      attackBag: [],
+      lastAttack: -1,
+      actType: null,
+      actTimer: 0,
+      actStep: 0,
+      actData: null,
+      burrowed: 0,
       phase2: false,
       jumpHeight: 0,
       jumpVel: 0,
@@ -2577,6 +3724,7 @@
       slamWindup: 0,
       spiralTimer: 0,
       spiralAngle: 0,
+      spiralDir: 1,
       animOffset: 0,
       hitFlash: 0,
       slowTimer: 0,
@@ -2584,10 +3732,10 @@
       poisonTimer: 0,
       _shockCd: 0,
       armorBroken: false,
-      souls: Math.round(48 * soulMult),
+      souls: Math.round(28 * soulMult),
       isBoss: true,
       isFinalBoss: false,
-      floorTier: floorIndex % FLOOR_THEMES.length,
+      floorTier: tier,
     };
   }
 
@@ -2599,13 +3747,15 @@
     pacts = null,
   ) {
     const end = ENDINGS[endingId] || ENDINGS.mother;
-    const titanMult = pacts && pacts.has("titan") ? 1.35 : 1;
+    const titanMult = pacts && pacts.has("titan") ? 1.65 : 1;
+    const titanSpd = pacts && pacts.has("titan") ? 1.15 : 1;
+    const furySpd = pacts && pacts.has("fury") ? 1.15 : 1;
     const ngScale =
       Math.pow(1.42, Math.max(0, floorIndex - (FLOOR_THEMES.length - 1))) *
-      (1 + itemCount * 0.1) *
+      (1 + itemCount * 0.08) *
       coopMult *
       titanMult;
-    const baseHp = endingId === "delirium" ? 1320 : 1080;
+    const baseHp = endingId === "delirium" ? 1360 : 1120;
     return {
       kind: "final_boss",
       bossStyle: endingId,
@@ -2618,13 +3768,20 @@
       r: 46,
       hp: Math.round(baseHp * ngScale),
       maxHp: Math.round(baseHp * ngScale),
-      speed: endingId === "ancient" ? 0 : 146,
+      speed: endingId === "ancient" ? 0 : 148 * titanSpd * furySpd,
       flying: endingId === "delirium" || endingId === "mother",
       immobile: endingId === "ancient",
       champion: null,
       cdRate: 1,
-      phaseTimer: 0.95,
-      attackIndex: 0,
+      phaseTimer: 0.9,
+      attackIndex: -1,
+      attackBag: [],
+      lastAttack: -1,
+      actType: null,
+      actTimer: 0,
+      actStep: 0,
+      actData: null,
+      burrowed: 0,
       phase2: false,
       jumpHeight: 0,
       jumpVel: 0,
@@ -2637,6 +3794,7 @@
       slamWindup: 0,
       spiralTimer: 0,
       spiralAngle: 0,
+      spiralDir: 1,
       animOffset: 0,
       hitFlash: 0,
       slowTimer: 0,
@@ -2644,25 +3802,77 @@
       poisonTimer: 0,
       _shockCd: 0,
       armorBroken: false,
-      souls: 180,
+      souls: 110,
       isBoss: true,
       isFinalBoss: true,
       floorTier: 4,
     };
   }
 
-  function pickRandomItem(gameInstance) {
-    const owned = new Set(gameInstance ? gameInstance.ownedItems : []);
-    if (gameInstance && gameInstance.remotePlayers) {
-      for (const rp of gameInstance.remotePlayers) {
-        if (rp && rp.ownedItems) {
-          for (const id of rp.ownedItems) owned.add(id);
+  function pickRandomItem(gameInstance, source = "treasure") {
+    const floorIdx = gameInstance ? gameInstance.floorIndex || 0 : 0;
+    const stacksById = new Map();
+    const recordStacks = (stacksObj, ownedSet) => {
+      if (stacksObj && typeof stacksObj === "object") {
+        for (const [id, cnt] of Object.entries(stacksObj)) {
+          stacksById.set(id, Math.max(stacksById.get(id) || 0, Number(cnt) || 0));
+        }
+      }
+      if (ownedSet) {
+        for (const id of ownedSet) {
+          if (!stacksById.has(id)) stacksById.set(id, 1);
+        }
+      }
+    };
+    if (gameInstance) {
+      recordStacks(gameInstance.itemStacks, gameInstance.ownedItems);
+      if (gameInstance.remotePlayers) {
+        for (const rp of gameInstance.remotePlayers) {
+          if (rp) recordStacks(rp.itemStacks, rp.ownedItems);
         }
       }
     }
-    const pool = ITEMS_DB.filter((it) => !owned.has(it.id));
-    const list = pool.length > 0 ? pool : ITEMS_DB;
-    return list[Math.floor(Math.random() * list.length)];
+
+    const baseWeights =
+      source === "chest"
+        ? { common: 68, rare: 24, epic: 7, legendary: 1 }
+        : source === "boss" || source === "crypt" || source === "altar" || source === "secret"
+          ? { common: 36, rare: 38, epic: 18, legendary: 8 }
+          : { common: 56, rare: 28, epic: 12, legendary: 4 };
+
+    const epicBoost = Math.min(7, floorIdx * 1.1);
+    const legBoost = Math.min(4, floorIdx * 0.55);
+    const rarityW = {
+      common: Math.max(18, baseWeights.common - epicBoost - legBoost),
+      rare: baseWeights.rare,
+      epic: baseWeights.epic + epicBoost,
+      legendary: baseWeights.legendary + legBoost,
+    };
+
+    const candidates = [];
+    for (const it of ITEMS_DB) {
+      const cur = stacksById.get(it.id) || 0;
+      const maxS = it.maxStacks || 1;
+      if (cur >= maxS) continue;
+      // Уже собранный стакаемый предмет остаётся в пуле с весом 0.55 — игрок собирает стаки ×2/×3 вместо раздувания списка
+      const stackFactor = cur > 0 ? 0.55 : 1.0;
+      candidates.push({ it, w: (rarityW[it.rarity] || 40) * stackFactor });
+    }
+
+    const list =
+      candidates.length > 0
+        ? candidates
+        : ITEMS_DB.filter((it) => (it.maxStacks || 1) > 1).map((it) => ({
+            it,
+            w: rarityW[it.rarity] || 30,
+          }));
+    const totalW = list.reduce((acc, x) => acc + x.w, 0);
+    let r = Math.random() * totalW;
+    for (const entry of list) {
+      r -= entry.w;
+      if (r <= 0) return entry.it;
+    }
+    return list[list.length - 1].it;
   }
 
   function pickRandomUsable(excludeId = null) {
@@ -2676,20 +3886,23 @@
     const pacts = gameInstance ? gameInstance.activePacts : null;
     const modId = gameInstance ? gameInstance.floorModId : null;
     const priceMult =
-      (pacts && pacts.has("greed") ? 1.35 : 1) *
+      (pacts && pacts.has("greed") ? 1.65 : 1) *
       (modId === "gold_rush" ? 0.85 : 1);
     const pVal = (base) => Math.max(2, Math.round(base * priceMult));
 
-    const it = pickRandomItem(gameInstance);
     const u1 = pickRandomUsable();
     const u2 = pickRandomUsable(u1.id);
-    room.pedestals.push({
-      x: CANVAS_W / 2 - 175,
-      y: CANVAS_H / 2 + 12,
-      item: it,
-      price: pVal(11),
-      taken: false,
-    });
+    if (!room.shopPedestalSold) {
+      const it = pickRandomItem(gameInstance, "shop");
+      const rarDef = ITEM_RARITIES[it.rarity] || ITEM_RARITIES.common;
+      room.pedestals.push({
+        x: CANVAS_W / 2 - 175,
+        y: CANVAS_H / 2 + 12,
+        item: it,
+        price: pVal(rarDef.price),
+        taken: false,
+      });
+    }
     room.pickups.push({
       kind: "shop_usable",
       usable: u1,
@@ -2708,19 +3921,19 @@
       kind: "shop_heart",
       x: CANVAS_W / 2 + 120,
       y: CANVAS_H / 2 + 14,
-      price: pVal(4),
+      price: pVal(5),
     });
     room.pickups.push({
       kind: "shop_bomb",
       x: CANVAS_W / 2 + 195,
       y: CANVAS_H / 2 + 14,
-      price: pVal(4),
+      price: pVal(6),
     });
     if (!room.rerollMachine) {
       room.rerollMachine = {
         x: CANVAS_W / 2,
         y: WALL_Y + 68,
-        cost: 3 + (pacts && pacts.has("greed") ? 2 : 0),
+        cost: 4 + (pacts && pacts.has("greed") ? 4 : 0),
         uses: 0,
       };
     }
@@ -2889,12 +4102,12 @@
       name: "Сосуд Душ",
       short: "ДУШИ",
       color: "#4cc9f0",
-      desc: "+2 сердца души, +35 маны и +1 заряд Эстуса",
+      desc: "+1 сердце души, +30 маны и +1 заряд фляги (до 4)",
       apply: (actor) => {
-        actor.soulHearts += 4;
-        actor.maxMana += 35;
+        addSoulHearts(actor, 2);
+        actor.maxMana += 30;
         actor.mana = actor.maxMana;
-        actor.maxEstus += 1;
+        actor.maxEstus = Math.min(MAX_ESTUS, (actor.maxEstus || 2) + 1);
         actor.estus = actor.maxEstus;
       },
     },
@@ -2903,12 +4116,12 @@
       name: "Печать Алчности",
       short: "ЗОЛОТО",
       color: "#ffd166",
-      desc: "+12 монет, +2 бомбы и +40 душ для отряда",
+      desc: "+7 монет, +1 бомба и +20 душ для отряда",
       apply: (actor, game) => {
         if (game && game.player) {
-          game.player.coins += 12;
-          game.player.bombs += 2;
-          game.gainSouls(40);
+          addCoins(game.player, 7);
+          addBombs(game.player, 1);
+          game.gainSouls(20);
         }
       },
     },
@@ -3014,9 +4227,14 @@
               "turret",
               "bomber",
             ];
+      const furyExtra =
+        gameInstance && gameInstance.activePacts && gameInstance.activePacts.has("fury")
+          ? 1
+          : 0;
       const count =
         randInt(4, 6) +
         Math.min(3, floorIndex) +
+        furyExtra +
         (playerCount > 1 && floorIndex >= 1 ? 1 : 0);
       const doorSpots = [
         [CANVAS_W / 2, WALL_Y + 26],
@@ -3059,8 +4277,34 @@
           ),
         );
       }
+      // Печать Крови: гарантированный минимум 1 чемпион в каждой боевой комнате
+      if (
+        gameInstance &&
+        gameInstance.activePacts &&
+        gameInstance.activePacts.has("blood") &&
+        room.enemies.length > 0 &&
+        !room.enemies.some((en) => en.champion)
+      ) {
+        const pickE = room.enemies[randInt(0, room.enemies.length - 1)];
+        const types = ["crimson", "swift", "armored"];
+        const ch = types[randInt(0, types.length - 1)];
+        pickE.champion = ch;
+        if (ch === "crimson") {
+          pickE.hp = pickE.maxHp = Math.round(pickE.maxHp * 1.55);
+          pickE.r = Math.round(pickE.r * 1.15);
+          pickE.name = `${pickE.name} [Алый]`;
+        } else if (ch === "swift") {
+          pickE.hp = pickE.maxHp = Math.round(pickE.maxHp * 1.2);
+          pickE.speed *= 1.32;
+          pickE.cdRate *= 1.35;
+          pickE.name = `${pickE.name} [Быстрый]`;
+        } else {
+          pickE.hp = pickE.maxHp = Math.round(pickE.maxHp * 1.8);
+          pickE.name = `${pickE.name} [Броня]`;
+        }
+      }
     } else if (type === "treasure") {
-      const it = pickRandomItem(gameInstance);
+      const it = pickRandomItem(gameInstance, "treasure");
       room.pedestals.push({
         x: CANVAS_W / 2,
         y: CANVAS_H / 2,
@@ -3071,23 +4315,33 @@
     } else if (type === "shop") {
       populateShopRoom(room, gameInstance);
     } else if (type === "secret") {
-      const it = pickRandomItem(gameInstance);
-      room.pedestals.push({
-        x: CANVAS_W / 2,
-        y: CANVAS_H / 2 - 20,
-        item: it,
-        price: 0,
-        taken: false,
-      });
-      room.pickups.push({
-        kind: "soul_heart",
-        x: CANVAS_W / 2 - 90,
-        y: CANVAS_H / 2 + 50,
-      });
-      for (let k = 0; k < 4; k++) {
+      if (Math.random() < 0.4) {
+        const it = pickRandomItem(gameInstance, "secret");
+        room.pedestals.push({
+          x: CANVAS_W / 2,
+          y: CANVAS_H / 2 - 20,
+          item: it,
+          price: 0,
+          taken: false,
+        });
+      } else {
+        room.pickups.push({
+          kind: "chest_wood",
+          x: CANVAS_W / 2,
+          y: CANVAS_H / 2 - 14,
+        });
+      }
+      if (Math.random() < 0.5) {
+        room.pickups.push({
+          kind: "soul_heart",
+          x: CANVAS_W / 2 - 80,
+          y: CANVAS_H / 2 + 50,
+        });
+      }
+      for (let k = 0; k < 2; k++) {
         room.pickups.push({
           kind: "coin",
-          x: CANVAS_W / 2 + 55 + k * 24,
+          x: CANVAS_W / 2 + 45 + k * 28,
           y: CANVAS_H / 2 + 50,
         });
       }
@@ -3095,10 +4349,10 @@
       const variants = ["blood", "challenge", "forge"];
       const kind = variants[randInt(0, variants.length - 1)];
       if (kind === "blood") {
-        const it1 = pickRandomItem(gameInstance);
-        let it2 = pickRandomItem(gameInstance);
+        const it1 = pickRandomItem(gameInstance, "altar");
+        let it2 = pickRandomItem(gameInstance, "altar");
         for (let tries = 0; tries < 8 && it2.id === it1.id; tries++) {
-          it2 = pickRandomItem(gameInstance);
+          it2 = pickRandomItem(gameInstance, "altar");
         }
         room.altar = { kind: "blood", state: "ready" };
         room.pedestals.push(
@@ -3258,52 +4512,53 @@
     const normalList = coords.filter(
       (c) => map.get(key(c.x, c.y)).type === "normal",
     );
+    // Единственная гарантированная комната с предметом — Сокровищница (1 на этаж)
     if (normalList.length > 0) {
       const tr = normalList.pop();
       map.get(key(tr.x, tr.y)).type = "treasure";
     }
-    if (normalList.length > 0) {
+    // Все остальные комнаты, потенциально дающие предмет, появляются с шансом
+    if (normalList.length > 0 && Math.random() < 0.45) {
       const sh = normalList.shift();
       map.get(key(sh.x, sh.y)).type = "shop";
     }
-    if (normalList.length > 1) {
+    if (normalList.length > 1 && Math.random() < 0.28) {
       const alt = normalList.pop();
       map.get(key(alt.x, alt.y)).type = "altar";
     }
-    if (floorIndex >= 1 && normalList.length > 2) {
+    if (floorIndex >= 1 && normalList.length > 2 && Math.random() < 0.22) {
       const cr = normalList.pop();
       map.get(key(cr.x, cr.y)).type = "crypt";
     }
-    if ((floorIndex >= 3 || modId === "labyrinth") && normalList.length > 2) {
-      const tr2 = normalList.shift();
-      map.get(key(tr2.x, tr2.y)).type = "treasure";
-    }
 
-    const candidates = [];
-    for (const c of coords) {
-      const node = map.get(key(c.x, c.y));
-      if (node.type === "boss") continue;
-      for (const [dx, dy] of dirs) {
-        const sx = c.x + dx;
-        const sy = c.y + dy;
-        if (map.has(key(sx, sy))) continue;
-        let adjBoss = false,
-          adjCount = 0;
-        for (const [ax, ay] of dirs) {
-          const nb = map.get(key(sx + ax, sy + ay));
-          if (nb) {
-            adjCount++;
-            if (nb.type === "boss") adjBoss = true;
+    const secretSpawnChance = modId === "labyrinth" ? 0.52 : 0.32;
+    if (Math.random() < secretSpawnChance) {
+      const candidates = [];
+      for (const c of coords) {
+        const node = map.get(key(c.x, c.y));
+        if (node.type === "boss") continue;
+        for (const [dx, dy] of dirs) {
+          const sx = c.x + dx;
+          const sy = c.y + dy;
+          if (map.has(key(sx, sy))) continue;
+          let adjBoss = false,
+            adjCount = 0;
+          for (const [ax, ay] of dirs) {
+            const nb = map.get(key(sx + ax, sy + ay));
+            if (nb) {
+              adjCount++;
+              if (nb.type === "boss") adjBoss = true;
+            }
           }
+          if (!adjBoss) candidates.push({ x: sx, y: sy, adjCount });
         }
-        if (!adjBoss) candidates.push({ x: sx, y: sy, adjCount });
       }
-    }
-    candidates.sort((a, b) => b.adjCount - a.adjCount);
-    if (candidates.length > 0) {
-      const sec = candidates[0];
-      map.set(key(sec.x, sec.y), { x: sec.x, y: sec.y, type: "secret" });
-      coords.push({ x: sec.x, y: sec.y });
+      candidates.sort((a, b) => b.adjCount - a.adjCount);
+      if (candidates.length > 0) {
+        const sec = candidates[0];
+        map.set(key(sec.x, sec.y), { x: sec.x, y: sec.y, type: "secret" });
+        coords.push({ x: sec.x, y: sec.y });
+      }
     }
 
     const rooms = new Map();
@@ -3364,131 +4619,191 @@
   // ====================================================================
   function drawHeroSprite(c, charId, r = 16, flying = false) {
     if (flying) {
-      c.fillStyle = charId === "azazel" ? "#2b1420" : "#f8f9fa";
+      c.fillStyle = charId === "pyro_glass" ? "#ff7b00" : "#e2e8f0";
       c.strokeStyle = "#111";
       c.lineWidth = 1.5;
       c.beginPath();
-      c.ellipse(-r * 1.05, 2, r * 0.65, r * 0.34, -0.45, 0, Math.PI * 2);
-      c.ellipse(r * 1.05, 2, r * 0.65, r * 0.34, 0.45, 0, Math.PI * 2);
+      c.ellipse(-r * 1.05, 2, r * 0.65, r * 0.32, -0.42, 0, Math.PI * 2);
+      c.ellipse(r * 1.05, 2, r * 0.65, r * 0.32, 0.42, 0, Math.PI * 2);
       c.fill();
       c.stroke();
     }
 
-    if (charId === "knight") {
-      c.fillStyle = "#8d99ae";
-      c.strokeStyle = "#2b2d42";
-      c.lineWidth = 2.4;
+    if (charId === "warden") {
+      // Бастион — бронзовый шлем-колокол с янтарной прорезью
+      c.fillStyle = "#b08968";
+      c.strokeStyle = "#3d2a1d";
+      c.lineWidth = 2.2;
       c.beginPath();
-      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.arc(0, 1, r, Math.PI, 0);
+      c.lineTo(r * 1.08, r * 0.85);
+      c.lineTo(-r * 1.08, r * 0.85);
+      c.closePath();
       c.fill();
       c.stroke();
-      c.fillStyle = "#14151a";
-      c.fillRect(-r * 0.65, -3, r * 1.3, 5);
-      c.fillRect(-2, -3, 4, r * 0.72);
-      c.fillStyle = "#ff9f1c";
-      c.fillRect(-6, -1.5, 3, 2);
-      c.fillRect(3, -1.5, 3, 2);
-    } else if (charId === "mage") {
-      c.fillStyle = "#2c2559";
-      c.strokeStyle = "#4cc9f0";
+      c.fillStyle = "#1b1410";
+      c.fillRect(-r * 0.65, -2, r * 1.3, 4.5);
+      c.fillStyle = "#ffd166";
+      c.fillRect(-6, -1, 3.2, 2.5);
+      c.fillRect(2.8, -1, 3.2, 2.5);
+      c.fillStyle = "#e9c46a";
+      c.beginPath();
+      c.arc(0, -r + 1, 3.2, 0, Math.PI * 2);
+      c.fill();
+    } else if (charId === "chronomancer") {
+      // Хронар — синий капюшон часовщика и латунный монокль
+      c.fillStyle = "#1e2948";
+      c.strokeStyle = "#f5c451";
       c.lineWidth = 2.2;
       c.beginPath();
       c.arc(0, 0, r, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-      c.fillStyle = "#110d26";
+      c.fillStyle = "#0b1120";
       c.beginPath();
-      c.arc(0, 2, r * 0.66, 0, Math.PI * 2);
+      c.arc(0, 1.5, r * 0.68, 0, Math.PI * 2);
       c.fill();
+      c.strokeStyle = "#f5c451";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.arc(5, -1, 4.5, 0, Math.PI * 2);
+      c.stroke();
       c.fillStyle = "#72efdd";
       c.beginPath();
-      c.arc(-5, 0, 3, 0, Math.PI * 2);
-      c.arc(5, 0, 3, 0, Math.PI * 2);
+      c.arc(-5, -1, 2.5, 0, Math.PI * 2);
+      c.arc(5, -1, 2.5, 0, Math.PI * 2);
       c.fill();
-    } else if (charId === "shadow") {
-      c.fillStyle = "#1a222b";
-      c.strokeStyle = "#34d399";
+    } else if (charId === "pyro_glass") {
+      // Пирия — обсидиановая маска с трещинами расплавленного стекла
+      c.fillStyle = "#24191e";
+      c.strokeStyle = "#ff7b00";
       c.lineWidth = 2.2;
       c.beginPath();
       c.arc(0, 0, r, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-      c.fillStyle = "#0b0f14";
-      c.fillRect(-r * 0.72, -5, r * 1.44, 7);
-      c.fillStyle = "#34d399";
-      c.fillRect(-7, -3, 4.5, 2.5);
-      c.fillRect(2.5, -3, 4.5, 2.5);
-      c.fillStyle = "#065f46";
-      c.fillRect(-r * 0.75, 4, r * 1.5, 5);
-    } else if (charId === "lich") {
-      c.fillStyle = "#dbeafe";
+      c.strokeStyle = "#ffd166";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(0, -r + 2);
+      c.lineTo(-3, -4);
+      c.lineTo(2, 4);
+      c.stroke();
+      c.fillStyle = "#ff9f1c";
+      c.beginPath();
+      c.ellipse(-5.5, -1, 3.5, 2.2, 0.25, 0, Math.PI * 2);
+      c.ellipse(5.5, -1, 3.5, 2.2, -0.25, 0, Math.PI * 2);
+      c.fill();
+    } else if (charId === "thornweaver") {
+      // Вереск — лесная маска с ветвистыми рогами и споровыми глазами
+      c.strokeStyle = "#5c3b23";
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.moveTo(-8, -r * 0.55);
+      c.lineTo(-13, -r - 4);
+      c.moveTo(-10, -r * 0.9);
+      c.lineTo(-6, -r - 2);
+      c.moveTo(8, -r * 0.55);
+      c.lineTo(13, -r - 4);
+      c.moveTo(10, -r * 0.9);
+      c.lineTo(6, -r - 2);
+      c.stroke();
+      c.fillStyle = "#2d4f38";
+      c.strokeStyle = "#70e000";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(0, 1, r * 0.92, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#b5e48c";
+      c.beginPath();
+      c.arc(-5, -1, 3, 0, Math.PI * 2);
+      c.arc(5, -1, 3, 0, Math.PI * 2);
+      c.fill();
+    } else if (charId === "mirage") {
+      // Мираж — гранёная зеркальная маска с изумрудным визором
+      c.fillStyle = "#162129";
+      c.strokeStyle = "#34d399";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(0, -r);
+      c.lineTo(r * 0.92, -r * 0.25);
+      c.lineTo(r * 0.72, r * 0.85);
+      c.lineTo(0, r);
+      c.lineTo(-r * 0.72, r * 0.85);
+      c.lineTo(-r * 0.92, -r * 0.25);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#6ee7b7";
+      c.fillRect(-7.5, -3.5, 5, 2.5);
+      c.fillRect(2.5, -3.5, 5, 2.5);
+      c.strokeStyle = "rgba(167,243,208,0.6)";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(0, -r + 2);
+      c.lineTo(0, r - 2);
+      c.stroke();
+    } else if (charId === "volt_smith") {
+      // Громобой — медный шлем механика с двумя катушками Теслы и циановым визором
+      c.fillStyle = "#4b3832";
       c.strokeStyle = "#38bdf8";
       c.lineWidth = 2.2;
       c.beginPath();
+      c.arc(0, 1, r * 0.95, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#f5c451";
+      c.fillRect(-r - 2, -6, 4, 10);
+      c.fillRect(r - 2, -6, 4, 10);
+      c.fillStyle = "#0ea5e9";
+      c.fillRect(-9, -3.5, 18, 5);
+      c.fillStyle = "#e0f2fe";
+      c.fillRect(-7, -2, 14, 2);
+    } else if (charId === "stargazer") {
+      // Астра — звёздный капюшон и золотой полумесяц во лбу
+      c.fillStyle = "#2b1947";
+      c.strokeStyle = "#c77dff";
+      c.lineWidth = 2.2;
+      c.beginPath();
       c.arc(0, 0, r, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-      c.fillStyle = "#0c1424";
+      c.fillStyle = "#100820";
       c.beginPath();
-      c.arc(-5.5, -2, 3.6, 0, Math.PI * 2);
-      c.arc(5.5, -2, 3.6, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = "#38bdf8";
-      c.beginPath();
-      c.arc(-5.5, -2, 1.8, 0, Math.PI * 2);
-      c.arc(5.5, -2, 1.8, 0, Math.PI * 2);
+      c.arc(0, 2, r * 0.66, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = "#f5c451";
       c.beginPath();
-      c.moveTo(-8, -r + 2);
-      c.lineTo(-5, -r - 6);
-      c.lineTo(0, -r - 1);
-      c.lineTo(5, -r - 6);
-      c.lineTo(8, -r + 2);
-      c.closePath();
+      c.arc(0, -8.5, 4, 0.2, Math.PI - 0.2);
       c.fill();
-    } else if (charId === "azazel") {
-      c.fillStyle = "#382a34";
-      c.strokeStyle = "#140c12";
-      c.lineWidth = 2.4;
+      c.fillStyle = "#e0aaff";
       c.beginPath();
-      c.arc(0, 0, r, 0, Math.PI * 2);
-      c.fill();
-      c.stroke();
-      c.fillStyle = "#22151d";
-      c.beginPath();
-      c.moveTo(-10, -10);
-      c.lineTo(-15, -21);
-      c.lineTo(-4, -13);
-      c.closePath();
-      c.fill();
-      c.beginPath();
-      c.moveTo(10, -10);
-      c.lineTo(15, -21);
-      c.lineTo(4, -13);
-      c.closePath();
-      c.fill();
-      c.fillStyle = "#ff2a5f";
-      c.beginPath();
-      c.arc(-5.5, -1, 3.2, 0, Math.PI * 2);
-      c.arc(5.5, -1, 3.2, 0, Math.PI * 2);
+      c.arc(-4.8, 0.5, 2.5, 0, Math.PI * 2);
+      c.arc(4.8, 0.5, 2.5, 0, Math.PI * 2);
       c.fill();
     } else {
-      c.fillStyle = "#f4c7b8";
-      c.strokeStyle = "#2b1b17";
-      c.lineWidth = 2.4;
+      // Сольвер (alchemist) — капюшон алхимика и изумрудные защитные очки
+      c.fillStyle = "#2c362e";
+      c.strokeStyle = "#80ed99";
+      c.lineWidth = 2.2;
       c.beginPath();
       c.arc(0, 0, r, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-      c.fillStyle = "#1a1414";
+      c.fillStyle = "#161c18";
+      c.fillRect(-r * 0.8, -5, r * 1.6, 7.5);
+      c.fillStyle = "#80ed99";
+      c.strokeStyle = "#f5c451";
+      c.lineWidth = 1.6;
       c.beginPath();
-      c.arc(-6, -2, 3.2, 0, Math.PI * 2);
-      c.arc(6, -2, 3.2, 0, Math.PI * 2);
+      c.arc(-5.5, -1.2, 4.2, 0, Math.PI * 2);
       c.fill();
-      c.fillStyle = "#74c7ff";
-      c.fillRect(-7.5, 2, 3, 7);
-      c.fillRect(4.5, 2, 3, 7);
+      c.stroke();
+      c.beginPath();
+      c.arc(5.5, -1.2, 4.2, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
     }
   }
 
@@ -3514,17 +4829,27 @@
       context.closePath();
       context.fill();
     } else if (icon === "star") {
+      // Алхимическая 8-гранная печать с ромбом в центре
       context.fillStyle = color;
       context.beginPath();
-      for (let i = 0; i < 5; i++) {
-        const a = -Math.PI / 2 + (i * 4 * Math.PI) / 5;
-        const px = Math.cos(a) * 11,
-          py = Math.sin(a) * 11;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? 11 : 6.2;
+        const px = Math.cos(a) * r,
+          py = Math.sin(a) * r;
         i === 0 ? context.moveTo(px, py) : context.lineTo(px, py);
       }
       context.closePath();
       context.fill();
       context.stroke();
+      context.fillStyle = "#ffe066";
+      context.beginPath();
+      context.moveTo(0, -4.5);
+      context.lineTo(4.5, 0);
+      context.lineTo(0, 4.5);
+      context.lineTo(-4.5, 0);
+      context.closePath();
+      context.fill();
     } else if (icon === "eye" || icon === "megaeye") {
       context.fillStyle = "#fff";
       context.beginPath();
@@ -3591,7 +4916,7 @@
       context.fill();
       context.stroke();
     } else if (icon === "brimstone") {
-      // Алхимический символ серы (Brimstone)
+      // Алхимический знак термолуча
       context.strokeStyle = "#ff2a5f";
       context.lineWidth = 2.8;
       context.lineCap = "round";
@@ -4042,6 +5367,243 @@
       context.beginPath();
       context.arc(0, 0.5, 2.8, 0, Math.PI * 2);
       context.fill();
+    } else if (icon === "kilncore") {
+      context.fillStyle = "#24191e";
+      context.beginPath();
+      context.arc(0, 0, 10.5, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#ff6b00";
+      context.beginPath();
+      context.moveTo(0, -8.5);
+      context.lineTo(7, 0);
+      context.lineTo(0, 8.5);
+      context.lineTo(-7, 0);
+      context.closePath();
+      context.fill();
+      context.fillStyle = "#ffe066";
+      context.beginPath();
+      context.arc(0, 0, 3.2, 0, Math.PI * 2);
+      context.fill();
+    } else if (icon === "amber") {
+      context.fillStyle = "#f4a261";
+      context.beginPath();
+      context.moveTo(0, -11);
+      context.lineTo(8.5, -2);
+      context.lineTo(6.5, 9.5);
+      context.lineTo(-6.5, 9.5);
+      context.lineTo(-8.5, -2);
+      context.closePath();
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#fff3b0";
+      context.beginPath();
+      context.arc(-2.5, -2, 2.8, 0, Math.PI * 2);
+      context.fill();
+    } else if (icon === "spring") {
+      context.strokeStyle = color;
+      context.lineWidth = 2.8;
+      context.beginPath();
+      context.arc(0, 0, 9.5, 0, Math.PI * 1.65);
+      context.stroke();
+      context.beginPath();
+      context.arc(0, 0, 5.2, 0.4, Math.PI * 1.9);
+      context.stroke();
+      context.fillStyle = "#fff";
+      context.beginPath();
+      context.arc(0, 0, 2.2, 0, Math.PI * 2);
+      context.fill();
+    } else if (icon === "scales") {
+      context.strokeStyle = color;
+      context.lineWidth = 2.4;
+      context.beginPath();
+      context.moveTo(0, -10);
+      context.lineTo(0, 9);
+      context.moveTo(-10, -5);
+      context.lineTo(10, -5);
+      context.moveTo(-6, 9);
+      context.lineTo(6, 9);
+      context.stroke();
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(-8, 1, 4, 0, Math.PI);
+      context.arc(8, 1, 4, 0, Math.PI);
+      context.fill();
+    } else if (icon === "fan") {
+      context.fillStyle = color;
+      context.beginPath();
+      context.moveTo(0, 9);
+      context.arc(0, 9, 15, -Math.PI * 0.82, -Math.PI * 0.18);
+      context.closePath();
+      context.fill();
+      context.stroke();
+      context.strokeStyle = "#fff3b0";
+      context.lineWidth = 1.4;
+      for (const ang of [-2.2, -1.88, -1.57, -1.26, -0.94]) {
+        context.beginPath();
+        context.moveTo(0, 9);
+        context.lineTo(Math.cos(ang) * 14, 9 + Math.sin(ang) * 14);
+        context.stroke();
+      }
+    } else if (icon === "dice") {
+      context.fillStyle = "#fff3e6";
+      context.fillRect(-9, -9, 18, 18);
+      context.strokeRect(-9, -9, 18, 18);
+      context.fillStyle = color;
+      for (const [dx, dy] of [[-4, -4], [4, -4], [0, 0], [-4, 4], [4, 4]]) {
+        context.beginPath();
+        context.arc(dx, dy, 1.9, 0, Math.PI * 2);
+        context.fill();
+      }
+    } else if (icon === "anchor") {
+      context.strokeStyle = color;
+      context.lineWidth = 2.8;
+      context.lineCap = "round";
+      context.beginPath();
+      context.moveTo(0, -8);
+      context.lineTo(0, 9);
+      context.moveTo(-6, -3);
+      context.lineTo(6, -3);
+      context.stroke();
+      context.beginPath();
+      context.arc(0, 2, 8, 0.25, Math.PI - 0.25);
+      context.stroke();
+      context.beginPath();
+      context.arc(0, -9.5, 2.2, 0, Math.PI * 2);
+      context.stroke();
+    } else if (icon === "potion") {
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(0, 4, 7.5, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#cbd5e1";
+      context.fillRect(-3.5, -10, 7, 6);
+      context.strokeRect(-3.5, -10, 7, 6);
+    } else if (icon === "maul") {
+      context.strokeStyle = "#8d6e63";
+      context.lineWidth = 3.2;
+      context.beginPath();
+      context.moveTo(-7, 10);
+      context.lineTo(4, -3);
+      context.stroke();
+      context.fillStyle = color;
+      context.fillRect(-3, -11, 13, 8);
+      context.strokeRect(-3, -11, 13, 8);
+    } else if (icon === "reactor") {
+      context.fillStyle = "#1e293b";
+      context.beginPath();
+      context.arc(0, 0, 10, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(0, 0, 5.5, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = "#fff";
+      context.beginPath();
+      context.arc(0, 0, 2.2, 0, Math.PI * 2);
+      context.fill();
+    } else if (icon === "leech") {
+      context.strokeStyle = color;
+      context.lineWidth = 5;
+      context.lineCap = "round";
+      context.beginPath();
+      context.arc(0, 0, 7.5, 0.4, Math.PI * 1.7);
+      context.stroke();
+      context.fillStyle = "#ffccd5";
+      context.beginPath();
+      context.arc(6.5, -3, 2, 0, Math.PI * 2);
+      context.fill();
+    } else if (icon === "sickle") {
+      context.strokeStyle = "#8d6e63";
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(-7, 10);
+      context.lineTo(-2, 3);
+      context.stroke();
+      context.strokeStyle = color;
+      context.lineWidth = 3.2;
+      context.beginPath();
+      context.arc(1, -2, 8.5, -Math.PI * 0.85, Math.PI * 0.35);
+      context.stroke();
+    } else if (icon === "guillotine") {
+      context.strokeStyle = "#94a3b8";
+      context.lineWidth = 2.4;
+      context.strokeRect(-8, -10, 16, 20);
+      context.fillStyle = color;
+      context.beginPath();
+      context.moveTo(-6.5, -8);
+      context.lineTo(6.5, -8);
+      context.lineTo(6.5, 2);
+      context.lineTo(-6.5, -3);
+      context.closePath();
+      context.fill();
+    } else if (icon === "flywheel") {
+      context.strokeStyle = color;
+      context.lineWidth = 3.2;
+      context.beginPath();
+      context.arc(0, 0, 8.5, 0, Math.PI * 2);
+      context.stroke();
+      context.lineWidth = 2;
+      context.beginPath();
+      context.moveTo(-8, 0);
+      context.lineTo(8, 0);
+      context.moveTo(0, -8);
+      context.lineTo(0, 8);
+      context.stroke();
+    } else if (icon === "thorns") {
+      context.strokeStyle = "#2d6a4f";
+      context.lineWidth = 3.2;
+      context.beginPath();
+      context.arc(0, 1, 8, 0, Math.PI * 2);
+      context.stroke();
+      context.fillStyle = color;
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        context.beginPath();
+        context.arc(Math.cos(a) * 9.5, 1 + Math.sin(a) * 9.5, 2.2, 0, Math.PI * 2);
+        context.fill();
+      }
+    } else if (icon === "boots") {
+      context.fillStyle = "#1e3a5f";
+      context.beginPath();
+      context.moveTo(-6, -9);
+      context.lineTo(2, -9);
+      context.lineTo(2, 2);
+      context.lineTo(9, 4);
+      context.lineTo(9, 9);
+      context.lineTo(-6, 9);
+      context.closePath();
+      context.fill();
+      context.stroke();
+      context.fillStyle = color;
+      context.fillRect(-4, -5, 5, 3);
+    } else if (icon === "bellows") {
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(0, 3, 8.5, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#7a4b00";
+      context.fillRect(-4, -9, 8, 4);
+      context.fillStyle = "#fff3b0";
+      context.font = "800 10px Rubik, sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText("$", 0, 3.5);
+    } else if (icon === "filter") {
+      context.fillStyle = color;
+      context.beginPath();
+      context.moveTo(-9, -9);
+      context.lineTo(9, -9);
+      context.lineTo(2.5, 2);
+      context.lineTo(2.5, 10);
+      context.lineTo(-2.5, 10);
+      context.lineTo(-2.5, 2);
+      context.closePath();
+      context.fill();
+      context.stroke();
     } else {
       context.fillStyle = color;
       context.beginPath();
@@ -5476,7 +7038,7 @@
       this.lobbyPlayers = [];
       this.lobbyHostReady = false;
       this.rematchPlayers = [];
-      this.rematch = { hostReady: false, hostCharId: "isaac" };
+      this.rematch = { hostReady: false, hostCharId: "alchemist" };
       this.victoryMode = "ngplus";
       this.victoryPlayers = [];
       this.pauseStartTs = 0;
@@ -6047,7 +7609,7 @@
           iceQueue: [],
           lastStaticSig: "",
           lastInputSeq: 0,
-          charId: msg.charId || "knight",
+          charId: msg.charId || "warden",
           input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false },
           pingMs: 0,
           ready: false,
@@ -6839,7 +8401,7 @@
       entry.lastSeen = performance.now();
 
       if (msg.type === "hello") {
-        entry.charId = msg.charId || "knight";
+        entry.charId = msg.charId || "warden";
         entry.ready = false;
         this.sendToSlot(slot, { type: "welcome", slot });
         this.syncLobby();
@@ -7152,7 +8714,7 @@
         if (!rp) continue;
         arr.push({
           slot: rp.slot,
-          charId: rp.charId || "knight",
+          charId: rp.charId || "warden",
           ready: false,
         });
       }
@@ -7739,21 +9301,26 @@
       this.container.innerHTML = "";
       this.container.appendChild(this.renderer.domElement);
 
-      // Сбалансированное освещение (без пересвета на голове героя)
-      this.ambient = new THREE.AmbientLight("#ffe8d6", 0.68);
+      // Глубокое атмосферное освещение подземелья (без выбеленного пластикового пересвета)
+      this.ambient = new THREE.AmbientLight("#d8c4b8", 0.38);
       this.scene.add(this.ambient);
 
-      this.dirLight = new THREE.DirectionalLight("#fff2df", 0.72);
-      this.dirLight.position.set(8, 26, 12);
+      this.hemiLight = new THREE.HemisphereLight("#f2cba0", "#171022", 0.32);
+      this.scene.add(this.hemiLight);
+
+      this.dirLight = new THREE.DirectionalLight("#ffe6c4", 0.78);
+      this.dirLight.position.set(9, 25, 11);
       this.dirLight.castShadow = true;
-      this.dirLight.shadow.mapSize.set(512, 512);
+      const shadowSz = window.innerWidth <= 920 ? 512 : 1024;
+      this.dirLight.shadow.mapSize.set(shadowSz, shadowSz);
+      this.dirLight.shadow.bias = -0.0006;
       this.dirLight.shadow.camera.left = -22;
       this.dirLight.shadow.camera.right = 22;
       this.dirLight.shadow.camera.top = 18;
       this.dirLight.shadow.camera.bottom = -18;
       this.scene.add(this.dirLight);
 
-      this.playerLight = new THREE.PointLight("#ffcf87", 0.65, 13);
+      this.playerLight = new THREE.PointLight("#ffbe73", 1.05, 15.5, 1.35);
       this.scene.add(this.playerLight);
 
       this.roomGroup = new THREE.Group();
@@ -7762,17 +9329,21 @@
 
       this.geo = {
         box: new THREE.BoxGeometry(1, 1, 1),
-        sphere: new THREE.SphereGeometry(1, 10, 8),
-        cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
-        cone: new THREE.ConeGeometry(0.5, 1, 8),
-        ring: new THREE.RingGeometry(0.82, 1, 18),
+        sphere: new THREE.SphereGeometry(1, 14, 12),
+        cyl: new THREE.CylinderGeometry(1, 1, 1, 14),
+        cone: new THREE.ConeGeometry(0.5, 1, 12),
+        ring: new THREE.RingGeometry(0.8, 1, 24),
         octa: new THREE.OctahedronGeometry(1, 0),
         plane: new THREE.PlaneGeometry(1, 1),
       };
       this.matCache = new Map();
       this.floorMatCache = new Map();
+      this.wallMatCache = new Map();
+      this.propMatCache = new Map();
+      this.boxGeoCache = new Map();
       this.itemTexCache = new Map();
       this.labelCache = new Map();
+      this.torchFlames = [];
       this._meshPool = [];
       this._meshPoolIdx = 0;
       this._usedMeshes = 0;
@@ -7784,11 +9355,238 @@
       this._usedSprites = 0;
       this._usePool = false;
       this._tmpVec3 = new THREE.Vector3();
+      this._postBiomeColor = new THREE.Color("#ffd29d");
+      this._initTactileTextures();
       this.diceMat = this.createDiceMaterial();
       this.crackMat = this.createCrackMaterial();
       this.lastRoomSig = "";
+      this.initPostShader();
       this.resize();
       window.addEventListener("resize", () => this.resize());
+    }
+
+    // Общие процедурные микро-текстуры (камень/ткань и кованый металл) — убирают ощущение пластмассы на ВСЕХ объектах
+    _initTactileTextures() {
+      const makeGrain = (isMetal) => {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = isMetal ? "#e2e2e4" : "#e5e3df";
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#808080";
+        bg.fillRect(0, 0, S, S);
+
+        // Крупные органические потёртости / пятна фактуры
+        for (let i = 0; i < 64; i++) {
+          const x = this._hash2D(i, 3, isMetal ? 301 : 101) * S;
+          const y = this._hash2D(i, 7, isMetal ? 307 : 107) * S;
+          const r = 6 + this._hash2D(i, 11, isMetal ? 311 : 113) * 18;
+          const dark = this._hash2D(i, 13, 19) > 0.5;
+          g.fillStyle = dark ? "rgba(0,0,0,0.065)" : "rgba(255,255,255,0.055)";
+          g.beginPath();
+          g.arc(x, y, r, 0, Math.PI * 2);
+          g.fill();
+          bg.fillStyle = dark ? "rgba(40,40,40,0.22)" : "rgba(220,220,220,0.2)";
+          bg.beginPath();
+          bg.arc(x, y, r * 0.85, 0, Math.PI * 2);
+          bg.fill();
+        }
+
+        if (isMetal) {
+          // Изотропная кованая фактура (следы молота без направленных полос -> 0 растяжений)
+          for (let i = 0; i < 140; i++) {
+            const x = this._hash2D(i, 21, 401) * S;
+            const y = this._hash2D(i, 23, 409) * S;
+            const r = 1.4 + this._hash2D(i, 29, 419) * 3.6;
+            const light = this._hash2D(i, 31, 421) > 0.48;
+            g.fillStyle = light ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.12)";
+            g.beginPath();
+            g.arc(x, y, r, 0, Math.PI * 2);
+            g.fill();
+            bg.fillStyle = light ? "rgba(210,210,210,0.32)" : "rgba(55,55,55,0.34)";
+            bg.beginPath();
+            bg.arc(x, y, r, 0, Math.PI * 2);
+            bg.fill();
+          }
+        } else {
+          // Мелкое зерно ткани/камня/кожи
+          for (let i = 0; i < 360; i++) {
+            const x = this._hash2D(i, 41, 211) * S;
+            const y = this._hash2D(i, 43, 223) * S;
+            const sz = 1 + this._hash2D(i, 47, 227) * 2.2;
+            const dark = this._hash2D(i, 53, 229) > 0.48;
+            g.fillStyle = dark ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.06)";
+            g.fillRect(x, y, sz, sz);
+            bg.fillStyle = dark ? "rgba(30,30,30,0.35)" : "rgba(225,225,225,0.3)";
+            bg.fillRect(x, y, sz, sz);
+          }
+        }
+
+        const mapTex = new THREE.CanvasTexture(c);
+        mapTex.wrapS = THREE.RepeatWrapping;
+        mapTex.wrapT = THREE.RepeatWrapping;
+        mapTex.repeat.set(2, 2);
+
+        const bumpTex = new THREE.CanvasTexture(bc);
+        bumpTex.wrapS = THREE.RepeatWrapping;
+        bumpTex.wrapT = THREE.RepeatWrapping;
+        bumpTex.repeat.set(2, 2);
+        return { mapTex, bumpTex };
+      };
+
+      const matte = makeGrain(false);
+      const metal = makeGrain(true);
+      this.grainTex = matte.mapTex;
+      this.grainBumpTex = matte.bumpTex;
+      this.metalGrainTex = metal.mapTex;
+      this.metalBumpTex = metal.bumpTex;
+    }
+
+    initPostShader() {
+      try {
+        const w = Math.max(1, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.5)));
+        const h = Math.max(1, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.5)));
+        this.rt = new THREE.WebGLRenderTarget(w, h, {
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          format: THREE.RGBAFormat,
+        });
+        this.postScene = new THREE.Scene();
+        this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        this.postMat = new THREE.ShaderMaterial({
+          depthTest: false,
+          depthWrite: false,
+          uniforms: {
+            tDiffuse: { value: this.rt.texture },
+            uTexel: { value: new THREE.Vector2(1 / w, 1 / h) },
+            uTime: { value: 0 },
+            uPlayerUv: { value: new THREE.Vector2(0.5, 0.5) },
+            uBiomeTint: { value: new THREE.Color("#ffd099") },
+            uShadowTint: { value: new THREE.Color("#160e20") },
+            uLowHp: { value: 0 },
+            uHitPulse: { value: 0 },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = vec4(position.xy, 0.0, 1.0);
+            }
+          `,
+          fragmentShader: `
+            precision highp float;
+            uniform sampler2D tDiffuse;
+            uniform vec2 uTexel;
+            uniform float uTime;
+            uniform vec2 uPlayerUv;
+            uniform vec3 uBiomeTint;
+            uniform vec3 uShadowTint;
+            uniform float uLowHp;
+            uniform float uHitPulse;
+            varying vec2 vUv;
+
+            float lumaOf(vec3 c) {
+              return dot(c, vec3(0.299, 0.587, 0.114));
+            }
+
+            vec3 extractBright(vec3 c) {
+              float l = lumaOf(c);
+              return c * smoothstep(0.68, 1.08, l);
+            }
+
+            float hash21(vec2 p) {
+              p = fract(p * vec2(123.34, 456.21));
+              p += dot(p, p + 45.32);
+              return fract(p.x * p.y);
+            }
+
+            void main() {
+              vec2 toCenter = vUv - 0.5;
+              vec2 abOff = toCenter * uHitPulse * 0.01;
+              vec3 base;
+              base.r = texture2D(tDiffuse, clamp(vUv + abOff, 0.001, 0.999)).r;
+              base.g = texture2D(tDiffuse, vUv).g;
+              base.b = texture2D(tDiffuse, clamp(vUv - abOff, 0.001, 0.999)).b;
+
+              // 1. Деликатная чернильная обводка контуров (убирает «пластмассовый» 3D-вид, стиль тёмного фэнтези)
+              vec2 px = uTexel * 1.25;
+              float lC = lumaOf(base);
+              float lN = lumaOf(texture2D(tDiffuse, clamp(vUv + vec2(0.0, px.y), 0.001, 0.999)).rgb);
+              float lS = lumaOf(texture2D(tDiffuse, clamp(vUv - vec2(0.0, px.y), 0.001, 0.999)).rgb);
+              float lE = lumaOf(texture2D(tDiffuse, clamp(vUv + vec2(px.x, 0.0), 0.001, 0.999)).rgb);
+              float lW = lumaOf(texture2D(tDiffuse, clamp(vUv - vec2(px.x, 0.0), 0.001, 0.999)).rgb);
+              float edge = abs(lN - lS) + abs(lE - lW) + abs(4.0 * lC - (lN + lS + lE + lW)) * 0.45;
+              float ink = smoothstep(0.09, 0.34, edge) * 0.26;
+
+              // 2. Избирательный мягкий bloom только для огня, слёз, лучей и магии
+              vec3 glow = vec3(0.0);
+              vec2 t2 = uTexel * 2.5;
+              vec2 t5 = uTexel * 5.6;
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2( t2.x,  0.0), 0.001, 0.999)).rgb);
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2(-t2.x,  0.0), 0.001, 0.999)).rgb);
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2( 0.0,  t2.y), 0.001, 0.999)).rgb);
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2( 0.0, -t2.y), 0.001, 0.999)).rgb);
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2( t5.x,  t5.y), 0.001, 0.999)).rgb) * 0.72;
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2(-t5.x,  t5.y), 0.001, 0.999)).rgb) * 0.72;
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2( t5.x, -t5.y), 0.001, 0.999)).rgb) * 0.72;
+              glow += extractBright(texture2D(tDiffuse, clamp(vUv + vec2(-t5.x, -t5.y), 0.001, 0.999)).rgb) * 0.72;
+              glow *= 0.145;
+
+              // 3. Живое мерцание факела героя + тёплый ореол + холодные глубокие тени (split-toning)
+              float flicker = 0.95 + 0.05 * sin(uTime * 6.4) * cos(uTime * 10.9);
+              float pDist = length((vUv - uPlayerUv) * vec2(1.48, 1.0));
+              float torch = smoothstep(0.58, 0.0, pDist) * flicker;
+
+              vec3 col = base * (1.0 - ink);
+              col = mix(col, col * (vec3(0.86) + uBiomeTint * 0.28), torch * 0.42);
+              col += base * uBiomeTint * (torch * 0.11);
+              col += glow;
+
+              // Глубокое тонирование теней оттенком подземелья (вместо серого мыла)
+              float lum = lumaOf(col);
+              float shadowMask = smoothstep(0.42, 0.04, lum);
+              col = mix(col, col * 0.82 + uShadowTint * 0.34, shadowMask * 0.52);
+
+              // Сбалансированный готический ACES-контраст (без выбеливания пола!)
+              col = max(vec3(0.0), col);
+              col = (col * (2.05 * col + 0.03)) / (col * (2.02 * col + 0.48) + 0.07);
+              float lPost = lumaOf(col);
+              col = mix(vec3(lPost), col, 1.14);
+
+              // 4. Тончайшее органическое зерно камня
+              float grain = (hash21(floor(vUv / uTexel) * 0.5 + fract(uTime * 0.25)) - 0.5) * 0.02;
+              col += grain;
+
+              // 5. Глубокая готическая виньетка подземелья + алый пульс при 1 HP
+              float vig = smoothstep(0.94, 0.28, length(toCenter * vec2(1.16, 1.08)));
+              col *= mix(0.58, 1.03, vig);
+              if (uLowHp > 0.01) {
+                float edge = smoothstep(0.30, 0.84, length(toCenter));
+                float pulse = 0.52 + 0.48 * sin(uTime * 5.0);
+                col += vec3(0.38, 0.025, 0.055) * edge * uLowHp * pulse;
+              }
+
+              gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+            }
+          `,
+        });
+        this.postQuad = new THREE.Mesh(
+          new THREE.PlaneGeometry(2, 2),
+          this.postMat,
+        );
+        this.postScene.add(this.postQuad);
+      } catch (e) {
+        this.rt = null;
+        this.postMat = null;
+      }
     }
 
     resize() {
@@ -7805,9 +9603,15 @@
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
 
-      // Чёткий 2D-холст в оптимизированном разрешении экрана
-      const cw = Math.floor(w * dpr);
-      const ch = Math.floor(h * dpr);
+      // Чёткий 2D-холст и рендер-таргет шейдера в оптимизированном разрешении экрана
+      const cw = Math.max(1, Math.floor(w * dpr));
+      const ch = Math.max(1, Math.floor(h * dpr));
+      if (this.rt) {
+        this.rt.setSize(cw, ch);
+        if (this.postMat && this.postMat.uniforms && this.postMat.uniforms.uTexel) {
+          this.postMat.uniforms.uTexel.value.set(1 / cw, 1 / ch);
+        }
+      }
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
@@ -7836,29 +9640,714 @@
       };
     }
 
-    getFloorMat(colA, colB) {
-      const key = `${colA}_${colB}`;
+    _hash2D(x, y, seed = 1) {
+      let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+      n = (n ^ (n >>> 13)) * 1274126177;
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+    }
+
+    _shadeHex(hex, delta) {
+      const h = (hex || "#666666").replace("#", "");
+      const num = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16) || 0x666666;
+      const r = clamp(((num >> 16) & 255) + delta, 0, 255);
+      const g = clamp(((num >> 8) & 255) + delta, 0, 255);
+      const b = clamp((num & 255) + delta, 0, 255);
+      return `rgb(${r},${g},${b})`;
+    }
+
+    getFloorMat(colA, colB, roomType = "normal", tier = 0) {
+      const key = `${colA}_${colB}_${roomType}_${tier}`;
       let mat = this.floorMatCache.get(key);
       if (!mat) {
+        const tileSz = 64;
+        const W = GRID_COLS * tileSz;
+        const H = GRID_ROWS * tileSz;
         const c = document.createElement("canvas");
-        c.width = GRID_COLS * 32;
-        c.height = GRID_ROWS * 32;
+        c.width = W;
+        c.height = H;
         const g = c.getContext("2d");
-        g.fillStyle = colA;
-        g.fillRect(0, 0, c.width, c.height);
-        g.fillStyle = colB;
+
+        const bc = document.createElement("canvas");
+        bc.width = W;
+        bc.height = H;
+        const bg = bc.getContext("2d");
+
+        // Тёмный каменный раствор между плитами
+        g.fillStyle = this._shadeHex(colB, -42);
+        g.fillRect(0, 0, W, H);
+        bg.fillStyle = "#1a1a1a";
+        bg.fillRect(0, 0, W, H);
+
         for (let r = 0; r < GRID_ROWS; r++) {
           for (let col = 0; col < GRID_COLS; col++) {
-            if ((r + col) % 2 === 1) {
-              g.fillRect(col * 32, r * 32, 32, 32);
+            const tx = col * tileSz;
+            const ty = r * tileSz;
+            const rnd = this._hash2D(col, r, tier * 17 + 3);
+            const baseCol = (r + col) % 2 === 1 ? colB : colA;
+            // Приглушаем базовый тон, чтобы камень был глубоким и не выглядел белым пластиком
+            const toneShift = Math.round((rnd - 0.5) * 18) - 10;
+
+            // Делим часть плит на неровную кладку (1 крупная плита или 2 состыкованных камня)
+            const splitH = rnd > 0.72;
+            const splitV = !splitH && rnd < 0.24;
+            const subRects = splitH
+              ? [
+                  [tx + 3, ty + 3, tileSz - 6, tileSz * 0.5 - 4],
+                  [tx + 3, ty + tileSz * 0.5 + 1, tileSz - 6, tileSz * 0.5 - 4],
+                ]
+              : splitV
+                ? [
+                    [tx + 3, ty + 3, tileSz * 0.5 - 4, tileSz - 6],
+                    [tx + tileSz * 0.5 + 1, ty + 3, tileSz * 0.5 - 4, tileSz - 6],
+                  ]
+                : [[tx + 3, ty + 3, tileSz - 6, tileSz - 6]];
+
+            subRects.forEach(([rx, ry, rw, rh], si) => {
+              const sShift = toneShift + (si ? -5 : 3);
+              g.fillStyle = this._shadeHex(baseCol, sShift);
+              g.fillRect(rx, ry, rw, rh);
+
+              // Смягчённые потёртые края камня (без стерильных белых полос)
+              g.fillStyle = "rgba(255,244,228,0.06)";
+              g.fillRect(rx, ry, rw, 2);
+              g.fillRect(rx, ry, 2, rh);
+              g.fillStyle = "rgba(0,0,0,0.26)";
+              g.fillRect(rx, ry + rh - 2.5, rw, 2.5);
+              g.fillRect(rx + rw - 2.5, ry, 2.5, rh);
+
+              // Рельеф плиты в bump-карте
+              const bVal = clamp(150 + sShift * 2, 90, 210);
+              bg.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+              bg.fillRect(rx, ry, rw, rh);
+            });
+
+            // Органические пятна сырости, сажи и выветривания камня
+            for (let m = 0; m < 4; m++) {
+              const mx0 = tx + 6 + this._hash2D(col * 11 + m, r * 13, 71) * (tileSz - 12);
+              const my0 = ty + 6 + this._hash2D(col * 13, r * 11 + m, 79) * (tileSz - 12);
+              const mr = 6 + this._hash2D(col + m, r + m, 83) * 14;
+              const isDark = this._hash2D(m, col * 5 + r, 89) > 0.35;
+              g.fillStyle = isDark ? "rgba(0,0,0,0.085)" : "rgba(255,240,220,0.045)";
+              g.beginPath();
+              g.arc(mx0, my0, mr, 0, Math.PI * 2);
+              g.fill();
+              bg.fillStyle = isDark ? "rgba(40,40,40,0.18)" : "rgba(210,210,210,0.15)";
+              bg.beginPath();
+              bg.arc(mx0, my0, mr * 0.7, 0, Math.PI * 2);
+              bg.fill();
+            }
+
+            // Минеральная крошка и мелкие выбоины
+            for (let s = 0; s < 22; s++) {
+              const sx = tx + 4 + this._hash2D(col * 19 + s, r * 7, 11) * (tileSz - 8);
+              const sy = ty + 4 + this._hash2D(col * 7, r * 23 + s, 19) * (tileSz - 8);
+              const sr = 1 + this._hash2D(col + s, r + s, 29) * 2.4;
+              const bright = this._hash2D(s, col * 3 + r, 37) > 0.62;
+              g.fillStyle = bright ? "rgba(255,245,230,0.065)" : "rgba(0,0,0,0.14)";
+              g.fillRect(sx, sy, sr, sr);
+              bg.fillStyle = bright ? "rgba(230,230,230,0.28)" : "rgba(25,25,25,0.38)";
+              bg.fillRect(sx, sy, sr, sr);
+            }
+
+            // Процедурные трещины и сколы углов
+            if (rnd > 0.56) {
+              const cx0 = tx + 8 + this._hash2D(col, r, 41) * (tileSz - 16);
+              const cy0 = ty + 8 + this._hash2D(col, r, 43) * (tileSz - 16);
+              const cx1 = cx0 + (this._hash2D(col, r, 47) - 0.5) * 30;
+              const cy1 = cy0 + (this._hash2D(col, r, 53) - 0.5) * 30;
+              const cx2 = cx1 + (this._hash2D(col, r, 59) - 0.5) * 20;
+              const cy2 = cy1 + (this._hash2D(col, r, 61) - 0.5) * 20;
+              g.strokeStyle =
+                tier === 5
+                  ? "rgba(255,115,30,0.36)"
+                  : tier === 4
+                    ? "rgba(180,240,255,0.3)"
+                    : "rgba(10,6,10,0.38)";
+              g.lineWidth = 1.6;
+              g.beginPath();
+              g.moveTo(cx0, cy0);
+              g.lineTo(cx1, cy1);
+              g.lineTo(cx2, cy2);
+              g.stroke();
+              bg.strokeStyle = "#101010";
+              bg.lineWidth = 2.4;
+              bg.beginPath();
+              bg.moveTo(cx0, cy0);
+              bg.lineTo(cx1, cy1);
+              bg.lineTo(cx2, cy2);
+              bg.stroke();
+            }
+
+            // Биомные детали (мох в швах, иней, пепел, соборная резьба)
+            if ((tier === 0 || tier === 2) && rnd < 0.3) {
+              g.fillStyle = "rgba(74, 126, 62, 0.24)";
+              g.beginPath();
+              g.arc(tx + 5, ty + 5, 5 + rnd * 15, 0, Math.PI * 2);
+              g.fill();
+            } else if (tier === 1 && rnd < 0.3) {
+              g.fillStyle = "rgba(18, 22, 28, 0.2)";
+              g.beginPath();
+              g.arc(tx + tileSz * 0.5, ty + tileSz * 0.5, 10 + rnd * 14, 0, Math.PI * 2);
+              g.fill();
+            } else if (tier === 4 && rnd < 0.38) {
+              g.strokeStyle = "rgba(200, 245, 255, 0.2)";
+              g.lineWidth = 1.2;
+              g.beginPath();
+              g.moveTo(tx + 8, ty + 8);
+              g.lineTo(tx + 24, ty + 22);
+              g.moveTo(tx + 18, ty + 10);
+              g.lineTo(tx + 12, ty + 24);
+              g.stroke();
+            } else if (tier === 6) {
+              g.strokeStyle = "rgba(245, 196, 81, 0.11)";
+              g.lineWidth = 1;
+              g.strokeRect(tx + 6, ty + 6, tileSz - 12, tileSz - 12);
             }
           }
         }
+
+        // Уникальная резьба пола по типу комнаты
+        const mx = W / 2;
+        const my = H / 2;
+        if (roomType === "boss" || roomType === "final") {
+          g.save();
+          g.strokeStyle = roomType === "final" ? "rgba(199, 125, 255, 0.3)" : "rgba(220, 52, 66, 0.28)";
+          g.lineWidth = 4;
+          g.beginPath();
+          g.arc(mx, my, 130, 0, Math.PI * 2);
+          g.stroke();
+          g.lineWidth = 2;
+          g.setLineDash([12, 8]);
+          g.beginPath();
+          g.arc(mx, my, 102, 0, Math.PI * 2);
+          g.stroke();
+          g.setLineDash([]);
+          for (let k = 0; k < 8; k++) {
+            const a = (k * Math.PI) / 4;
+            g.beginPath();
+            g.moveTo(mx + Math.cos(a) * 102, my + Math.sin(a) * 102);
+            g.lineTo(mx + Math.cos(a) * 130, my + Math.sin(a) * 130);
+            g.stroke();
+          }
+          g.restore();
+        } else if (roomType === "shop") {
+          g.save();
+          g.fillStyle = "rgba(116, 22, 38, 0.48)";
+          g.fillRect(mx - 250, my - 76, 500, 162);
+          g.strokeStyle = "rgba(245, 196, 81, 0.56)";
+          g.lineWidth = 3;
+          g.strokeRect(mx - 244, my - 70, 488, 150);
+          g.strokeStyle = "rgba(245, 196, 81, 0.24)";
+          g.lineWidth = 1.5;
+          g.strokeRect(mx - 234, my - 60, 468, 130);
+          g.restore();
+        } else if (roomType === "treasure") {
+          g.save();
+          g.strokeStyle = "rgba(255, 209, 102, 0.34)";
+          g.lineWidth = 3;
+          g.beginPath();
+          g.arc(mx, my, 82, 0, Math.PI * 2);
+          g.stroke();
+          for (let k = 0; k < 12; k++) {
+            const a = (k * Math.PI) / 6;
+            g.beginPath();
+            g.moveTo(mx + Math.cos(a) * 48, my + Math.sin(a) * 48);
+            g.lineTo(mx + Math.cos(a) * 82, my + Math.sin(a) * 82);
+            g.stroke();
+          }
+          g.restore();
+        } else if (roomType === "altar") {
+          // Алтарь: готическая роза компаса (двойной круг + два перекрещённых ромба / октограмма)
+          g.save();
+          g.strokeStyle = "rgba(255, 138, 76, 0.34)";
+          g.lineWidth = 3;
+          g.beginPath();
+          g.arc(mx, my, 98, 0, Math.PI * 2);
+          g.stroke();
+          g.lineWidth = 1.8;
+          g.beginPath();
+          g.arc(mx, my, 62, 0, Math.PI * 2);
+          g.stroke();
+          // Два квадрата под углом 45° (8-гранный медальон)
+          for (const rot of [0, Math.PI / 4]) {
+            g.beginPath();
+            for (let k = 0; k < 4; k++) {
+              const a = rot + (k * Math.PI) / 2;
+              const px = mx + Math.cos(a) * 86;
+              const py = my + Math.sin(a) * 86;
+              k === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+            }
+            g.closePath();
+            g.stroke();
+          }
+          // 4 кардинальных указателя
+          g.lineWidth = 2.2;
+          for (let k = 0; k < 4; k++) {
+            const a = (k * Math.PI) / 2;
+            g.beginPath();
+            g.moveTo(mx + Math.cos(a) * 62, my + Math.sin(a) * 62);
+            g.lineTo(mx + Math.cos(a) * 112, my + Math.sin(a) * 112);
+            g.stroke();
+          }
+          g.restore();
+        } else if (roomType === "crypt") {
+          // Склеп Элиты: резной каменный восьмиугольный щит с диагональными клинками
+          g.save();
+          g.strokeStyle = "rgba(196, 69, 178, 0.34)";
+          g.lineWidth = 3;
+          for (const rad of [100, 74]) {
+            g.beginPath();
+            for (let k = 0; k < 8; k++) {
+              const a = Math.PI / 8 + (k * Math.PI) / 4;
+              const px = mx + Math.cos(a) * rad;
+              const py = my + Math.sin(a) * rad;
+              k === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+            }
+            g.closePath();
+            g.stroke();
+            g.lineWidth = 1.8;
+          }
+          for (let k = 0; k < 4; k++) {
+            const a = Math.PI / 4 + (k * Math.PI) / 2;
+            g.beginPath();
+            g.moveTo(mx + Math.cos(a) * 26, my + Math.sin(a) * 26);
+            g.lineTo(mx + Math.cos(a) * 92, my + Math.sin(a) * 92);
+            g.stroke();
+          }
+          g.restore();
+        } else if (roomType === "secret") {
+          // Секретная комната: концентрический узор лабиринта с ромбом-ключом в центре
+          g.save();
+          g.strokeStyle = "rgba(199, 125, 255, 0.36)";
+          g.lineWidth = 2.8;
+          for (let ring = 0; ring < 3; ring++) {
+            const r = 42 + ring * 26;
+            const gapStart = ring * 1.1;
+            g.beginPath();
+            g.arc(mx, my, r, gapStart, gapStart + Math.PI * 1.55);
+            g.stroke();
+          }
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(mx, my - 26);
+          g.lineTo(mx + 26, my);
+          g.lineTo(mx, my + 26);
+          g.lineTo(mx - 26, my);
+          g.closePath();
+          g.stroke();
+          g.restore();
+        }
+
+        // Глубокое впечённое затенение (Ambient Occlusion) вдоль всех 4 стен и углов
+        const aoTop = g.createLinearGradient(0, 0, 0, 72);
+        aoTop.addColorStop(0, "rgba(0,0,0,0.56)");
+        aoTop.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = aoTop;
+        g.fillRect(0, 0, W, 72);
+
+        const aoBot = g.createLinearGradient(0, H, 0, H - 72);
+        aoBot.addColorStop(0, "rgba(0,0,0,0.54)");
+        aoBot.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = aoBot;
+        g.fillRect(0, H - 72, W, 72);
+
+        const aoL = g.createLinearGradient(0, 0, 72, 0);
+        aoL.addColorStop(0, "rgba(0,0,0,0.54)");
+        aoL.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = aoL;
+        g.fillRect(0, 0, 72, H);
+
+        const aoR = g.createLinearGradient(W, 0, W - 72, 0);
+        aoR.addColorStop(0, "rgba(0,0,0,0.54)");
+        aoR.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = aoR;
+        g.fillRect(W - 72, 0, 72, H);
+
         const tex = new THREE.CanvasTexture(c);
-        tex.magFilter = THREE.NearestFilter;
-        tex.minFilter = THREE.LinearFilter;
-        mat = new THREE.MeshLambertMaterial({ map: tex });
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        const bump = new THREE.CanvasTexture(bc);
+        bump.minFilter = THREE.LinearFilter;
+        bump.magFilter = THREE.LinearFilter;
+
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.22,
+          roughness: tier === 4 ? 0.56 : 0.94,
+          metalness: tier === 4 ? 0.12 : 0.02,
+        });
         this.floorMatCache.set(key, mat);
+      }
+      return mat;
+    }
+
+    // Кэшированный BoxGeometry с мировыми 1:1 UV на всех 6 гранях (гарантированно 0 растяжений текстур!)
+    getTiledBoxGeo(sx, sy, sz, tileU = 1.6, tileV = 1.6) {
+      const k = `${Math.round(sx * 100)}_${Math.round(sy * 100)}_${Math.round(sz * 100)}_${Math.round(tileU * 100)}_${Math.round(tileV * 100)}`;
+      let geo = this.boxGeoCache.get(k);
+      if (!geo) {
+        geo = new THREE.BoxGeometry(sx, sy, sz);
+        const uv = geo.attributes.uv;
+        const faceDims = [
+          [sz, sy], // +X
+          [sz, sy], // -X
+          [sx, sz], // +Y
+          [sx, sz], // -Y
+          [sx, sy], // +Z
+          [sx, sy], // -Z
+        ];
+        for (let f = 0; f < 6; f++) {
+          const [fw, fh] = faceDims[f];
+          const su = fw / Math.max(0.05, tileU);
+          const sv = fh / Math.max(0.05, tileV);
+          for (let v = 0; v < 4; v++) {
+            const idx = f * 4 + v;
+            uv.setXY(idx, uv.getX(idx) * su, uv.getY(idx) * sv);
+          }
+        }
+        uv.needsUpdate = true;
+        this.boxGeoCache.set(k, geo);
+      }
+      return geo;
+    }
+
+    addTiledBox(parent, mat, sx, sy, sz, px, py, pz, tileU = 1.6, tileV = 1.6, cast = false, receive = false) {
+      const geo = this.getTiledBoxGeo(sx, sy, sz, tileU, tileV);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      m.castShadow = cast;
+      m.receiveShadow = receive;
+      parent.add(m);
+      return m;
+    }
+
+    getWallMat(wallCol, wallDark) {
+      const key = `w_${wallCol}_${wallDark}`;
+      let mat = this.wallMatCache.get(key);
+      if (!mat) {
+        const W = 256;
+        const H = 128;
+        const c = document.createElement("canvas");
+        c.width = W;
+        c.height = H;
+        const g = c.getContext("2d");
+
+        const bc = document.createElement("canvas");
+        bc.width = W;
+        bc.height = H;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = wallDark || this._shadeHex(wallCol, -36);
+        g.fillRect(0, 0, W, H);
+        bg.fillStyle = "#141414";
+        bg.fillRect(0, 0, W, H);
+
+        const rows = 4;
+        const cols = 4;
+        const bh = H / rows;
+        const bw = W / cols;
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2) * (bw * 0.5);
+          for (let col = -1; col <= cols; col++) {
+            const x = col * bw + offset;
+            const y = r * bh;
+            const rnd = this._hash2D(((col % cols) + cols) % cols + 10, r + 5, 73);
+            const delta = Math.round((rnd - 0.5) * 22) - 6;
+            g.fillStyle = this._shadeHex(wallCol, delta);
+            g.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+            g.fillStyle = "rgba(255,244,228,0.07)";
+            g.fillRect(x + 2, y + 2, bw - 4, 2);
+            g.fillStyle = "rgba(0,0,0,0.28)";
+            g.fillRect(x + 2, y + bh - 4, bw - 4, 2);
+
+            for (let s = 0; s < 10; s++) {
+              const sx = x + 4 + this._hash2D(col * 7 + s, r * 11, 131) * (bw - 8);
+              const sy = y + 4 + this._hash2D(col * 11, r * 7 + s, 137) * (bh - 8);
+              g.fillStyle = s % 2 ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.06)";
+              g.fillRect(sx, sy, 2, 2);
+            }
+
+            const bv = clamp(160 + delta * 2, 95, 215);
+            bg.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bg.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+          }
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        const bump = new THREE.CanvasTexture(bc);
+        bump.wrapS = THREE.RepeatWrapping;
+        bump.wrapT = THREE.RepeatWrapping;
+
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.26,
+          roughness: 0.94,
+          metalness: 0.03,
+        });
+        this.wallMatCache.set(key, mat);
+      }
+      return mat;
+    }
+
+    // Бесшовная квадратная кладка каменных плит для карнизов и угловых пилястр (без растяжений!)
+    getCapMat(wallDark, wallCol) {
+      const key = `cap_${wallDark}_${wallCol}`;
+      let mat = this.wallMatCache.get(key);
+      if (!mat) {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        const base = wallDark || this._shadeHex(wallCol, -28);
+        g.fillStyle = this._shadeHex(base, -26);
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#1c1c1c";
+        bg.fillRect(0, 0, S, S);
+
+        const half = S / 2;
+        for (let r = 0; r < 2; r++) {
+          for (let col = 0; col < 2; col++) {
+            const x = col * half;
+            const y = r * half;
+            const rnd = this._hash2D(col + 3, r + 7, 173);
+            const d = Math.round((rnd - 0.5) * 16);
+            g.fillStyle = this._shadeHex(base, d);
+            g.fillRect(x + 2, y + 2, half - 4, half - 4);
+            g.fillStyle = "rgba(255,244,225,0.07)";
+            g.fillRect(x + 2, y + 2, half - 4, 2);
+            g.fillRect(x + 2, y + 2, 2, half - 4);
+            g.fillStyle = "rgba(0,0,0,0.3)";
+            g.fillRect(x + 2, y + half - 4, half - 4, 2);
+            g.fillRect(x + half - 4, y + 2, 2, half - 4);
+
+            for (let k = 0; k < 18; k++) {
+              const px = x + 4 + this._hash2D(col * 19 + k, r * 11, 179) * (half - 8);
+              const py = y + 4 + this._hash2D(col * 11, r * 17 + k, 181) * (half - 8);
+              g.fillStyle = k % 3 ? "rgba(0,0,0,0.15)" : "rgba(255,255,255,0.06)";
+              g.fillRect(px, py, 2.2, 2.2);
+            }
+            const bv = clamp(150 + d * 2, 95, 205);
+            bg.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bg.fillRect(x + 2, y + 2, half - 4, half - 4);
+          }
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        const bump = new THREE.CanvasTexture(bc);
+        bump.wrapS = THREE.RepeatWrapping;
+        bump.wrapT = THREE.RepeatWrapping;
+
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.22,
+          roughness: 0.92,
+          metalness: 0.04,
+        });
+        this.wallMatCache.set(key, mat);
+      }
+      return mat;
+    }
+
+    // Изотропная резная каменная/дубовая фактура дверной рамы (без полос и растяжений!)
+    getDoorFrameMat(frameCol) {
+      const key = `dframe_${frameCol}`;
+      let mat = this.propMatCache.get(key);
+      if (!mat) {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = this._shadeHex(frameCol, -12);
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#888888";
+        bg.fillRect(0, 0, S, S);
+
+        // Изотропные сколы, потёртости и каменное/древесное зерно
+        for (let i = 0; i < 60; i++) {
+          const x = this._hash2D(i, 3, 251) * S;
+          const y = this._hash2D(i, 7, 257) * S;
+          const r = 4 + this._hash2D(i, 11, 263) * 12;
+          const d = Math.round((this._hash2D(i, 13, 269) - 0.5) * 26) - 6;
+          g.fillStyle = this._shadeHex(frameCol, d);
+          g.globalAlpha = 0.45;
+          g.beginPath();
+          g.arc(x, y, r, 0, Math.PI * 2);
+          g.fill();
+          bg.fillStyle = `rgb(${128 + d * 2},${128 + d * 2},${128 + d * 2})`;
+          bg.globalAlpha = 0.4;
+          bg.beginPath();
+          bg.arc(x, y, r * 0.85, 0, Math.PI * 2);
+          bg.fill();
+        }
+        g.globalAlpha = 1;
+        bg.globalAlpha = 1;
+
+        for (let i = 0; i < 240; i++) {
+          const x = this._hash2D(i, 17, 271) * S;
+          const y = this._hash2D(i, 19, 277) * S;
+          const sz = 1 + this._hash2D(i, 23, 281) * 2.2;
+          const dark = this._hash2D(i, 29, 283) > 0.48;
+          g.fillStyle = dark ? "rgba(0,0,0,0.14)" : "rgba(255,244,225,0.08)";
+          g.fillRect(x, y, sz, sz);
+          bg.fillStyle = dark ? "rgba(35,35,35,0.35)" : "rgba(220,220,220,0.28)";
+          bg.fillRect(x, y, sz, sz);
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        const bump = new THREE.CanvasTexture(bc);
+        bump.wrapS = THREE.RepeatWrapping;
+        bump.wrapT = THREE.RepeatWrapping;
+
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.16,
+          roughness: 0.86,
+          metalness: 0.1,
+        });
+        this.propMatCache.set(key, mat);
+      }
+      return mat;
+    }
+
+    getRockMat(rockCol) {
+      const key = `rock_${rockCol}`;
+      let mat = this.propMatCache.get(key);
+      if (!mat) {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = this._shadeHex(rockCol, -10);
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#888888";
+        bg.fillRect(0, 0, S, S);
+
+        for (let i = 0; i < 64; i++) {
+          const px = this._hash2D(i, 1, 91) * S;
+          const py = this._hash2D(i, 2, 91) * S;
+          const r = 5 + this._hash2D(i, 3, 91) * 14;
+          const d = Math.round((this._hash2D(i, 5, 91) - 0.5) * 34) - 6;
+          g.fillStyle = this._shadeHex(rockCol, d);
+          g.beginPath();
+          g.arc(px, py, r, 0, Math.PI * 2);
+          g.fill();
+          bg.fillStyle = `rgb(${135 + d * 2},${135 + d * 2},${135 + d * 2})`;
+          bg.beginPath();
+          bg.arc(px, py, r * 0.85, 0, Math.PI * 2);
+          bg.fill();
+        }
+        g.strokeStyle = "rgba(0,0,0,0.42)";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(20, 14);
+        g.lineTo(54, 48);
+        g.lineTo(96, 38);
+        g.moveTo(54, 48);
+        g.lineTo(66, 102);
+        g.stroke();
+
+        bg.strokeStyle = "#161616";
+        bg.lineWidth = 2.8;
+        bg.beginPath();
+        bg.moveTo(20, 14);
+        bg.lineTo(54, 48);
+        bg.lineTo(96, 38);
+        bg.moveTo(54, 48);
+        bg.lineTo(66, 102);
+        bg.stroke();
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        const bump = new THREE.CanvasTexture(bc);
+        bump.wrapS = THREE.RepeatWrapping;
+        bump.wrapT = THREE.RepeatWrapping;
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.26,
+          roughness: 0.94,
+          metalness: 0.04,
+        });
+        this.propMatCache.set(key, mat);
+      }
+      return mat;
+    }
+
+    getBarrelMat(damaged = false) {
+      const key = damaged ? "barrel_dmg" : "barrel_ok";
+      let mat = this.propMatCache.get(key);
+      if (!mat) {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+        const bc = document.createElement("canvas");
+        bc.width = S;
+        bc.height = S;
+        const bg = bc.getContext("2d");
+
+        const base = damaged ? "#b02020" : "#6f2119";
+        g.fillStyle = base;
+        g.fillRect(0, 0, S, S);
+        bg.fillStyle = "#888888";
+        bg.fillRect(0, 0, S, S);
+        const planks = 8;
+        const pw = S / planks;
+        for (let i = 0; i < planks; i++) {
+          const d = i % 2 ? 10 : -10;
+          g.fillStyle = this._shadeHex(base, d);
+          g.fillRect(i * pw + 1.5, 0, pw - 3, S);
+          g.fillStyle = damaged ? "rgba(255,145,30,0.55)" : "rgba(0,0,0,0.48)";
+          g.fillRect(i * pw, 0, 2, S);
+          bg.fillStyle = "#181818";
+          bg.fillRect(i * pw, 0, 2.5, S);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        const bump = new THREE.CanvasTexture(bc);
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          bumpMap: bump,
+          bumpScale: 0.18,
+          emissive: damaged ? "#ff7b00" : "#4a0b1c",
+          emissiveIntensity: damaged ? 0.95 : 0.2,
+          roughness: 0.82,
+          metalness: 0.1,
+        });
+        this.propMatCache.set(key, mat);
       }
       return mat;
     }
@@ -7884,36 +10373,54 @@
         }
         return mat;
       }
-      const metal = opts.metal ?? 0.08;
+      const metal = opts.metal ?? 0.06;
       const em = opts.emissive || "";
       const emInt = em ? Math.round((opts.emissiveInt ?? 0.7) * 10) / 10 : 0;
-      if (metal <= 0.15) {
-        // MeshLambertMaterial в ~2.5 раза быстрее PBR StandardMaterial на GPU при сохранении теней и света
-        const key = `l_${color}_${em}_${emInt}_${op}_${side}`;
+      const useGrain = !opts.flat && op >= 0.95 && emInt < 1.15;
+      if (metal <= 0.18) {
+        const rough = Math.round(clamp(opts.rough ?? 0.88, 0.62, 0.98) * 10) / 10;
+        const key = `m_${color}_${em}_${emInt}_${op}_${rough}_${side}_${useGrain ? 1 : 0}`;
         let mat = this.matCache.get(key);
         if (!mat) {
-          mat = new THREE.MeshLambertMaterial({
-            color,
-            emissive: em || "#000000",
-            emissiveIntensity: emInt,
-            transparent: op < 1,
-            opacity: op,
-            side,
-          });
+          mat = useGrain
+            ? new THREE.MeshStandardMaterial({
+                color,
+                map: this.grainTex || null,
+                bumpMap: this.grainBumpTex || null,
+                bumpScale: 0.09,
+                emissive: em || "#000000",
+                emissiveIntensity: emInt,
+                roughness: rough,
+                metalness: 0.04,
+                transparent: op < 1,
+                opacity: op,
+                side,
+              })
+            : new THREE.MeshLambertMaterial({
+                color,
+                emissive: em || "#000000",
+                emissiveIntensity: emInt,
+                transparent: op < 1,
+                opacity: op,
+                side,
+              });
           this.matCache.set(key, mat);
         }
         return mat;
       }
-      const rough = Math.round((opts.rough ?? 0.78) * 10) / 10;
-      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}`;
+      const rough = Math.round(clamp(opts.rough ?? 0.48, 0.24, 0.82) * 10) / 10;
+      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}_${useGrain ? 1 : 0}`;
       let mat = this.matCache.get(key);
       if (!mat) {
         mat = new THREE.MeshStandardMaterial({
           color,
+          map: useGrain ? this.metalGrainTex || null : null,
+          bumpMap: useGrain ? this.metalBumpTex || null : null,
+          bumpScale: 0.11,
           emissive: em || "#000000",
           emissiveIntensity: emInt,
           roughness: rough,
-          metalness: metal,
+          metalness: Math.min(0.82, metal),
           transparent: op < 1,
           opacity: op,
           side,
@@ -8015,37 +10522,97 @@
       return this.itemTexCache.get(key);
     }
 
-    // Кэшированный 3D-текст (цены в магазине, подпись реролла, порталы)
-    getLabelSprite(text, color = "#ffd166", scaleW = 2.6) {
-      const key = `${text}_${color}`;
-      if (!this.labelCache.has(key)) {
+    _wrapLabelLines(text, maxChars = 16) {
+      const raw = String(text || "").trim();
+      if (!raw) return [""];
+      const result = [];
+      for (const part of raw.split("\n")) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const parenIdx = trimmed.indexOf(" (");
+        if (trimmed.length > maxChars && parenIdx > 2) {
+          result.push(
+            ...this._wrapLabelLines(trimmed.slice(0, parenIdx).trim(), maxChars),
+            ...this._wrapLabelLines(trimmed.slice(parenIdx + 1).trim(), maxChars + 3),
+          );
+          continue;
+        }
+        const words = trimmed.split(/\s+/);
+        let cur = "";
+        for (const w of words) {
+          const next = cur ? `${cur} ${w}` : w;
+          if (cur && next.length > maxChars) {
+            result.push(cur);
+            cur = w;
+          } else {
+            cur = next;
+          }
+        }
+        if (cur) result.push(cur);
+      }
+      return result.length ? result : [raw];
+    }
+
+    // Кэшированный 3D-текст с динамической шириной и переносом строк (без обрезки!)
+    getLabelSprite(text, color = "#ffd166", scaleW = 2.6, maxChars = 16) {
+      const key = `${text}_${color}_${maxChars}`;
+      let entry = this.labelCache.get(key);
+      if (!entry) {
+        const lines = this._wrapLabelLines(text, maxChars);
+        const fontSize = lines.length > 1 ? 42 : 48;
+        const lineH = Math.round(fontSize * 1.24);
+        const strokeW = 10;
+        const padX = 28;
+        const padY = 18;
+
         const c = document.createElement("canvas");
-        c.width = 512;
-        c.height = 128;
         const g = c.getContext("2d");
-        g.font = "800 58px Rubik, sans-serif";
+        const fontStr = `800 ${fontSize}px Rubik, sans-serif`;
+        g.font = fontStr;
+
+        let maxPx = 64;
+        for (const ln of lines) {
+          maxPx = Math.max(maxPx, g.measureText(ln).width);
+        }
+
+        c.width = Math.ceil(maxPx + padX * 2);
+        c.height = Math.ceil(lines.length * lineH + padY * 2);
+
+        g.font = fontStr;
         g.textAlign = "center";
         g.textBaseline = "middle";
-        g.lineWidth = 12;
+        g.lineWidth = strokeW;
         g.lineJoin = "round";
         g.strokeStyle = "#120a0d";
-        g.strokeText(text, 256, 64);
         g.fillStyle = color;
-        g.fillText(text, 256, 64);
+
+        lines.forEach((ln, idx) => {
+          const y = padY + lineH * (idx + 0.5);
+          g.strokeText(ln, c.width / 2, y);
+          g.fillText(ln, c.width / 2, y);
+        });
+
         const tex = new THREE.CanvasTexture(c);
-        this.labelCache.set(
-          key,
-          new THREE.SpriteMaterial({
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        entry = {
+          mat: new THREE.SpriteMaterial({
             map: tex,
             transparent: true,
             depthTest: false,
           }),
-        );
+          aspect: c.width / Math.max(1, c.height),
+          linesCount: lines.length,
+        };
+        this.labelCache.set(key, entry);
       }
-      const mat = this.labelCache.get(key);
-      const sp = this._usePool ? this.allocSprite(mat) : new THREE.Sprite(mat);
-      const w = scaleW * 1.5;
-      sp.scale.set(w, w * 0.25, 1);
+      const sp = this._usePool
+        ? this.allocSprite(entry.mat)
+        : new THREE.Sprite(entry.mat);
+      const lineWorldH = clamp(scaleW * 0.21, 0.44, 0.62);
+      const worldH = lineWorldH * entry.linesCount;
+      const worldW = worldH * entry.aspect;
+      sp.scale.set(worldW, worldH, 1);
       return sp;
     }
 
@@ -8145,7 +10712,7 @@
       return m;
     }
 
-    // --- 3D-МОДЕЛЬ ГЕРОЯ ---
+    // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ) ---
     buildHero3D(charId, p, t) {
       const g = this.allocGroup();
       const bobY = p.isGhost
@@ -8161,636 +10728,245 @@
       g.rotation.y = faceAngle;
       if (p.rollTimer > 0) g.rotation.x = (0.28 - p.rollTimer) * 22;
 
-      const whiteMat = this.getMat("#ffffff", {
-        emissive: "#ffffff",
-        emissiveInt: 0.4,
-      });
-
-      if (charId === "knight") {
-        const armor = this.getMat("#8d99ae", {
-          metal: 0.65,
-          rough: 0.35,
-        });
-        const darkMetal = this.getMat("#2b2d42", {
-          metal: 0.5,
-          rough: 0.6,
-        });
-        const cloak = this.getMat("#6a040f", { rough: 0.9 });
-        const ember = this.getMat("#ff9f1c", {
-          emissive: "#ff7b00",
-          emissiveInt: 1.4,
-        });
-
-        this.addPart(
-          g,
-          this.geo.cyl,
-          armor,
-          0.38,
-          0.56,
-          0.34,
-          0,
-          -0.16,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          darkMetal,
-          0.42,
-          0.1,
-          0.38,
-          0,
-          -0.34,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          ember,
-          0.12,
-          0.1,
-          0.06,
-          0,
-          -0.34,
-          0.2,
-          false,
-        );
-        const cape = this.addPart(
-          g,
-          this.geo.box,
-          cloak,
-          0.52,
-          0.62,
-          0.08,
-          0,
-          -0.18,
-          -0.34,
-        );
-        cape.rotation.x = 0.15 + Math.abs(walk) * 0.6;
+      if (charId === "warden") {
+        // Бастион — бронзовый страж колокола с щитом-твердыней, табардом и боевым кадилом
+        const bronze = this.getMat("#a87e58", { metal: 0.68, rough: 0.38 });
+        const darkBronze = this.getMat("#6b4c35", { metal: 0.55, rough: 0.48 });
+        const iron = this.getMat("#2b2e3b", { metal: 0.58, rough: 0.46 });
+        const tabard = this.getMat("#5c2026", { rough: 0.92 });
+        const glow = this.getMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.35 });
+        // Кираса, пояс, табард и сапоги
+        this.addPart(g, this.geo.cyl, iron, 0.42, 0.56, 0.36, 0, -0.15, 0);
+        this.addPart(g, this.geo.box, tabard, 0.28, 0.54, 0.08, 0, -0.22, 0.35);
+        this.addPart(g, this.geo.box, tabard, 0.34, 0.52, 0.08, 0, -0.22, -0.35);
+        this.addPart(g, this.geo.cyl, darkBronze, 0.46, 0.12, 0.42, 0, -0.31, 0);
+        this.addPart(g, this.geo.box, glow, 0.14, 0.11, 0.08, 0, -0.31, 0.41, false);
+        // Шлем-колокол с клёпаным ободом и прорезью забрала
+        this.addPart(g, this.geo.cyl, bronze, 0.48, 0.12, 0.48, 0, 0.23, 0);
+        this.addPart(g, this.geo.cone, bronze, 0.94, 0.66, 0.94, 0, 0.52, 0);
+        this.addPart(g, this.geo.cyl, darkBronze, 0.2, 0.14, 0.2, 0, 0.84, 0);
+        this.addPart(g, this.geo.sphere, glow, 0.13, 0.13, 0.13, 0, 0.93, 0, false);
+        this.addPart(g, this.geo.box, iron, 0.58, 0.12, 0.14, 0, 0.42, 0.38, false);
+        this.addPart(g, this.geo.box, glow, 0.13, 0.05, 0.06, -0.14, 0.42, 0.45, false);
+        this.addPart(g, this.geo.box, glow, 0.13, 0.05, 0.06, 0.14, 0.42, 0.45, false);
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            armor,
-            0.22,
-            0.2,
-            0.22,
-            s * 0.42,
-            0.04,
-            0,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            darkMetal,
-            0.11,
-            0.34,
-            0.11,
-            s * 0.44,
-            -0.18,
-            -walk,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            darkMetal,
-            0.13,
-            0.3,
-            0.13,
-            s * 0.16,
-            -0.45,
-            walk,
-          );
+          // Многослойные наплечники, руки и латные сапоги
+          this.addPart(g, this.geo.sphere, bronze, 0.25, 0.2, 0.25, s * 0.48, 0.08, 0);
+          this.addPart(g, this.geo.cyl, darkBronze, 0.22, 0.09, 0.22, s * 0.48, -0.02, 0);
+          this.addPart(g, this.geo.cyl, iron, 0.12, 0.34, 0.12, s * 0.48, -0.19, -walk * s);
+          this.addPart(g, this.geo.cyl, iron, 0.14, 0.28, 0.14, s * 0.18, -0.45, walk * s);
+          this.addPart(g, this.geo.box, darkBronze, 0.19, 0.1, 0.26, s * 0.18, -0.56, 0.05 + walk * s);
         }
-        this.addPart(g, this.geo.cyl, armor, 0.44, 0.52, 0.44, 0, 0.4, 0);
-        this.addPart(
-          g,
-          this.geo.sphere,
-          armor,
-          0.44,
-          0.26,
-          0.44,
-          0,
-          0.64,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          cloak,
-          0.08,
-          0.22,
-          0.52,
-          0,
-          0.78,
-          -0.04,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          darkMetal,
-          0.54,
-          0.1,
-          0.12,
-          0,
-          0.42,
-          0.42,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          darkMetal,
-          0.1,
-          0.34,
-          0.12,
-          0,
-          0.3,
-          0.42,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          ember,
-          0.1,
-          0.05,
-          0.06,
-          -0.14,
-          0.42,
-          0.47,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          ember,
-          0.1,
-          0.05,
-          0.06,
-          0.14,
-          0.42,
-          0.47,
-          false,
-        );
-      } else if (charId === "mage") {
-        const robe = this.getMat("#241b54", { rough: 0.75 });
-        const trim = this.getMat("#4cc9f0", {
-          emissive: "#4cc9f0",
-          emissiveInt: 0.65,
-        });
-        const gold = this.getMat("#ffd166", { metal: 0.6, rough: 0.35 });
-        const dark = this.getMat("#0b071a");
-        const eye = this.getMat("#72efdd", {
-          emissive: "#72efdd",
-          emissiveInt: 1.5,
-        });
-
-        this.addPart(
-          g,
-          this.geo.cone,
-          robe,
-          0.94,
-          0.88,
-          0.94,
-          0,
-          -0.12,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.cyl,
-          trim,
-          0.48,
-          0.07,
-          0.48,
-          0,
-          -0.52,
-          0,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.cyl,
-          gold,
-          0.34,
-          0.07,
-          0.34,
-          0,
-          0.05,
-          0,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          dark,
-          0.4,
-          0.38,
-          0.38,
-          0,
-          0.38,
-          0.05,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          eye,
-          0.08,
-          0.08,
-          0.06,
-          -0.14,
-          0.4,
-          0.41,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          eye,
-          0.08,
-          0.08,
-          0.06,
-          0.14,
-          0.4,
-          0.41,
-          false,
-        );
-        this.addPart(g, this.geo.cyl, robe, 0.74, 0.06, 0.74, 0, 0.62, 0);
-        this.addPart(
-          g,
-          this.geo.cyl,
-          gold,
-          0.44,
-          0.08,
-          0.44,
-          0,
-          0.68,
-          0,
-          false,
-        );
-        const hatTop = this.addPart(
-          g,
-          this.geo.cone,
-          robe,
-          0.62,
-          0.72,
-          0.62,
-          0,
-          1.0,
-          -0.06,
-        );
-        hatTop.rotation.x = -0.18;
-        this.addPart(
-          g,
-          this.geo.cyl,
-          this.getMat("#5c3b23"),
-          0.06,
-          1.2,
-          0.06,
-          0.48,
-          0.08,
-          0.16,
-        );
-        const gem = this.addPart(
+        // Башенный щит на левой руке
+        const shield = this.addPart(g, this.geo.box, darkBronze, 0.12, 0.68, 0.48, -0.58, -0.12, 0.16);
+        shield.rotation.y = 0.28;
+        this.addPart(g, this.geo.box, bronze, 0.14, 0.54, 0.1, -0.6, -0.12, 0.16, false);
+        this.addPart(g, this.geo.box, bronze, 0.14, 0.1, 0.38, -0.6, -0.12, 0.16, false);
+        // Боевой посох-колокол справа
+        this.addPart(g, this.geo.cyl, iron, 0.055, 1.05, 0.055, 0.56, 0.02, 0.22);
+        this.addPart(g, this.geo.cone, bronze, 0.36, 0.34, 0.36, 0.56, 0.56, 0.22);
+        this.addPart(g, this.geo.sphere, glow, 0.12, 0.12, 0.12, 0.56, 0.39, 0.22, false);
+      } else if (charId === "chronomancer") {
+        // Хронар — часовщик в камзоле с латунным поясом, шестернёй-нимбом и маятником
+        const coat = this.getMat("#1b2642", { rough: 0.9 });
+        const trim = this.getMat("#30426b", { rough: 0.85 });
+        const brass = this.getMat("#e6b84c", { metal: 0.72, rough: 0.32 });
+        const cyan = this.getMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.45 });
+        this.addPart(g, this.geo.cone, coat, 0.94, 0.92, 0.94, 0, -0.12, 0);
+        this.addPart(g, this.geo.box, trim, 0.26, 0.72, 0.1, 0, -0.16, 0.32);
+        this.addPart(g, this.geo.cyl, brass, 0.39, 0.09, 0.39, 0, -0.16, 0);
+        this.addPart(g, this.geo.cyl, brass, 0.46, 0.06, 0.46, 0, -0.52, 0, false);
+        // Капюшон и воротник
+        this.addPart(g, this.geo.cyl, trim, 0.38, 0.14, 0.38, 0, 0.15, 0);
+        this.addPart(g, this.geo.sphere, this.getMat("#0c111f"), 0.42, 0.42, 0.42, 0, 0.4, 0);
+        const hood = this.addPart(g, this.geo.cone, coat, 0.86, 0.62, 0.86, 0, 0.58, -0.1);
+        hood.rotation.x = -0.32;
+        this.addPart(g, this.geo.sphere, cyan, 0.075, 0.075, 0.06, -0.15, 0.42, 0.4, false);
+        this.addPart(g, this.geo.sphere, cyan, 0.085, 0.085, 0.06, 0.15, 0.42, 0.4, false);
+        const mono = this.addPart(g, this.geo.ring, brass, 0.17, 0.17, 1, 0.15, 0.42, 0.44, false);
+        mono.rotation.z = t * 1.4;
+        // Вращающийся циферблат со стрелками за спиной
+        const halo = this.addPart(g, this.geo.ring, brass, 0.58, 0.58, 1, 0, 0.62, -0.38, false);
+        halo.rotation.z = t * 1.4;
+        const hHand = this.addPart(g, this.geo.box, cyan, 0.05, 0.46, 0.04, 0, 0.62, -0.36, false);
+        hHand.rotation.z = t * 2.2;
+        const mHand = this.addPart(g, this.geo.box, brass, 0.05, 0.3, 0.04, 0, 0.62, -0.35, false);
+        mHand.rotation.z = -t * 0.7;
+        // Посох с маятником
+        this.addPart(g, this.geo.cyl, brass, 0.045, 0.96, 0.045, 0.5, 0.02, 0.18);
+        const pend = this.addPart(g, this.geo.octa, cyan, 0.16, 0.25, 0.16, 0.5, 0.56 + Math.sin(t * 3.4) * 0.06, 0.18, false);
+        pend.rotation.y = t * 2.5;
+      } else if (charId === "pyro_glass") {
+        // Пирия — стеклодув пепла с обсидиановой маской, плащом и тиглем за спиной
+        const obs = this.getMat("#24191f", { rough: 0.62, metal: 0.28 });
+        const mantle = this.getMat("#3d1e24", { rough: 0.9 });
+        const magma = this.getMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.5 });
+        const amber = this.getMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.15 });
+        this.addPart(g, this.geo.cone, mantle, 0.78, 0.68, 0.76, 0, -0.2, 0);
+        this.addPart(g, this.geo.cyl, obs, 0.32, 0.5, 0.3, 0, -0.16, 0);
+        this.addPart(g, this.geo.cyl, magma, 0.36, 0.07, 0.36, 0, -0.26, 0, false);
+        // Обсидиановая маска с трещинами расплавленного стекла
+        this.addPart(g, this.geo.sphere, obs, 0.47, 0.48, 0.45, 0, 0.38, 0);
+        this.addPart(g, this.geo.box, magma, 0.06, 0.46, 0.12, 0, 0.41, 0.41, false);
+        const crack = this.addPart(g, this.geo.box, magma, 0.28, 0.04, 0.08, 0.1, 0.52, 0.42, false);
+        crack.rotation.z = 0.48;
+        // Тигель с лавой за спиной
+        this.addPart(g, this.geo.cyl, obs, 0.24, 0.4, 0.22, 0, -0.02, -0.38);
+        this.addPart(g, this.geo.sphere, amber, 0.2, 0.14, 0.18, 0, 0.2, -0.38, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, amber, 0.1, 0.065, 0.06, s * 0.18, 0.41, 0.44, false);
+          this.addPart(g, this.geo.sphere, obs, 0.18, 0.15, 0.18, s * 0.38, 0.04, 0);
+          this.addPart(g, this.geo.cyl, obs, 0.09, 0.28, 0.09, s * 0.38, -0.17, -walk * s);
+        }
+        const crown = this.addPart(g, this.geo.ring, magma, 0.44, 0.44, 1, 0, 0.9 + Math.sin(t * 3) * 0.05, 0, false);
+        crown.rotation.x = Math.PI / 2;
+        crown.rotation.z = t * 1.5;
+      } else if (charId === "thornweaver") {
+        // Вереск — лесной друид с накидкой из мха, ветвистыми рогами и посохом спор
+        const moss = this.getMat("#2b4a34", { rough: 0.94 });
+        const leaf = this.getMat("#3d6b47", { rough: 0.92 });
+        const bark = this.getMat("#543620", { rough: 0.94 });
+        const spore = this.getMat("#70e000", { emissive: "#70e000", emissiveInt: 1.4 });
+        this.addPart(g, this.geo.cone, moss, 0.9, 0.88, 0.9, 0, -0.14, 0);
+        this.addPart(g, this.geo.cyl, leaf, 0.46, 0.18, 0.46, 0, 0.08, 0);
+        this.addPart(g, this.geo.cyl, bark, 0.38, 0.08, 0.38, 0, -0.2, 0);
+        this.addPart(g, this.geo.sphere, bark, 0.44, 0.44, 0.44, 0, 0.39, 0);
+        this.addPart(g, this.geo.box, moss, 0.48, 0.18, 0.36, 0, 0.56, -0.04);
+        for (const s of [-1, 1]) {
+          const ant = this.addPart(g, this.geo.cyl, bark, 0.05, 0.62, 0.05, s * 0.32, 0.8, 0);
+          ant.rotation.z = -s * 0.54;
+          const twig = this.addPart(g, this.geo.cyl, bark, 0.035, 0.32, 0.035, s * 0.48, 0.96, 0.06);
+          twig.rotation.z = s * 0.32;
+          this.addPart(g, this.geo.sphere, spore, 0.07, 0.07, 0.07, s * 0.54, 1.08, 0.08, false);
+          this.addPart(g, this.geo.sphere, spore, 0.085, 0.085, 0.06, s * 0.16, 0.4, 0.42, false);
+          this.addPart(g, this.geo.cyl, bark, 0.09, 0.28, 0.09, s * 0.4, -0.14, -walk * s);
+        }
+        // Посох с парящим споровым бутоном
+        this.addPart(g, this.geo.cyl, bark, 0.05, 0.95, 0.05, -0.5, 0.0, 0.16);
+        this.addPart(g, this.geo.octa, spore, 0.16, 0.2, 0.16, -0.5, 0.54 + Math.sin(t * 3) * 0.06, 0.16, false);
+      } else if (charId === "mirage") {
+        // Мираж — зеркальный ассасин с шарфом, парными клинками и призмой
+        const cloth = this.getMat("#17232c", { rough: 0.88 });
+        const scarf = this.getMat("#1f4d43", { rough: 0.9 });
+        const emerald = this.getMat("#34d399", { emissive: "#34d399", emissiveInt: 1.45 });
+        const glass = this.getMat("#a7f3d0", { metal: 0.78, rough: 0.22 });
+        this.addPart(g, this.geo.cyl, cloth, 0.31, 0.5, 0.28, 0, -0.17, 0);
+        this.addPart(g, this.geo.cyl, scarf, 0.36, 0.14, 0.34, 0, 0.1, 0);
+        // Развевающийся шарф за спиной
+        const tail = this.addPart(g, this.geo.box, scarf, 0.24, 0.58, 0.07, 0, -0.14, -0.34 - Math.abs(walk) * 0.3);
+        tail.rotation.x = 0.28 + Math.sin(t * 5) * 0.12;
+        this.addPart(g, this.geo.octa, cloth, 0.47, 0.48, 0.45, 0, 0.39, 0);
+        this.addPart(g, this.geo.box, glass, 0.05, 0.42, 0.08, 0, 0.42, 0.42, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, emerald, 0.13, 0.05, 0.06, s * 0.16, 0.4, 0.42, false);
+          this.addPart(g, this.geo.sphere, scarf, 0.17, 0.14, 0.17, s * 0.38, 0.04, 0);
+          this.addPart(g, this.geo.cyl, cloth, 0.09, 0.28, 0.09, s * 0.38, -0.16, -walk * s);
+          this.addPart(g, this.geo.cyl, cloth, 0.11, 0.26, 0.11, s * 0.15, -0.44, walk * s);
+          this.addPart(g, this.geo.box, scarf, 0.15, 0.09, 0.22, s * 0.15, -0.55, 0.04 + walk * s);
+          // Парные зеркальные клинки
+          const dag = this.addPart(g, this.geo.box, glass, 0.055, 0.52, 0.09, s * 0.46, -0.1, 0.24);
+          dag.rotation.x = 0.95;
+          dag.rotation.z = s * 0.18;
+        }
+        const prism = this.addPart(g, this.geo.octa, glass, 0.18, 0.32, 0.18, 0, 0.54 + Math.sin(t * 3.5) * 0.08, -0.48, false);
+        prism.rotation.y = t * 2.8;
+      } else if (charId === "volt_smith") {
+        // Громобой — механик искр в медном шлеме, фартуке, с катушками Теслы и ключом
+        const copper = this.getMat("#8a5528", { metal: 0.68, rough: 0.38 });
+        const leather = this.getMat("#472e1e", { rough: 0.92 });
+        const suit = this.getMat("#1d2838", { rough: 0.88 });
+        const volt = this.getMat("#38bdf8", { emissive: "#38bdf8", emissiveInt: 1.55 });
+        this.addPart(g, this.geo.cyl, suit, 0.37, 0.52, 0.34, 0, -0.15, 0);
+        this.addPart(g, this.geo.box, leather, 0.44, 0.5, 0.1, 0, -0.2, 0.32);
+        this.addPart(g, this.geo.cyl, copper, 0.42, 0.09, 0.38, 0, -0.24, 0);
+        // Клёпаный медный шлем и визор
+        this.addPart(g, this.geo.sphere, copper, 0.46, 0.46, 0.46, 0, 0.39, 0);
+        this.addPart(g, this.geo.box, leather, 0.54, 0.08, 0.2, 0, 0.5, 0.38);
+        this.addPart(g, this.geo.box, volt, 0.46, 0.13, 0.12, 0, 0.39, 0.42, false);
+        // Аккумулятор за спиной
+        this.addPart(g, this.geo.box, copper, 0.44, 0.46, 0.24, 0, -0.06, -0.36);
+        this.addPart(g, this.geo.cyl, volt, 0.09, 0.34, 0.09, 0, -0.06, -0.47, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.cyl, copper, 0.1, 0.44, 0.1, s * 0.48, 0.26, -0.1);
+          this.addPart(g, this.geo.cyl, suit, 0.14, 0.06, 0.14, s * 0.48, 0.34, -0.1);
+          this.addPart(g, this.geo.sphere, volt, 0.13, 0.13, 0.13, s * 0.48, 0.54 + Math.sin(t * 8 + s) * 0.04, -0.1, false);
+          this.addPart(g, this.geo.cyl, suit, 0.11, 0.28, 0.11, s * 0.16, -0.44, walk * s);
+          this.addPart(g, this.geo.box, leather, 0.17, 0.1, 0.24, s * 0.16, -0.55, 0.04 + walk * s);
+        }
+      } else if (charId === "stargazer") {
+        // Астра — звездочёт бездны в звёздной мантии с полумесяцем и астролябией
+        const robe = this.getMat("#26163f", { rough: 0.92 });
+        const trim = this.getMat("#472673", { rough: 0.86 });
+        const gold = this.getMat("#e8b848", { metal: 0.72, rough: 0.3 });
+        const star = this.getMat("#e0aaff", { emissive: "#c77dff", emissiveInt: 1.5 });
+        this.addPart(g, this.geo.cone, robe, 0.94, 0.92, 0.94, 0, -0.12, 0);
+        this.addPart(g, this.geo.box, gold, 0.16, 0.76, 0.08, 0, -0.15, 0.35);
+        this.addPart(g, this.geo.cyl, trim, 0.42, 0.15, 0.42, 0, 0.12, 0);
+        this.addPart(g, this.geo.sphere, this.getMat("#100820"), 0.44, 0.44, 0.44, 0, 0.39, 0);
+        const cowl = this.addPart(g, this.geo.cone, robe, 0.9, 0.64, 0.9, 0, 0.56, -0.1);
+        cowl.rotation.x = -0.28;
+        this.addPart(g, this.geo.cyl, gold, 0.38, 0.07, 0.38, 0, 0.74, 0.04);
+        const cres = this.addPart(g, this.geo.ring, gold, 0.22, 0.22, 1, 0, 0.84, 0.26, false);
+        cres.rotation.z = 0.2;
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, star, 0.085, 0.085, 0.06, s * 0.15, 0.4, 0.42, false);
+        }
+        const astro = this.addPart(g, this.geo.ring, gold, 0.66, 0.66, 1, 0, 0.42, 0, false);
+        astro.rotation.x = Math.PI / 2 + 0.35;
+        astro.rotation.y = t * 1.1;
+        const orbitS = this.addPart(
           g,
           this.geo.octa,
-          trim,
-          0.16,
-          0.22,
-          0.16,
-          0.48,
-          0.76 + Math.sin(t * 3) * 0.04,
-          0.16,
+          gold,
+          0.17,
+          0.17,
+          0.17,
+          Math.cos(t * 2.2) * 0.64,
+          0.42 + Math.sin(t * 3) * 0.08,
+          Math.sin(t * 2.2) * 0.64,
           false,
         );
-        gem.rotation.y = t * 2;
-      } else if (charId === "shadow") {
-        const cloth = this.getMat("#182028", { rough: 0.78 });
-        const scarf = this.getMat("#047857", { rough: 0.65 });
-        const eye = this.getMat("#34d399", {
-          emissive: "#34d399",
-          emissiveInt: 1.5,
-        });
-        const blade = this.getMat("#e2e8f0", { metal: 0.85, rough: 0.2 });
-
-        this.addPart(g, this.geo.cyl, cloth, 0.3, 0.48, 0.27, 0, -0.18, 0);
-        this.addPart(g, this.geo.cyl, scarf, 0.36, 0.14, 0.34, 0, 0.08, 0);
-        const tailScarf = this.addPart(
-          g,
-          this.geo.box,
-          scarf,
-          0.16,
-          0.42,
-          0.06,
-          0.12,
-          -0.06,
-          -0.34,
-        );
-        tailScarf.rotation.x = 0.45 + Math.abs(walk) * 0.8;
-        this.addPart(g, this.geo.sphere, cloth, 0.48, 0.46, 0.46, 0, 0.38, 0);
-        this.addPart(g, this.geo.box, this.getMat("#090d12"), 0.52, 0.14, 0.12, 0, 0.41, 0.4, false);
-        for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, eye, 0.11, 0.055, 0.06, s * 0.16, 0.41, 0.45, false);
-          this.addPart(g, this.geo.cyl, cloth, 0.09, 0.28, 0.09, s * 0.36, -0.16, -walk);
-          this.addPart(g, this.geo.cyl, cloth, 0.11, 0.26, 0.11, s * 0.14, -0.44, walk);
-        }
-        const dagger = this.addPart(g, this.geo.box, blade, 0.06, 0.46, 0.1, 0.42, -0.1, 0.24);
-        dagger.rotation.x = 0.9;
-      } else if (charId === "lich") {
-        const robe = this.getMat("#17253d", { rough: 0.82 });
-        const bone = this.getMat("#e2e8f0", { rough: 0.45 });
-        const crown = this.getMat("#f5c451", { metal: 0.72, rough: 0.28 });
-        const eye = this.getMat("#38bdf8", {
-          emissive: "#38bdf8",
-          emissiveInt: 1.6,
-        });
-
-        this.addPart(g, this.geo.cone, robe, 0.9, 0.9, 0.9, 0, -0.12, 0);
-        this.addPart(g, this.geo.cyl, eye, 0.46, 0.06, 0.46, 0, -0.52, 0, false);
-        this.addPart(g, this.geo.sphere, bone, 0.44, 0.46, 0.42, 0, 0.4, 0);
-        this.addPart(g, this.geo.cyl, crown, 0.4, 0.14, 0.4, 0, 0.78, 0);
-        for (let k = 0; k < 5; k++) {
-          const a = (k * Math.PI * 2) / 5;
-          this.addPart(
-            g,
-            this.geo.cone,
-            crown,
-            0.12,
-            0.24,
-            0.12,
-            Math.cos(a) * 0.32,
-            0.94,
-            Math.sin(a) * 0.32,
-          );
-        }
-        for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, this.getMat("#090d16"), 0.11, 0.12, 0.08, s * 0.16, 0.42, 0.37, false);
-          this.addPart(g, this.geo.sphere, eye, 0.06, 0.06, 0.05, s * 0.16, 0.42, 0.43, false);
-        }
-        const orb = this.addPart(
-          g,
-          this.geo.octa,
-          eye,
-          0.16,
-          0.22,
-          0.16,
-          -0.48,
-          0.32 + Math.sin(t * 3.2) * 0.08,
-          0.18,
-          false,
-        );
-        orb.rotation.y = t * 2.4;
-      } else if (charId === "azazel") {
-        const skin = this.getMat("#2d222a", { rough: 0.82 });
-        const horn = this.getMat("#140b11", { rough: 0.4, metal: 0.2 });
-        const eye = this.getMat("#ff2a5f", {
-          emissive: "#ff2a5f",
-          emissiveInt: 1.5,
-        });
-
-        this.addPart(
-          g,
-          this.geo.cyl,
-          skin,
-          0.31,
-          0.48,
-          0.28,
-          0,
-          -0.18,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          skin,
-          0.52,
-          0.48,
-          0.48,
-          0,
-          0.38,
-          0,
-        );
-        const tail = this.addPart(
-          g,
-          this.geo.cyl,
-          horn,
-          0.05,
-          0.55,
-          0.05,
-          0,
-          -0.24,
-          -0.36,
-        );
-        tail.rotation.x = -0.8;
-        this.addPart(
-          g,
-          this.geo.cone,
-          eye,
-          0.16,
-          0.2,
-          0.16,
-          0,
-          -0.06,
-          -0.58,
-          false,
-        );
-        for (const s of [-1, 1]) {
-          const h1 = this.addPart(
-            g,
-            this.geo.cone,
-            horn,
-            0.22,
-            0.46,
-            0.22,
-            s * 0.36,
-            0.76,
-            0.02,
-          );
-          h1.rotation.z = -s * 0.55;
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eye,
-            0.1,
-            0.1,
-            0.06,
-            s * 0.19,
-            0.41,
-            0.45,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            whiteMat,
-            0.035,
-            0.035,
-            0.03,
-            s * 0.16,
-            0.44,
-            0.49,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            skin,
-            0.09,
-            0.28,
-            0.09,
-            s * 0.36,
-            -0.16,
-            -walk,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            skin,
-            0.11,
-            0.26,
-            0.11,
-            s * 0.14,
-            -0.44,
-            walk,
-          );
-        }
-        this.addPart(
-          g,
-          this.geo.box,
-          this.getMat("#140b11"),
-          0.16,
-          0.05,
-          0.05,
-          0,
-          0.21,
-          0.47,
-          false,
-        );
+        orbitS.rotation.y = t * 3;
       } else {
-        const skin = this.getMat("#f2c2ac", { rough: 0.84, metal: 0.02 });
-        const eyeMat = this.getMat("#140e10", { rough: 0.2 });
-        const tearMat = this.getMat("#74c7ff", {
-          emissive: "#4cc9f0",
-          emissiveInt: 0.65,
-        });
-        const blush = this.getMat("#e58a8a", {
-          rough: 0.9,
-          opacity: 0.55,
-        });
-
-        this.addPart(
-          g,
-          this.geo.cyl,
-          skin,
-          0.31,
-          0.44,
-          0.28,
-          0,
-          -0.18,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          skin,
-          0.55,
-          0.51,
-          0.51,
-          0,
-          0.37,
-          0,
-        );
+        // Сольвер (alchemist) — плащ, ремень с зельями, латунные очки и алембик за спиной
+        const coat = this.getMat("#2a352c", { rough: 0.92 });
+        const leather = this.getMat("#4f3422", { rough: 0.92 });
+        const brass = this.getMat("#e4b448", { metal: 0.68, rough: 0.34 });
+        const lens = this.getMat("#80ed99", { emissive: "#38b000", emissiveInt: 1.3 });
+        // Пальто, накидка на плечи и кожаный пояс с флаконами
+        this.addPart(g, this.geo.cone, coat, 0.84, 0.78, 0.8, 0, -0.18, 0);
+        this.addPart(g, this.geo.cyl, leather, 0.38, 0.1, 0.36, 0, -0.22, 0);
+        this.addPart(g, this.geo.box, brass, 0.14, 0.11, 0.08, 0, -0.22, 0.37);
+        this.addPart(g, this.geo.sphere, lens, 0.08, 0.11, 0.08, -0.28, -0.24, 0.24, false);
+        this.addPart(g, this.geo.sphere, this.getMat("#ffb703", { emissive: "#ff9f1c", emissiveInt: 0.9 }), 0.08, 0.11, 0.08, 0.28, -0.24, 0.24, false);
+        // Капюшон, ремешок и латунные очки
+        this.addPart(g, this.geo.cyl, leather, 0.4, 0.13, 0.38, 0, 0.1, 0);
+        this.addPart(g, this.geo.sphere, coat, 0.47, 0.46, 0.46, 0, 0.39, 0);
+        const hood = this.addPart(g, this.geo.cone, coat, 0.82, 0.48, 0.82, 0, 0.58, -0.12);
+        hood.rotation.x = -0.34;
+        this.addPart(g, this.geo.box, this.getMat("#141a15"), 0.54, 0.17, 0.12, 0, 0.4, 0.41, false);
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeMat,
-            0.105,
-            0.115,
-            0.06,
-            s * 0.2,
-            0.42,
-            0.47,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            whiteMat,
-            0.038,
-            0.038,
-            0.03,
-            s * 0.17,
-            0.45,
-            0.51,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.box,
-            tearMat,
-            0.085,
-            0.24,
-            0.05,
-            s * 0.2,
-            0.22,
-            0.48,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            blush,
-            0.07,
-            0.045,
-            0.03,
-            s * 0.31,
-            0.29,
-            0.42,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            skin,
-            0.09,
-            0.3,
-            0.09,
-            s * 0.38,
-            -0.15,
-            -walk,
-          );
-          this.addPart(
-            g,
-            this.geo.cyl,
-            skin,
-            0.11,
-            0.26,
-            0.11,
-            s * 0.14,
-            -0.44,
-            walk,
-          );
+          this.addPart(g, this.geo.cyl, brass, 0.15, 0.09, 0.15, s * 0.16, 0.4, 0.45, false);
+          this.addPart(g, this.geo.sphere, lens, 0.11, 0.11, 0.06, s * 0.16, 0.4, 0.49, false);
+          this.addPart(g, this.geo.cyl, coat, 0.1, 0.28, 0.1, s * 0.4, -0.14, -walk * s);
+          this.addPart(g, this.geo.cyl, leather, 0.12, 0.25, 0.12, s * 0.16, -0.45, walk * s);
+          this.addPart(g, this.geo.box, leather, 0.16, 0.09, 0.23, s * 0.16, -0.55, 0.04 + walk * s);
         }
-        this.addPart(
-          g,
-          this.geo.sphere,
-          eyeMat,
-          0.09,
-          0.065,
-          0.05,
-          0,
-          0.21,
-          0.49,
-          false,
-        );
+        // Алембик за спиной
+        this.addPart(g, this.geo.sphere, lens, 0.2, 0.23, 0.2, 0, -0.04, -0.4, false);
+        this.addPart(g, this.geo.cyl, brass, 0.08, 0.18, 0.08, 0, 0.19, -0.4, false);
+        this.addPart(g, this.geo.cyl, leather, 0.1, 0.06, 0.1, 0, 0.29, -0.4, false);
       }
 
       if (p.flying) {
         const wMat = this.getMat(
-          charId === "azazel" ? "#1e0d16" : "#f8f9fa",
-          { rough: 0.55 },
+          charId === "pyro_glass" ? "#ff7b00" : "#f8f9fa",
+          {
+            rough: 0.45,
+            emissive: charId === "pyro_glass" ? "#ff595e" : null,
+            emissiveInt: charId === "pyro_glass" ? 0.55 : 0,
+            opacity: charId === "pyro_glass" ? 0.85 : 1,
+          },
         );
         for (const s of [-1, 1]) {
           const wing = this.addPart(
@@ -8843,7 +11019,7 @@
         this.addPart(
           g,
           this.geo.sphere,
-          this.getMat("#ffd166", { emissive: "#ffd166", opacity: 0.28 }),
+          this.getMat("#e9c46a", { emissive: "#ffd166", opacity: 0.28 }),
           1.18,
           1.18,
           1.18,
@@ -8852,6 +11028,26 @@
           0,
           false,
         );
+      }
+
+      if (p.refractTimer > 0 && !p.isGhost) {
+        const refRing = this.addPart(
+          g,
+          this.geo.ring,
+          this.getMat("#6ee7b7", {
+            emissive: "#34d399",
+            opacity: 0.72,
+            side: THREE.DoubleSide,
+          }),
+          1.05,
+          1.05,
+          1,
+          0,
+          0.25 + Math.sin(t * 6) * 0.12,
+          0,
+          false,
+        );
+        refRing.rotation.x = Math.PI / 2;
       }
 
       if (p.mantleActive && !p.isGhost) {
@@ -8900,7 +11096,7 @@
           ? "#9d4edd"
           : p.skadi
             ? "#4cc9f0"
-            : p.pyro
+            : p.pyro || charId === "pyro_glass"
               ? "#ff7b00"
               : "#c90024";
         const sz = 0.06 + p.brimCharge * 0.1;
@@ -8956,1349 +11152,428 @@
       const eyeGlow = (c) =>
         this.getMat(c, { emissive: c, emissiveInt: 1.35 });
 
+      if (e.isBoss && (e.burrowed || 0) > 0) {
+        const dirt = this.getMat("#4a3728", { rough: 0.95 });
+        const glow = this.getMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.2 });
+        const tremble = Math.sin(t * 28) * 0.08;
+        this.addPart(g, this.geo.cone, dirt, rad * 1.15, 0.52, rad * 1.15, tremble, 0.26, 0);
+        const r = this.addPart(
+          g,
+          this.geo.ring,
+          this.getMat("#ff9f1c", { emissive: "#ff7b00", opacity: 0.75, side: THREE.DoubleSide }),
+          rad * 1.25,
+          rad * 1.25,
+          1,
+          0,
+          0.1,
+          0,
+          false,
+        );
+        r.rotation.x = -Math.PI / 2;
+        this.addPart(g, this.geo.octa, glow, 0.24, 0.24, 0.24, 0, 0.56 + Math.abs(tremble), 0, false);
+        return g;
+      }
+
       if (e.isFinalBoss) {
-        if (e.bossStyle === "ancient") {
-          const main = this.getMat(col("#1b4965"), {
-            emissive: "#4cc9f0",
-            emissiveInt: 0.6,
-            metal: 0.5,
-            rough: 0.2,
-          });
-          const core = this.addPart(
-            g,
-            this.geo.octa,
-            main,
-            rad * 0.95,
-            rad * 1.55,
-            rad * 0.95,
-            0,
-            rad * 1.4 + Math.sin(t * 2) * 0.22,
-            0,
-          );
-          core.rotation.y = t * 0.8;
-          const r1 = this.addPart(
-            g,
-            this.geo.ring,
-            this.getMat("#72efdd", {
-              emissive: "#72efdd",
-              opacity: 0.75,
-              side: THREE.DoubleSide,
-            }),
-            rad * 1.35,
-            rad * 1.35,
-            1,
-            0,
-            rad * 1.35,
-            0,
-            false,
-          );
-          r1.rotation.x = Math.PI / 2 + Math.sin(t) * 0.25;
-          r1.rotation.y = t;
+        if (e.bossStyle === "mother") {
+          // ФИНАЛ I: МАТРИАРХ КОКОНА — гигантская королева-шелкопряд в подвешенном коконе
+          const cocoon = this.getMat(col("#6b1d33"), { rough: 0.65, emissive: e.phase2 ? "#ff2a5f" : null, emissiveInt: 0.35 });
+          const silk = this.getMat("#f3d5e0", { rough: 0.45, opacity: 0.85 });
+          const chitin = this.getMat(col("#2d0a16"), { metal: 0.4, rough: 0.35 });
+          const hov = Math.sin(t * 2.4) * 0.14;
+          this.addPart(g, this.geo.sphere, cocoon, rad * 0.92, rad * 1.22, rad * 0.88, 0, rad * 1.15 + hov, 0);
           for (let k = 0; k < 4; k++) {
-            const a = t * 1.4 + (k * Math.PI) / 2;
-            const shard = this.addPart(
-              g,
-              this.geo.octa,
-              eyeGlow("#72efdd"),
-              0.28,
-              0.48,
-              0.28,
-              Math.cos(a) * (rad + 0.65),
-              rad * 1.3 + Math.sin(t * 3 + k) * 0.18,
-              Math.sin(a) * (rad + 0.65),
-              false,
-            );
-            shard.rotation.y = -a;
+            const band = this.addPart(g, this.geo.ring, silk, rad * (0.98 - k * 0.06), rad * (0.98 - k * 0.06), 1, 0, rad * (0.75 + k * 0.26) + hov, 0, false);
+            band.rotation.x = Math.PI / 2 + (k % 2 ? 0.2 : -0.2);
           }
-          this.addPart(
-            g,
-            this.geo.cyl,
-            this.getMat("#0e1b29", { metal: 0.4 }),
-            rad * 1.1,
-            0.35,
-            rad * 1.1,
-            0,
-            0.18,
-            0,
-          );
+          for (let k = 0; k < 6; k++) {
+            const a = (k * Math.PI * 2) / 6 + Math.sin(t * 2 + k) * 0.15;
+            const claw = this.addPart(g, this.geo.cone, chitin, 0.26, rad * 1.25, 0.16, Math.cos(a) * rad * 0.95, rad * 0.9 + hov, Math.sin(a) * rad * 0.95);
+            claw.rotation.z = Math.cos(a) * 0.9;
+            claw.rotation.x = Math.sin(a) * 0.9;
+          }
+          for (const [ex, ey, er] of [[-0.4, 0.3, 0.2], [0.4, 0.3, 0.2], [0, 0.56, 0.24], [-0.22, 0.02, 0.13], [0.22, 0.02, 0.13]]) {
+            this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), er, er, 0.14, ex, rad * 1.15 + ey + hov, rad * 0.86, false);
+          }
         } else if (e.bossStyle === "gwyn") {
-          const robe = this.getMat(col("#2f1b16"), { rough: 0.9 });
-          const gold = this.getMat("#ffd166", {
-            metal: 0.75,
-            rough: 0.25,
-            emissive: "#ff9f1c",
-            emissiveInt: 0.45,
-          });
-          this.addPart(
-            g,
-            this.geo.cone,
-            robe,
-            rad * 1.35,
-            rad * 1.85,
-            rad * 1.35,
-            0,
-            rad * 0.92,
-            0,
-          );
-          this.addPart(
-            g,
-            this.geo.box,
-            this.getMat("#590d22"),
-            rad * 1.05,
-            rad * 1.5,
-            0.16,
-            0,
-            rad * 0.9,
-            -rad * 0.45,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            this.getMat(col("#d8cfc4")),
-            rad * 0.52,
-            rad * 0.52,
-            rad * 0.52,
-            0,
-            rad * 1.9,
-            0,
-          );
-          const beard = this.addPart(
-            g,
-            this.geo.cone,
-            this.getMat("#e5e5e5"),
-            rad * 0.55,
-            rad * 0.75,
-            rad * 0.35,
-            0,
-            rad * 1.48,
-            rad * 0.36,
-          );
-          beard.rotation.x = Math.PI;
-          this.addPart(
-            g,
-            this.geo.cyl,
-            gold,
-            rad * 0.54,
-            0.22,
-            rad * 0.54,
-            0,
-            rad * 2.34,
-            0,
-          );
-          for (let k = 0; k < 6; k++) {
-            const a = (k * Math.PI * 2) / 6;
-            this.addPart(
-              g,
-              this.geo.cone,
-              gold,
-              0.16,
-              0.38,
-              0.16,
-              Math.cos(a) * rad * 0.48,
-              rad * 2.58,
-              Math.sin(a) * rad * 0.48,
-            );
+          // ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА — венценосный монарх с солнечным двуручником
+          const cloak = this.getMat(col("#2b1512"), { rough: 0.88 });
+          const armor = this.getMat(col("#4d2c1e"), { metal: 0.65, rough: 0.35 });
+          const solar = this.getMat("#ffb703", { emissive: "#ff7b00", emissiveInt: 1.15, metal: 0.6, rough: 0.2 });
+          this.addPart(g, this.geo.cone, cloak, rad * 1.35, rad * 1.85, rad * 1.35, 0, rad * 0.92, 0);
+          this.addPart(g, this.geo.box, armor, rad * 0.92, rad * 0.9, rad * 0.62, 0, rad * 1.25, 0);
+          this.addPart(g, this.geo.sphere, this.getMat(col("#3a221c"), { metal: 0.5 }), rad * 0.44, rad * 0.48, rad * 0.44, 0, rad * 1.98, 0);
+          const halo = this.addPart(g, this.geo.ring, solar, rad * 1.05, rad * 1.05, 1, 0, rad * 2.02, -0.35, false);
+          halo.rotation.z = t * 1.3;
+          for (let k = 0; k < 8; k++) {
+            const a = t * 1.3 + (k * Math.PI * 2) / 8;
+            const ray = this.addPart(g, this.geo.cone, solar, 0.14, 0.48, 0.14, Math.cos(a) * rad * 1.12, rad * 2.02 + Math.sin(a) * rad * 1.12, -0.35, false);
+            ray.rotation.z = a - Math.PI / 2;
           }
-          const sw = this.addPart(
-            g,
-            this.geo.box,
-            eyeGlow("#ff7b00"),
-            0.22,
-            rad * 2.4,
-            0.28,
-            rad * 0.88,
-            rad * 1.35,
-            0.4,
-          );
-          sw.rotation.x = e.dashTimer > 0 ? 1.35 : 0.55;
-          this.addPart(
-            g,
-            this.geo.box,
-            gold,
-            0.65,
-            0.14,
-            0.16,
-            rad * 0.88,
-            rad * 0.8,
-            0.25,
-          );
           for (const s of [-1, 1]) {
-            this.addPart(
-              g,
-              this.geo.sphere,
-              eyeGlow("#ff9f1c"),
-              0.13,
-              0.13,
-              0.1,
-              s * 0.24,
-              rad * 1.92,
-              rad * 0.48,
-              false,
-            );
+            this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.12, 0.09, 0.09, s * 0.18, rad * 2.0, rad * 0.4, false);
           }
-        } else if (e.bossStyle === "delirium") {
-          const body = this.getMat(col("#efe3ff"), {
-            emissive: "#c77dff",
-            emissiveInt: 0.48,
-            rough: 0.5,
-          });
-          this.addPart(
-            g,
-            this.geo.sphere,
-            body,
-            rad,
-            rad * 1.08,
-            rad,
-            0,
-            rad + 0.32,
-            0,
-          );
-          for (let k = 0; k < 6; k++) {
-            const a = t * 1.6 + (k * Math.PI * 2) / 6;
-            this.addPart(
-              g,
-              this.geo.sphere,
-              body,
-              rad * 0.44,
-              rad * 0.44,
-              rad * 0.44,
-              Math.cos(a) * rad * 0.72,
-              rad + 0.2 + Math.sin(t * 3 + k) * 0.32,
-              Math.sin(a) * rad * 0.72,
-            );
+          const blade = this.addPart(g, this.geo.box, eyeGlow("#ff7b00"), 0.2, rad * 2.65, 0.28, rad * 0.85, rad * 1.38, 0.38);
+          blade.rotation.x = e.dashTimer > 0 ? 1.4 : 0.45 + Math.sin(t * 2.5) * 0.12;
+          this.addPart(g, this.geo.box, solar, 0.72, 0.14, 0.16, rad * 0.85, rad * 0.75, 0.22);
+        } else if (e.bossStyle === "ancient") {
+          // ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА — небесная обсерватория с тройным гироскопом
+          const stone = this.getMat(col("#16324f"), { metal: 0.55, rough: 0.28, emissive: "#4cc9f0", emissiveInt: 0.45 });
+          const gold = this.getMat("#ffd166", { metal: 0.78, rough: 0.22 });
+          const core = this.addPart(g, this.geo.octa, eyeGlow("#4cc9f0"), rad * 0.78, rad * 1.35, rad * 0.78, 0, rad * 1.45 + Math.sin(t * 2.2) * 0.18, 0);
+          core.rotation.y = t * 1.1;
+          const g1 = this.addPart(g, this.geo.ring, gold, rad * 1.25, rad * 1.25, 1, 0, rad * 1.45, 0, false);
+          g1.rotation.x = t * 0.9;
+          g1.rotation.y = t * 0.7;
+          const g2 = this.addPart(g, this.geo.ring, this.getMat("#72efdd", { emissive: "#72efdd", opacity: 0.78, side: THREE.DoubleSide }), rad * 1.5, rad * 1.5, 1, 0, rad * 1.45, 0, false);
+          g2.rotation.x = -t * 0.8 + 0.8;
+          g2.rotation.z = t * 0.6;
+          for (let k = 0; k < 4; k++) {
+            const a = t * 0.9 + (k * Math.PI) / 2;
+            this.addPart(g, this.geo.box, stone, 0.34, 1.35, 0.34, Math.cos(a) * (rad + 0.65), rad * 0.95 + Math.sin(t * 2.6 + k) * 0.16, Math.sin(a) * (rad + 0.65));
           }
-          const glitchCol = ["#ff4d6d", "#ffd166", "#4cc9f0"][
-            Math.floor(t * 2) % 3
-          ];
-          const ring = this.addPart(
-            g,
-            this.geo.ring,
-            this.getMat(glitchCol, {
-              emissive: glitchCol,
-              opacity: 0.65,
-              side: THREE.DoubleSide,
-            }),
-            rad * 1.45,
-            rad * 1.45,
-            1,
-            0,
-            rad * 0.4,
-            0,
-            false,
-          );
-          ring.rotation.x = -Math.PI / 2;
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeGlow("#ff2a5f"),
-            0.22,
-            0.26,
-            0.16,
-            -0.44,
-            rad + 0.45,
-            rad * 0.88,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeGlow("#ff2a5f"),
-            0.22,
-            0.26,
-            0.16,
-            0.44,
-            rad + 0.45,
-            rad * 0.88,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeDark,
-            0.16,
-            0.16,
-            0.12,
-            0,
-            rad + 0.85,
-            rad * 0.78,
-            false,
-          );
+          this.addPart(g, this.geo.cyl, this.getMat("#0e1b29", { metal: 0.5 }), rad * 1.15, 0.38, rad * 1.15, 0, 0.19, 0);
         } else {
-          const body = this.getMat(col("#8f243d"), { rough: 0.72 });
-          const tentacle = this.getMat(col("#590d22"), { rough: 0.8 });
-          this.addPart(
-            g,
-            this.geo.sphere,
-            body,
-            rad * 1.08,
-            rad * 0.94,
-            rad * 0.96,
-            0,
-            rad + 0.25,
-            0,
-          );
+          // ФИНАЛ IV: АРХИВ БЕЗУМИЯ — искажённый куб-архив с парящими страницами и 3 глазами-разломами
+          const body = this.getMat(col("#2d1344"), { emissive: "#9d4edd", emissiveInt: 0.6, rough: 0.35 });
+          const page = this.getMat("#f3e8ff", { emissive: "#c77dff", emissiveInt: 0.45, opacity: 0.88 });
+          const jx = Math.sin(t * 17) * 0.06;
+          const cube = this.addPart(g, this.geo.box, body, rad * 1.15, rad * 1.15, rad * 1.15, jx, rad * 1.25 + Math.sin(t * 2.8) * 0.18, 0);
+          cube.rotation.y = t * 0.9;
+          cube.rotation.x = Math.sin(t * 1.4) * 0.35;
           for (let k = 0; k < 6; k++) {
-            const a = (k * Math.PI * 2) / 6;
-            const tn = this.addPart(
-              g,
-              this.geo.cyl,
-              tentacle,
-              0.16,
-              rad * 0.9,
-              0.16,
-              Math.cos(a) * rad * 0.6,
-              rad * 0.35,
-              Math.sin(a) * rad * 0.6,
-            );
-            tn.rotation.z = Math.sin(t * 3 + k) * 0.35;
+            const a = t * 1.7 + (k * Math.PI * 2) / 6;
+            const pMesh = this.addPart(g, this.geo.box, page, 0.46, 0.62, 0.06, Math.cos(a) * (rad + 0.55), rad * 1.2 + Math.sin(t * 3.2 + k) * 0.34, Math.sin(a) * (rad + 0.55), false);
+            pMesh.rotation.y = -a + Math.PI / 2;
+            pMesh.rotation.z = Math.sin(t * 2 + k) * 0.28;
           }
-          for (const s of [-1, 1]) {
-            this.addPart(
-              g,
-              this.geo.sphere,
-              eyeDark,
-              0.28,
-              0.28,
-              0.16,
-              s * 0.46,
-              rad + 0.48,
-              rad * 0.84,
-              false,
-            );
-            this.addPart(
-              g,
-              this.geo.box,
-              eyeGlow("#ff2a5f"),
-              0.18,
-              0.62,
-              0.12,
-              s * 0.46,
-              rad - 0.04,
-              rad * 0.88,
-              false,
-            );
-          }
-          this.addPart(
-            g,
-            this.geo.box,
-            eyeDark,
-            rad * 0.85,
-            0.34,
-            0.2,
-            0,
-            rad * 0.75,
-            rad * 0.88,
-            false,
-          );
-          for (let tx = -2; tx <= 2; tx++) {
-            this.addPart(
-              g,
-              this.geo.cone,
-              whiteMat,
-              0.14,
-              0.2,
-              0.14,
-              tx * 0.22,
-              rad * 0.86,
-              rad * 0.95,
-              false,
-            );
+          const eyeCols = ["#ff4d6d", "#ffd166", "#4cc9f0"];
+          for (let k = 0; k < 3; k++) {
+            const a = t * 2.4 + (k * Math.PI * 2) / 3;
+            this.addPart(g, this.geo.sphere, eyeGlow(eyeCols[k]), 0.22, 0.22, 0.22, Math.cos(a) * 0.55, rad * 1.28 + Math.sin(a) * 0.42, rad * 0.72, false);
           }
         }
       } else if (e.isBoss) {
-        if (e.floorTier === 0) {
-          const bodyG = this.allocGroup();
-          const squash = 1 + Math.sin(t * 2.8) * 0.08;
-          bodyG.scale.set(squash, 2 - squash, squash);
-
-          const meat = this.getMat(col("#a4243b"), {
-            emissive: e.phase2 ? "#ff2a5f" : null,
-            emissiveInt: 0.3,
-            rough: 0.65,
-          });
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            meat,
-            rad,
-            rad * 0.96,
-            rad,
-            0,
-            rad * 0.9,
-            0,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            meat,
-            rad * 0.52,
-            rad * 0.48,
-            rad * 0.52,
-            -rad * 0.58,
-            rad * 0.55,
-            0.2,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            meat,
-            rad * 0.48,
-            rad * 0.52,
-            rad * 0.48,
-            rad * 0.56,
-            rad * 0.68,
-            -0.2,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeDark,
-            0.22,
-            0.22,
-            0.14,
-            -rad * 0.34,
-            rad * 1.24,
-            rad * 0.86,
-            false,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeDark,
-            0.3,
-            0.3,
-            0.16,
-            rad * 0.32,
-            rad * 1.14,
-            rad * 0.88,
-            false,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeGlow("#ffd166"),
-            0.09,
-            0.09,
-            0.08,
-            -rad * 0.32,
-            rad * 1.26,
-            rad * 0.98,
-            false,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeGlow("#ffd166"),
-            0.11,
-            0.11,
-            0.08,
-            rad * 0.34,
-            rad * 1.16,
-            rad * 1.0,
-            false,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.box,
-            eyeDark,
-            rad * 0.92,
-            0.38,
-            0.22,
-            0,
-            rad * 0.62,
-            rad * 0.92,
-            false,
-          );
-          for (const tx of [-0.32, 0, 0.32]) {
-            this.addPart(
-              bodyG,
-              this.geo.box,
-              whiteMat,
-              0.16,
-              0.18,
-              0.12,
-              tx,
-              rad * 0.74,
-              rad * 1.0,
-              false,
-            );
-          }
-          g.add(bodyG);
-        } else if (e.floorTier === 1) {
-          const breath = Math.sin(t * 2.4) * 0.045;
-          const walk =
-            Math.hypot(e.vx, e.vy) > 15 ? Math.sin(t * 6.5) * 0.18 : 0;
-          const bodyMat = this.getMat(col("#5e2329"), {
-            emissive: e.phase2 ? "#ff4d6d" : null,
-            emissiveInt: 0.3,
-            rough: 0.78,
-          });
-          const hornMat = this.getMat("#d4a373", { rough: 0.45 });
-          const wingMat = this.getMat("#2d1c22", { rough: 0.85 });
-
+        const tier = e.floorTier || 0;
+        if (tier === 0) {
+          // ЭТАЖ I: МАТКА РЖАВЧИНЫ — хитиново-ржавый паук-улей с кислотным брюшком и 6 лапами
+          const rust = this.getMat(col("#8c3b20"), { rough: 0.78, metal: 0.3, emissive: e.phase2 ? "#b5e48c" : null, emissiveInt: 0.25 });
+          const acid = this.getMat("#80ed99", { emissive: "#70e000", emissiveInt: 0.85, rough: 0.3 });
+          const legM = this.getMat("#3d2218", { metal: 0.35, rough: 0.7 });
+          const pulse = 1 + Math.sin(t * 4) * 0.07;
+          this.addPart(g, this.geo.sphere, rust, rad * 0.86, rad * 0.68, rad * 0.92, 0, rad * 0.66, 0.14);
+          this.addPart(g, this.geo.sphere, acid, rad * 0.72 * pulse, rad * 0.62, rad * 0.78 * pulse, 0, rad * 0.78, -rad * 0.62);
           for (const s of [-1, 1]) {
-            this.addPart(
-              g,
-              this.geo.cyl,
-              bodyMat,
-              0.26,
-              0.65,
-              0.26,
-              s * rad * 0.4,
-              0.32,
-              s * walk,
-            );
-          }
-
-          const bodyG = this.allocGroup();
-          bodyG.scale.set(1 - breath * 0.5, 1 + breath, 1 - breath * 0.5);
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            bodyMat,
-            rad * 0.95,
-            rad * 1.02,
-            rad * 0.9,
-            0,
-            rad * 1.02,
-            0,
-          );
-
-          for (const s of [-1, 1]) {
-            const wing = this.addPart(
-              bodyG,
-              this.geo.box,
-              wingMat,
-              rad * 1.25,
-              0.14,
-              rad * 0.65,
-              s * rad * 1.15,
-              rad * 1.22,
-              -rad * 0.35,
-            );
-            wing.rotation.z = s * (0.32 + Math.sin(t * 3.4) * 0.2);
-            const h = this.addPart(
-              bodyG,
-              this.geo.cone,
-              hornMat,
-              0.36,
-              0.95,
-              0.36,
-              s * rad * 0.58,
-              rad * 2.0,
-              0.08,
-            );
-            h.rotation.z = -s * 0.45;
-            this.addPart(
-              bodyG,
-              this.geo.sphere,
-              eyeGlow("#ff9f1c"),
-              0.18,
-              0.18,
-              0.14,
-              s * rad * 0.32,
-              rad * 1.38,
-              rad * 0.82,
-              false,
-            );
-          }
-
-          const leftArm = this.addPart(
-            bodyG,
-            this.geo.cyl,
-            bodyMat,
-            0.2,
-            0.85,
-            0.2,
-            -rad * 0.92,
-            rad * 0.95,
-            -walk * 0.8,
-          );
-          leftArm.rotation.z = 0.22;
-
-          const hammerArm = this.allocGroup();
-          hammerArm.position.set(rad * 0.92, rad * 1.15, 0.15);
-          hammerArm.rotation.x =
-            e.slamWindup > 0
-              ? -1.1
-              : -0.15 + Math.sin(t * 2.4) * 0.15 + walk * 0.5;
-          this.addPart(
-            hammerArm,
-            this.geo.cyl,
-            bodyMat,
-            0.2,
-            0.85,
-            0.2,
-            0,
-            -0.25,
-            0,
-          );
-          this.addPart(
-            hammerArm,
-            this.geo.cyl,
-            this.getMat("#5c4b43"),
-            0.15,
-            rad * 1.8,
-            0.15,
-            0,
-            0.2,
-            0.25,
-          );
-          this.addPart(
-            hammerArm,
-            this.geo.box,
-            this.getMat("#3d3430", { rough: 0.9 }),
-            0.72,
-            0.52,
-            0.52,
-            0,
-            rad * 1.05,
-            0.25,
-          );
-          bodyG.add(hammerArm);
-          g.add(bodyG);
-        } else {
-          const tier = e.floorTier || 0;
-          const isDark = tier >= 6;
-          const palettes = {
-            2: ["#d8d3c4", "#405945", "#34d399", "#e5e5e5"], // Костяной Страж
-            3: ["#4a2026", "#61332d", "#ff7b00", "#ffd166"], // Рошан Пепла
-            4: ["#1d4e6e", "#387ea8", "#72efdd", "#caf0f8"], // Владыка Инея
-            5: ["#5e1612", "#8f2518", "#ff9f1c", "#ffd166"], // Инфернальный Титан
-            6: ["#2d1b4e", "#4c2c85", "#f5c451", "#c77dff"], // Архонт Затмения
-            7: ["#240d30", "#3c1e4d", "#c77dff", "#9d4edd"], // Тёмный Рошан
-          };
-          const [mainCol, plateCol, glowCol, hornCol] =
-            palettes[tier] || palettes[3];
-          const breath = Math.sin(t * 2.2) * 0.04;
-          const walk =
-            Math.hypot(e.vx, e.vy) > 15 ? Math.sin(t * 6) * 0.2 : 0;
-          const bodyMat = this.getMat(col(mainCol), {
-            emissive: e.phase2 ? glowCol : null,
-            emissiveInt: 0.35,
-            rough: 0.6,
-          });
-          const plateMat = this.getMat(col(plateCol), {
-            metal: 0.45,
-            rough: 0.45,
-          });
-          const hornMat = this.getMat(hornCol, {
-            metal: 0.5,
-            rough: 0.35,
-          });
-
-          for (const s of [-1, 1]) {
-            this.addPart(
-              g,
-              this.geo.box,
-              plateMat,
-              0.42,
-              0.62,
-              0.46,
-              s * rad * 0.46,
-              0.31,
-              s * walk,
-            );
-          }
-
-          const bodyG = this.allocGroup();
-          bodyG.scale.set(1 + breath * 0.6, 1 + breath, 1 + breath * 0.6);
-          this.addPart(
-            bodyG,
-            this.geo.box,
-            bodyMat,
-            rad * 1.45,
-            rad * 1.45,
-            rad * 1.1,
-            0,
-            rad * 1.05,
-            0,
-          );
-
-          for (const s of [-1, 1]) {
-            const h = this.addPart(
-              bodyG,
-              this.geo.cone,
-              hornMat,
-              0.38,
-              1.05,
-              0.38,
-              s * rad * 0.55,
-              rad * 2.1,
-              0,
-            );
-            h.rotation.z = -s * 0.52;
-            this.addPart(
-              bodyG,
-              this.geo.sphere,
-              eyeGlow(glowCol),
-              0.19,
-              0.19,
-              0.14,
-              s * rad * 0.3,
-              rad * 1.5,
-              rad * 0.56,
-              false,
-            );
-
-            const arm = this.allocGroup();
-            arm.position.set(s * rad * 0.96, rad * 1.32, 0);
-            arm.rotation.x =
-              e.slamWindup > 0
-                ? -1.35
-                : -s * walk * 1.1 + Math.sin(t * 2.2) * 0.08;
-            this.addPart(
-              arm,
-              this.geo.sphere,
-              plateMat,
-              rad * 0.48,
-              rad * 0.52,
-              rad * 0.48,
-              0,
-              0,
-              0,
-            );
-            this.addPart(
-              arm,
-              this.geo.box,
-              bodyMat,
-              0.36,
-              0.85,
-              0.36,
-              s * 0.08,
-              -0.52,
-              0.12,
-            );
-            this.addPart(
-              arm,
-              this.geo.box,
-              plateMat,
-              0.44,
-              0.42,
-              0.44,
-              s * 0.08,
-              -0.96,
-              0.18,
-            );
-            bodyG.add(arm);
-          }
-
-          const core = this.addPart(
-            bodyG,
-            this.geo.octa,
-            eyeGlow(glowCol),
-            0.42,
-            0.55,
-            0.25,
-            0,
-            rad * 0.98,
-            rad * 0.58,
-            false,
-          );
-          core.rotation.y = t * 1.5;
-
-          if (isDark) {
-            for (let k = 0; k < 3; k++) {
-              const a = t * 1.8 + (k * Math.PI * 2) / 3;
-              this.addPart(
-                g,
-                this.geo.octa,
-                eyeGlow("#c77dff"),
-                0.22,
-                0.35,
-                0.22,
-                Math.cos(a) * (rad + 0.55),
-                rad * 1.55 + Math.sin(t * 3 + k) * 0.15,
-                Math.sin(a) * (rad + 0.55),
-                false,
-              );
+            for (let l = -1; l <= 1; l++) {
+              const leg = this.addPart(g, this.geo.box, legM, rad * 0.95, 0.14, 0.14, s * rad * 1.02, rad * 0.42 + Math.sin(t * 8 + l * 1.6) * 0.1, l * 0.44);
+              leg.rotation.z = -s * 0.52;
             }
+            const pincer = this.addPart(g, this.geo.cone, legM, 0.24, 0.68, 0.24, s * 0.44, rad * 0.56, rad * 0.92);
+            pincer.rotation.x = Math.PI / 2;
+            pincer.rotation.z = s * 0.35;
+            this.addPart(g, this.geo.sphere, eyeGlow("#ccff33"), 0.16, 0.16, 0.12, s * 0.26, rad * 0.86, rad * 0.9, false);
           }
-          g.add(bodyG);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ccff33"), 0.12, 0.12, 0.1, 0, rad * 0.98, rad * 0.92, false);
+        } else if (tier === 1) {
+          // ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК — бронированный крот-машина с вращающимся буром
+          const obs = this.getMat(col("#232730"), { metal: 0.55, rough: 0.42 });
+          const lava = this.getMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.15 });
+          const steel = this.getMat("#adb5bd", { metal: 0.8, rough: 0.25 });
+          this.addPart(g, this.geo.cyl, obs, rad * 0.86, rad * 1.1, rad * 0.95, 0, rad * 0.72, 0);
+          for (let k = 0; k < 3; k++) {
+            this.addPart(g, this.geo.box, lava, rad * 1.18, 0.1, rad * 0.22, 0, rad * (0.45 + k * 0.3), -0.15 + k * 0.12, false);
+          }
+          const drill = this.addPart(g, this.geo.cone, steel, rad * 1.15, rad * 1.3, rad * 1.15, 0, rad * 0.76, rad * 0.95);
+          drill.rotation.x = Math.PI / 2;
+          drill.rotation.y = t * 10;
+          for (const s of [-1, 1]) {
+            this.addPart(g, this.geo.box, obs, 0.38, 0.56, 0.78, s * rad * 0.88, rad * 0.45, 0.1);
+            this.addPart(g, this.geo.sphere, eyeGlow("#ff9f1c"), 0.16, 0.12, 0.1, s * 0.34, rad * 1.12, rad * 0.55, false);
+          }
+        } else if (tier === 2) {
+          // ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА — призрачный звонарь с колоколом и косой
+          const shroud = this.getMat(col("#25362c"), { rough: 0.9, opacity: 0.92 });
+          const ghost = this.getMat("#72efdd", { emissive: "#34d399", emissiveInt: 1.2 });
+          const bronze = this.getMat("#b08968", { metal: 0.65, rough: 0.38 });
+          const hov = 0.28 + Math.sin(t * 2.6) * 0.16;
+          this.addPart(g, this.geo.cone, shroud, rad * 1.2, rad * 1.75, rad * 1.2, 0, rad * 0.95 + hov, 0);
+          this.addPart(g, this.geo.sphere, this.getMat("#0e1712"), rad * 0.46, rad * 0.46, rad * 0.46, 0, rad * 1.85 + hov, 0);
+          for (const s of [-1, 1]) {
+            this.addPart(g, this.geo.sphere, ghost, 0.13, 0.16, 0.1, s * 0.18, rad * 1.86 + hov, rad * 0.4, false);
+          }
+          const bell = this.addPart(g, this.geo.cone, bronze, 0.62, 0.65, 0.62, -rad * 0.95, rad * 1.0 + hov, 0.3);
+          bell.rotation.z = Math.sin(t * 4) * 0.25;
+          this.addPart(g, this.geo.cyl, this.getMat("#3d2a22"), 0.08, rad * 2.1, 0.08, rad * 0.9, rad * 1.15 + hov, 0.22);
+          const scy = this.addPart(g, this.geo.box, ghost, 0.85, 0.18, 0.08, rad * 0.62, rad * 2.08 + hov, 0.28, false);
+          scy.rotation.z = 0.28;
+        } else if (tier === 3) {
+          // ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ — конструкт с гигантским вращающимся циферблатом и стрелками
+          const body = this.getMat(col("#231c3d"), { metal: 0.45, rough: 0.4 });
+          const brass = this.getMat("#f5c451", { metal: 0.78, rough: 0.24 });
+          const cyan = this.getMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.3 });
+          this.addPart(g, this.geo.cyl, body, rad * 0.62, rad * 1.35, rad * 0.56, 0, rad * 0.85, 0);
+          this.addPart(g, this.geo.sphere, brass, rad * 0.42, rad * 0.42, rad * 0.42, 0, rad * 1.82, 0);
+          const dial = this.addPart(g, this.geo.ring, brass, rad * 1.38, rad * 1.38, 1, 0, rad * 1.35, -0.45, false);
+          dial.rotation.z = t * 0.7;
+          const hand1 = this.addPart(g, this.geo.box, cyan, 0.12, rad * 1.25, 0.08, 0, rad * 1.35, -0.42, false);
+          hand1.rotation.z = t * 1.8;
+          const hand2 = this.addPart(g, this.geo.box, brass, 0.14, rad * 0.85, 0.08, 0, rad * 1.35, -0.4, false);
+          hand2.rotation.z = -t * 0.45;
+          for (const s of [-1, 1]) {
+            this.addPart(g, this.geo.box, brass, 0.14, rad * 1.45, 0.1, s * rad * 0.82, rad * 0.95, 0.26);
+            this.addPart(g, this.geo.sphere, cyan, 0.13, 0.13, 0.1, s * 0.16, rad * 1.84, rad * 0.38, false);
+          }
+        } else if (tier === 4) {
+          // ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА — ледяная арахнида с короной сосулек
+          const ice = this.getMat(col("#48cae4"), { emissive: "#00b4d8", emissiveInt: 0.55, metal: 0.6, rough: 0.15 });
+          const crystal = this.getMat("#caf0f8", { emissive: "#72efdd", emissiveInt: 0.8, rough: 0.12 });
+          this.addPart(g, this.geo.octa, ice, rad * 0.88, rad * 0.72, rad * 0.95, 0, rad * 0.78, 0);
+          this.addPart(g, this.geo.octa, crystal, rad * 0.58, rad * 0.88, rad * 0.58, 0, rad * 1.28, -rad * 0.45);
+          for (const s of [-1, 1]) {
+            for (let l = -1; l <= 1; l++) {
+              const leg = this.addPart(g, this.geo.cone, crystal, 0.2, rad * 1.22, 0.2, s * rad * 1.05, rad * 0.48 + Math.sin(t * 7 + l) * 0.1, l * 0.44);
+              leg.rotation.z = -s * 0.95;
+            }
+            this.addPart(g, this.geo.sphere, eyeGlow("#ffffff"), 0.15, 0.15, 0.12, s * 0.24, rad * 0.92, rad * 0.82, false);
+          }
+          for (let k = 0; k < 5; k++) {
+            const a = (k * Math.PI * 2) / 5;
+            this.addPart(g, this.geo.cone, crystal, 0.18, 0.58, 0.18, Math.cos(a) * 0.36, rad * 1.56, Math.sin(a) * 0.36);
+          }
+        } else if (tier === 5) {
+          // ЭТАЖ VI: КУЗНЕЦ ШЛАКА — великан с пылающей печью в груди и молотом-наковальней
+          const iron = this.getMat(col("#382320"), { metal: 0.65, rough: 0.45 });
+          const magma = this.getMat("#ff6b00", { emissive: "#ff4d00", emissiveInt: 1.4 });
+          const walk = Math.hypot(e.vx, e.vy) > 15 ? Math.sin(t * 6) * 0.18 : 0;
+          for (const s of [-1, 1]) {
+            this.addPart(g, this.geo.box, iron, 0.44, 0.68, 0.48, s * rad * 0.45, 0.34, s * walk);
+          }
+          this.addPart(g, this.geo.box, iron, rad * 1.42, rad * 1.35, rad * 1.1, 0, rad * 1.08, 0);
+          this.addPart(g, this.geo.sphere, magma, rad * 0.54, rad * 0.54, 0.38, 0, rad * 1.05, rad * 0.48, false);
+          this.addPart(g, this.geo.box, iron, rad * 0.85, 0.12, 0.12, 0, rad * 1.18, rad * 0.62, false);
+          this.addPart(g, this.geo.box, iron, rad * 0.85, 0.12, 0.12, 0, rad * 0.92, rad * 0.62, false);
+          this.addPart(g, this.geo.cyl, iron, rad * 0.46, 0.52, rad * 0.46, 0, rad * 1.92, 0);
+          for (const s of [-1, 1]) {
+            this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.16, 0.1, 0.1, s * 0.22, rad * 1.94, rad * 0.42, false);
+          }
+          const hammer = this.allocGroup();
+          hammer.position.set(rad * 0.95, rad * 1.25, 0.18);
+          hammer.rotation.x = e.slamWindup > 0 ? -1.3 : 0.2 + Math.sin(t * 2.5) * 0.14;
+          this.addPart(hammer, this.geo.cyl, this.getMat("#5c3b23"), 0.14, rad * 1.9, 0.14, 0, 0.2, 0.18);
+          this.addPart(hammer, this.geo.box, magma, 0.86, 0.58, 0.58, 0, rad * 1.08, 0.18);
+          g.add(hammer);
+        } else if (tier === 6) {
+          // ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ — парящий судья с чёрным солнцем и 4 клинками
+          const robe = this.getMat(col("#24123b"), { rough: 0.78 });
+          const gold = this.getMat("#f5c451", { emissive: "#ff9f1c", emissiveInt: 0.75, metal: 0.7 });
+          const voidM = this.getMat("#0b0612", { rough: 0.3 });
+          const hov = 0.35 + Math.sin(t * 2.4) * 0.15;
+          this.addPart(g, this.geo.cone, robe, rad * 1.15, rad * 1.8, rad * 1.15, 0, rad * 0.9 + hov, 0);
+          this.addPart(g, this.geo.sphere, voidM, rad * 0.48, rad * 0.48, rad * 0.48, 0, rad * 1.95 + hov, 0);
+          const eclipse = this.addPart(g, this.geo.ring, gold, rad * 0.85, rad * 0.85, 1, 0, rad * 1.95 + hov, -0.25, false);
+          eclipse.rotation.z = t * 1.4;
+          for (const s of [-1, 1]) {
+            const wing = this.addPart(g, this.geo.box, this.getMat("#4c2c85", { emissive: "#9d4edd", emissiveInt: 0.45 }), rad * 1.45, 0.14, 0.52, s * rad * 1.15, rad * 1.35 + hov, -0.3);
+            wing.rotation.z = s * (0.35 + Math.sin(t * 3.4) * 0.18);
+          }
+          for (let k = 0; k < 4; k++) {
+            const a = t * 1.9 + (k * Math.PI) / 2;
+            const bld = this.addPart(g, this.geo.box, gold, 0.14, 0.92, 0.08, Math.cos(a) * (rad + 0.55), rad * 1.3 + hov + Math.sin(t * 3 + k) * 0.14, Math.sin(a) * (rad + 0.55), false);
+            bld.rotation.y = -a;
+          }
+        } else {
+          // ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ — многоглазая сущность бездны с кольцами разлома
+          const abyss = this.getMat(col("#1a0b24"), { emissive: "#7209b7", emissiveInt: 0.65, rough: 0.35 });
+          const rift = this.getMat("#c77dff", { emissive: "#f72585", emissiveInt: 1.25 });
+          const hov = 0.25 + Math.sin(t * 2.8) * 0.16;
+          this.addPart(g, this.geo.sphere, abyss, rad * 1.05, rad * 0.92, rad * 1.15, 0, rad * 1.05 + hov, 0);
+          const r1 = this.addPart(g, this.geo.ring, rift, rad * 1.48, rad * 1.48, 1, 0, rad * 1.05 + hov, 0, false);
+          r1.rotation.x = Math.PI / 2 + Math.sin(t * 1.5) * 0.35;
+          r1.rotation.y = t * 1.4;
+          for (let k = 0; k < 5; k++) {
+            const a = (k - 2) * 0.38;
+            this.addPart(g, this.geo.sphere, eyeGlow(k % 2 ? "#ff2a5f" : "#4cc9f0"), 0.17, 0.17, 0.12, Math.sin(a) * rad * 0.92, rad * 1.18 + Math.cos(a) * 0.18 + hov, Math.cos(a) * rad * 1.02, false);
+          }
+          for (let k = 0; k < 4; k++) {
+            const a = (k * Math.PI) / 2 + t * 1.1;
+            const tend = this.addPart(g, this.geo.cone, abyss, 0.26, rad * 1.3, 0.26, Math.cos(a) * rad * 0.85, rad * 0.45 + hov, Math.sin(a) * rad * 0.85);
+            tend.rotation.z = Math.cos(a) * 0.6;
+          }
         }
       } else if (e.kind === "fly") {
+        // Муха: сегментированное брюшко, 4 крыла, усики и фасеточные глаза
         const flap = Math.sin(t * 26) * 0.5;
-        const bodyMat = this.getMat(col("#1e2030"), { rough: 0.55 });
-        const wingMat = this.getMat("#dceeff", {
-          opacity: 0.72,
-          rough: 0.2,
-        });
-        this.addPart(
-          g,
-          this.geo.sphere,
-          bodyMat,
-          rad * 0.85,
-          rad * 0.78,
-          rad * 0.92,
-          0,
-          1.4,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          this.getMat(col("#32354d")),
-          rad * 0.62,
-          rad * 0.55,
-          rad * 0.65,
-          0,
-          1.32,
-          -rad * 0.68,
-        );
+        const bodyMat = this.getMat(col("#1e2030"), { rough: 0.72 });
+        const thoraxMat = this.getMat(col("#32354d"), { rough: 0.78 });
+        const wingMat = this.getMat("#dceeff", { opacity: 0.62, rough: 0.25 });
+        this.addPart(g, this.geo.sphere, bodyMat, rad * 0.84, rad * 0.76, rad * 0.9, 0, 1.4, 0.05);
+        this.addPart(g, this.geo.sphere, thoraxMat, rad * 0.66, rad * 0.56, rad * 0.72, 0, 1.3, -rad * 0.72);
+        this.addPart(g, this.geo.cyl, this.getMat("#4b4f6e"), rad * 0.52, 0.08, rad * 0.52, 0, 1.3, -rad * 0.55, false);
         for (const s of [-1, 1]) {
-          const w = this.addPart(
-            g,
-            this.geo.box,
-            wingMat,
-            0.64,
-            0.04,
-            0.3,
-            s * 0.54,
-            1.52,
-            -0.05,
-            false,
-          );
-          w.rotation.z = s * (0.28 + flap);
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeGlow("#ff2a5f"),
-            0.16,
-            0.16,
-            0.13,
-            s * 0.17,
-            1.46,
-            rad * 0.76,
-            false,
-          );
+          const w1 = this.addPart(g, this.geo.box, wingMat, 0.72, 0.035, 0.3, s * 0.58, 1.54, 0.04, false);
+          w1.rotation.z = s * (0.28 + flap);
+          const w2 = this.addPart(g, this.geo.box, wingMat, 0.52, 0.03, 0.22, s * 0.48, 1.48, -0.24, false);
+          w2.rotation.z = s * (0.18 - flap * 0.7);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff2a5f"), 0.16, 0.16, 0.13, s * 0.17, 1.46, rad * 0.78, false);
+          const ant = this.addPart(g, this.geo.cyl, bodyMat, 0.025, 0.26, 0.025, s * 0.12, 1.66, rad * 0.68, false);
+          ant.rotation.x = 0.55;
+          ant.rotation.z = -s * 0.35;
         }
       } else if (e.kind === "hopper") {
-        const bodyMat = this.getMat(col("#d65a31"), { rough: 0.75 });
-        const legMat = this.getMat("#3d1908", { rough: 0.85 });
+        // Паук-прыгун: хитиновый панцирь с узором, сочленённые лапы, хелицеры и 6 глаз
+        const bodyMat = this.getMat(col("#c9522a"), { rough: 0.82 });
+        const stripeMat = this.getMat(col("#4a1b0d"), { rough: 0.88 });
+        const legMat = this.getMat("#361508", { rough: 0.9 });
         const wig = Math.sin(t * 12) * 0.14;
-        this.addPart(
-          g,
-          this.geo.sphere,
-          bodyMat,
-          rad * 0.94,
-          rad * 0.74,
-          rad * 0.96,
-          0,
-          rad * 0.66,
-          -0.08,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          this.getMat(col("#b8431e")),
-          rad * 0.62,
-          rad * 0.52,
-          rad * 0.62,
-          0,
-          rad * 0.58,
-          rad * 0.62,
-        );
+        this.addPart(g, this.geo.sphere, bodyMat, rad * 0.96, rad * 0.72, rad * 0.98, 0, rad * 0.68, -0.14);
+        this.addPart(g, this.geo.box, stripeMat, rad * 0.46, 0.1, rad * 1.05, 0, rad * 1.15, -0.16, false);
+        this.addPart(g, this.geo.sphere, this.getMat(col("#a63c1a")), rad * 0.64, rad * 0.52, rad * 0.64, 0, rad * 0.58, rad * 0.64);
         for (const s of [-1, 1]) {
+          // Жвалы
+          const fang = this.addPart(g, this.geo.cone, legMat, 0.13, 0.34, 0.13, s * 0.16, rad * 0.42, rad * 1.16);
+          fang.rotation.x = Math.PI * 0.78;
           for (let l = -1; l <= 1; l++) {
-            const leg = this.addPart(
-              g,
-              this.geo.box,
-              legMat,
-              0.5,
-              0.075,
-              0.075,
-              s * (rad * 0.98),
-              rad * 0.54 + wig * l,
-              l * 0.24,
-            );
-            leg.rotation.z = -s * 0.62;
+            const up = this.addPart(g, this.geo.box, legMat, 0.44, 0.07, 0.07, s * (rad * 0.88), rad * 0.68 + wig * l, l * 0.25);
+            up.rotation.z = s * 0.35;
+            const lo = this.addPart(g, this.geo.box, legMat, 0.42, 0.06, 0.06, s * (rad * 1.24), rad * 0.42 + wig * l, l * 0.25);
+            lo.rotation.z = -s * 0.95;
           }
         }
         [
-          [-0.16, 0.04, 0.085],
-          [0.16, 0.04, 0.085],
+          [-0.17, 0.04, 0.085],
+          [0.17, 0.04, 0.085],
           [-0.07, 0.15, 0.06],
           [0.07, 0.15, 0.06],
         ].forEach(([ex, ey, er]) => {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeDark,
-            er,
-            er,
-            er,
-            ex,
-            rad * 0.62 + ey,
-            rad * 1.14,
-            false,
-          );
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffbe0b"), er, er, er, ex, rad * 0.62 + ey, rad * 1.16, false);
         });
       } else if (e.kind === "spitter") {
+        // Плевака: горбатая ядовитая жаба с пузырями на спине, клыками и лапами
         const bodyG = this.allocGroup();
         const puff = e.shootTimer < 0.35 ? 1.18 : 1.0;
         bodyG.scale.set(puff, puff, puff);
-
-        const bodyMat = this.getMat(col("#588157"), { rough: 0.72 });
-        const pustuleMat = this.getMat("#d9ed92", {
-          emissive: "#b5e48c",
-          emissiveInt: 0.45,
-        });
-
-        this.addPart(
-          bodyG,
-          this.geo.sphere,
-          bodyMat,
-          rad,
-          rad * 0.76,
-          rad,
-          0,
-          rad * 0.72,
-          0,
-        );
-        this.addPart(
-          bodyG,
-          this.geo.sphere,
-          pustuleMat,
-          0.14,
-          0.12,
-          0.14,
-          -0.34,
-          rad * 1.12,
-          -0.14,
-          false,
-        );
-        this.addPart(
-          bodyG,
-          this.geo.sphere,
-          pustuleMat,
-          0.12,
-          0.1,
-          0.12,
-          0.32,
-          rad * 1.08,
-          -0.2,
-          false,
-        );
-
-        for (const s of [-1, 1]) {
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeGlow("#ffbe0b"),
-            0.16,
-            0.16,
-            0.13,
-            s * 0.24,
-            rad * 1.1,
-            rad * 0.66,
-            false,
-          );
-          this.addPart(
-            bodyG,
-            this.geo.sphere,
-            eyeDark,
-            0.07,
-            0.07,
-            0.06,
-            s * 0.24,
-            rad * 1.1,
-            rad * 0.77,
-            false,
-          );
+        const bodyMat = this.getMat(col("#4d754c"), { rough: 0.86 });
+        const bellyMat = this.getMat(col("#7a9e68"), { rough: 0.9 });
+        const pustuleMat = this.getMat("#c7e872", { emissive: "#9ef01a", emissiveInt: 0.55 });
+        this.addPart(bodyG, this.geo.sphere, bodyMat, rad * 1.02, rad * 0.74, rad * 1.05, 0, rad * 0.72, 0);
+        this.addPart(bodyG, this.geo.sphere, bellyMat, rad * 0.72, rad * 0.42, rad * 0.74, 0, rad * 0.42, 0.14);
+        for (const [px, py, pz, pr] of [[-0.36, 1.12, -0.14, 0.16], [0.34, 1.08, -0.2, 0.14], [0, 1.26, -0.32, 0.18]]) {
+          this.addPart(bodyG, this.geo.sphere, pustuleMat, pr, pr * 0.85, pr, px, rad * py, pz, false);
         }
-        this.addPart(
-          bodyG,
-          this.geo.box,
-          eyeDark,
-          0.42,
-          0.18,
-          0.14,
-          0,
-          rad * 0.56,
-          rad * 0.9,
-          false,
-        );
+        for (const s of [-1, 1]) {
+          this.addPart(bodyG, this.geo.box, bodyMat, 0.24, 0.14, 0.38, s * rad * 0.72, 0.12, 0.22);
+          this.addPart(bodyG, this.geo.sphere, eyeGlow("#ffbe0b"), 0.16, 0.16, 0.13, s * 0.25, rad * 1.12, rad * 0.66, false);
+          this.addPart(bodyG, this.geo.sphere, eyeDark, 0.07, 0.07, 0.06, s * 0.25, rad * 1.12, rad * 0.78, false);
+          this.addPart(bodyG, this.geo.cone, whiteMat, 0.07, 0.14, 0.07, s * 0.14, rad * 0.56, rad * 0.94, false);
+        }
+        this.addPart(bodyG, this.geo.box, eyeDark, 0.46, 0.18, 0.14, 0, rad * 0.54, rad * 0.92, false);
         g.add(bodyG);
       } else if (e.kind === "clotty") {
+        // Сгусток: слоистая органическая масса с торчащими осколками костей
         const pulse = 1 + Math.sin(t * 4) * 0.07;
-        const blob = this.getMat(col("#b5172c"), { rough: 0.55 });
-        this.addPart(
-          g,
-          this.geo.sphere,
-          blob,
-          rad * pulse,
-          rad * 0.85,
-          rad * pulse,
-          0,
-          rad * 0.8,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          blob,
-          rad * 0.55,
-          rad * 0.55,
-          rad * 0.55,
-          -0.32,
-          rad * 0.62,
-          0.22,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          blob,
-          rad * 0.5,
-          rad * 0.5,
-          rad * 0.5,
-          0.34,
-          rad * 0.68,
-          -0.18,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          blob,
-          rad * 0.42,
-          rad * 0.42,
-          rad * 0.42,
-          0,
-          rad * 1.25,
-          -0.1,
-        );
+        const blob = this.getMat(col("#9e192a"), { rough: 0.76 });
+        const darkBlob = this.getMat(col("#660e1a"), { rough: 0.84 });
+        const bone = this.getMat("#dfd3c3", { rough: 0.88 });
+        this.addPart(g, this.geo.sphere, blob, rad * pulse, rad * 0.84, rad * pulse, 0, rad * 0.8, 0);
+        this.addPart(g, this.geo.sphere, darkBlob, rad * 0.58, rad * 0.52, rad * 0.58, -0.34, rad * 0.62, 0.22);
+        this.addPart(g, this.geo.sphere, blob, rad * 0.52, rad * 0.48, rad * 0.52, 0.34, rad * 0.68, -0.18);
+        this.addPart(g, this.geo.sphere, darkBlob, rad * 0.44, rad * 0.42, rad * 0.44, 0, rad * 1.24, -0.1);
+        const rib1 = this.addPart(g, this.geo.cone, bone, 0.13, 0.46, 0.13, -0.3, rad * 1.28, -0.05);
+        rib1.rotation.z = 0.52;
+        const rib2 = this.addPart(g, this.geo.cone, bone, 0.11, 0.38, 0.11, 0.32, rad * 1.18, 0.08);
+        rib2.rotation.z = -0.45;
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            this.getMat("#ffccd5"),
-            0.13,
-            0.13,
-            0.09,
-            s * 0.2,
-            rad * 1.0,
-            rad * 0.86,
-            false,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeDark,
-            0.06,
-            0.06,
-            0.05,
-            s * 0.2,
-            rad * 1.0,
-            rad * 0.94,
-            false,
-          );
+          this.addPart(g, this.geo.sphere, this.getMat("#ffccd5"), 0.13, 0.13, 0.09, s * 0.2, rad * 0.98, rad * 0.88, false);
+          this.addPart(g, this.geo.sphere, eyeDark, 0.06, 0.06, 0.05, s * 0.2, rad * 0.98, rad * 0.96, false);
         }
       } else if (e.kind === "hollow") {
-        const armor = this.getMat(col("#495057"), {
-          metal: 0.55,
-          rough: 0.5,
-        });
-        const steel = this.getMat("#ced4da", {
-          metal: 0.82,
-          rough: 0.22,
-        });
-        this.addPart(
-          g,
-          this.geo.cyl,
-          armor,
-          0.42,
-          0.84,
-          0.36,
-          0,
-          0.44,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          this.getMat(col("#adb5bd"), { metal: 0.45 }),
-          0.38,
-          0.38,
-          0.38,
-          0,
-          1.04,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          eyeDark,
-          0.46,
-          0.09,
-          0.1,
-          0,
-          1.06,
-          0.35,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          eyeGlow("#ff7b00"),
-          0.09,
-          0.05,
-          0.05,
-          -0.11,
-          1.06,
-          0.41,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          eyeGlow("#ff7b00"),
-          0.09,
-          0.05,
-          0.05,
-          0.11,
-          1.06,
-          0.41,
-          false,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          armor,
-          0.1,
-          0.55,
-          0.42,
-          -0.48,
-          0.52,
-          0.12,
-        );
-        const sword = this.addPart(
-          g,
-          this.geo.box,
-          steel,
-          0.1,
-          1.05,
-          0.14,
-          0.5,
-          0.74,
-          0.24,
-        );
-        sword.rotation.x = e.dashTimer > 0 ? 1.3 : 0.42;
-      } else if (e.kind === "cultist") {
-        const robe = this.getMat(col("#4a0e2e"), { rough: 0.85 });
-        const trim = this.getMat("#ff4d6d", {
-          emissive: "#ff2a5f",
-          emissiveInt: 0.75,
-        });
-        this.addPart(g, this.geo.cone, robe, 0.92, 0.92, 0.92, 0, 0.46, 0);
-        this.addPart(
-          g,
-          this.geo.sphere,
-          this.getMat("#120914"),
-          0.36,
-          0.36,
-          0.36,
-          0,
-          0.98,
-          0.04,
-        );
-        this.addPart(
-          g,
-          this.geo.cone,
-          robe,
-          0.64,
-          0.48,
-          0.64,
-          0,
-          1.26,
-          -0.06,
-        );
+        // Полый рыцарь: потёртая кираса, наплечники, треснувший шлем с гребнем, щит и двуручник
+        const armor = this.getMat(col("#444b54"), { metal: 0.58, rough: 0.52 });
+        const darkArm = this.getMat(col("#282c34"), { metal: 0.5, rough: 0.6 });
+        const steel = this.getMat("#c4ccd4", { metal: 0.76, rough: 0.28 });
+        const plume = this.getMat("#7a1c24", { rough: 0.92 });
+        const walk = Math.hypot(e.vx, e.vy) > 12 ? Math.sin(t * 7) * 0.12 : 0;
+        this.addPart(g, this.geo.cyl, armor, 0.42, 0.82, 0.36, 0, 0.46, 0);
+        this.addPart(g, this.geo.cyl, darkArm, 0.45, 0.11, 0.39, 0, 0.28, 0);
+        this.addPart(g, this.geo.sphere, this.getMat(col("#9aa3ad"), { metal: 0.52, rough: 0.42 }), 0.39, 0.4, 0.39, 0, 1.06, 0);
+        const cr = this.addPart(g, this.geo.box, plume, 0.08, 0.28, 0.42, 0, 1.38, -0.06);
+        cr.rotation.x = -0.22;
+        this.addPart(g, this.geo.box, eyeDark, 0.46, 0.09, 0.1, 0, 1.08, 0.35, false);
+        this.addPart(g, this.geo.box, eyeGlow("#ff7b00"), 0.09, 0.05, 0.05, -0.11, 1.08, 0.41, false);
+        this.addPart(g, this.geo.box, eyeGlow("#ff7b00"), 0.09, 0.05, 0.05, 0.11, 1.08, 0.41, false);
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeGlow("#ff4d6d"),
-            0.08,
-            0.08,
-            0.06,
-            s * 0.13,
-            1.0,
-            0.35,
-            false,
-          );
+          this.addPart(g, this.geo.sphere, armor, 0.22, 0.18, 0.22, s * 0.46, 0.78, 0);
+          this.addPart(g, this.geo.cyl, darkArm, 0.13, 0.3, 0.13, s * 0.16, 0.15, walk * s);
         }
-        this.addPart(
-          g,
-          this.geo.cyl,
-          this.getMat("#3d2a22"),
-          0.05,
-          1.15,
-          0.05,
-          0.46,
-          0.6,
-          0.15,
-        );
-        this.addPart(
-          g,
-          this.geo.octa,
-          trim,
-          0.16,
-          0.22,
-          0.16,
-          0.46,
-          1.22 + Math.sin(t * 4) * 0.05,
-          0.15,
-          false,
-        );
+        // Щит с металлической окантовкой и меч с гардой
+        this.addPart(g, this.geo.box, darkArm, 0.11, 0.6, 0.46, -0.5, 0.54, 0.14);
+        this.addPart(g, this.geo.box, steel, 0.13, 0.1, 0.48, -0.51, 0.54, 0.14, false);
+        const sword = this.addPart(g, this.geo.box, steel, 0.09, 1.12, 0.14, 0.52, 0.76, 0.24);
+        sword.rotation.x = e.dashTimer > 0 ? 1.3 : 0.42;
+        const guard = this.addPart(g, this.geo.box, armor, 0.34, 0.08, 0.09, 0.52, 0.38, 0.12);
+        guard.rotation.x = e.dashTimer > 0 ? 1.3 : 0.42;
+      } else if (e.kind === "cultist") {
+        // Культист: ритуальная роба с алой каймой, костяная маска и посох с кристаллом
+        const robe = this.getMat(col("#420d28"), { rough: 0.92 });
+        const bone = this.getMat("#dfd0be", { rough: 0.85 });
+        const trim = this.getMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 0.85 });
+        this.addPart(g, this.geo.cone, robe, 0.94, 0.96, 0.94, 0, 0.48, 0);
+        this.addPart(g, this.geo.cyl, trim, 0.54, 0.07, 0.54, 0, 0.1, 0, false);
+        this.addPart(g, this.geo.box, trim, 0.16, 0.72, 0.06, 0, 0.48, 0.36, false);
+        this.addPart(g, this.geo.sphere, this.getMat("#120914"), 0.36, 0.36, 0.36, 0, 1.0, 0.02);
+        this.addPart(g, this.geo.box, bone, 0.34, 0.36, 0.1, 0, 0.98, 0.32);
+        this.addPart(g, this.geo.cone, robe, 0.68, 0.52, 0.68, 0, 1.3, -0.06);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), 0.075, 0.075, 0.06, s * 0.11, 1.01, 0.37, false);
+        }
+        this.addPart(g, this.geo.cyl, this.getMat("#3d2a22"), 0.05, 1.22, 0.05, 0.48, 0.62, 0.16);
+        const halo = this.addPart(g, this.geo.ring, trim, 0.24, 0.24, 1, 0.48, 1.24, 0.16, false);
+        halo.rotation.y = t * 2.2;
+        this.addPart(g, this.geo.octa, trim, 0.15, 0.22, 0.15, 0.48, 1.24 + Math.sin(t * 4) * 0.05, 0.16, false);
       } else if (e.kind === "turret") {
-        const stone = this.getMat(col("#3a3542"), {
-          rough: 0.65,
-          metal: 0.35,
-        });
-        const orb = this.getMat("#c77dff", {
-          emissive: "#9d4edd",
-          emissiveInt: 1.25,
-        });
-        this.addPart(
-          g,
-          this.geo.cyl,
-          stone,
-          rad * 0.85,
-          0.32,
-          rad * 0.85,
-          0,
-          0.16,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.box,
-          stone,
-          rad * 0.9,
-          1.35,
-          rad * 0.9,
-          0,
-          0.95,
-          0,
-        );
-        const crystal = this.addPart(
-          g,
-          this.geo.octa,
-          orb,
-          0.32,
-          0.46,
-          0.32,
-          0,
-          1.92 + Math.sin(t * 3) * 0.1,
-          0,
-          false,
-        );
+        // Обелиск: ступенчатый резной постамент с рунными кольцами и левитирующим кристаллом
+        const stone = this.getMat(col("#363140"), { rough: 0.88, metal: 0.18 });
+        const trimS = this.getMat(col("#524a61"), { rough: 0.8, metal: 0.28 });
+        const orb = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.3 });
+        this.addPart(g, this.geo.cyl, stone, rad * 0.94, 0.26, rad * 0.94, 0, 0.13, 0);
+        this.addPart(g, this.geo.box, stone, rad * 0.88, 1.25, rad * 0.88, 0, 0.88, 0);
+        this.addPart(g, this.geo.box, trimS, rad * 1.0, 0.14, rad * 1.0, 0, 1.48, 0);
+        this.addPart(g, this.geo.box, orb, rad * 0.94, 0.08, rad * 0.94, 0, 0.9, 0, false);
+        const ring = this.addPart(g, this.geo.ring, orb, 0.54, 0.54, 1, 0, 1.98, 0, false);
+        ring.rotation.x = Math.PI / 2 + Math.sin(t * 1.8) * 0.3;
+        ring.rotation.y = t * 1.6;
+        const crystal = this.addPart(g, this.geo.octa, orb, 0.3, 0.48, 0.3, 0, 1.98 + Math.sin(t * 3) * 0.1, 0, false);
         crystal.rotation.y = t * 2.2;
       } else if (e.kind === "bomber") {
+        // Подрывник: окованная железом бомба-существо с трещиной пламени и лапками
         const pulse = 1 + Math.sin(t * 9) * 0.08;
-        const body = this.getMat(col("#2d1f26"), {
-          emissive: "#ff595e",
-          emissiveInt: 0.35,
-          rough: 0.55,
-        });
-        this.addPart(
-          g,
-          this.geo.sphere,
-          body,
-          rad * pulse,
-          rad * pulse,
-          rad * pulse,
-          0,
-          rad * 0.92,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.cyl,
-          this.getMat("#6c757d"),
-          0.16,
-          0.22,
-          0.16,
-          0,
-          rad * 1.85,
-          0,
-        );
-        this.addPart(
-          g,
-          this.geo.sphere,
-          eyeGlow("#ffd166"),
-          0.14,
-          0.14,
-          0.14,
-          0,
-          rad * 2.08,
-          0,
-          false,
-        );
+        const body = this.getMat(col("#291d24"), { emissive: "#ff595e", emissiveInt: 0.35, rough: 0.72 });
+        const iron = this.getMat("#4f5666", { metal: 0.65, rough: 0.4 });
+        this.addPart(g, this.geo.sphere, body, rad * pulse, rad * pulse, rad * pulse, 0, rad * 0.94, 0);
+        this.addPart(g, this.geo.cyl, iron, rad * 1.03 * pulse, 0.1, rad * 1.03 * pulse, 0, rad * 0.94, 0, false);
+        this.addPart(g, this.geo.cyl, iron, 0.2, 0.24, 0.2, 0, rad * 1.88, 0);
+        const fuse = this.addPart(g, this.geo.cyl, this.getMat("#c9b086"), 0.045, 0.26, 0.045, 0.08, rad * 2.04, 0, false);
+        fuse.rotation.z = -0.45;
+        this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.13, 0.13, 0.13, 0.16, rad * 2.16, 0, false);
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeGlow("#ff7b00"),
-            0.13,
-            0.13,
-            0.09,
-            s * 0.22,
-            rad * 1.05,
-            rad * 0.86,
-            false,
-          );
+          this.addPart(g, this.geo.box, iron, 0.18, 0.14, 0.26, s * 0.22, 0.08, 0.05);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff7b00"), 0.13, 0.13, 0.09, s * 0.22, rad * 1.06, rad * 0.88, false);
         }
       } else {
-        const skin = this.getMat(col("#d68c8f"), { rough: 0.85 });
+        // Бродяга: обтрёпанный плащ, сгорбленная поза, впалые глаза и подтёки слёз
+        const skin = this.getMat(col("#c78184"), { rough: 0.92 });
+        const rag = this.getMat(col("#4d383b"), { rough: 0.95 });
+        const tearM = this.getMat("#74c7ff", { opacity: 0.7 });
         const bob = Math.sin(t * 7) * 0.08;
-        this.addPart(g, this.geo.cyl, skin, 0.3, 0.46, 0.26, 0, 0.32, 0);
-        this.addPart(
-          g,
-          this.geo.sphere,
-          skin,
-          0.48,
-          0.45,
-          0.45,
-          0,
-          0.88 + bob * 0.3,
-          0,
-        );
+        this.addPart(g, this.geo.cyl, rag, 0.34, 0.48, 0.28, 0, 0.32, 0);
+        this.addPart(g, this.geo.sphere, skin, 0.47, 0.45, 0.45, 0, 0.88 + bob * 0.3, 0);
+        this.addPart(g, this.geo.box, skin, 0.42, 0.07, 0.12, 0, 1.0, 0.39, false);
         for (const s of [-1, 1]) {
-          this.addPart(
-            g,
-            this.geo.box,
-            skin,
-            0.11,
-            0.11,
-            0.46,
-            s * 0.36,
-            0.46 + s * bob,
-            0.26,
-          );
-          this.addPart(
-            g,
-            this.geo.sphere,
-            eyeDark,
-            0.11,
-            0.11,
-            0.06,
-            s * 0.17,
-            0.92,
-            0.41,
-            false,
-          );
+          this.addPart(g, this.geo.box, skin, 0.11, 0.11, 0.48, s * 0.38, 0.46 + s * bob, 0.28);
+          this.addPart(g, this.geo.sphere, eyeDark, 0.11, 0.11, 0.06, s * 0.17, 0.92, 0.41, false);
+          this.addPart(g, this.geo.box, tearM, 0.05, 0.18, 0.04, s * 0.17, 0.78, 0.42, false);
         }
-        this.addPart(
-          g,
-          this.geo.sphere,
-          eyeDark,
-          0.15,
-          0.13,
-          0.06,
-          0,
-          0.72,
-          0.43,
-          false,
-        );
+        this.addPart(g, this.geo.sphere, eyeDark, 0.15, 0.13, 0.06, 0, 0.72, 0.43, false);
       }
 
       if (e.isBoss && e.phase2) {
@@ -10671,27 +11946,12 @@
           false,
         );
         ring.scale.set(0.56, 0.56, 1);
-        for (let i = 0; i < 5; i++) {
-          const a1 = -Math.PI / 2 + (i * 4 * Math.PI) / 5;
-          const a2 = -Math.PI / 2 + (((i + 1) % 5) * 4 * Math.PI) / 5;
-          const x1 = Math.cos(a1) * 0.48,
-            y1 = Math.sin(a1) * 0.48;
-          const x2 = Math.cos(a2) * 0.48,
-            y2 = Math.sin(a2) * 0.48;
-          const len = Math.hypot(x2 - x1, y2 - y1);
-          const bar = this.addPart(
-            g,
-            this.geo.box,
-            mainMat,
-            len,
-            0.075,
-            0.075,
-            (x1 + x2) / 2,
-            0.05 + (y1 + y2) / 2,
-            0,
-          );
-          bar.rotation.z = Math.atan2(y2 - y1, x2 - x1);
-        }
+        // Два скрещённых квадрата-ромба + центральный рубин-октаэдр
+        const sq1 = this.addPart(g, this.geo.box, mainMat, 0.52, 0.52, 0.08, 0, 0.05, 0);
+        sq1.rotation.z = 0;
+        const sq2 = this.addPart(g, this.geo.box, mainMat, 0.52, 0.52, 0.08, 0, 0.05, 0);
+        sq2.rotation.z = Math.PI / 4;
+        this.addPart(g, this.geo.octa, goldMat, 0.22, 0.22, 0.22, 0, 0.05, 0, false);
       } else if (icon === "brimstone") {
         this.addPart(
           g,
@@ -11636,6 +12896,57 @@
         this.addPart(g, this.geo.box, darkMat, 0.36, 0.08, 0.36, 0, 0.32, 0);
         this.addPart(g, this.geo.box, darkMat, 0.36, 0.08, 0.36, 0, -0.32, 0);
         this.addPart(g, this.geo.box, mainMat, 0.28, 0.52, 0.28, 0, 0, 0);
+      } else if (icon === "kilncore") {
+        this.addPart(g, this.geo.octa, mainMat, 0.36, 0.52, 0.36, 0, 0.04, 0);
+        const r1 = this.addPart(
+          g,
+          this.geo.ring,
+          goldMat,
+          0.56,
+          0.56,
+          1,
+          0,
+          0.04,
+          0,
+          false,
+        );
+        r1.rotation.x = Math.PI / 3;
+      } else if (icon === "amber") {
+        this.addPart(g, this.geo.octa, mainMat, 0.42, 0.48, 0.36, 0, 0.02, 0);
+        this.addPart(g, this.geo.sphere, goldMat, 0.16, 0.16, 0.16, 0, 0.04, 0, false);
+      } else if (icon === "spring" || icon === "flywheel" || icon === "thorns") {
+        const ring = this.addPart(
+          g,
+          this.geo.ring,
+          this.getMat(color, { emissive: color, side: THREE.DoubleSide }),
+          0.48,
+          0.48,
+          1,
+          0,
+          0.04,
+          0,
+          false,
+        );
+        ring.scale.set(0.48, 0.48, 1);
+        this.addPart(g, this.geo.cyl, goldMat, 0.14, 0.24, 0.14, 0, 0.04, 0);
+      } else if (icon === "scales") {
+        this.addPart(g, this.geo.cyl, goldMat, 0.06, 0.72, 0.06, 0, 0, 0);
+        this.addPart(g, this.geo.box, goldMat, 0.72, 0.07, 0.07, 0, 0.26, 0);
+        this.addPart(g, this.geo.cyl, mainMat, 0.2, 0.08, 0.2, -0.32, 0.04, 0);
+        this.addPart(g, this.geo.cyl, mainMat, 0.2, 0.08, 0.2, 0.32, 0.04, 0);
+      } else if (icon === "dice") {
+        this.addPart(g, this.geo.box, this.diceMat, 0.54, 0.54, 0.54, 0, 0.04, 0);
+      } else if (icon === "anchor" || icon === "maul") {
+        this.addPart(g, this.geo.cyl, woodMat, 0.07, 0.82, 0.07, 0, 0, 0);
+        this.addPart(g, this.geo.box, mainMat, 0.56, 0.24, 0.24, 0, 0.32, 0);
+      } else if (icon === "fan" || icon === "sickle" || icon === "guillotine") {
+        this.addPart(g, this.geo.box, mainMat, 0.64, 0.44, 0.08, 0, 0.08, 0);
+        this.addPart(g, this.geo.cyl, woodMat, 0.06, 0.42, 0.06, 0, -0.26, 0);
+      } else if (icon === "boots") {
+        this.addPart(g, this.geo.box, mainMat, 0.26, 0.46, 0.32, -0.14, 0.04, 0);
+        this.addPart(g, this.geo.box, mainMat, 0.26, 0.22, 0.48, 0.14, -0.08, 0.08);
+      } else {
+        this.addPart(g, this.geo.sphere, mainMat, 0.36, 0.36, 0.36, 0, 0.04, 0);
       }
       return g;
     }
@@ -11651,9 +12962,11 @@
       this.lastRoomSig = sig;
 
       this.clearGroup(this.roomGroup);
+      this.torchFlames = [];
 
       const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      const floorTier = game.floorIndex % FLOOR_THEMES.length;
 
       const floorColA =
         room.type === "secret"
@@ -11673,43 +12986,71 @@
               : theme.floorB;
       const floor = new THREE.Mesh(
         this.geo.box,
-        this.getFloorMat(floorColA, floorColB),
+        this.getFloorMat(floorColA, floorColB, room.type, floorTier),
       );
       floor.scale.set(innerW, 0.4, innerH);
       floor.position.set(0, -0.2, 0);
       floor.receiveShadow = true;
       this.roomGroup.add(floor);
 
-      const wallMat = this.getMat(theme.wall, { rough: 0.88 });
+      const wallMat = this.getWallMat(theme.wall, theme.wallDark);
+      const capMat = this.getCapMat(theme.wallDark, theme.wall);
       const wallH = 2.6;
       const wallT = 1.4;
+      const capH = 0.16;
       const walls = [
-        [
-          0,
-          wallH / 2,
-          -innerH / 2 - wallT / 2,
-          innerW + wallT * 2,
-          wallH,
-          wallT,
-        ],
-        [
-          0,
-          wallH / 2,
-          innerH / 2 + wallT / 2,
-          innerW + wallT * 2,
-          wallH,
-          wallT,
-        ],
-        [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH],
-        [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH],
+        [0, wallH / 2, -innerH / 2 - wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
+        [0, wallH / 2, innerH / 2 + wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
+        [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
+        [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
       ];
-      for (const [wx, wy, wz, sx, sy, sz] of walls) {
-        const m = new THREE.Mesh(this.geo.box, wallMat);
-        m.scale.set(sx, sy, sz);
-        m.position.set(wx, wy, wz);
-        m.castShadow = true;
-        m.receiveShadow = true;
-        this.roomGroup.add(m);
+      for (const [wx, wy, wz, sx, sy, sz, csx, csz] of walls) {
+        // Стены и карнизы с мировыми 1:1 UV — никаких растяжений на боковых и торцевых стенах
+        this.addTiledBox(this.roomGroup, wallMat, sx, sy, sz, wx, wy, wz, 3.8, 1.9, true, true);
+        this.addTiledBox(this.roomGroup, capMat, csx, capH, csz, wx, wallH + capH / 2, wz, 2.6, 2.6, false, true);
+      }
+
+      // Угловые каменные пилястры с навершием (мировые 1:1 UV)
+      for (const cx of [-innerW / 2, innerW / 2]) {
+        for (const cz of [-innerH / 2, innerH / 2]) {
+          this.addTiledBox(this.roomGroup, capMat, 0.74, wallH + 0.28, 0.74, cx, (wallH + 0.28) / 2, cz, 1.8, 1.8, false, true);
+          this.addTiledBox(this.roomGroup, capMat, 0.88, 0.14, 0.88, cx, wallH + 0.34, cz, 1.8, 1.8, false, true);
+        }
+      }
+
+      // Настенные факелы с коваными кронштейнами и мягким пламенем
+      const torchCol =
+        floorTier === 4
+          ? "#72efdd"
+          : floorTier === 6 || floorTier === 7
+            ? "#c77dff"
+            : room.type === "crypt"
+              ? "#ff4d6d"
+              : "#ff9f1c";
+      const torchEm =
+        floorTier === 4
+          ? "#4cc9f0"
+          : floorTier === 6 || floorTier === 7
+            ? "#9d4edd"
+            : "#ff6b00";
+      const ironMat = this.getMat("#2d303e", { metal: 0.72, rough: 0.42 });
+      const flameMat = this.getMat(torchCol, {
+        emissive: torchEm,
+        emissiveInt: 1.55,
+        rough: 0.2,
+      });
+      const torchSpots = [
+        [-innerW * 0.28, -innerH / 2 + 0.16],
+        [innerW * 0.28, -innerH / 2 + 0.16],
+        [-innerW / 2 + 0.16, -innerH * 0.24],
+        [innerW / 2 - 0.16, -innerH * 0.24],
+      ];
+      for (const [tx, tz] of torchSpots) {
+        this.addPart(this.roomGroup, this.geo.box, ironMat, 0.16, 0.24, 0.12, tx, 1.48, tz, false);
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.08, 0.56, 0.08, tx, 1.56, tz, false);
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.18, 0.12, 0.18, tx, 1.82, tz, false);
+        const fl = this.addPart(this.roomGroup, this.geo.cone, flameMat, 0.3, 0.44, 0.3, tx, 2.06, tz, false);
+        this.torchFlames.push(fl);
       }
 
       const doorPos = {
@@ -11718,6 +13059,12 @@
         W: [-innerW / 2, 0, 0.5, 2.1, 2.2, Math.PI / 2],
         E: [innerW / 2, 0, 0.5, 2.1, 2.2, -Math.PI / 2],
       };
+      const barMat = this.getMat("#8a95a8", {
+        metal: 0.76,
+        rough: 0.34,
+        emissive: "#232738",
+        emissiveInt: 0.22,
+      });
       for (const dir of ["N", "S", "E", "W"]) {
         const d = room.doors[dir];
         if (!d) continue;
@@ -11726,7 +13073,7 @@
         if (d.secret && !d.opened) {
           const crack = new THREE.Mesh(this.geo.plane, this.crackMat);
           crack.scale.set(1.65, 1.65, 1);
-          const inset = 0.04;
+          const inset = 0.05;
           crack.position.set(
             dx + (dir === "W" ? inset : dir === "E" ? -inset : 0),
             1.15,
@@ -11738,56 +13085,89 @@
         }
 
         let frameCol = "#7f5539";
-        if (d.targetType === "treasure") frameCol = "#e9c46a";
-        else if (d.targetType === "boss") frameCol = "#b81d1d";
-        else if (d.targetType === "shop") frameCol = "#52b788";
-        else if (d.targetType === "altar") frameCol = "#ff6b35";
-        else if (d.targetType === "crypt") frameCol = "#b5179e";
-        else if (d.secret) frameCol = "#c77dff";
+        if (d.targetType === "treasure") frameCol = "#d9a944";
+        else if (d.targetType === "boss") frameCol = "#a81c22";
+        else if (d.targetType === "shop") frameCol = "#3d9970";
+        else if (d.targetType === "altar") frameCol = "#d95d30";
+        else if (d.targetType === "crypt") frameCol = "#9d1c88";
+        else if (d.secret) frameCol = "#a663cc";
 
+        const frameMat = this.getDoorFrameMat(frameCol);
         const isNS = dir === "N" || dir === "S";
         const ox = dir === "W" ? -0.1 : dir === "E" ? 0.1 : 0;
         const oz = dir === "N" ? -0.1 : dir === "S" ? 0.1 : 0;
         const px = dx + ox;
         const pz = dz + oz;
 
-        const frameW = isNS ? sx + 0.34 : 0.48;
-        const frameD = isNS ? 0.48 : sz + 0.34;
+        // Резная арка с 1:1 UV на всех гранях (никаких растяжений!)
+        const postSpan = (isNS ? sx : sz) * 0.5 + 0.08;
+        for (const sideS of [-1, 1]) {
+          this.addTiledBox(
+            this.roomGroup,
+            frameMat,
+            isNS ? 0.34 : 0.52,
+            sy + 0.18,
+            isNS ? 0.52 : 0.34,
+            px + (isNS ? sideS * postSpan : 0),
+            (sy + 0.18) / 2,
+            pz + (isNS ? 0 : sideS * postSpan),
+            1.4,
+            1.4,
+            false,
+            true,
+          );
+        }
+        // Верхняя перемычка арки
+        this.addTiledBox(
+          this.roomGroup,
+          frameMat,
+          isNS ? sx + 0.58 : 0.58,
+          0.3,
+          isNS ? 0.58 : sz + 0.58,
+          px,
+          sy + 0.12,
+          pz,
+          1.4,
+          1.4,
+          false,
+          true,
+        );
+
+        // Чёрный проём, смещённый на 0.04 внутрь от плоскости рамы — исключает мерцание граней
+        const openW = isNS ? sx * 0.86 : 0.44;
+        const openD = isNS ? 0.44 : sz * 0.86;
+        const openShiftX = dir === "W" ? 0.06 : dir === "E" ? -0.06 : 0;
+        const openShiftZ = dir === "N" ? 0.06 : dir === "S" ? -0.06 : 0;
         this.addPart(
           this.roomGroup,
           this.geo.box,
-          this.getMat(frameCol, { rough: 0.55 }),
-          frameW,
-          sy + 0.25,
-          frameD,
-          px,
-          (sy + 0.25) / 2,
-          pz,
+          this.getMat("#060408", { unlit: true }),
+          openW,
+          sy * 0.92,
+          openD,
+          px + openShiftX,
+          sy * 0.46,
+          pz + openShiftZ,
           false,
         );
 
-        const openW = isNS ? sx * 0.84 : 0.56;
-        const openD = isNS ? 0.56 : sz * 0.84;
-        this.addPart(
-          this.roomGroup,
-          this.geo.box,
-          this.getMat("#070508", { rough: 1 }),
-          openW,
-          sy * 0.88,
-          openD,
-          px,
-          sy * 0.44,
-          pz,
-          false,
-        );
+        // Верхний замковый камень с руной типа комнаты
+        if (d.targetType !== "normal" && d.targetType !== "start") {
+          this.addPart(
+            this.roomGroup,
+            this.geo.octa,
+            this.getMat(frameCol, { emissive: frameCol, emissiveInt: 1.3 }),
+            0.22,
+            0.22,
+            0.22,
+            px + (dir === "W" ? 0.32 : dir === "E" ? -0.32 : 0),
+            sy + 0.12,
+            pz + (dir === "N" ? 0.32 : dir === "S" ? -0.32 : 0),
+            false,
+          );
+        }
 
         if (inCombat) {
-          const barMat = this.getMat("#8d99ae", {
-            metal: 0.78,
-            rough: 0.28,
-            emissive: "#2b2d42",
-            emissiveInt: 0.25,
-          });
           const insetX = dir === "W" ? 0.34 : dir === "E" ? -0.34 : 0;
           const insetZ = dir === "N" ? 0.34 : dir === "S" ? -0.34 : 0;
           const span = (isNS ? sx : sz) * 0.72;
@@ -11822,43 +13202,108 @@
           }
         }
 
+        // Южная (нижняя) дверь: маркер прохода строго ПОВЕРХ карниза стены (y > wallH + capH, 0 Z-fighting, 0 растяжений!)
         if (dir === "S") {
+          const capTop = wallH + capH; // 2.76
+          this.addTiledBox(
+            this.roomGroup,
+            frameMat,
+            sx + 0.48,
+            0.1,
+            1.02,
+            px,
+            capTop + 0.06,
+            dz + wallT * 0.48,
+            1.4,
+            1.4,
+            false,
+            true,
+          );
+          for (const sideS of [-1, 1]) {
+            this.addTiledBox(
+              this.roomGroup,
+              frameMat,
+              0.26,
+              0.18,
+              1.12,
+              px + sideS * (sx * 0.5 + 0.12),
+              capTop + 0.1,
+              dz + wallT * 0.48,
+              1.4,
+              1.4,
+              false,
+              true,
+            );
+          }
+          // Чёрный проход строго выше рамки (top = capTop + 0.145)
           this.addPart(
             this.roomGroup,
             this.geo.box,
-            this.getMat(frameCol, { rough: 0.55 }),
-            sx + 0.34,
-            0.22,
-            0.92,
+            this.getMat("#060408", { unlit: true }),
+            sx * 0.86,
+            0.05,
+            0.84,
             px,
-            wallH + 0.06,
-            dz + 0.46,
+            capTop + 0.125,
+            dz + wallT * 0.44,
             false,
           );
-          this.addPart(
-            this.roomGroup,
-            this.geo.box,
-            this.getMat(inCombat ? "#8d99ae" : "#070508", {
-              metal: inCombat ? 0.75 : 0,
-              rough: inCombat ? 0.3 : 1,
-            }),
-            sx * 0.84,
-            0.24,
-            0.76,
-            px,
-            wallH + 0.07,
-            dz + 0.36,
-            false,
-          );
+          // В бою поверх южного прохода рисуются чёткие железные прутья решётки
+          if (inCombat) {
+            const spanS = sx * 0.72;
+            for (let i = 0; i < 4; i++) {
+              const off = (i / 3 - 0.5) * spanS;
+              this.addPart(
+                this.roomGroup,
+                this.geo.box,
+                barMat,
+                0.09,
+                0.05,
+                0.82,
+                px + off,
+                capTop + 0.165,
+                dz + wallT * 0.44,
+                false,
+              );
+            }
+            this.addPart(
+              this.roomGroup,
+              this.geo.box,
+              barMat,
+              spanS + 0.24,
+              0.05,
+              0.1,
+              px,
+              capTop + 0.175,
+              dz + wallT * 0.44,
+              false,
+            );
+          }
+          // Светящаяся руна на южном проходе для особых комнат
+          if (d.targetType !== "normal" && d.targetType !== "start") {
+            this.addPart(
+              this.roomGroup,
+              this.geo.octa,
+              this.getMat(frameCol, { emissive: frameCol, emissiveInt: 1.35 }),
+              0.2,
+              0.2,
+              0.2,
+              px,
+              capTop + 0.22,
+              dz + wallT * 0.9,
+              false,
+            );
+          }
         }
       }
 
-      const rockMat = this.getMat(theme.rock, { rough: 0.92 });
-      const rockTopMat = this.getMat(theme.floorA, { rough: 0.95 });
-      const pitMat = this.getMat("#060408", { rough: 1 });
-      const spikeMat = this.getMat("#ced4da", {
-        metal: 0.72,
-        rough: 0.28,
+      const rockMat = this.getRockMat(theme.rock);
+      const rockTopMat = this.getMat(this._shadeHex(theme.rock, 14), { rough: 0.9 });
+      const pitRimMat = this.getMat(theme.wallDark || "#1d1418", { rough: 0.95 });
+      const pitMat = this.getMat("#050307", { rough: 1 });
+      const spikeMat = this.getMat("#dce3ea", {
+        metal: 0.78,
+        rough: 0.22,
       });
 
       for (const o of room.obstacles) {
@@ -11866,41 +13311,51 @@
         const ow = o.w * this.scale;
         const oh = o.h * this.scale;
         if (o.kind === "rock") {
-          const rock = this.addPart(
+          this.addTiledBox(
             this.roomGroup,
-            this.geo.box,
             rockMat,
-            ow,
-            0.76,
-            oh,
+            ow * 0.96,
+            0.74,
+            oh * 0.96,
             p3.x,
-            0.38,
+            0.37,
             p3.z,
+            1.8,
+            1.8,
+            true,
             true,
           );
-          rock.receiveShadow = true;
-          this.addPart(
+          const cap = this.addPart(
             this.roomGroup,
             this.geo.box,
             rockTopMat,
-            ow * 0.78,
-            0.1,
-            oh * 0.78,
+            ow * 0.76,
+            0.14,
+            oh * 0.76,
             p3.x,
-            0.79,
+            0.8,
             p3.z,
             false,
           );
+          cap.receiveShadow = true;
+          // Мелкие осколки у основания камня
+          this.addPart(
+            this.roomGroup,
+            this.geo.octa,
+            rockTopMat,
+            0.16,
+            0.1,
+            0.16,
+            p3.x - ow * 0.42,
+            0.06,
+            p3.z + oh * 0.34,
+            false,
+          );
         } else if (o.kind === "barrel") {
-          const bCol = o.hp <= 1 ? "#d62828" : "#8c2620";
           this.addPart(
             this.roomGroup,
             this.geo.cyl,
-            this.getMat(bCol, {
-              emissive: o.hp <= 1 ? "#ff7b00" : "#590d22",
-              emissiveInt: o.hp <= 1 ? 0.9 : 0.25,
-              rough: 0.65,
-            }),
+            this.getBarrelMat(o.hp <= 1),
             ow * 0.44,
             1.02,
             oh * 0.44,
@@ -11950,12 +13405,24 @@
           this.addPart(
             this.roomGroup,
             this.geo.box,
-            pitMat,
-            ow * 0.96,
-            0.1,
-            oh * 0.96,
+            pitRimMat,
+            ow * 1.0,
+            0.08,
+            oh * 1.0,
             p3.x,
-            0.02,
+            0.01,
+            p3.z,
+            false,
+          );
+          this.addPart(
+            this.roomGroup,
+            this.geo.box,
+            pitMat,
+            ow * 0.86,
+            0.11,
+            oh * 0.86,
+            p3.x,
+            0.025,
             p3.z,
             false,
           );
@@ -12235,34 +13702,50 @@
         this.dynamicGroup.add(mg);
       }
 
-      // 4. Пьедесталы с 3D-моделями предметов
+      // 4. Резные 3-ярусные каменные пьедесталы с 3D-моделями предметов
       for (const ped of room.pedestals) {
         const pp = this.to3D(ped.x, ped.y, 0);
+        const pedBase = this.getMat("#474d56", { rough: 0.92 });
+        const pedShaft = this.getMat("#616973", { rough: 0.88 });
+        const pedTop = this.getMat(ped.bloodCost > 0 ? "#6b1f2b" : "#78808a", { rough: 0.82 });
+        this.addPart(this.dynamicGroup, this.geo.box, pedBase, 1.38, 0.14, 1.38, pp.x, 0.07, pp.z, false);
+        this.addPart(this.dynamicGroup, this.geo.cyl, pedShaft, 0.56, 0.42, 0.56, pp.x, 0.34, pp.z);
+        this.addPart(this.dynamicGroup, this.geo.box, pedTop, 1.24, 0.12, 1.24, pp.x, 0.6, pp.z, false);
         this.addPart(
           this.dynamicGroup,
-          this.geo.cyl,
-          this.getMat("#6c757d", { rough: 0.85 }),
-          0.68,
-          0.55,
-          0.68,
+          this.geo.box,
+          this.getMat(ped.bloodCost > 0 ? "#ff4d6d" : "#d4a84f", { metal: 0.55, rough: 0.4 }),
+          1.28,
+          0.05,
+          1.28,
           pp.x,
-          0.28,
-          pp.z,
-        );
-        this.addPart(
-          this.dynamicGroup,
-          this.geo.cyl,
-          this.getMat("#495057", { rough: 0.9 }),
-          0.78,
-          0.12,
-          0.78,
-          pp.x,
-          0.06,
+          0.53,
           pp.z,
           false,
         );
 
         if (!ped.taken) {
+          const rDef = ITEM_RARITIES[ped.item.rarity] || ITEM_RARITIES.common;
+          if (ped.item.rarity && ped.item.rarity !== "common") {
+            const rarRing = this.addPart(
+              this.dynamicGroup,
+              this.geo.ring,
+              this.getMat(rDef.color, {
+                emissive: rDef.color,
+                emissiveInt: ped.item.rarity === "legendary" ? 1.4 : 0.9,
+                opacity: 0.78,
+                side: THREE.DoubleSide,
+              }),
+              0.96,
+              0.96,
+              1,
+              pp.x,
+              0.08,
+              pp.z,
+              false,
+            );
+            rarRing.rotation.x = -Math.PI / 2;
+          }
           const item3d = this.buildItem3D(
             ped.item.icon,
             ped.item.color,
@@ -12331,8 +13814,8 @@
             false,
           );
           orb.rotation.y = t * 1.4;
-          const aLbl = this.getLabelSprite("АЛТАРЬ КРОВИ (ВЫБЕРИ 1)", "#ff4d6d", 3.4);
-          aLbl.position.set(ap.x, 2.2, ap.z);
+          const aLbl = this.getLabelSprite("АЛТАРЬ КРОВИ (ВЫБЕРИ 1)", "#ff4d6d", 2.8, 14);
+          aLbl.position.set(ap.x, 2.38, ap.z);
           this.dynamicGroup.add(aLbl);
         } else if (alt.kind === "challenge") {
           const ap = this.to3D(alt.x, alt.y, 0);
@@ -12415,8 +13898,8 @@
               );
               pRing.rotation.x = -Math.PI / 2;
             }
-            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ (ВСТАНЬ В КРУГ)", "#ffd166", 3.8);
-            cLbl.position.set(ap.x, 3.05, ap.z);
+            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ (ВСТАНЬ В КРУГ)", "#ffd166", 2.8, 17);
+            cLbl.position.set(ap.x, 3.2, ap.z);
             this.dynamicGroup.add(cLbl);
           }
         } else if (alt.kind === "forge") {
@@ -12458,9 +13941,10 @@
           const fLbl = this.getLabelSprite(
             alt.state === "done" ? "КУЗНИЦА ПОГАСЛА" : "КУЗНИЦА ПЕПЛА (ВЫБЕРИ ДАР)",
             alt.state === "done" ? "#adb5bd" : "#ffd166",
-            3.5,
+            2.8,
+            15,
           );
-          fLbl.position.set(ap.x, 2.05, ap.z);
+          fLbl.position.set(ap.x, 2.25, ap.z);
           this.dynamicGroup.add(fLbl);
 
           for (const opt of alt.options || []) {
@@ -12506,63 +13990,62 @@
         }
       }
 
-      // 6. Люк вниз и порталы к финальным боссам
+      // 6. Резной люк вниз с железной окантовкой и лестницей + рунические порталы
       if (room.trapdoor) {
         const tp = this.to3D(room.trapdoor.x, room.trapdoor.y, 0);
-        this.addPart(
-          this.dynamicGroup,
-          this.geo.box,
-          this.getMat("#6c584c"),
-          1.75,
-          0.14,
-          1.75,
-          tp.x,
-          0.07,
-          tp.z,
-          false,
-        );
-        this.addPart(
-          this.dynamicGroup,
-          this.geo.box,
-          this.getMat("#080608"),
-          1.35,
-          0.16,
-          1.35,
-          tp.x,
-          0.08,
-          tp.z,
-          false,
-        );
+        const woodM = this.getMat("#5c4433", { rough: 0.9 });
+        const ironM = this.getMat("#383c4a", { metal: 0.68, rough: 0.42 });
+        this.addPart(this.dynamicGroup, this.geo.box, woodM, 1.88, 0.14, 1.88, tp.x, 0.07, tp.z, false);
+        this.addPart(this.dynamicGroup, this.geo.box, ironM, 1.94, 0.06, 1.94, tp.x, 0.13, tp.z, false);
+        this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#050307", { unlit: true }), 1.38, 0.16, 1.38, tp.x, 0.09, tp.z, false);
+        // Ступени лестницы, уходящей в подземелье
+        for (const lx of [-0.36, 0.36]) {
+          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.08, 0.06, 1.24, tp.x + lx, 0.18, tp.z, false);
+        }
+        for (let r = -0.38; r <= 0.38; r += 0.25) {
+          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.76, 0.05, 0.08, tp.x, 0.18, tp.z + r, false);
+        }
         const lbl = this.getLabelSprite("ЛЮК ВНИЗ", "#ffd166", 2.4);
-        lbl.position.set(tp.x, 1.15, tp.z);
+        lbl.position.set(tp.x, 1.22, tp.z);
         this.dynamicGroup.add(lbl);
       }
 
       for (const pt of room.endingPortals) {
         const end = ENDINGS[pt.endingId];
         const pp = this.to3D(pt.x, pt.y, 0);
+        const pCol = end.portalColor;
+        this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#2d2636", { rough: 0.88 }), 1.28, 0.18, 1.28, pp.x, 0.09, pp.z, false);
         this.addPart(
           this.dynamicGroup,
           this.geo.cyl,
-          this.getMat(end.portalColor, {
-            emissive: end.portalColor,
-            emissiveInt: 0.95,
-            opacity: 0.72,
-          }),
-          1.0,
-          2.2,
-          1.0,
+          this.getMat(pCol, { emissive: pCol, emissiveInt: 1.05, opacity: 0.72 }),
+          0.95,
+          2.25,
+          0.95,
           pp.x,
-          1.1,
+          1.15,
           pp.z,
           false,
         );
-        const lbl = this.getLabelSprite(end.portalLabel, "#fff8e8", 3.0);
-        lbl.position.set(pp.x, 2.55, pp.z);
+        const r1 = this.addPart(
+          this.dynamicGroup,
+          this.geo.ring,
+          this.getMat(pCol, { emissive: pCol, emissiveInt: 1.4, opacity: 0.85, side: THREE.DoubleSide }),
+          1.28,
+          1.28,
+          1,
+          pp.x,
+          0.35 + ((t * 0.4) % 1.6),
+          pp.z,
+          false,
+        );
+        r1.rotation.x = Math.PI / 2;
+        const lbl = this.getLabelSprite(end.portalLabel, "#fff8e8", 2.8, 16);
+        lbl.position.set(pp.x, 2.75, pp.z);
         this.dynamicGroup.add(lbl);
       }
 
-      // 7. Слёзы, снаряды врагов, бомбы, Brimstone и ударные волны
+      // 7. Слёзы, снаряды врагов, бомбы, термолучи и ударные волны
       for (const tr of game.tears) {
         const tp = this.to3D(tr.x, tr.y, 0);
         const rad = tr.r * this.scale;
@@ -12580,9 +14063,11 @@
                   : "#74c7ff";
         const c = tr.isGhostTear
           ? "#bde0fe"
-          : tr.isSoulSpear
-            ? "#90e0ef"
-            : ownerTearCol;
+          : tr.color
+            ? tr.color
+            : tr.isSoulSpear
+              ? "#90e0ef"
+              : ownerTearCol;
         this.addPart(
           this.dynamicGroup,
           tr.isSoulSpear ? this.geo.octa : this.geo.sphere,
@@ -12603,18 +14088,27 @@
       for (const s of game.enemyShots) {
         const sp = this.to3D(s.x, s.y, 0);
         const rad = s.r * this.scale;
-        this.addPart(
+        const geo =
+          s.shape === "octa"
+            ? this.geo.octa
+            : s.shape === "box"
+              ? this.geo.box
+              : this.geo.sphere;
+        const m = this.addPart(
           this.dynamicGroup,
-          this.geo.sphere,
+          geo,
           this.getMat(s.color, { unlit: true }),
-          rad,
-          rad,
-          rad,
+          rad * (s.shape === "box" ? 1.45 : 1),
+          rad * (s.shape === "box" ? 0.85 : 1),
+          rad * (s.shape === "octa" ? 1.45 : s.shape === "box" ? 1.45 : 1),
           sp.x,
           0.82,
           sp.z,
           false,
         );
+        if (s.shape === "box" || s.shape === "octa") {
+          m.rotation.y = t * 6 + (s.x + s.y) * 0.05;
+        }
       }
 
       for (const b of game.bombs) {
@@ -12812,6 +14306,149 @@
         ring.rotation.x = -Math.PI / 2;
       }
 
+      // 7.2. Телеграфируемые зоны, лазеры и гравитационные воронки боссов
+      for (const hz of game.hazards || []) {
+        if (hz.kind === "zone") {
+          const hp = this.to3D(hz.x, hz.y, 0);
+          const rad = Math.max(0.2, (hz.r || 48) * this.scale);
+          const isWarn = (hz.timer || 0) > 0;
+          if (isWarn) {
+            const prog = clamp(1 - hz.timer / Math.max(0.05, hz.maxTimer || 0.8), 0.1, 1);
+            const outer = this.addPart(
+              this.dynamicGroup,
+              this.geo.ring,
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.85, side: THREE.DoubleSide }),
+              rad,
+              rad,
+              1,
+              hp.x,
+              0.12,
+              hp.z,
+              false,
+            );
+            outer.rotation.x = -Math.PI / 2;
+            this.addPart(
+              this.dynamicGroup,
+              this.geo.cyl,
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.25 }),
+              rad * prog,
+              0.04,
+              rad * prog,
+              hp.x,
+              0.06,
+              hp.z,
+              false,
+            );
+          } else {
+            const op = hz.puddle
+              ? clamp((hz.active || 0.2) / Math.max(0.4, hz.maxActive || 2.5), 0.25, 0.72)
+              : clamp((hz.active || 0.1) / Math.max(0.15, hz.maxActive || 0.35), 0.2, 0.9);
+            this.addPart(
+              this.dynamicGroup,
+              this.geo.cyl,
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: op }),
+              rad,
+              hz.puddle ? 0.08 : 0.45,
+              rad,
+              hp.x,
+              hz.puddle ? 0.05 : 0.24,
+              hp.z,
+              false,
+            );
+          }
+        } else if (hz.kind === "beam") {
+          const isWarn = (hz.timer || 0) > 0;
+          const lenPx = hz.len || 640;
+          const x2 = hz.x + Math.cos(hz.angle) * lenPx;
+          const y2 = hz.y + Math.sin(hz.angle) * lenPx;
+          const a3 = this.to3D(hz.x, hz.y, 0);
+          const b3 = this.to3D(x2, y2, 0);
+          const len3 = Math.hypot(b3.x - a3.x, b3.z - a3.z);
+          if (len3 > 0.05) {
+            const mx = (a3.x + b3.x) / 2;
+            const mz = (a3.z + b3.z) / 2;
+            const rotY = -Math.atan2(b3.z - a3.z, b3.x - a3.x);
+            if (isWarn) {
+              const line = this.addPart(
+                this.dynamicGroup,
+                this.geo.cyl,
+                this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.48 }),
+                0.08,
+                len3,
+                0.08,
+                mx,
+                0.28,
+                mz,
+                false,
+              );
+              line.rotation.z = Math.PI / 2;
+              line.rotation.y = rotY;
+            } else {
+              const rad = Math.max(0.16, (hz.w || 22) * 0.42 * this.scale);
+              const outer = this.addPart(
+                this.dynamicGroup,
+                this.geo.cyl,
+                this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.78 }),
+                rad,
+                len3,
+                rad,
+                mx,
+                0.82,
+                mz,
+                false,
+              );
+              outer.rotation.z = Math.PI / 2;
+              outer.rotation.y = rotY;
+              const core = this.addPart(
+                this.dynamicGroup,
+                this.geo.cyl,
+                this.getMat("#ffffff", { unlit: true, opacity: 0.95 }),
+                rad * 0.42,
+                len3,
+                rad * 0.42,
+                mx,
+                0.82,
+                mz,
+                false,
+              );
+              core.rotation.z = Math.PI / 2;
+              core.rotation.y = rotY;
+            }
+          }
+        } else if (hz.kind === "pull") {
+          const pp = this.to3D(hz.x, hz.y, 0);
+          const maxR = Math.max(0.5, (hz.r || 190) * this.scale);
+          const frac = (t * 1.4) % 1;
+          const rNow = (hz.force || 0) >= 0 ? maxR * (1 - frac * 0.78) : maxR * (0.22 + frac * 0.78);
+          const ring = this.addPart(
+            this.dynamicGroup,
+            this.geo.ring,
+            this.getMat(hz.color || "#c77dff", { unlit: true, opacity: 0.65, side: THREE.DoubleSide }),
+            rNow,
+            rNow,
+            1,
+            pp.x,
+            0.14,
+            pp.z,
+            false,
+          );
+          ring.rotation.x = -Math.PI / 2;
+          const core = this.addPart(
+            this.dynamicGroup,
+            this.geo.octa,
+            this.getMat(hz.color || "#c77dff", { unlit: true, opacity: 0.85 }),
+            0.32,
+            0.32,
+            0.32,
+            pp.x,
+            0.55,
+            pp.z,
+            false,
+          );
+          core.rotation.y = t * 5;
+        }
+      }
+
       // 7.5. 3D-молнии (Maelstrom и Finger of Death)
       for (const arc of game.lightningArcs || []) {
         const pA = this.to3D(arc.x1, arc.y1, 0);
@@ -12931,12 +14568,60 @@
         );
       }
 
+      // Лёгкое живое мерцание пламени настенных факелов
+      for (let ti = 0; ti < this.torchFlames.length; ti++) {
+        const fl = this.torchFlames[ti];
+        const flick = 0.88 + Math.sin(t * 3.4 + ti * 1.7) * 0.16;
+        fl.scale.set(0.32 * (0.94 + flick * 0.08), 0.44 * flick, 0.32 * (0.94 + flick * 0.08));
+      }
+
       this._usedGroups = Math.max(this._usedGroups, this._groupPoolIdx);
       this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
       this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
       this._usePool = false;
 
-      this.renderer.render(this.scene, this.camera);
+      if (this.rt && this.postMat && this.postScene && this.postCamera) {
+        const u = this.postMat.uniforms;
+        u.uTime.value = performance.now() * 0.001;
+
+        // Проецируем героя в экранные UV-координаты WebGL для динамического света факела
+        const pv = this._tmpVec3.set(cam3.x, 0.8, cam3.z).project(this.camera);
+        u.uPlayerUv.value.set(
+          clamp(pv.x * 0.5 + 0.5, 0.05, 0.95),
+          clamp(pv.y * 0.5 + 0.5, 0.05, 0.95),
+        );
+
+        const biomePalette = [
+          { tint: "#ffca8a", shadow: "#1b1014" }, // Подвал
+          { tint: "#a8cde8", shadow: "#0f1520" }, // Пещеры
+          { tint: "#a7ddb6", shadow: "#0e1a14" }, // Катакомбы
+          { tint: "#d0a8f5", shadow: "#1a1024" }, // Глубины
+          { tint: "#9cecf8", shadow: "#0a1726" }, // Ледяной Чертог
+          { tint: "#ff9b5e", shadow: "#220c0c" }, // Багровое Горнило
+          { tint: "#c29eff", shadow: "#160d26" }, // Собор Теней
+          { tint: "#d99cff", shadow: "#14081c" }, // Бездна
+        ];
+        const bCfg = biomePalette[game.floorIndex % biomePalette.length];
+        const tintHex = game.inFinalArena
+          ? (ENDINGS[game.finalEndingId]?.portalColor || bCfg.tint)
+          : bCfg.tint;
+        u.uBiomeTint.value.set(tintHex);
+        u.uShadowTint.value.set(bCfg.shadow);
+
+        const me = game.getLocalPlayer ? game.getLocalPlayer() : p;
+        const totHp = me.isGhost ? 99 : (me.hp || 0) + (me.soulHearts || 0);
+        // Красная индикация включается только на 1 HP (1 сердце или полсердца: totHp <= 2)
+        u.uLowHp.value = totHp <= 1 ? 1.0 : totHp <= 2 ? 0.6 : 0.0;
+        u.uHitPulse.value =
+          game.shakeTimer > 0 ? clamp(game.shakeMag / 14, 0, 1) : 0.0;
+
+        this.renderer.setRenderTarget(this.rt);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.postScene, this.postCamera);
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
   }
 
@@ -12951,6 +14636,7 @@
       this.charConfig =
         CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
       this.ownedItems = new Set();
+      this.itemStacks = {};
       this.floorIndex = 0;
       this.floorModId = null;
       this.activePacts =
@@ -12973,6 +14659,7 @@
       this.particles = [];
       this.lightningArcs = [];
       this.shockwaves = [];
+      this.hazards = [];
       this.floatingTexts = [];
       this.pendingLevelUps = 0;
       this.levelUpWaiting = [];
@@ -13004,7 +14691,7 @@
 
     initPlayer() {
       const c = this.charConfig;
-      const kit = c.kit || ["shiva", "soulspear", "meteor"];
+      const kit = c.kit || ["acid_flask", "mercury_dash", "philosopher_transmute"];
       const startSlots = kit.slice(0, 3).map((id) => ({
         id,
         level: id === c.startAbility ? 1 : 0,
@@ -13014,6 +14701,7 @@
         slot: 0,
         alive: true,
         ownedItems: this.ownedItems,
+        itemStacks: this.itemStacks,
         x: CANVAS_W / 2,
         y: CANVAS_H / 2,
         vx: 0,
@@ -13029,7 +14717,28 @@
         tearSize: 7,
         multiShot: 1,
         bouncing: false,
-        homing: false,
+        glueRicochet: false,
+        beamBurst: false,
+        chargeMult: 1,
+        doubleDmgTaken: false,
+        coinDamage: false,
+        shortRange: false,
+        critBonusMult: 0,
+        dudChance: 0,
+        anchorStance: false,
+        shrinkDmgPenalty: false,
+        heavyKnockback: false,
+        manaOvercharge: false,
+        manaCostMult: 1,
+        leechEnhanced: false,
+        boomerang: false,
+        executeThresh: 0,
+        flywheel: false,
+        flywheelSpin: 0,
+        thornBurstOnHit: false,
+        dynamoBoots: false,
+        dynamoCharge: 0,
+        homing: !!c.homing,
         piercing: false,
         isGhost: false,
         flying: c.flying,
@@ -13051,7 +14760,7 @@
         soyMilk: false,
         splitShot: false,
         explosive: false,
-        poison: false,
+        poison: !!c.poison,
         holyMantle: false,
         mantleActive: false,
         orbitals: 0,
@@ -13076,7 +14785,7 @@
         bombs: c.bombs,
         souls: 0,
         level: 1,
-        nextLevelSouls: 65,
+        nextLevelSouls: 150,
         cdMult: c.cdMult || 1,
         abilities: startSlots,
         skillPoints: 0,
@@ -13091,6 +14800,9 @@
         dodgeProcCd: 0,
         bkbTimer: 0,
         bkbSpeedBonus: 1,
+        refractTimer: 0,
+        posHistory: [],
+        posHistTimer: 0,
         ddTimer: 0,
         hasteTimer: 0,
         regenTimer: 0,
@@ -13102,7 +14814,17 @@
         const it = ITEMS_DB.find((i) => i.id === c.startItem);
         if (it) {
           it.apply(this.player);
+          clampPlayerResources(this.player);
           this.ownedItems.add(it.id);
+          this.itemStacks[it.id] = (this.itemStacks[it.id] || 0) + 1;
+        }
+      }
+      if (this.activePacts && this.activePacts.has("fragile")) {
+        if (this.player.maxHp >= 4) {
+          this.player.maxHp -= 2;
+          this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+        } else if (this.player.soulHearts >= 4) {
+          this.player.soulHearts -= 2;
         }
       }
     }
@@ -13110,7 +14832,7 @@
     createRemotePlayer(slot, charId) {
       const c =
         CHARACTERS.find((ch) => ch.id === charId) || CHARACTERS[1];
-      const kit = c.kit || ["bkb", "shiva", "meteor"];
+      const kit = c.kit || ["bell_aegis", "iron_toll", "bastion_oath"];
       const startSlots = kit.slice(0, 3).map((id) => ({
         id,
         level: id === c.startAbility ? 1 : 0,
@@ -13128,6 +14850,7 @@
         charId: c.id,
         name: c.name,
         ownedItems: new Set(),
+        itemStacks: {},
         pendingLevelUps: 0,
         waitingLevelUp: false,
         x: CANVAS_W / 2 + ox,
@@ -13145,7 +14868,28 @@
         tearSize: 7,
         multiShot: 1,
         bouncing: false,
-        homing: false,
+        glueRicochet: false,
+        beamBurst: false,
+        chargeMult: 1,
+        doubleDmgTaken: false,
+        coinDamage: false,
+        shortRange: false,
+        critBonusMult: 0,
+        dudChance: 0,
+        anchorStance: false,
+        shrinkDmgPenalty: false,
+        heavyKnockback: false,
+        manaOvercharge: false,
+        manaCostMult: 1,
+        leechEnhanced: false,
+        boomerang: false,
+        executeThresh: 0,
+        flywheel: false,
+        flywheelSpin: 0,
+        thornBurstOnHit: false,
+        dynamoBoots: false,
+        dynamoCharge: 0,
+        homing: !!c.homing,
         piercing: false,
         critChance: c.critChance ?? 0.05,
         lightning: false,
@@ -13156,7 +14900,7 @@
         soyMilk: false,
         splitShot: false,
         explosive: false,
-        poison: false,
+        poison: !!c.poison,
         holyMantle: false,
         mantleActive: false,
         orbitals: 0,
@@ -13200,6 +14944,9 @@
         dodgeProcCd: 0,
         bkbTimer: 0,
         bkbSpeedBonus: 1,
+        refractTimer: 0,
+        posHistory: [],
+        posHistTimer: 0,
         ddTimer: 0,
         hasteTimer: 0,
         regenTimer: 0,
@@ -13213,7 +14960,17 @@
         const it = ITEMS_DB.find((i) => i.id === c.startItem);
         if (it) {
           it.apply(rpObj);
+          clampPlayerResources(rpObj);
           rpObj.ownedItems.add(it.id);
+          rpObj.itemStacks[it.id] = (rpObj.itemStacks[it.id] || 0) + 1;
+        }
+      }
+      if (this.activePacts && this.activePacts.has("fragile")) {
+        if (rpObj.maxHp >= 4) {
+          rpObj.maxHp -= 2;
+          rpObj.hp = Math.min(rpObj.hp, rpObj.maxHp);
+        } else if (rpObj.soulHearts >= 4) {
+          rpObj.soulHearts -= 2;
         }
       }
       return rpObj;
@@ -13282,6 +15039,28 @@
         if (rp.counterTimer > 0) rp.counterTimer = Math.max(0, rp.counterTimer - dt);
         if (rp.dodgeProcCd > 0) rp.dodgeProcCd = Math.max(0, rp.dodgeProcCd - dt);
         if (rp.bkbTimer > 0) rp.bkbTimer -= dt;
+        if (rp.refractTimer > 0) rp.refractTimer = Math.max(0, rp.refractTimer - dt);
+        if (rp.dynamoBoots && Math.hypot(rp.vx, rp.vy) > 35) {
+          const dStacks = typeof rp.dynamoBoots === "number" ? rp.dynamoBoots : 1;
+          const dRate =
+            (rp.synergies && rp.synergies.has("running_storm") ? 0.9 : 0.45) *
+            (1 + (dStacks - 1) * 0.5);
+          rp.dynamoCharge = Math.min(1, (rp.dynamoCharge || 0) + dt * dRate);
+        }
+        if (rp.flywheel) {
+          if (inp.sx !== 0 || inp.sy !== 0) {
+            rp.flywheelSpin = Math.min(1, (rp.flywheelSpin || 0) + dt * 0.48);
+          } else {
+            rp.flywheelSpin = Math.max(0, (rp.flywheelSpin || 0) - dt * 0.75);
+          }
+        }
+        rp.posHistTimer = (rp.posHistTimer || 0) + dt;
+        if (rp.posHistTimer >= 0.25) {
+          rp.posHistTimer = 0;
+          if (!rp.posHistory) rp.posHistory = [];
+          rp.posHistory.push({ x: rp.x, y: rp.y });
+          if (rp.posHistory.length > 10) rp.posHistory.shift();
+        }
         for (const ab of rp.abilities || []) {
           if (ab && ab.cd > 0) ab.cd = Math.max(0, ab.cd - dt);
         }
@@ -13406,7 +15185,7 @@
             sfx.tear();
           }
         } else if (rp.brimstone) {
-          const chargeTime = Math.max(0.3, 0.52 / (rp.fireRate / 2.6));
+          const chargeTime = Math.max(0.28, (0.52 * (rp.chargeMult || 1)) / (rp.fireRate / 2.6));
           if (inp.sx !== 0 || inp.sy !== 0) {
             const slen = Math.hypot(inp.sx, inp.sy);
             rp.brimDirX = inp.sx / slen;
@@ -13420,7 +15199,7 @@
               const baseAngle = Math.atan2(rp.brimDirY, rp.brimDirX);
               const angles = getShotAngles(rp.multiShot);
               const sizeMult =
-                rp.synergies && rp.synergies.has("leviathan") ? 1.4 : 1;
+                rp.synergies && rp.synergies.has("ash_titan") ? 1.4 : 1;
               for (const off of angles) {
                 this.beams.push({
                   ownerSlot: rp.slot,
@@ -13446,11 +15225,17 @@
           rp.faceY = dy;
           const cTierRf = this.getComboTier();
           const comboFrR = cTierRf === 3 ? 1.26 : cTierRf === 2 ? 1.18 : cTierRf === 1 ? 1.1 : 1;
-          rp.shootCd = 1 / (rp.fireRate * comboFrR);
+          const anchorFrR = rp.anchorStance && Math.hypot(rp.vx, rp.vy) < 18 ? 1.35 : 1;
+          const flyFrR = rp.flywheel ? 1 + (rp.flywheelSpin || 0) * 0.65 : 1;
+          rp.shootCd = 1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR);
           const baseA = Math.atan2(dy, dx);
           const angles = getShotAngles(rp.multiShot);
           const sizeMult =
-            rp.synergies && rp.synergies.has("leviathan") ? 1.4 : 1;
+            rp.synergies && rp.synergies.has("ash_titan") ? 1.4 : 1;
+          const shortR = rp.shortRange && !(rp.synergies && rp.synergies.has("prism_volley"));
+          const tLife = rp.boomerang ? 1.25 : shortR ? 0.48 : 0.95;
+          const dynamoReady = rp.dynamoBoots && (rp.dynamoCharge || 0) >= 0.98;
+          if (dynamoReady) rp.dynamoCharge = 0;
           for (const off of angles) {
             const a = baseA + off;
             this.tears.push({
@@ -13461,9 +15246,14 @@
               vy: Math.sin(a) * rp.tearSpeed + rp.vy * 0.25,
               r: rp.tearSize * sizeMult,
               baseR: rp.tearSize * sizeMult,
-              life: 0.95,
-              maxLife: 0.95,
-              bounces: rp.bouncing ? 2 : 0,
+              life: tLife,
+              maxLife: tLife,
+              bounces: rp.glueRicochet ? 3 : rp.bouncing ? 2 : 0,
+              glueBounce: !!rp.glueRicochet,
+              boomerang: !!rp.boomerang,
+              boomReturned: false,
+              forceCrit: dynamoReady,
+              color: dynamoReady ? "#38bdf8" : rp.glueRicochet ? "#f4a261" : null,
               hitSet: new Set(),
             });
           }
@@ -13480,24 +15270,67 @@
         sfx.bkb();
         this.spawnParticles(rp.x, rp.y, "#90e0ef", 18, 150);
         this.addFloatText(rp.x, rp.y - 24, "МАНТИЯ!", "#90e0ef");
-        if (rp.synergies && rp.synergies.has("bastion")) {
+        if (rp.synergies && rp.synergies.has("unbreakable_bastion")) {
           this.triggerFrostNova(rp, this.currentRoom);
         }
         return;
       }
-      if (rp.evasion > 0 && Math.random() < rp.evasion) {
+      const rpTfEva =
+        rp.synergies &&
+        rp.synergies.has("thunder_fortress") &&
+        Math.hypot(rp.vx || 0, rp.vy || 0) < 18
+          ? 0.3
+          : 0;
+      const rpEva = Math.min(0.85, (rp.evasion || 0) + (rp.refractTimer > 0 ? 0.4 : 0) + rpTfEva);
+      if (rpEva > 0 && Math.random() < rpEva) {
         this.addFloatText(rp.x, rp.y - 24, "УКЛОНЕНИЕ!", "#80ed99");
         rp.invuln = 0.4;
         return;
       }
-      rp.invuln = 1.0;
+      rp.invuln = this.activePacts && this.activePacts.has("fragile") ? 0.6 : 1.0;
       this.roomDamageTaken = true;
       this.combo = 0;
       this.comboTimer = 0;
       sfx.hurt();
       this.spawnParticles(rp.x, rp.y, "#e63946", 12, 130);
+      if (this.activePacts && this.activePacts.has("blood")) {
+        rp.mana = Math.max(0, (rp.mana || 0) - 15);
+        rp.stamina = Math.max(0, (rp.stamina || 0) - 15);
+      }
+      if (this.activePacts && this.activePacts.has("greed") && (this.player.coins || 0) > 0) {
+        this.player.coins = Math.max(0, this.player.coins - 2);
+      }
+      if (
+        rp.doubleDmgTaken &&
+        !(rp.synergies && rp.synergies.has("unbreakable_bastion"))
+      ) {
+        dmg *= 2;
+      }
+      if (rp.coinDamage && !(rp.synergies && rp.synergies.has("golden_fever"))) {
+        this.player.coins = Math.max(0, (this.player.coins || 0) - 3);
+      }
       if (rp.frostNovaOnHit) {
         this.triggerFrostNova(rp, this.currentRoom);
+      }
+      if (rp.thornBurstOnHit) {
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * 2 * k) / 8;
+          this.tears.push({
+            ownerSlot: rp.slot,
+            x: rp.x + Math.cos(a) * 14,
+            y: rp.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 440,
+            vy: Math.sin(a) * 440,
+            r: 8,
+            life: 0.9,
+            bounces: 0,
+            hitSet: new Set(),
+            poison: true,
+            color: "#80ed99",
+            bonusDmg: 12 + rp.damage * 1.8,
+            useBonusDmg: true,
+          });
+        }
       }
       if (rp.soulHearts > 0) {
         const take = Math.min(rp.soulHearts, dmg);
@@ -13513,8 +15346,8 @@
           rp.invuln = 2.5;
           sfx.item();
           this.showBanner(
-            "AEGIS OF THE IMMORTAL",
-            `Игрок ${rp.slot + 1} восстал из мёртвых!`,
+            "ПЕЧАТЬ ФЕНИКСА",
+            `Игрок ${rp.slot + 1} восстал из пепла!`,
             "#ffd166",
           );
           this.spawnParticles(rp.x, rp.y, "#ffd166", 32, 200);
@@ -13558,13 +15391,13 @@
       const rpItems = this.remotePlayers
         .map(
           (rp) =>
-            `${rp.ownedItems ? rp.ownedItems.size : 0}:${rp.usableItem ? rp.usableItem.id : ""}`,
+            `${getTotalItemStacks(rp.itemStacks, rp.ownedItems)}:${rp.usableItem ? rp.usableItem.id : ""}`,
         )
         .join(",");
       const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
       const altSig = room.altar ? `${room.altar.kind}:${room.altar.state}` : "0";
       const spSig = `${this.player.skillPoints || 0}:${this.remotePlayers.map((rp) => rp.skillPoints || 0).join(",")}`;
-      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${this.ownedItems.size}|${pUsable}|${rpItems}|${spSig}`;
+      return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
     }
 
     serializeNetState(includeStatic = true) {
@@ -13605,6 +15438,7 @@
           if (e.shootTimer < 0.45) eo.shootTimer = r1(e.shootTimer);
           if (e.dashTimer > 0) eo.dashTimer = r1(e.dashTimer);
           if (e.slamWindup > 0) eo.slamWindup = r1(e.slamWindup);
+          if (e.burrowed > 0) eo.burrowed = r1(e.burrowed);
           if (e.armorBroken) eo.armorBroken = true;
           if (e.poisonTimer > 0) eo.poisonTimer = r1(e.poisonTimer);
           if (e.champion) eo.champion = e.champion;
@@ -13664,6 +15498,7 @@
           flying: p.flying,
           aegis: p.aegis,
           bkbTimer: r1(p.bkbTimer),
+          refractTimer: r1(p.refractTimer || 0),
           counterTimer: r1(p.counterTimer),
           invuln: r1(p.invuln),
           rollTimer: r1(p.rollTimer),
@@ -13684,6 +15519,7 @@
           hasteTimer: r1(p.hasteTimer),
           regenTimer: r1(p.regenTimer),
           skillPoints: p.skillPoints || 0,
+          manaCostMult: p.manaCostMult || 1,
           usableItemId: p.usableItem ? p.usableItem.id : null,
         },
         remotePlayers: this.remotePlayers.map((rp) => {
@@ -13713,6 +15549,7 @@
             flying: rp.flying,
             aegis: !!rp.aegis,
             bkbTimer: r1(rp.bkbTimer),
+            refractTimer: r1(rp.refractTimer || 0),
             counterTimer: r1(rp.counterTimer),
             ddTimer: r1(rp.ddTimer),
             hasteTimer: r1(rp.hasteTimer),
@@ -13737,11 +15574,13 @@
             orbitals: rp.orbitals || 0,
             orbitAngle: r1(rp.orbitAngle),
             skillPoints: rp.skillPoints || 0,
+            manaCostMult: rp.manaCostMult || 1,
             usableItemId: rp.usableItem ? rp.usableItem.id : null,
             alive: rp.alive,
           };
           if (includeStatic) {
             ro.ownedItems = Array.from(rp.ownedItems || []);
+            ro.itemStacks = { ...(rp.itemStacks || {}) };
           }
           return ro;
         }),
@@ -13758,6 +15597,7 @@
           r: tr.r,
           isGhostTear: !!tr.isGhostTear,
           isSoulSpear: !!tr.isSoulSpear,
+          color: tr.color || null,
         }));
       }
       if (this.enemyShots.length > 0) {
@@ -13768,6 +15608,7 @@
           vy: ri(s.vy),
           r: s.r,
           color: s.color,
+          shape: s.shape || null,
         }));
       }
       if (this.bombs.length > 0) {
@@ -13797,6 +15638,24 @@
           maxLife: sw.maxLife,
         }));
       }
+      if (this.hazards.length > 0) {
+        out.hazards = this.hazards.map((hz) => ({
+          kind: hz.kind,
+          x: ri(hz.x),
+          y: ri(hz.y),
+          r: ri(hz.r),
+          angle: Math.round((hz.angle || 0) * 100) / 100,
+          len: ri(hz.len),
+          w: ri(hz.w),
+          timer: r1(hz.timer),
+          maxTimer: hz.maxTimer || 0.8,
+          active: r1(hz.active),
+          maxActive: hz.maxActive || 0.4,
+          force: ri(hz.force),
+          puddle: !!hz.puddle,
+          color: hz.color,
+        }));
+      }
       if (this.lightningArcs.length > 0) {
         out.lightningArcs = this.lightningArcs.map((arc) => ({
           x1: ri(arc.x1),
@@ -13812,6 +15671,7 @@
       if (includeStatic) {
         out.full = true;
         out.ownedItems = Array.from(this.ownedItems);
+        out.itemStacks = { ...(this.itemStacks || {}) };
         roomOut.gx = room.gx;
         roomOut.gy = room.gy;
         roomOut.type = room.type;
@@ -13901,6 +15761,10 @@
       if (s.ownedItems !== undefined) {
         this.ownedItems = new Set(s.ownedItems || []);
         this.player.ownedItems = this.ownedItems;
+        if (s.itemStacks) {
+          this.itemStacks = { ...s.itemStacks };
+          this.player.itemStacks = this.itemStacks;
+        }
         this.player.synergies = new Set(
           getActiveSynergies(this.ownedItems).map((syn) => syn.id),
         );
@@ -13944,6 +15808,11 @@
           rp.ownedItems = new Set(srp.ownedItems || []);
         } else if (prev && prev.ownedItems) {
           rp.ownedItems = prev.ownedItems;
+        }
+        if (srp.itemStacks !== undefined) {
+          rp.itemStacks = { ...srp.itemStacks };
+        } else if (prev && prev.itemStacks) {
+          rp.itemStacks = prev.itemStacks;
         }
         rp.synergies = new Set(
           getActiveSynergies(rp.ownedItems || new Set()).map((syn) => syn.id),
@@ -14061,6 +15930,7 @@
       this.beams = s.beams || [];
       this.shockwaves = s.shockwaves || [];
       this.lightningArcs = s.lightningArcs || [];
+      this.hazards = s.hazards || [];
       if (s.gameState === STATE.DEAD && gameState !== STATE.DEAD) {
         hideAllOverlays();
         this.showDeath("Все герои пали в подземелье");
@@ -14213,6 +16083,7 @@
       this.player.y = CANVAS_H / 2;
       this.player.vx = 0;
       this.player.vy = 0;
+      this.player.posHistory = [];
       if (index === 0 || !fragile) {
         this.player.estus = this.player.maxEstus;
       }
@@ -14240,6 +16111,7 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
+      this.hazards = [];
       this.roomGraceTimer = 0;
       this.timeFreezeTimer = 0;
       this.roomDamageTaken = false;
@@ -14326,6 +16198,7 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
+      this.hazards = [];
       this.roomGraceTimer = 0.5;
       this.timeFreezeTimer = 0;
       this.roomDamageTaken = false;
@@ -14418,8 +16291,8 @@
         actor.skillPoints = (actor.skillPoints || 0) + 1;
       } else {
         // Если все 3 способности уже максимального 3 ур. — автоусиление «Сила Пепла»
-        actor.damage += 1.0;
-        actor.soulHearts += 2;
+        actor.damage += 0.75;
+        addSoulHearts(actor, 1);
         actor.mana = actor.maxMana;
         this.addFloatText(actor.x, actor.y - 44, "+СИЛА ПЕПЛА!", "#ffd166");
       }
@@ -14433,7 +16306,7 @@
         leveled = true;
         p.souls -= p.nextLevelSouls;
         p.level++;
-        p.nextLevelSouls = Math.round(p.nextLevelSouls * 1.6 + 20);
+        p.nextLevelSouls = Math.round(p.nextLevelSouls * 1.85 + 75);
         p.damage += 0.45;
         p.maxStamina += 8;
         p.stamina = p.maxStamina;
@@ -14562,9 +16435,10 @@
       if (!actor || !actor.alive || actor.isGhost || actor.estus <= 0)
         return;
       if (actor.maxHp > 0 && actor.hp >= actor.maxHp) return;
+      if (actor.maxHp === 0 && (actor.soulHearts || 0) >= getMaxSoulHearts(actor)) return;
       actor.estus--;
       if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
-      else actor.soulHearts += 2;
+      else addSoulHearts(actor, 2);
       sfx.estus();
       this.spawnParticles(actor.x, actor.y, "#ffb703", 18, 130);
       this.addFloatText(actor.x, actor.y - 24, "+ЭСТУС", "#ffd166");
@@ -14575,7 +16449,7 @@
         const me = this.getLocalPlayer();
         if (!me || me.isGhost || this.player.bombs <= 0) return;
         net.sendAction("bomb");
-        sfx.hit();
+        sfx.bombPlace();
         return;
       }
       this.placeBombFor(this.player);
@@ -14586,7 +16460,7 @@
       if (this.player.bombs <= 0) return;
       this.player.bombs--;
       this.bombs.push({ x: actor.x, y: actor.y, fuse: 1.55 });
-      sfx.hit();
+      sfx.bombPlace();
     }
 
     castAbilitySlot(slotIdx) {
@@ -14596,7 +16470,8 @@
         const slot = (me.abilities || [])[slotIdx];
         if (!slot || slot.level <= 0 || slot.cd > 0) return;
         const def = ABILITIES_DB[slot.id];
-        if (!def || me.mana < def.mana) return;
+        const reqMana = def ? Math.round(def.mana * (me.manaCostMult || 1)) : 0;
+        if (!def || me.mana < reqMana) return;
         net.sendAction("cast", slotIdx);
         return;
       }
@@ -14608,195 +16483,850 @@
       const slot = (actor.abilities || [])[slotIdx];
       if (!slot || slot.level <= 0 || slot.cd > 0) return;
       const def = ABILITIES_DB[slot.id];
-      if (!def || actor.mana < def.mana) return;
+      const reqMana = def ? Math.round(def.mana * (actor.manaCostMult || 1)) : 0;
+      if (!def || actor.mana < reqMana) return;
 
       const ddMult = actor.ddTimer > 0 ? 2 : 1;
       const lvl = slot.level;
       const room = this.currentRoom;
+      const baseA = Math.atan2(actor.faceY || 1, actor.faceX || 0);
       let casted = false;
 
-      if (slot.id === "bkb") {
-        actor.bkbTimer = 4.2 + (lvl - 1) * 1.4;
-        actor.bkbSpeedBonus = lvl === 1 ? 1.0 : lvl === 2 ? 1.2 : 1.32;
-        sfx.bkb();
-        this.spawnParticles(actor.x, actor.y, "#ffd166", 24, 170);
-        this.addFloatText(
-          actor.x,
-          actor.y - 26,
-          `BKB Ур.${lvl}!`,
-          "#ffd166",
-        );
-        if (lvl >= 3) {
-          this.shockwaves.push({
-            x: actor.x,
-            y: actor.y,
-            r: 16,
-            maxR: 150,
-            color: "#ffd166",
-            life: 0.3,
-            maxLife: 0.3,
-          });
-          for (const e of room.enemies) {
-            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
-            if (d < 150) {
-              e.vx += ((e.x - actor.x) / d) * 280;
-              e.vy += ((e.y - actor.y) / d) * 280;
-            }
-          }
-        }
-        casted = true;
-      } else if (slot.id === "finger") {
-        if (room.enemies.length === 0) return;
-        let nearest = null,
+      const findNearestEnemy = (maxJump = 30) => {
+        let best = null,
           bestD = Infinity;
         for (const e of room.enemies) {
-          if (e.jumpHeight > 25) continue;
+          if (!e || e.jumpHeight > maxJump) continue;
           const d = Math.hypot(e.x - actor.x, e.y - actor.y);
           if (d < bestD) {
             bestD = d;
-            nearest = e;
+            best = e;
           }
         }
-        if (!nearest) return;
-        const mult = lvl === 1 ? 1.0 : lvl === 2 ? 1.45 : 1.9;
-        const dmg = (26 + actor.damage * 4.5) * mult * ddMult;
-        const tx = nearest.x,
-          ty = nearest.y;
-        this.damageEnemy(nearest, dmg, "#ff2a5f", true);
-        this.lightningArcs.push({
-          x1: actor.x,
-          y1: actor.y,
-          x2: tx,
-          y2: ty,
-          color: "#ff2a5f",
-          width: 5 + lvl,
-          life: 0.35,
-        });
-        if (lvl >= 2) {
-          const aoeR = lvl === 2 ? 95 : 145;
-          this.shockwaves.push({
-            x: tx,
-            y: ty,
-            r: 10,
-            maxR: aoeR,
-            color: "#ff2a5f",
-            life: 0.3,
-            maxLife: 0.3,
-          });
-          for (let i = room.enemies.length - 1; i >= 0; i--) {
-            const other = room.enemies[i];
-            if (
-              other &&
-              other !== nearest &&
-              Math.hypot(other.x - tx, other.y - ty) < aoeR + other.r
-            ) {
-              this.damageEnemy(other, dmg * 0.65, "#ff2a5f", false);
-            }
-          }
-        }
-        this.shake(8 + lvl * 2, 0.24);
-        sfx.finger();
-        casted = true;
-      } else if (slot.id === "shiva") {
-        const rad = 195 + (lvl - 1) * 70;
-        const dmg =
-          (16 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.5) * ddMult;
-        this.shockwaves.push({
-          x: actor.x,
-          y: actor.y,
-          r: 15,
-          maxR: rad,
-          color: "#72efdd",
-          life: 0.42,
-          maxLife: 0.42,
-        });
-        sfx.bkb();
-        this.shake(6, 0.18);
+        return best;
+      };
+
+      const clearShotsInRadius = (cx, cy, rad, col) => {
+        let cleared = 0;
         for (let i = this.enemyShots.length - 1; i >= 0; i--) {
           const s = this.enemyShots[i];
-          if (Math.hypot(s.x - actor.x, s.y - actor.y) < rad) {
-            this.spawnParticles(s.x, s.y, "#72efdd", 4, 70);
+          if (Math.hypot(s.x - cx, s.y - cy) < rad) {
+            this.spawnParticles(s.x, s.y, col, 3, 70);
             this.enemyShots.splice(i, 1);
+            cleared++;
           }
         }
-        for (let i = room.enemies.length - 1; i >= 0; i--) {
-          const e = room.enemies[i];
-          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
-            e.slowTimer = 3.2 + lvl * 0.8;
-            if (lvl >= 3) e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#72efdd", false);
-          }
-        }
-        casted = true;
-      } else if (slot.id === "meteor") {
-        if (room.enemies.length === 0) return;
-        let nearest = room.enemies[0],
-          bestD = Infinity;
-        for (const e of room.enemies) {
-          const d = Math.hypot(e.x - actor.x, e.y - actor.y);
-          if (d < bestD) {
-            bestD = d;
-            nearest = e;
-          }
-        }
-        const tx = nearest.x,
-          ty = nearest.y;
-        const rad = 105 + (lvl - 1) * 35;
-        const dmg =
-          (24 + actor.damage * 3.8) * (1 + (lvl - 1) * 0.45) * ddMult;
+        return cleared;
+      };
+
+      // ================= 1. СОЛЬВЕР (АЛХИМИК) =================
+      if (slot.id === "acid_flask") {
+        const tgt = findNearestEnemy(40);
+        const tx = tgt
+          ? tgt.x
+          : clamp(actor.x + Math.cos(baseA) * 180, WALL_X + 32, CANVAS_W - WALL_X - 32);
+        const ty = tgt
+          ? tgt.y
+          : clamp(actor.y + Math.sin(baseA) * 180, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+        const rad = 110 + (lvl - 1) * 35;
+        const dmg = (18 + actor.damage * 3.1) * (1 + (lvl - 1) * 0.45) * ddMult;
         this.shockwaves.push({
           x: tx,
           y: ty,
           r: 12,
           maxR: rad,
-          color: "#ff7b00",
-          life: 0.38,
-          maxLife: 0.38,
+          color: "#80ed99",
+          life: 0.4,
+          maxLife: 0.4,
         });
-        this.spawnParticles(tx, ty, "#ff7b00", 26, 200);
-        this.spawnParticles(tx, ty, "#ffe066", 14, 140);
-        this.shake(10, 0.25);
+        this.spawnParticles(tx, ty, "#70e000", 24, 180);
+        this.shake(7, 0.2);
         sfx.bombExplode();
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
-            e.burnTimer = 3.5 + lvl;
-            this.damageEnemy(e, dmg, "#ff7b00", lvl >= 3);
+            e.poisonTimer = 4.2 + lvl * 1.2;
+            e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#80ed99", false);
+          }
+        }
+        if (lvl >= 3) {
+          for (let k = 0; k < 4; k++) {
+            const a = (k * Math.PI) / 2 + Math.PI / 4;
+            this.tears.push({
+              ownerSlot: actor.slot || 0,
+              x: tx,
+              y: ty,
+              vx: Math.cos(a) * 360,
+              vy: Math.sin(a) * 360,
+              r: 8,
+              life: 0.75,
+              bounces: 1,
+              hitSet: new Set(),
+              isSoulSpear: true,
+              poison: true,
+              armorBreak: true,
+              color: "#70e000",
+              bonusDmg: dmg * 0.45,
+            });
           }
         }
         casted = true;
-      } else if (slot.id === "soulspear") {
-        const baseA = Math.atan2(actor.faceY, actor.faceX);
+      } else if (slot.id === "mercury_dash") {
+        const sx = actor.x,
+          sy = actor.y;
+        const dist = 155 + (lvl - 1) * 42;
+        const nx = clamp(actor.x + Math.cos(baseA) * dist, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
+        const ny = clamp(actor.y + Math.sin(baseA) * dist, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
+        this.spawnParticles(sx, sy, "#a8dadc", 16, 130);
+        const cloudR = 95 + (lvl - 1) * 28;
+        this.shockwaves.push({
+          x: sx,
+          y: sy,
+          r: 10,
+          maxR: cloudR,
+          color: "#80ed99",
+          life: 0.36,
+          maxLife: 0.36,
+        });
+        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.4) * ddMult;
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - sx, e.y - sy) < cloudR + e.r) {
+            e.poisonTimer = 4.0 + lvl;
+            this.damageEnemy(e, dmg, "#80ed99", false);
+          }
+        }
+        actor.x = nx;
+        actor.y = ny;
+        pushOutOfObstacles(actor, room);
+        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.55 : 0.32);
+        if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, 3.0);
+        if (lvl >= 3) {
+          clearShotsInRadius(sx, sy, cloudR, "#a8dadc");
+          clearShotsInRadius(actor.x, actor.y, 110, "#a8dadc");
+        }
+        this.spawnParticles(actor.x, actor.y, "#a8dadc", 16, 140);
+        sfx.roll();
+        casted = true;
+      } else if (slot.id === "philosopher_transmute") {
+        const rad = 220 + (lvl - 1) * 75;
+        const cleared = clearShotsInRadius(actor.x, actor.y, rad, "#ffd166");
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 16,
+          maxR: rad,
+          color: "#ffd166",
+          life: 0.4,
+          maxLife: 0.4,
+        });
+        const dmg = (12 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.5) * ddMult;
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
+            this.damageEnemy(e, dmg, "#ffd166", false);
+          }
+        }
+        if (cleared > 0) {
+          const gainedCoins = addCoins(this.player, Math.min(3, cleared));
+          actor.mana = Math.min(actor.maxMana, actor.mana + cleared * (lvl >= 2 ? 5 : 3));
+          this.addFloatText(
+            actor.x,
+            actor.y - 28,
+            gainedCoins > 0 ? `+${gainedCoins}$ ТРАНСМУТАЦИЯ!` : "ТРАНСМУТАЦИЯ!",
+            "#ffd166",
+          );
+          if (lvl >= 3 && cleared >= 4) {
+            if (actor.maxHp > 0 && actor.hp < actor.maxHp) actor.hp++;
+            else addSoulHearts(actor, 1);
+          }
+        }
+        sfx.coin();
+        casted = true;
+
+      // ================= 2. БАСТИОН (СТРАЖ КОЛОКОЛА) =================
+      } else if (slot.id === "bell_aegis") {
+        actor.bkbTimer = 3.8 + (lvl - 1) * 1.2;
+        actor.bkbSpeedBonus = lvl === 1 ? 1.0 : lvl === 2 ? 1.2 : 1.3;
+        sfx.bkb();
+        this.spawnParticles(actor.x, actor.y, "#e9c46a", 24, 170);
+        this.addFloatText(actor.x, actor.y - 26, `НАБАТ Ур.${lvl}!`, "#e9c46a");
+        if (lvl >= 3) {
+          this.shockwaves.push({
+            x: actor.x,
+            y: actor.y,
+            r: 16,
+            maxR: 165,
+            color: "#e9c46a",
+            life: 0.32,
+            maxLife: 0.32,
+          });
+          for (const e of room.enemies) {
+            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+            if (d < 165 && !e.immobile) {
+              e.vx += ((e.x - actor.x) / d) * 310;
+              e.vy += ((e.y - actor.y) / d) * 310;
+            }
+          }
+        }
+        casted = true;
+      } else if (slot.id === "iron_toll") {
+        const rad = 195 + (lvl - 1) * 65;
+        const dmg = (17 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.45) * ddMult;
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 14,
+          maxR: rad,
+          color: "#f4a261",
+          life: 0.42,
+          maxLife: 0.42,
+        });
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, rad, "#f4a261");
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+          if (d < rad + e.r) {
+            e.slowTimer = 3.0 + lvl * 0.7;
+            if (lvl >= 3) e.armorBroken = true;
+            if (!e.immobile) {
+              const kb = e.isBoss ? 120 : 340;
+              e.vx += ((e.x - actor.x) / d) * kb;
+              e.vy += ((e.y - actor.y) / d) * kb;
+            }
+            this.damageEnemy(e, dmg, "#f4a261", false);
+          }
+        }
+        this.shake(8, 0.22);
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "bastion_oath") {
+        const count = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
+        const dmg = (15 + actor.damage * 2.3) * (1 + (lvl - 1) * 0.25) * ddMult;
+        for (let k = 0; k < count; k++) {
+          const off = (k - (count - 1) / 2) * 0.17;
+          const a = baseA + off;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 470,
+            vy: Math.sin(a) * 470,
+            r: 12,
+            life: 1.05,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: true,
+            piercing: lvl >= 2,
+            armorBreak: lvl >= 2,
+            knockback: 260,
+            color: "#e9c46a",
+            bonusDmg: dmg,
+          });
+        }
+        if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer, 3.5);
+        this.shake(5, 0.14);
+        sfx.hit();
+        casted = true;
+
+      // ================= 3. ХРОНАР (ЧАСОВЩИК) =================
+      } else if (slot.id === "time_snare") {
+        const dur = 2.2 + (lvl - 1) * 0.9;
+        this.timeFreezeTimer = Math.max(this.timeFreezeTimer, dur);
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 18,
+          maxR: 380,
+          color: "#72efdd",
+          life: 0.45,
+          maxLife: 0.45,
+        });
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 900, "#72efdd");
+        const dmg = lvl >= 3 ? (16 + actor.damage * 2.5) * ddMult : 0;
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          e.slowTimer = Math.max(e.slowTimer || 0, dur + 2.0);
+          if (dmg > 0) this.damageEnemy(e, dmg, "#72efdd", false);
+        }
+        this.addFloatText(actor.x, actor.y - 28, `СТАЗИС ${dur.toFixed(1)}с`, "#72efdd");
+        sfx.bkb();
+        casted = true;
+      } else if (slot.id === "pendulum_ray") {
+        const angles = lvl >= 3 ? [-0.24, 0, 0.24] : [0];
+        for (const off of angles) {
+          this.beams.push({
+            ownerSlot: actor.slot || 0,
+            angle: baseA + off,
+            maxLen: 1100,
+            width: lvl >= 2 ? 32 : 24,
+            life: 0.5 + lvl * 0.08,
+            maxLife: 0.5 + lvl * 0.08,
+            tickTimer: 0,
+            points: null,
+          });
+        }
+        if (lvl >= 2) {
+          for (const e of room.enemies) e.armorBroken = true;
+        }
+        sfx.brimstone();
+        this.shake(7, 0.2);
+        casted = true;
+      } else if (slot.id === "clock_rewind") {
+        const sx = actor.x,
+          sy = actor.y;
+        const hist = actor.posHistory || [];
+        let tx, ty;
+        if (hist.length > 0) {
+          const old = hist[0];
+          tx = clamp(old.x, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
+          ty = clamp(old.y, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
+        } else {
+          tx = clamp(actor.x - Math.cos(baseA) * 140, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
+          ty = clamp(actor.y - Math.sin(baseA) * 140, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
+        }
+        const rad = 115 + (lvl - 1) * 35;
+        const dmg = (16 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.4) * ddMult;
+        this.shockwaves.push({
+          x: sx,
+          y: sy,
+          r: 12,
+          maxR: rad,
+          color: "#90e0ef",
+          life: 0.36,
+          maxLife: 0.36,
+        });
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - sx, e.y - sy) < rad + e.r) {
+            e.slowTimer = 3.0;
+            this.damageEnemy(e, dmg, "#90e0ef", false);
+          }
+        }
+        actor.x = tx;
+        actor.y = ty;
+        pushOutOfObstacles(actor, room);
+        actor.stamina = actor.maxStamina;
+        if (lvl >= 2) {
+          actor.rollCd = 0;
+          clearShotsInRadius(actor.x, actor.y, 130, "#90e0ef");
+        }
+        if (lvl >= 3) {
+          actor.invuln = Math.max(actor.invuln, 0.7);
+          actor.mana = Math.min(actor.maxMana, actor.mana + 25);
+        }
+        this.spawnParticles(actor.x, actor.y, "#ffd166", 18, 150);
+        this.addFloatText(actor.x, actor.y - 26, "ОТКАТ ВРЕМЕНИ!", "#90e0ef");
+        sfx.roll();
+        casted = true;
+
+      // ================= 4. ПИРИЯ (СТЕКЛОДУВ ПЕПЛА) =================
+      } else if (slot.id === "molten_lance") {
         const angles =
-          lvl === 1
-            ? [0]
-            : lvl === 2
-              ? [-0.22, 0, 0.22]
-              : [-0.36, -0.18, 0, 0.18, 0.36];
+          lvl === 1 ? [0] : lvl === 2 ? [-0.2, 0, 0.2] : [-0.32, -0.16, 0, 0.16, 0.32];
+        const dmg = (15 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.3) * ddMult;
         for (const off of angles) {
           const a = baseA + off;
           this.tears.push({
             ownerSlot: actor.slot || 0,
             x: actor.x + Math.cos(a) * 16,
             y: actor.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 620,
-            vy: Math.sin(a) * 620,
+            vx: Math.cos(a) * 610,
+            vy: Math.sin(a) * 610,
             r: 10,
-            life: 1.4,
+            life: 1.35,
             bounces: 0,
             hitSet: new Set(),
             isSoulSpear: true,
-            spearHoming: lvl >= 3,
-            bonusDmg: (12 + actor.damage * 2.1) * (1 + (lvl - 1) * 0.25),
+            burn: true,
+            forceCrit: lvl >= 3,
+            explodeOnEnd: { r: 85, dmg: dmg * 0.7, color: "#ff7b00" },
+            color: "#ff7b00",
+            bonusDmg: dmg,
           });
         }
+        sfx.hit();
+        casted = true;
+      } else if (slot.id === "cinder_ring") {
+        const count = lvl === 1 ? 8 : lvl === 2 ? 12 : 16;
+        const dmg = (13 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.3) * ddMult;
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 12,
+          maxR: 130 + lvl * 25,
+          color: "#ff595e",
+          life: 0.34,
+          maxLife: 0.34,
+        });
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 175, "#ff7b00");
+        for (let k = 0; k < count; k++) {
+          const a = (Math.PI * 2 * k) / count;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 14,
+            y: actor.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 460,
+            vy: Math.sin(a) * 460,
+            r: 8,
+            life: 1.0,
+            bounces: lvl >= 3 ? 2 : lvl >= 2 ? 1 : 0,
+            hitSet: new Set(),
+            burn: true,
+            color: "#ff9f1c",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 130 + lvl * 25 + e.r) {
+            e.burnTimer = 4.0 + lvl;
+          }
+        }
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "kiln_overdrive") {
+        const dur = 4.5 + (lvl - 1) * 1.5;
+        actor.ddTimer = Math.max(actor.ddTimer, dur);
+        if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, dur);
+        const rad = 140 + lvl * 35;
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 14,
+          maxR: rad,
+          color: "#ffb703",
+          life: 0.36,
+          maxLife: 0.36,
+        });
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
+            e.burnTimer = 4.5;
+            if (lvl >= 3) this.damageEnemy(e, (20 + actor.damage * 2.5) * ddMult, "#ffb703", true);
+          }
+        }
+        this.addFloatText(actor.x, actor.y - 28, `ПЕРЕКАЛ ${dur.toFixed(0)}с!`, "#ffb703");
+        sfx.bkb();
+        casted = true;
+
+      // ================= 5. ВЕРЕСК (ТКАЧ ТЕРНИЙ) =================
+      } else if (slot.id === "briar_volley") {
+        const count = lvl === 1 ? 5 : lvl === 2 ? 7 : 9;
+        const dmg = (10 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.25) * ddMult;
+        for (let k = 0; k < count; k++) {
+          const off = (k - (count - 1) / 2) * 0.14;
+          const a = baseA + off;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 14,
+            y: actor.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 510,
+            vy: Math.sin(a) * 510,
+            r: 8,
+            life: 1.05,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 2,
+            spearHoming: lvl >= 3,
+            poison: true,
+            armorBreak: lvl >= 3,
+            color: "#70e000",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        sfx.tear();
+        casted = true;
+      } else if (slot.id === "spore_bloom") {
+        if (room.enemies.length === 0) return;
+        const sorted = room.enemies
+          .slice()
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - actor.x, a.y - actor.y) -
+              Math.hypot(b.x - actor.x, b.y - actor.y),
+          );
+        const targets = sorted.slice(0, lvl);
+        const rad = 105 + (lvl - 1) * 28;
+        const dmg = (18 + actor.damage * 2.8) * (1 + (lvl - 1) * 0.4) * ddMult;
+        for (const tgt of targets) {
+          const tx = tgt.x,
+            ty = tgt.y;
+          this.shockwaves.push({
+            x: tx,
+            y: ty,
+            r: 10,
+            maxR: rad,
+            color: "#b5e48c",
+            life: 0.4,
+            maxLife: 0.4,
+          });
+          this.spawnParticles(tx, ty, "#70e000", 18, 150);
+          for (let i = room.enemies.length - 1; i >= 0; i--) {
+            const e = room.enemies[i];
+            if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
+              e.poisonTimer = 5.0 + lvl;
+              e.slowTimer = 3.2;
+              if (lvl >= 3) e.armorBroken = true;
+              this.damageEnemy(e, dmg, "#b5e48c", false);
+            }
+          }
+        }
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "root_carapace") {
+        actor.mantleActive = true;
+        actor.regenTimer = Math.max(actor.regenTimer, 5 + (lvl - 1) * 2);
+        this.spawnParticles(actor.x, actor.y, "#52b788", 22, 160);
+        this.addFloatText(actor.x, actor.y - 26, "ПАНЦИРЬ КОРНЕЙ!", "#80ed99");
+        if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 210, "#52b788");
+        if (lvl >= 2) {
+          const spikes = lvl >= 3 ? 10 : 6;
+          for (let k = 0; k < spikes; k++) {
+            const a = (Math.PI * 2 * k) / spikes;
+            this.tears.push({
+              ownerSlot: actor.slot || 0,
+              x: actor.x + Math.cos(a) * 16,
+              y: actor.y + Math.sin(a) * 16,
+              vx: Math.cos(a) * 440,
+              vy: Math.sin(a) * 440,
+              r: 8,
+              life: 0.9,
+              bounces: 0,
+              hitSet: new Set(),
+              poison: true,
+              color: "#52b788",
+              bonusDmg: (14 + actor.damage * 2.0) * ddMult,
+              useBonusDmg: true,
+            });
+          }
+        }
+        sfx.bkb();
+        casted = true;
+
+      // ================= 6. МИРАЖ (ЗЕРКАЛЬЩИК) =================
+      } else if (slot.id === "prism_blink") {
+        const sx = actor.x,
+          sy = actor.y;
+        const dist = 175 + (lvl - 1) * 45;
+        const nx = clamp(actor.x + Math.cos(baseA) * dist, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
+        const ny = clamp(actor.y + Math.sin(baseA) * dist, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
+        this.shockwaves.push({
+          x: sx,
+          y: sy,
+          r: 10,
+          maxR: 95 + lvl * 22,
+          color: "#34d399",
+          life: 0.3,
+          maxLife: 0.3,
+        });
+        const dmg = (15 + actor.damage * 2.5) * (1 + (lvl - 1) * 0.35) * ddMult;
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (e && Math.hypot(e.x - sx, e.y - sy) < 95 + lvl * 22 + e.r) {
+            this.damageEnemy(e, dmg, "#34d399", true);
+          }
+        }
+        if (lvl >= 2) {
+          const sc = lvl >= 3 ? 6 : 4;
+          for (let k = 0; k < sc; k++) {
+            const a = (Math.PI * 2 * k) / sc;
+            this.tears.push({
+              ownerSlot: actor.slot || 0,
+              x: sx,
+              y: sy,
+              vx: Math.cos(a) * 500,
+              vy: Math.sin(a) * 500,
+              r: 7.5,
+              life: 0.9,
+              bounces: 1,
+              hitSet: new Set(),
+              spearHoming: lvl >= 3,
+              color: "#6ee7b7",
+              bonusDmg: dmg * 0.65,
+              useBonusDmg: true,
+            });
+          }
+        }
+        actor.x = nx;
+        actor.y = ny;
+        pushOutOfObstacles(actor, room);
+        actor.counterTimer = Math.max(actor.counterTimer, 3.5);
+        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.7 : lvl >= 2 ? 0.45 : 0.25);
+        this.spawnParticles(actor.x, actor.y, "#6ee7b7", 18, 160);
+        sfx.roll();
+        casted = true;
+      } else if (slot.id === "shard_fan") {
+        const count = lvl === 1 ? 6 : lvl === 2 ? 9 : 12;
+        const dmg = (11 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.25) * ddMult;
+        for (let k = 0; k < count; k++) {
+          const off = (k - (count - 1) / 2) * 0.12;
+          const a = baseA + off;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 14,
+            y: actor.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 580,
+            vy: Math.sin(a) * 580,
+            r: 7.5,
+            life: 1.05,
+            bounces: lvl >= 2 ? 2 : 1,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 3,
+            forceCrit: lvl >= 3,
+            color: "#a7f3d0",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        sfx.crit();
+        casted = true;
+      } else if (slot.id === "refraction") {
+        const dur = 4.5 + (lvl - 1) * 1.5;
+        actor.refractTimer = Math.max(actor.refractTimer || 0, dur);
+        actor.hasteTimer = Math.max(actor.hasteTimer, dur);
+        clearShotsInRadius(actor.x, actor.y, 175 + lvl * 35, "#6ee7b7");
+        if (lvl >= 2) {
+          actor.counterTimer = Math.max(actor.counterTimer, 4.0);
+          for (const e of room.enemies) {
+            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+            if (d < 165 && !e.immobile) {
+              e.vx += ((e.x - actor.x) / d) * 260;
+              e.vy += ((e.y - actor.y) / d) * 260;
+            }
+          }
+        }
+        if (lvl >= 3) {
+          actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.5);
+        }
+        this.addFloatText(actor.x, actor.y - 26, `ПРЕЛОМЛЕНИЕ ${dur.toFixed(0)}с!`, "#6ee7b7");
+        sfx.bkb();
+        casted = true;
+
+      // ================= 7. ГРОМОБОЙ (МЕХАНИК ИСКР) =================
+      } else if (slot.id === "arc_pylon") {
+        if (room.enemies.length === 0) return;
+        const maxTargets = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
+        const dmg = (20 + actor.damage * 3.2) * (1 + (lvl - 1) * 0.45) * ddMult;
+        let prevX = actor.x,
+          prevY = actor.y;
+        const hit = new Set();
+        for (let step = 0; step < maxTargets; step++) {
+          let best = null,
+            bestD = Infinity;
+          for (const e of room.enemies) {
+            if (!e || hit.has(e) || e.jumpHeight > 30) continue;
+            const d = Math.hypot(e.x - prevX, e.y - prevY);
+            if (d < bestD) {
+              bestD = d;
+              best = e;
+            }
+          }
+          if (!best) break;
+          hit.add(best);
+          const bx = best.x,
+            by = best.y;
+          this.lightningArcs.push({
+            x1: prevX,
+            y1: prevY,
+            x2: bx,
+            y2: by,
+            color: "#38bdf8",
+            width: 4 + lvl,
+            life: 0.34,
+          });
+          if (lvl >= 2) best.slowTimer = Math.max(best.slowTimer || 0, 2.0);
+          if (lvl >= 3) best.armorBroken = true;
+          this.damageEnemy(best, dmg * (1 - step * 0.08), "#38bdf8", step === 0);
+          prevX = bx;
+          prevY = by;
+        }
+        this.shake(7, 0.2);
+        sfx.finger();
+        casted = true;
+      } else if (slot.id === "magnetic_pulse") {
+        const tgt = findNearestEnemy(40);
+        const cx = tgt ? tgt.x : actor.x + Math.cos(baseA) * 160;
+        const cy = tgt ? tgt.y : actor.y + Math.sin(baseA) * 160;
+        const rad = 220 + (lvl - 1) * 80;
+        const dmg = (17 + actor.damage * 2.5) * (1 + (lvl - 1) * 0.45) * ddMult;
+        this.shockwaves.push({
+          x: cx,
+          y: cy,
+          r: 14,
+          maxR: rad,
+          color: "#60a5fa",
+          life: 0.4,
+          maxLife: 0.4,
+        });
+        if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#60a5fa");
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const dx = cx - e.x,
+            dy = cy - e.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (d < rad + e.r) {
+            if (!e.immobile && d > 24) {
+              const pull = e.isBoss ? 140 : 380;
+              e.vx += (dx / d) * pull;
+              e.vy += (dy / d) * pull;
+            }
+            if (lvl >= 3) e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#60a5fa", lvl >= 3);
+          }
+        }
+        sfx.bkb();
+        casted = true;
+      } else if (slot.id === "overcharge_coil") {
+        const count = lvl === 1 ? 4 : lvl === 2 ? 6 : 8;
+        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.28) * ddMult;
+        for (let k = 0; k < count; k++) {
+          const a = baseA + (Math.PI * 2 * k) / count;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 18,
+            y: actor.y + Math.sin(a) * 18,
+            vx: Math.cos(a) * 310,
+            vy: Math.sin(a) * 310,
+            r: 11,
+            life: 1.7,
+            bounces: 1,
+            hitSet: new Set(),
+            isSoulSpear: true,
+            spearHoming: lvl >= 2,
+            slow: lvl >= 2,
+            color: "#7dd3fc",
+            bonusDmg: dmg,
+          });
+        }
+        if (lvl >= 3) {
+          actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.4);
+        }
+        sfx.finger();
+        casted = true;
+
+      // ================= 8. АСТРА (ЗВЕЗДОЧЁТ) =================
+      } else if (slot.id === "gravity_well") {
+        const tgt = findNearestEnemy(40);
+        if (!tgt) return;
+        const cx = tgt.x,
+          cy = tgt.y;
+        const rad = 165 + (lvl - 1) * 55;
+        const dmg = (20 + actor.damage * 3.0) * (1 + (lvl - 1) * 0.45) * ddMult;
+        this.shockwaves.push({
+          x: cx,
+          y: cy,
+          r: 14,
+          maxR: rad,
+          color: "#c77dff",
+          life: 0.42,
+          maxLife: 0.42,
+        });
+        if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#c77dff");
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const dx = cx - e.x,
+            dy = cy - e.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (d < rad + e.r) {
+            if (!e.immobile && d > 18) {
+              const pull = e.isBoss ? 120 : 340;
+              e.vx += (dx / d) * pull;
+              e.vy += (dy / d) * pull;
+            }
+            if (lvl >= 3) e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#c77dff", lvl >= 3);
+          }
+        }
+        this.shake(8, 0.22);
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "comet_rain") {
+        if (room.enemies.length === 0) return;
+        const hits = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
+        const rad = 82 + (lvl - 1) * 20;
+        const dmg = (15 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.25) * ddMult;
+        for (let k = 0; k < hits; k++) {
+          if (room.enemies.length === 0) break;
+          const tgt = room.enemies[randInt(0, room.enemies.length - 1)];
+          const tx = tgt.x + randRange(-18, 18);
+          const ty = tgt.y + randRange(-18, 18);
+          this.shockwaves.push({
+            x: tx,
+            y: ty,
+            r: 8,
+            maxR: rad,
+            color: "#f5c451",
+            life: 0.34,
+            maxLife: 0.34,
+          });
+          this.spawnParticles(tx, ty, "#f5c451", 12, 140);
+          for (let i = room.enemies.length - 1; i >= 0; i--) {
+            const e = room.enemies[i];
+            if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
+              if (lvl >= 2) e.burnTimer = 3.5;
+              this.damageEnemy(e, dmg, "#f5c451", lvl >= 3);
+            }
+          }
+        }
+        this.shake(9, 0.25);
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "eclipse_nova") {
+        const count = lvl === 1 ? 10 : lvl === 2 ? 14 : 18;
+        const dmg = (12 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.28) * ddMult;
+        clearShotsInRadius(actor.x, actor.y, 260 + lvl * 45, "#e0aaff");
+        this.shockwaves.push({
+          x: actor.x,
+          y: actor.y,
+          r: 14,
+          maxR: 210,
+          color: "#e0aaff",
+          life: 0.38,
+          maxLife: 0.38,
+        });
+        for (let k = 0; k < count; k++) {
+          const a = (Math.PI * 2 * k) / count;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 440,
+            vy: Math.sin(a) * 440,
+            r: 8.5,
+            life: 1.25,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 3,
+            spearHoming: true,
+            color: "#e0aaff",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, 3.5);
+        if (lvl >= 3) actor.mana = Math.min(actor.maxMana, actor.mana + 25);
+        sfx.bkb();
         casted = true;
       }
 
       if (casted) {
-        actor.mana -= def.mana;
+        actor.mana -= reqMana;
         const lvlCdFactor = 1 - (lvl - 1) * 0.14;
-        slot.cd = def.cd * lvlCdFactor * (actor.cdMult || 1);
+        const tfCd =
+          actor.synergies &&
+          actor.synergies.has("thunder_fortress") &&
+          Math.hypot(actor.vx || 0, actor.vy || 0) < 18
+            ? 0.85
+            : 1;
+        slot.cd = def.cd * lvlCdFactor * (actor.cdMult || 1) * tfCd;
       }
     }
 
@@ -14818,42 +17348,46 @@
       const room = this.currentRoom;
       actor.usableItem = null;
 
-      if (u.id === "refresher") {
+      if (u.id === "reset_seal") {
         for (const ab of actor.abilities || []) if (ab) ab.cd = 0;
         actor.mana = Math.min(actor.maxMana, actor.mana + actor.maxMana * 0.6);
         sfx.item();
         this.spawnParticles(actor.x, actor.y, "#80ed99", 24, 170);
-        this.addFloatText(actor.x, actor.y - 26, "REFRESHER!", "#80ed99");
-      } else if (u.id === "tome") {
-        this.gainSouls(this.player.nextLevelSouls);
-      } else if (u.id === "salve") {
+        this.addFloatText(actor.x, actor.y - 26, "ОБНУЛЕНИЕ КД!", "#80ed99");
+      } else if (u.id === "ash_grimoire") {
+        const bonusSouls = Math.max(25, Math.round(this.player.nextLevelSouls * 0.45));
+        this.gainSouls(bonusSouls);
+        sfx.item();
+        this.spawnParticles(actor.x, actor.y, "#ffd166", 22, 160);
+        this.addFloatText(actor.x, actor.y - 26, `+${bonusSouls} ДУШ!`, "#ffd166");
+      } else if (u.id === "amber_balm") {
         if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
-        else actor.soulHearts += 4;
+        else addSoulHearts(actor, 2);
         actor.estus = Math.min(actor.maxEstus, actor.estus + 1);
         sfx.estus();
         this.spawnParticles(actor.x, actor.y, "#80ed99", 20, 150);
-        this.addFloatText(actor.x, actor.y - 26, "+ЗДОРОВЬЕ И ЭСТУС", "#80ed99");
-      } else if (u.id === "midas") {
+        this.addFloatText(actor.x, actor.y - 26, "+ЗДОРОВЬЕ И ФЛЯГА", "#80ed99");
+      } else if (u.id === "gold_stamp") {
         const nonBoss = room.enemies.filter((e) => !e.isBoss);
         if (nonBoss.length > 0) {
           const target = nonBoss[0];
           this.spawnParticles(target.x, target.y, "#ffd166", 24, 170);
           this.damageEnemy(target, 9999, "#ffd166", true);
-          this.player.coins += 8;
-          this.gainSouls(35);
+          const cg = addCoins(this.player, 5);
+          this.gainSouls(30);
           sfx.coin();
           this.addFloatText(
             actor.x,
             actor.y - 26,
-            "MIDAS! +8$ +35 ДУШ",
+            `ЗОЛОТОЙ ШТАМП! +${cg}$ +30 ДУШ`,
             "#ffd166",
           );
         } else {
-          this.player.coins += 6;
+          const cg = addCoins(this.player, 4);
           sfx.coin();
-          this.addFloatText(actor.x, actor.y - 26, "MIDAS! +6$", "#ffd166");
+          this.addFloatText(actor.x, actor.y - 26, `ЗОЛОТОЙ ШТАМП! +${cg}$`, "#ffd166");
         }
-      } else if (u.id === "chaos") {
+      } else if (u.id === "rift_scroll") {
         this.shockwaves.push({
           x: actor.x,
           y: actor.y,
@@ -14870,14 +17404,14 @@
           if (room.enemies[i])
             this.damageEnemy(room.enemies[i], 45, "#c77dff", true);
         }
-        this.addFloatText(actor.x, actor.y - 26, "ВОЛНА ХАОСА!", "#c77dff");
-      } else if (u.id === "aegis_pot") {
+        this.addFloatText(actor.x, actor.y - 26, "ВОЛНА РАЗЛОМА!", "#c77dff");
+      } else if (u.id === "prism_ward") {
         actor.invuln = Math.max(actor.invuln, 6.0);
         actor.hasteTimer = Math.max(actor.hasteTimer, 6.0);
         sfx.bkb();
         this.spawnParticles(actor.x, actor.y, "#4cc9f0", 22, 160);
-        this.addFloatText(actor.x, actor.y - 26, "НЕУЯЗВИМОСТЬ 6с!", "#4cc9f0");
-      } else if (u.id === "time_freeze") {
+        this.addFloatText(actor.x, actor.y - 26, "ПРИЗМЕННЫЙ БАРЬЕР 6с!", "#4cc9f0");
+      } else if (u.id === "stasis_flask") {
         this.enemyShots = [];
         this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 4.0);
         for (const e of room.enemies) e.slowTimer = Math.max(e.slowTimer, 6.0);
@@ -14891,9 +17425,9 @@
           maxLife: 0.45,
         });
         sfx.bkb();
-        this.addFloatText(actor.x, actor.y - 26, "ХРОНОС: 4с!", "#90e0ef");
-      } else if (u.id === "blood_chalice") {
-        actor.soulHearts += 2;
+        this.addFloatText(actor.x, actor.y - 26, "КОЛБА СТАЗИСА: 4с!", "#90e0ef");
+      } else if (u.id === "crimson_chalice") {
+        addSoulHearts(actor, 2);
         actor.ddTimer = Math.max(actor.ddTimer, 10.0);
         sfx.item();
         this.spawnParticles(actor.x, actor.y, "#e63946", 20, 150);
@@ -14934,6 +17468,7 @@
         p.coins -= rm.cost;
       }
       rm.uses++;
+      rm.cost += 2;
       populateShopRoom(room, this);
       sfx.item();
       this.spawnParticles(rm.x, rm.y, "#ffd166", 18, 140);
@@ -15005,6 +17540,21 @@
       if (p.counterTimer > 0) p.counterTimer = Math.max(0, p.counterTimer - dt);
       if (p.dodgeProcCd > 0) p.dodgeProcCd = Math.max(0, p.dodgeProcCd - dt);
       if (p.bkbTimer > 0) p.bkbTimer -= dt;
+      if (p.refractTimer > 0) p.refractTimer = Math.max(0, p.refractTimer - dt);
+      if (p.dynamoBoots && Math.hypot(p.vx, p.vy) > 35) {
+        const dStacks = typeof p.dynamoBoots === "number" ? p.dynamoBoots : 1;
+        const dRate =
+          (p.synergies && p.synergies.has("running_storm") ? 0.9 : 0.45) *
+          (1 + (dStacks - 1) * 0.5);
+        p.dynamoCharge = Math.min(1, (p.dynamoCharge || 0) + dt * dRate);
+      }
+      p.posHistTimer = (p.posHistTimer || 0) + dt;
+      if (p.posHistTimer >= 0.25) {
+        p.posHistTimer = 0;
+        if (!p.posHistory) p.posHistory = [];
+        p.posHistory.push({ x: p.x, y: p.y });
+        if (p.posHistory.length > 10) p.posHistory.shift();
+      }
       for (const ab of p.abilities) {
         if (ab && ab.cd > 0) ab.cd = Math.max(0, ab.cd - dt);
       }
@@ -15064,7 +17614,7 @@
         }
       }
 
-      // Стрельба слезами или зарядка Brimstone
+      // Стрельба слезами или зарядка Термолуча
       const { sx, sy } = getShootInput();
       if (sx !== 0 || sy !== 0) {
         const slen = Math.hypot(sx, sy);
@@ -15101,7 +17651,7 @@
         const chargeTime =
           Math.max(
             0.28,
-            (p.brimstone === "short" ? 0.52 : 0.68) / (p.fireRate / 2.6),
+            ((p.brimstone === "short" ? 0.52 : 0.68) * (p.chargeMult || 1)) / (p.fireRate / 2.6),
           ) * (p.hasteTimer > 0 ? 0.8 : 1);
         if (sx !== 0 || sy !== 0) {
           const slen = Math.hypot(sx, sy);
@@ -15118,41 +17668,64 @@
           p.brimCharging = false;
           p.brimCharge = 0;
         }
-      } else if ((sx !== 0 || sy !== 0) && p.shootCd <= 0) {
-        const slen = Math.hypot(sx, sy);
-        const dx = sx / slen,
-          dy = sy / slen;
-        p.faceX = dx;
-        p.faceY = dy;
-        const cTierPf = this.getComboTier();
-        const comboFrP = cTierPf === 3 ? 1.26 : cTierPf === 2 ? 1.18 : cTierPf === 1 ? 1.1 : 1;
-        p.shootCd = (1 / (p.fireRate * comboFrP)) * (p.hasteTimer > 0 ? 0.8 : 1);
-        const baseA = Math.atan2(dy, dx);
-        const angles = getShotAngles(p.multiShot);
-        const sizeMult =
-          p.synergies && p.synergies.has("leviathan") ? 1.4 : 1;
-        for (const off of angles) {
-          const a = baseA + off;
-          this.tears.push({
-            x: p.x + Math.cos(a) * 14,
-            y: p.y + Math.sin(a) * 14,
-            vx: Math.cos(a) * p.tearSpeed + p.vx * 0.28,
-            vy: Math.sin(a) * p.tearSpeed + p.vy * 0.28,
-            r: p.tearSize * sizeMult,
-            baseR: p.tearSize * sizeMult,
-            life: 0.95,
-            maxLife: 0.95,
-            bounces: p.bouncing ? 2 : 0,
-            hitSet: new Set(),
-          });
+      } else {
+        if (p.flywheel) {
+          if (sx !== 0 || sy !== 0) {
+            p.flywheelSpin = Math.min(1, (p.flywheelSpin || 0) + dt * 0.48);
+          } else {
+            p.flywheelSpin = Math.max(0, (p.flywheelSpin || 0) - dt * 0.75);
+          }
         }
-        sfx.tear();
+        if ((sx !== 0 || sy !== 0) && p.shootCd <= 0) {
+          const slen = Math.hypot(sx, sy);
+          const dx = sx / slen,
+            dy = sy / slen;
+          p.faceX = dx;
+          p.faceY = dy;
+          const cTierPf = this.getComboTier();
+          const comboFrP = cTierPf === 3 ? 1.26 : cTierPf === 2 ? 1.18 : cTierPf === 1 ? 1.1 : 1;
+          const anchorFrP = p.anchorStance && Math.hypot(p.vx, p.vy) < 18 ? 1.35 : 1;
+          const flyFrP = p.flywheel ? 1 + (p.flywheelSpin || 0) * 0.65 : 1;
+          p.shootCd =
+            (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP)) *
+            (p.hasteTimer > 0 ? 0.8 : 1);
+          const baseA = Math.atan2(dy, dx);
+          const angles = getShotAngles(p.multiShot);
+          const sizeMult =
+            p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1;
+          const shortR = p.shortRange && !(p.synergies && p.synergies.has("prism_volley"));
+          const tLife = p.boomerang ? 1.25 : shortR ? 0.48 : 0.95;
+          const dynamoReady = p.dynamoBoots && (p.dynamoCharge || 0) >= 0.98;
+          if (dynamoReady) p.dynamoCharge = 0;
+          for (const off of angles) {
+            const a = baseA + off;
+            this.tears.push({
+              x: p.x + Math.cos(a) * 14,
+              y: p.y + Math.sin(a) * 14,
+              vx: Math.cos(a) * p.tearSpeed + p.vx * 0.28,
+              vy: Math.sin(a) * p.tearSpeed + p.vy * 0.28,
+              r: p.tearSize * sizeMult,
+              baseR: p.tearSize * sizeMult,
+              life: tLife,
+              maxLife: tLife,
+              bounces: p.glueRicochet ? 3 : p.bouncing ? 2 : 0,
+              glueBounce: !!p.glueRicochet,
+              boomerang: !!p.boomerang,
+              boomReturned: false,
+              forceCrit: dynamoReady,
+              color: dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : null,
+              hitSet: new Set(),
+            });
+          }
+          sfx.tear();
+        }
       }
 
       this.updateOrbitals(dt, room);
       this.updateTears(dt, room);
       this.updateBeams(dt, room);
       this.updateEnemyShots(dt, room);
+      this.updateHazards(dt, room);
       this.updateBombs(dt, room);
       this.updateEnemies(dt, room);
       this.updatePickupsAndPortals(dt, room);
@@ -15227,11 +17800,32 @@
       if (!actor) return 3.6;
       let dmg = actor.damage;
       if (actor.bloodOath && (actor.hp || 0) + (actor.soulHearts || 0) <= 4) {
-        dmg += 2.8;
+        dmg += 3.0;
+      }
+      if (actor.coinDamage) {
+        const coins = this.player ? this.player.coins || 0 : 0;
+        dmg += Math.min(5.6, coins * 0.16);
+      }
+      if (
+        actor.shrinkDmgPenalty &&
+        !(actor.synergies && actor.synergies.has("running_storm"))
+      ) {
+        dmg *= 0.78;
+      }
+      if (actor.anchorStance && Math.hypot(actor.vx || 0, actor.vy || 0) < 18) {
+        dmg *= 1.55;
+      }
+      if (
+        actor.manaOvercharge &&
+        (actor.maxMana || 100) > 0 &&
+        (actor.mana || 0) / (actor.maxMana || 100) >= 0.7
+      ) {
+        dmg *= 1.45;
       }
       if (actor.synergies) {
-        if (actor.synergies.has("bullet_hose")) dmg *= 1.35;
-        if (actor.synergies.has("leviathan")) dmg *= 1.25;
+        if (actor.synergies.has("barrage_calib")) dmg *= 1.4;
+        if (actor.synergies.has("ash_titan")) dmg *= 1.25;
+        if (actor.synergies.has("prism_volley")) dmg *= 1.25;
       }
       if (this.floorModId === "dark_pact") dmg *= 1.2;
       const tier = this.getComboTier();
@@ -15461,8 +18055,8 @@
 
     triggerExplosiveImpact(x, y, owner, baseDmg, room, allowCluster = true) {
       const hasCluster =
-        owner.synergies && owner.synergies.has("cluster_bomb");
-      const rad = hasCluster ? 105 : 80;
+        owner.synergies && owner.synergies.has("cluster_salvo");
+      const rad = hasCluster ? 110 : 80;
       this.shockwaves.push({
         x,
         y,
@@ -15612,7 +18206,7 @@
       const baseAngle = Math.atan2(dy, dx);
       const isFull = p.brimstone === "full";
       const sizeMult =
-        p.synergies && p.synergies.has("leviathan") ? 1.4 : 1;
+        p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1;
       const maxLen = isFull ? 1100 : 220;
       const width = (isFull ? 28 : 22) * sizeMult;
       const duration = isFull ? 0.56 : 0.44;
@@ -15687,15 +18281,25 @@
           { x: end.x, y: end.y },
         ];
         if (ricochet && end.hitWall && maxLen - end.dist > 45) {
-          const reflAngle =
-            end.hitWall === "X" ? Math.PI - angle : -angle;
-          const end2 = this.getBeamEnd(
-            end.x + Math.cos(reflAngle) * 4,
-            end.y + Math.sin(reflAngle) * 4,
-            reflAngle,
-            (maxLen - end.dist) * 0.72,
-          );
-          pts.push({ x: end2.x, y: end2.y });
+          let curX = end.x,
+            curY = end.y,
+            curA = angle,
+            rem = (maxLen - end.dist) * 0.78,
+            hitW = end.hitWall;
+          for (let bnc = 0; bnc < 2 && hitW && rem > 45; bnc++) {
+            curA = hitW === "X" ? Math.PI - curA : -curA;
+            const nxt = this.getBeamEnd(
+              curX + Math.cos(curA) * 4,
+              curY + Math.sin(curA) * 4,
+              curA,
+              rem,
+            );
+            pts.push({ x: nxt.x, y: nxt.y });
+            curX = nxt.x;
+            curY = nxt.y;
+            hitW = nxt.hitWall;
+            rem = (rem - nxt.dist) * 0.72;
+          }
         }
         return pts;
       }
@@ -15762,7 +18366,7 @@
         const ox = owner.x + Math.cos(b.angle) * 14;
         const oy = owner.y + Math.sin(b.angle) * 14;
         const canRicochet =
-          owner.synergies && owner.synergies.has("ricochet_laser");
+          owner.synergies && owner.synergies.has("amber_prism");
         const pts = this.computeBrimstonePath(
           ox,
           oy,
@@ -15792,12 +18396,12 @@
           const ddMult = owner.ddTimer > 0 ? 2 : 1;
           const effDmg = this.getEffectiveDamage(owner);
           const critMult =
-            owner.synergies && owner.synergies.has("crimson_reaper")
+            (owner.synergies && owner.synergies.has("crimson_reaper")
               ? 3.2
-              : 2.5;
+              : 2.5) + (owner.critBonusMult || 0);
           const comboTierB = this.getComboTier();
           const comboCritB = comboTierB === 3 ? 0.14 : comboTierB === 2 ? 0.06 : 0;
-          // Луч Brimstone также подрывает бочки Пепла (безопасный обход через снимок)
+          // Термолуч также подрывает бочки Пепла (безопасный обход через снимок)
           const obsSnap = room.obstacles.slice();
           for (let oi = obsSnap.length - 1; oi >= 0; oi--) {
             const o = obsSnap[oi];
@@ -15869,6 +18473,28 @@
               this.triggerChainLightning(e, owner, effDmg, room, true);
             }
           }
+          if (owner.beamBurst) {
+            const bRad = canRicochet ? 85 : 68;
+            if (Math.random() < 0.55) {
+              this.shockwaves.push({
+                x: end.x,
+                y: end.y,
+                r: 8,
+                maxR: bRad,
+                color: canRicochet ? "#f4a261" : "#ff9f1c",
+                life: 0.24,
+                maxLife: 0.24,
+              });
+            }
+            for (let j = room.enemies.length - 1; j >= 0; j--) {
+              const en = room.enemies[j];
+              if (en && Math.hypot(en.x - end.x, en.y - end.y) < bRad + en.r) {
+                en.burnTimer = Math.max(en.burnTimer || 0, 3.0);
+                if (canRicochet) en.slowTimer = Math.max(en.slowTimer || 0, 2.5);
+                this.damageEnemy(en, effDmg * 0.28 * ddMult, "#ff9f1c", false, owner);
+              }
+            }
+          }
           if (owner.explosive && Math.random() < 0.28) {
             this.triggerExplosiveImpact(
               end.x,
@@ -15931,16 +18557,48 @@
           }
         }
 
+        if (t.boomerang && !t.isSoulSpear && !t.isGhostTear) {
+          const halfL = (t.maxLife || 1.25) * 0.52;
+          if (t.life > halfL) {
+            const drag = Math.pow(0.18, dt);
+            t.vx *= drag;
+            t.vy *= drag;
+          } else {
+            if (!t.boomReturned) {
+              t.boomReturned = true;
+              t.hitSet.clear();
+            }
+            const retSpd =
+              shooter.synergies && shooter.synergies.has("blood_whirl")
+                ? 590
+                : 450;
+            const rdx = shooter.x - t.x;
+            const rdy = shooter.y - t.y;
+            const rd = Math.hypot(rdx, rdy) || 1;
+            t.vx += ((rdx / rd) * retSpd - t.vx) * Math.min(1, dt * 8);
+            t.vy += ((rdy / rd) * retSpd - t.vy) * Math.min(1, dt * 8);
+            if (rd < shooter.r + 12) t.life = 0;
+          }
+        }
+
         t.x += t.vx * dt;
         t.y += t.vy * dt;
 
         let dead = t.life <= 0;
         let hitEnemyObj = null;
+        const onGlueBounce = () => {
+          if (t.glueBounce) {
+            t.dmgMult = (t.dmgMult || 1) * 1.22;
+            t.r = Math.min(18, t.r * 1.08);
+            this.spawnParticles(t.x, t.y, "#f4a261", 6, 95);
+          }
+        };
         if (t.x - t.r < WALL_X || t.x + t.r > CANVAS_W - WALL_X) {
           if (t.bounces > 0 && !t.isSoulSpear) {
             t.vx *= -1;
             t.bounces--;
             t.x = clamp(t.x, WALL_X + t.r, CANVAS_W - WALL_X - t.r);
+            onGlueBounce();
           } else dead = true;
         }
         if (t.y - t.r < WALL_Y || t.y + t.r > CANVAS_H - WALL_Y) {
@@ -15948,6 +18606,7 @@
             t.vy *= -1;
             t.bounces--;
             t.y = clamp(t.y, WALL_Y + t.r, CANVAS_H - WALL_Y - t.r);
+            onGlueBounce();
           } else dead = true;
         }
         if (!dead && !t.isGhostTear) {
@@ -15986,6 +18645,7 @@
                 t.vx *= -1;
                 t.vy *= -1;
                 t.bounces--;
+                onGlueBounce();
               } else dead = true;
               break;
             }
@@ -15996,9 +18656,10 @@
           const ddMult = shooter.ddTimer > 0 ? 2 : 1;
           const effDmg = this.getEffectiveDamage(shooter);
           const critMult =
-            shooter.synergies && shooter.synergies.has("crimson_reaper")
+            (shooter.synergies && shooter.synergies.has("crimson_reaper")
               ? 3.2
-              : 2.5;
+              : 2.5) + (shooter.critBonusMult || 0);
+          const hasFate = shooter.synergies && shooter.synergies.has("fate_dice");
           for (let j = room.enemies.length - 1; j >= 0; j--) {
             const e = room.enemies[j];
             if (!e || t.hitSet.has(e) || e.jumpHeight > 22) continue;
@@ -16006,7 +18667,7 @@
               t.hitSet.add(e);
               hitEnemyObj = e;
               let dmg =
-                (t.isSoulSpear ? t.bonusDmg : effDmg) *
+                (t.isSoulSpear || t.useBonusDmg ? t.bonusDmg : effDmg) *
                 (t.isGhostTear ? 0.5 : 1) *
                 (t.dmgMult || 1) *
                 (t.growMult || 1) *
@@ -16020,25 +18681,29 @@
                 isCrit = true;
                 this.spawnParticles(e.x, e.y, "#72efdd", 14, 160);
                 this.addFloatText(e.x, e.y - e.r - 22, "КОНТРАТАКА!", "#72efdd");
-              } else if (Math.random() < shooter.critChance + comboCritT) {
+              } else if (t.forceCrit || Math.random() < shooter.critChance + comboCritT) {
                 dmg *= critMult;
                 isCrit = true;
+              } else if (!hasFate && shooter.dudChance > 0 && Math.random() < shooter.dudChance) {
+                dmg *= 0.5;
               }
-              if (shooter.desolator) e.armorBroken = true;
+              if (shooter.desolator || t.armorBreak) e.armorBroken = true;
               if (e.armorBroken) dmg *= 1.3;
-              if (shooter.skadi) e.slowTimer = 2.6;
-              if (shooter.pyro) e.burnTimer = 3.0;
-              if (shooter.poison) e.poisonTimer = 4.0;
+              if (shooter.skadi || t.slow || t.glueBounce) e.slowTimer = Math.max(e.slowTimer || 0, 2.6);
+              if (shooter.pyro || t.burn) e.burnTimer = Math.max(e.burnTimer || 0, 3.2);
+              if (shooter.poison || t.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
               this.damageEnemy(
                 e,
                 dmg,
-                t.isSoulSpear ? "#90e0ef" : isCrit ? "#ffbe0b" : "#fff",
+                t.color || (t.isSoulSpear ? "#90e0ef" : isCrit ? "#ffbe0b" : "#fff"),
                 isCrit,
+                shooter,
               );
 
               if (!e.immobile) {
                 const klen = Math.hypot(t.vx, t.vy) || 1;
-                const kb = e.isBoss ? 18 : 65;
+                const kbBase = t.knockback || (shooter.heavyKnockback ? 175 : 65);
+                const kb = e.isBoss ? Math.min(85, kbBase * 0.28) : kbBase;
                 e.vx += (t.vx / klen) * kb;
                 e.vy += (t.vy / klen) * kb;
               }
@@ -16046,7 +18711,7 @@
               this.triggerThermalShock(e, shooter, effDmg, room);
               this.triggerChainLightning(e, shooter, effDmg, room, false);
 
-              if (!shooter.piercing && !t.isSoulSpear) {
+              if (!shooter.piercing && !t.isSoulSpear && !t.piercing) {
                 dead = true;
                 break;
               }
@@ -16055,6 +18720,26 @@
         }
 
         if (dead) {
+          if (t.explodeOnEnd) {
+            const ex = t.explodeOnEnd;
+            this.shockwaves.push({
+              x: t.x,
+              y: t.y,
+              r: 10,
+              maxR: ex.r,
+              color: ex.color || "#ff7b00",
+              life: 0.32,
+              maxLife: 0.32,
+            });
+            this.spawnParticles(t.x, t.y, ex.color || "#ff7b00", 16, 150);
+            for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+              const en = room.enemies[ei];
+              if (en && Math.hypot(en.x - t.x, en.y - t.y) < ex.r + en.r) {
+                en.burnTimer = Math.max(en.burnTimer || 0, 3.5);
+                this.damageEnemy(en, ex.dmg, ex.color || "#ff7b00", false);
+              }
+            }
+          }
           if (shooter.explosive && !t.isSplit && !t.isGhostTear) {
             this.triggerExplosiveImpact(
               t.x,
@@ -16091,13 +18776,30 @@
       }
     }
 
-    damageEnemy(e, dmg, color = "#fff", isCrit = false) {
-      if (!e || e.hp <= 0) return;
+    damageEnemy(e, dmg, color = "#fff", isCrit = false, attacker = null) {
+      if (!e || e.hp <= 0 || (e.burrowed || 0) > 0) return;
       if (e.champion === "armored" && !e.armorBroken && !isCrit) {
         dmg *= 0.75;
       }
       e.hp -= dmg;
       e.hitFlash = 0.1;
+      const execOwner = attacker || this.player;
+      if (e.hp > 0 && execOwner && execOwner.executeThresh > 0) {
+        const hasFate =
+          execOwner.synergies && execOwner.synergies.has("fate_dice");
+        const lim = e.isBoss
+          ? hasFate
+            ? 0.16
+            : 0.12
+          : hasFate
+            ? 0.3
+            : execOwner.executeThresh;
+        if (e.hp / (e.maxHp || 1) <= lim) {
+          e.hp = 0;
+          this.spawnParticles(e.x, e.y, "#ff2a5f", 16, 170);
+          this.addFloatText(e.x, e.y - e.r - 12, "КАЗНЬ!", "#ff2a5f");
+        }
+      }
       if (isCrit) {
         sfx.crit();
         this.addFloatText(
@@ -16210,11 +18912,25 @@
       for (const pl of this.getLivingPlayers()) {
         if (!pl.vampire) continue;
         pl.vampCounter = (pl.vampCounter || 0) + 1;
-        if (pl.vampCounter >= 8) {
+        const needKills = pl.leechEnhanced ? 8 : 10;
+        if (pl.vampCounter >= needKills) {
           pl.vampCounter = 0;
-          if (pl.maxHp > 0 && pl.hp < pl.maxHp) pl.hp++;
-          else pl.soulHearts++;
-          this.addFloatText(pl.x, pl.y - 24, "+ВАМПИРИЗМ", "#ff4d6d");
+          const healAmt =
+            pl.synergies && pl.synergies.has("blood_whirl") ? 2 : 1;
+          if (pl.maxHp > 0) {
+            if (pl.hp < pl.maxHp) {
+              pl.hp = Math.min(pl.maxHp, pl.hp + healAmt);
+              this.addFloatText(pl.x, pl.y - 24, "+ПИЯВКА", "#ff4d6d");
+            } else if ((pl.soulHearts || 0) < 4 && Math.random() < 0.25) {
+              if (addSoulHearts(pl, 1) > 0) {
+                this.addFloatText(pl.x, pl.y - 24, "+0.5 ДУШИ", "#4cc9f0");
+              }
+            }
+          } else {
+            if (addSoulHearts(pl, healAmt) > 0) {
+              this.addFloatText(pl.x, pl.y - 24, "+ПИЯВКА", "#4cc9f0");
+            }
+          }
         }
       }
 
@@ -16222,11 +18938,19 @@
       if (trialsProfile.totalKills >= 150) {
         unlockFeat("slayer_150", this.runUnlocks);
       }
+      const hasGoldFever = this.getLivingPlayers().some(
+        (pl) => pl.synergies && pl.synergies.has("golden_fever"),
+      );
+      const greedCoinMult =
+        this.activePacts && this.activePacts.has("greed") ? 0.5 : 1;
       const coinChance =
-        0.28 +
-        this.player.coinBonus +
-        (this.floorModId === "gold_rush" ? 0.22 : 0);
-      if (!e.isBoss && Math.random() < coinChance) {
+        (0.11 +
+          (e.champion ? 0.1 : 0) +
+          this.player.coinBonus +
+          (hasGoldFever ? 0.14 : 0) +
+          (this.floorModId === "gold_rush" ? 0.12 : 0)) *
+        greedCoinMult;
+      if (!e.isBoss && this.player.coins < MAX_COINS && Math.random() < coinChance) {
         addSafePickup(room, { kind: "coin", x: e.x, y: e.y });
       }
 
@@ -16301,14 +19025,29 @@
               : "Путь на следующий этаж открыт",
             "#ffd166",
           );
-          const reward = pickRandomItem(this);
-          room.pedestals.push({
-            x: CANVAS_W / 2 - 90,
-            y: CANVAS_H / 2 + 10,
-            item: reward,
-            price: 0,
-            taken: false,
-          });
+          // Очищаем оставшиеся зоны и лазеры поверженного босса
+          this.hazards = [];
+          if (Math.random() < 0.25) {
+            const reward = pickRandomItem(this, "boss");
+            room.pedestals.push({
+              x: CANVAS_W / 2 - 90,
+              y: CANVAS_H / 2 + 10,
+              item: reward,
+              price: 0,
+              taken: false,
+            });
+          } else {
+            addSafePickup(room, {
+              kind: "chest_wood",
+              x: CANVAS_W / 2 - 90,
+              y: CANVAS_H / 2 + 10,
+            });
+            addSafePickup(room, {
+              kind: Math.random() < 0.55 ? "soul_heart" : "heart",
+              x: CANVAS_W / 2 - 35,
+              y: CANVAS_H / 2 + 42,
+            });
+          }
           room.trapdoor = {
             x: CANVAS_W / 2 + 110,
             y: CANVAS_H / 2 + 10,
@@ -16326,16 +19065,16 @@
             trialsProfile.flawlessBosses =
               (trialsProfile.flawlessBosses || 0) + 1;
             unlockFeat("flawless_boss", this.runUnlocks);
-            this.player.coins += 3;
-            this.gainSouls(30);
+            addCoins(this.player, 2);
+            this.gainSouls(25);
             addSafePickup(room, { kind: "soul_heart", x: CANVAS_W / 2, y: CANVAS_H / 2 - 58 });
-            this.addFloatText(CANVAS_W / 2, CANVAS_H / 2 - 80, "БЕЗУПРЕЧНЫЙ БОСС! +3$ +ДУША", "#72efdd");
+            this.addFloatText(CANVAS_W / 2, CANVAS_H / 2 - 80, "БЕЗУПРЕЧНЫЙ БОСС! +2$ +ДУША", "#72efdd");
           }
 
           if (this.floorIndex >= FLOOR_THEMES.length - 1) {
             const secretUnlocked =
               this.secretsFound > 0 ||
-              this.ownedItems.size >= 6 ||
+              this.ownedItems.size >= 5 ||
               this.player.aegis;
             const portals = ["mother", "gwyn", "ancient"];
             if (secretUnlocked) portals.push("delirium");
@@ -16356,7 +19095,7 @@
           sfx.item();
           trialsProfile.cryptsCleared = (trialsProfile.cryptsCleared || 0) + 1;
           unlockFeat("crypt_1", this.runUnlocks);
-          const reward = pickRandomItem(this);
+          const reward = pickRandomItem(this, "crypt");
           room.pedestals.push({
             x: CANVAS_W / 2 - 60,
             y: CANVAS_H / 2 + 10,
@@ -16365,20 +19104,20 @@
             taken: false,
           });
           addSafePickup(room, {
-            kind: "chest_gold",
+            kind: "chest_wood",
             x: CANVAS_W / 2 + 75,
             y: CANVAS_H / 2 + 12,
           });
           this.showBanner(
             "СКЛЕП ЭЛИТЫ ЗАЧИЩЕН!",
-            "Трофей: редкий артефакт и золотой сундук",
+            "Трофей: ценный артефакт и сундук",
             "#e879f9",
           );
         } else if (room.altar && room.altar.kind === "challenge" && room.altar.state === "active") {
           room.altar.state = "done";
           this.shake(9, 0.28);
           sfx.item();
-          const reward = pickRandomItem(this);
+          const reward = pickRandomItem(this, "altar");
           room.pedestals.push({
             x: CANVAS_W / 2,
             y: CANVAS_H / 2 + 24,
@@ -16393,42 +19132,55 @@
             y: CANVAS_H / 2 + 28,
           });
           addSafePickup(room, {
-            kind: "chest_gold",
+            kind: "chest_wood",
             x: CANVAS_W / 2 + 95,
             y: CANVAS_H / 2 + 28,
           });
           this.showBanner(
             "ИСПЫТАНИЕ ПРОЙДЕНО!",
-            "Алтарь одарил тебя артефактом и золотым сундуком",
+            "Алтарь одарил тебя артефактом, руной и сундуком",
             "#ffd166",
           );
         } else {
           const flawless = !this.roomDamageTaken;
           const cx = CANVAS_W / 2,
             cy = CANVAS_H / 2;
-          if (this.floorModId === "blood_moon") {
-            this.player.coins += 1;
+          if (this.floorModId === "blood_moon" && Math.random() < 0.5) {
+            addCoins(this.player, 1);
           }
           if (flawless) {
-            this.player.coins += 2;
-            this.gainSouls(15);
-            this.addFloatText(this.player.x, this.player.y - 34, "БЕЗУПРЕЧНО! +2$ +15 ДУШ", "#72efdd");
+            const gotCoin = Math.random() < 0.5 ? addCoins(this.player, 1) : 0;
+            this.gainSouls(10);
+            this.addFloatText(
+              this.player.x,
+              this.player.y - 34,
+              gotCoin > 0 ? "БЕЗУПРЕЧНО! +1$ +10 ДУШ" : "БЕЗУПРЕЧНО! +10 ДУШ",
+              "#72efdd",
+            );
           }
-          const chestBoost = this.floorModId === "champion_call" ? 0.12 : 0;
+          // Сбалансированная таблица добычи (~38% обычных комнат и ~26% безупречных — без награды)
+          const champBonus = this.floorModId === "champion_call" ? 0.03 : 0;
           const roll = Math.random();
-          if (roll < (flawless ? 0.2 : 0.1) + chestBoost * 0.5) {
+          const tGold = (flawless ? 0.06 : 0.035) + champBonus;
+          const tWood = tGold + (flawless ? 0.14 : 0.11) + champBonus;
+          const tCoin = tWood + 0.14;
+          const tHeart = tCoin + 0.13;
+          const tBomb = tHeart + 0.07;
+          const tSoul = tBomb + (flawless ? 0.06 : 0.045);
+          const tRune = tSoul + 0.045;
+          if (roll < tGold) {
             addSafePickup(room, { kind: "chest_gold", x: cx, y: cy });
-          } else if (roll < (flawless ? 0.44 : 0.32)) {
+          } else if (roll < tWood) {
             addSafePickup(room, { kind: "chest_wood", x: cx, y: cy });
-          } else if (roll < 0.56) {
+          } else if (roll < tCoin) {
             addSafePickup(room, { kind: "coin", x: cx, y: cy });
-          } else if (roll < 0.72) {
+          } else if (roll < tHeart) {
             addSafePickup(room, { kind: "heart", x: cx, y: cy });
-          } else if (roll < 0.82) {
+          } else if (roll < tBomb) {
             addSafePickup(room, { kind: "bomb", x: cx, y: cy });
-          } else if (roll < 0.9) {
+          } else if (roll < tSoul) {
             addSafePickup(room, { kind: "soul_heart", x: cx, y: cy });
-          } else {
+          } else if (roll < tRune) {
             const runes = ["rune_dd", "rune_haste", "rune_regen"];
             addSafePickup(room, {
               kind: runes[randInt(0, 2)],
@@ -16443,23 +19195,129 @@
     updateEnemyShots(dt, room) {
       const living = this.getLivingPlayers();
       const slowFactor = living.some((pl) => pl.slowShots) ? 0.75 : 1.0;
+      const furySpd =
+        this.activePacts && this.activePacts.has("fury") ? 1.22 : 1.0;
+      const titanDmg =
+        this.activePacts && this.activePacts.has("titan") ? 2 : 1;
       const floorSpd = 1 + Math.min(0.42, this.floorIndex * 0.08);
-      const effDt = dt * slowFactor * floorSpd;
+      const effDt = dt * slowFactor * floorSpd * furySpd;
       const snap = this.enemyShots.slice();
       for (let i = snap.length - 1; i >= 0; i--) {
         const s = snap[i];
         if (!s || !this.enemyShots.includes(s)) continue;
+        s.age = (s.age || 0) + dt;
         s.life -= dt;
+
+        // Зависание и перенацеливание в ближайшего игрока
+        if (s.retargetAt && !s._retargeted) {
+          if (s.age >= s.retargetAt) {
+            s._retargeted = true;
+            const ht = this.getTargetPlayer(s.x, s.y);
+            const dx = ht.x - s.x,
+              dy = ht.y - s.y;
+            const d = Math.hypot(dx, dy) || 1;
+            const sp = s.retargetSpeed || 335;
+            s.vx = (dx / d) * sp;
+            s.vy = (dy / d) * sp;
+            this.spawnParticles(s.x, s.y, s.color || "#ffd166", 6, 90);
+          } else {
+            s.vx *= Math.pow(0.08, dt);
+            s.vy *= Math.pow(0.08, dt);
+          }
+        }
+
+        // Бумеранг (разворот в полёте)
+        if (s.boomAt && !s._boomed && s.age >= s.boomAt) {
+          s._boomed = true;
+          s.vx = -s.vx * 1.1;
+          s.vy = -s.vy * 1.1;
+        }
+
+        // Дуговой полёт
+        if (s.curve) {
+          const ca = s.curve * effDt;
+          const cos = Math.cos(ca),
+            sin = Math.sin(ca);
+          const nvx = s.vx * cos - s.vy * sin;
+          const nvy = s.vx * sin + s.vy * cos;
+          s.vx = nvx;
+          s.vy = nvy;
+        }
+
+        // Ускорение / замедление
+        if (s.accel) {
+          const mul = Math.max(0.25, 1 + s.accel * effDt);
+          s.vx *= mul;
+          s.vy *= mul;
+          const spdNow = Math.hypot(s.vx, s.vy);
+          if (spdNow > 460) {
+            s.vx = (s.vx / spdNow) * 460;
+            s.vy = (s.vy / spdNow) * 460;
+          }
+        }
+
         if (s.homing) {
           const ht = this.getTargetPlayer(s.x, s.y);
           const dx = ht.x - s.x,
             dy = ht.y - s.y;
           const d = Math.hypot(dx, dy) || 1;
-          s.vx += (dx / d) * 260 * effDt;
-          s.vy += (dy / d) * 260 * effDt;
+          s.vx += (dx / d) * 250 * effDt;
+          s.vy += (dy / d) * 250 * effDt;
         }
+
+        // Раскол в полёте на осколки
+        if (s.splitAt && !s._splitDone && s.age >= s.splitAt) {
+          s._splitDone = true;
+          const cnt = s.splitCount || 4;
+          const sp = s.splitSpeed || 245;
+          const off = s.splitOffset || 0;
+          for (let k = 0; k < cnt; k++) {
+            const a = off + (Math.PI * 2 * k) / cnt;
+            this.enemyShots.push({
+              x: s.x,
+              y: s.y,
+              vx: Math.cos(a) * sp,
+              vy: Math.sin(a) * sp,
+              r: Math.max(6, (s.r || 8) - 1.5),
+              color: s.splitColor || s.color,
+              shape: s.splitShape || s.shape || null,
+              life: 2.2,
+              fromBoss: !!s.fromBoss,
+            });
+          }
+          this.spawnParticles(s.x, s.y, s.color || "#fff", 8, 100);
+          s.life = 0;
+        }
+
         s.x += s.vx * effDt;
         s.y += s.vy * effDt;
+
+        // Рикошет от стен комнаты
+        if (s.bounces > 0) {
+          let bounced = false;
+          if (s.x < WALL_X + s.r) {
+            s.x = WALL_X + s.r;
+            s.vx = Math.abs(s.vx);
+            bounced = true;
+          } else if (s.x > CANVAS_W - WALL_X - s.r) {
+            s.x = CANVAS_W - WALL_X - s.r;
+            s.vx = -Math.abs(s.vx);
+            bounced = true;
+          }
+          if (s.y < WALL_Y + s.r) {
+            s.y = WALL_Y + s.r;
+            s.vy = Math.abs(s.vy);
+            bounced = true;
+          } else if (s.y > CANVAS_H - WALL_Y - s.r) {
+            s.y = CANVAS_H - WALL_Y - s.r;
+            s.vy = -Math.abs(s.vy);
+            bounced = true;
+          }
+          if (bounced) {
+            s.bounces--;
+            this.spawnParticles(s.x, s.y, s.color || "#ffd166", 4, 70);
+          }
+        }
 
         let dead =
           s.life <= 0 ||
@@ -16503,9 +19361,10 @@
                   dead = true;
                 }
               } else {
+                const hitDmg = s.fromBoss ? titanDmg : 1;
                 if (pl.slot === 0)
-                  this.hurtPlayer(1, "Сражён вражеским снарядом");
-                else this.hurtRemotePlayer(pl, 1);
+                  this.hurtPlayer(hitDmg, "Сражён вражеским снарядом");
+                else this.hurtRemotePlayer(pl, hitDmg);
                 dead = true;
               }
               if (dead) break;
@@ -16516,6 +19375,136 @@
         if (dead) {
           const curIdx = this.enemyShots.indexOf(s);
           if (curIdx !== -1) this.enemyShots.splice(curIdx, 1);
+        }
+      }
+    }
+
+    updateHazards(dt, room) {
+      if (!this.hazards || this.hazards.length === 0) return;
+      const living = this.getLivingPlayers();
+      const titanDmg =
+        this.activePacts && this.activePacts.has("titan") ? 2 : 1;
+
+      for (let i = this.hazards.length - 1; i >= 0; i--) {
+        const hz = this.hazards[i];
+        if (!hz) continue;
+
+        if (hz.kind === "pull") {
+          hz.active = (hz.active || 0) - dt;
+          if (hz.followOwner && hz.owner && hz.owner.hp > 0) {
+            hz.x = hz.owner.x;
+            hz.y = hz.owner.y;
+          }
+          for (const pl of living) {
+            if (pl.rollTimer > 0 || pl.bkbTimer > 0) continue;
+            const dx = hz.x - pl.x,
+              dy = hz.y - pl.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 14 && d < (hz.r || 220)) {
+              const strength = (hz.force || 150) * (1 - d / ((hz.r || 220) * 1.15));
+              pl.x = clamp(pl.x + (dx / d) * strength * dt, WALL_X + pl.r, CANVAS_W - WALL_X - pl.r);
+              pl.y = clamp(pl.y + (dy / d) * strength * dt, WALL_Y + pl.r, CANVAS_H - WALL_Y - pl.r);
+              if (!pl.flying) pushOutOfObstacles(pl, room);
+            }
+          }
+          if (hz.active <= 0) {
+            this.hazards.splice(i, 1);
+          }
+          continue;
+        }
+
+        if (hz.kind === "zone") {
+          if (hz.timer > 0) {
+            hz.timer -= dt;
+            if (hz.timer <= 0) {
+              hz.timer = 0;
+              sfx.bombExplode();
+              this.spawnParticles(hz.x, hz.y, hz.color || "#ff4d6d", 14, 150);
+              this.shockwaves.push({
+                x: hz.x,
+                y: hz.y,
+                r: 10,
+                maxR: (hz.r || 50) * 1.15,
+                color: hz.color || "#ff4d6d",
+                life: 0.28,
+                maxLife: 0.28,
+              });
+              if (hz.burstCount > 0) {
+                const off = hz.burstOffset || 0;
+                for (let k = 0; k < hz.burstCount; k++) {
+                  const a = off + (Math.PI * 2 * k) / hz.burstCount;
+                  this.enemyShots.push({
+                    x: hz.x,
+                    y: hz.y,
+                    vx: Math.cos(a) * (hz.burstSpeed || 240),
+                    vy: Math.sin(a) * (hz.burstSpeed || 240),
+                    r: 7.5,
+                    color: hz.color || "#ff7b00",
+                    life: 2.3,
+                    fromBoss: true,
+                  });
+                }
+              }
+            }
+          } else {
+            hz.active -= dt;
+            for (const pl of living) {
+              if (pl.bkbTimer > 0 || pl.rollTimer > 0 || this.roomGraceTimer > 0) continue;
+              if (hz.puddle && pl.flying) continue;
+              if (Math.hypot(pl.x - hz.x, pl.y - hz.y) < (hz.r || 48) + pl.r * 0.45) {
+                const dmg = hz.fromBoss ? titanDmg : 1;
+                if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Попал в опасную зону босса");
+                else this.hurtRemotePlayer(pl, dmg);
+              }
+            }
+            if (hz.active <= 0) {
+              this.hazards.splice(i, 1);
+            }
+          }
+          continue;
+        }
+
+        if (hz.kind === "beam") {
+          if (hz.followOwner) {
+            if (!hz.owner || hz.owner.hp <= 0 || !room.enemies.includes(hz.owner)) {
+              this.hazards.splice(i, 1);
+              continue;
+            }
+            hz.x = hz.owner.x;
+            hz.y = hz.owner.y;
+          }
+          if (hz.timer > 0) {
+            hz.timer -= dt;
+            if (hz.timer <= 0) {
+              hz.timer = 0;
+              sfx.brimstone();
+              this.shake(6, 0.18);
+            }
+          } else {
+            hz.active -= dt;
+            if (hz.rotSpeed) hz.angle += hz.rotSpeed * dt;
+            const len = hz.len || 680;
+            const x2 = hz.x + Math.cos(hz.angle) * len;
+            const y2 = hz.y + Math.sin(hz.angle) * len;
+            const halfW = (hz.w || 22) * 0.5;
+            for (const pl of living) {
+              if (pl.bkbTimer > 0 || pl.rollTimer > 0 || this.roomGraceTimer > 0) continue;
+              const abx = x2 - hz.x,
+                aby = y2 - hz.y;
+              const lenSq = abx * abx + aby * aby || 1;
+              const proj = clamp(((pl.x - hz.x) * abx + (pl.y - hz.y) * aby) / lenSq, 0, 1);
+              const cx = hz.x + abx * proj;
+              const cy = hz.y + aby * proj;
+              if (Math.hypot(pl.x - cx, pl.y - cy) < halfW + pl.r * 0.72) {
+                const dmg = hz.fromBoss ? titanDmg : 1;
+                if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Испепелён лучом босса");
+                else this.hurtRemotePlayer(pl, dmg);
+              }
+            }
+            if (hz.active <= 0) {
+              this.hazards.splice(i, 1);
+            }
+          }
         }
       }
     }
@@ -17016,16 +20005,18 @@
         }
 
         for (const pl of living) {
-          if (pl.rollTimer > 0 || a.bossStyle === "ancient") continue;
+          if (pl.rollTimer > 0 || a.bossStyle === "ancient" || (a.burrowed || 0) > 0) continue;
           const dx = a.x - pl.x;
           const dy = a.y - pl.y;
           const dist = Math.hypot(dx, dy) || 0.001;
           const minDist = a.r + pl.r;
           if (dist < minDist) {
             if (this.roomGraceTimer <= 0) {
+              const contactDmg =
+                a.isBoss && this.activePacts && this.activePacts.has("titan") ? 2 : 1;
               if (pl.slot === 0)
-                this.hurtPlayer(1, `Повержен врагом: ${a.name || a.kind}`);
-              else this.hurtRemotePlayer(pl, 1);
+                this.hurtPlayer(contactDmg, `Повержен врагом: ${a.name || a.kind}`);
+              else this.hurtRemotePlayer(pl, contactDmg);
             }
             const overlap = minDist - dist;
             a.x = clamp(
@@ -17044,142 +20035,578 @@
       }
     }
 
-    updateBossAI(b, dt, dx, dy, dist, slowMult, room, smart, target) {
-      const p = target || this.player;
+    pickBossAttack(b, total = 5) {
+      if (!Array.isArray(b.attackBag) || b.attackBag.length === 0) {
+        const bag = Array.from({ length: total }, (_, idx) => idx);
+        for (let i = bag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [bag[i], bag[j]] = [bag[j], bag[i]];
+        }
+        if (bag.length > 1 && bag[bag.length - 1] === b.lastAttack) {
+          [bag[bag.length - 1], bag[0]] = [bag[0], bag[bag.length - 1]];
+        }
+        b.attackBag = bag;
+      }
+      const next = b.attackBag.pop();
+      b.lastAttack = next;
+      b.attackIndex = next;
+      return next;
+    }
 
-      // Переход в Фазу II (Ярость) при <50% HP
+    spawnBossShot(opts) {
+      this.enemyShots.push({
+        x: opts.x,
+        y: opts.y,
+        vx: opts.vx || 0,
+        vy: opts.vy || 0,
+        r: opts.r || 8,
+        color: opts.color || "#ff4d6d",
+        shape: opts.shape || null,
+        life: opts.life || 2.8,
+        homing: !!opts.homing,
+        bounces: opts.bounces || 0,
+        curve: opts.curve || 0,
+        accel: opts.accel || 0,
+        boomAt: opts.boomAt || 0,
+        retargetAt: opts.retargetAt || 0,
+        retargetSpeed: opts.retargetSpeed || 335,
+        splitAt: opts.splitAt || 0,
+        splitCount: opts.splitCount || 0,
+        splitSpeed: opts.splitSpeed || 240,
+        splitOffset: opts.splitOffset || 0,
+        splitColor: opts.splitColor || null,
+        splitShape: opts.splitShape || null,
+        fromBoss: true,
+      });
+    }
+
+    spawnBossZone(opts) {
+      const x = clamp(opts.x, WALL_X + 36, CANVAS_W - WALL_X - 36);
+      const y = clamp(opts.y, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
+      const t = opts.timer ?? 0.78;
+      const a = opts.active ?? (opts.puddle ? 3.2 : 0.28);
+      this.hazards.push({
+        kind: "zone",
+        x,
+        y,
+        r: opts.r || 50,
+        timer: t,
+        maxTimer: t,
+        active: a,
+        maxActive: a,
+        puddle: !!opts.puddle,
+        color: opts.color || "#ff4d6d",
+        burstCount: opts.burstCount || 0,
+        burstSpeed: opts.burstSpeed || 240,
+        burstOffset: opts.burstOffset || 0,
+        cause: opts.cause || "Попал в атаку босса",
+        fromBoss: true,
+      });
+    }
+
+    spawnBossBeam(opts) {
+      const t = opts.timer ?? 0.7;
+      const a = opts.active ?? 0.95;
+      this.hazards.push({
+        kind: "beam",
+        x: opts.x,
+        y: opts.y,
+        angle: opts.angle || 0,
+        rotSpeed: opts.rotSpeed || 0,
+        len: opts.len || 740,
+        w: opts.w || 22,
+        timer: t,
+        maxTimer: t,
+        active: a,
+        maxActive: a,
+        color: opts.color || "#ff4d6d",
+        followOwner: !!opts.followOwner,
+        owner: opts.owner || null,
+        cause: opts.cause || "Испепелён лучом босса",
+        fromBoss: true,
+      });
+    }
+
+    spawnBossPull(opts) {
+      this.hazards.push({
+        kind: "pull",
+        x: opts.x,
+        y: opts.y,
+        r: opts.r || 240,
+        force: opts.force ?? 170,
+        active: opts.active || 1.6,
+        maxActive: opts.active || 1.6,
+        color: opts.color || "#c77dff",
+        followOwner: !!opts.followOwner,
+        owner: opts.owner || null,
+      });
+    }
+
+    triggerBossPhase2(b, ringColor = "#ff4d6d") {
       const p2Thresh =
-        this.activePacts && this.activePacts.has("titan") ? 0.65 : 0.5;
-      if (!b.phase2 && b.hp <= b.maxHp * p2Thresh) {
-        b.phase2 = true;
-        b.speed *= 1.22;
-        this.shake(12, 0.35);
-        sfx.bkb();
-        this.shockwaves.push({
+        this.activePacts && this.activePacts.has("titan") ? 0.7 : 0.5;
+      if (b.phase2 || b.hp > b.maxHp * p2Thresh) return;
+      b.phase2 = true;
+      b.speed *= 1.18;
+      this.shake(13, 0.36);
+      sfx.bkb();
+      this.shockwaves.push({
+        x: b.x,
+        y: b.y,
+        r: 16,
+        maxR: 240,
+        color: ringColor,
+        life: 0.42,
+        maxLife: 0.42,
+      });
+      this.spawnParticles(b.x, b.y, ringColor, 30, 210);
+      this.addFloatText(b.x, b.y - b.r - 12, "ФАЗА II: ЯРОСТЬ!", ringColor);
+      for (let k = 0; k < 12; k++) {
+        const a = (Math.PI * 2 * k) / 12;
+        this.spawnBossShot({
           x: b.x,
           y: b.y,
-          r: 16,
-          maxR: 220,
-          color: "#ff4d6d",
-          life: 0.4,
-          maxLife: 0.4,
+          vx: Math.cos(a) * 230,
+          vy: Math.sin(a) * 230,
+          r: 8,
+          color: ringColor,
+          life: 2.5,
         });
-        this.spawnParticles(b.x, b.y, "#ff4d6d", 28, 200);
-        this.addFloatText(
-          b.x,
-          b.y - b.r - 12,
-          "ФАЗА II: ЯРОСТЬ!",
-          "#ff4d6d",
-        );
-        for (let k = 0; k < 14; k++) {
-          const a = (Math.PI * 2 * k) / 14;
-          this.enemyShots.push({
+      }
+    }
+
+    tickBossActiveAction(b, dt, p, room, slowMult) {
+      if (!b.actType) return false;
+      b.actTimer -= dt;
+      const d = b.actData || {};
+
+      if (b.actType === "burrow") {
+        // Обсидиановый Бурильщик: подкоп под землю и выныривание под игроком
+        if (b.actStep === 0) {
+          b.burrowed = Math.max(0.05, b.actTimer);
+          const dx = p.x - b.x,
+            dy = p.y - b.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const spd = (b.phase2 ? 275 : 230) * slowMult;
+          b.vx = (dx / dist) * spd;
+          b.vy = (dy / dist) * spd;
+          if (Math.random() < dt * 16) {
+            this.spawnParticles(b.x, b.y, "#a68a64", 2, 70);
+          }
+          if (b.actTimer <= 0) {
+            b.actStep = 1;
+            b.actTimer = 0.55;
+            b.burrowed = 0.55;
+            b.vx = 0;
+            b.vy = 0;
+            this.spawnBossZone({
+              x: b.x,
+              y: b.y,
+              r: 68,
+              timer: 0.52,
+              active: 0.25,
+              color: "#ff7b00",
+              cause: "Протаранен буром из-под земли",
+            });
+          }
+        } else {
+          b.burrowed = Math.max(0.05, b.actTimer);
+          b.vx = 0;
+          b.vy = 0;
+          if (b.actTimer <= 0) {
+            b.burrowed = 0;
+            b.actType = null;
+            pushOutOfObstacles(b, room);
+            this.shake(12, 0.28);
+            sfx.bombExplode();
+            const cnt = b.phase2 ? 12 : 8;
+            for (let k = 0; k < cnt; k++) {
+              const a = (Math.PI * 2 * k) / cnt;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * 265,
+                vy: Math.sin(a) * 265,
+                r: 8.5,
+                color: "#f4a261",
+                shape: "box",
+                life: 2.5,
+              });
+            }
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "drill_drift") {
+        // Бурильщик: таранный дрифт с отскоком от стен и боковыми осколками
+        b.vx = d.dx * d.spd * slowMult;
+        b.vy = d.dy * d.spd * slowMult;
+        d.emit = (d.emit || 0) - dt;
+        if (d.emit <= 0) {
+          d.emit = 0.14;
+          const perp = Math.atan2(d.dy, d.dx) + Math.PI / 2;
+          for (const s of [-1, 1]) {
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(perp) * 185 * s,
+              vy: Math.sin(perp) * 185 * s,
+              r: 7.5,
+              color: "#ff9f1c",
+              shape: "box",
+              life: 2.0,
+            });
+          }
+        }
+        if (b.x <= WALL_X + b.r + 4 || b.x >= CANVAS_W - WALL_X - b.r - 4) {
+          d.dx = -d.dx;
+          this.shake(8, 0.18);
+          sfx.hit();
+        }
+        if (b.y <= WALL_Y + b.r + 4 || b.y >= CANVAS_H - WALL_Y - b.r - 4) {
+          d.dy = -d.dy;
+          this.shake(8, 0.18);
+          sfx.hit();
+        }
+        if (b.actTimer <= 0) {
+          b.actType = null;
+          b.vx *= 0.3;
+          b.vy *= 0.3;
+        }
+        return true;
+      }
+
+      if (b.actType === "step_zones") {
+        // Серия последовательных зон (камнепад, кислотные лужи, коконы)
+        b.vx *= 0.86;
+        b.vy *= 0.86;
+        if (b.actTimer <= 0) {
+          const item = d.list && d.list[b.actStep];
+          if (item) {
+            this.spawnBossZone(item);
+            sfx.hit();
+          }
+          b.actStep++;
+          if (!d.list || b.actStep >= d.list.length) {
+            b.actType = null;
+          } else {
+            b.actTimer = d.interval || 0.22;
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "pillar_chase") {
+        // Цепочка зон под ногами игрока
+        b.vx *= 0.9;
+        b.vy *= 0.9;
+        if (b.actTimer <= 0) {
+          this.spawnBossZone({
+            x: p.x + p.vx * 0.22,
+            y: p.y + p.vy * 0.22,
+            r: d.r || 50,
+            timer: d.warn || 0.62,
+            active: d.active || 0.26,
+            puddle: !!d.puddle,
+            color: d.color || "#f5c451",
+            burstCount: d.burstCount || 0,
+            burstSpeed: d.burstSpeed || 225,
+            cause: d.cause || "Накрыт ударом сверху",
+          });
+          b.actStep++;
+          if (b.actStep >= (d.count || 5)) {
+            b.actType = null;
+          } else {
+            b.actTimer = d.interval || 0.32;
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "double_blink") {
+        // Серия блинков на фланги с залпом после каждого
+        b.vx = 0;
+        b.vy = 0;
+        if (b.actTimer <= 0) {
+          this.spawnParticles(b.x, b.y, d.color || "#72efdd", 18, 150);
+          const ang = Math.atan2(p.y - b.y, p.x - b.x) + (b.actStep % 2 === 0 ? 1.5 : -1.5);
+          b.x = clamp(p.x + Math.cos(ang) * 205, WALL_X + b.r + 16, CANVAS_W - WALL_X - b.r - 16);
+          b.y = clamp(p.y + Math.sin(ang) * 165, WALL_Y + b.r + 16, CANVAS_H - WALL_Y - b.r - 16);
+          pushOutOfObstacles(b, room);
+          this.shockwaves.push({
             x: b.x,
             y: b.y,
-            vx: Math.cos(a) * 235,
-            vy: Math.sin(a) * 235,
-            r: 8,
-            color: "#ff4d6d",
-            life: 2.6,
+            r: 12,
+            maxR: 135,
+            color: d.color || "#72efdd",
+            life: 0.28,
+            maxLife: 0.28,
+          });
+          sfx.roll();
+          const base = Math.atan2(p.y - b.y, p.x - b.x);
+          const spread = d.spread || [-0.34, -0.17, 0, 0.17, 0.34];
+          for (const off of spread) {
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(base + off) * (d.speed || 295),
+              vy: Math.sin(base + off) * (d.speed || 295),
+              r: 8,
+              color: d.color || "#72efdd",
+              shape: d.shape || "octa",
+              bounces: d.bounces || 0,
+              boomAt: d.boomAt || 0,
+              life: 2.5,
+            });
+          }
+          b.actStep++;
+          if (b.actStep >= (d.count || 2)) {
+            b.actType = null;
+          } else {
+            b.actTimer = d.interval || 0.55;
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "zigzag") {
+        // Серия резких зигзаг-рывков с веером/следом
+        if (b.actStep % 2 === 0) {
+          b.vx *= 0.8;
+          b.vy *= 0.8;
+          if (b.actTimer <= 0) {
+            const toP = Math.atan2(p.y - b.y, p.x - b.x);
+            const sideOff = (b.actStep / 2) % 2 === 0 ? (d.off || 0.22) : -(d.off || 0.22);
+            d.dx = Math.cos(toP + sideOff);
+            d.dy = Math.sin(toP + sideOff);
+            b.actStep++;
+            b.actTimer = d.dashDur || 0.34;
+            sfx.roll();
+          }
+        } else {
+          b.vx = d.dx * (d.spd || 460) * slowMult;
+          b.vy = d.dy * (d.spd || 460) * slowMult;
+          if (d.trail && Math.random() < dt * 22) {
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: randRange(-35, 35),
+              vy: randRange(-35, 35),
+              r: 7,
+              color: d.color || "#72efdd",
+              shape: d.shape || "octa",
+              life: 1.8,
+            });
+          }
+          if (b.actTimer <= 0) {
+            if (d.endSlash) {
+              const base = Math.atan2(p.y - b.y, p.x - b.x);
+              for (let k = -2; k <= 2; k++) {
+                this.spawnBossShot({
+                  x: b.x,
+                  y: b.y,
+                  vx: Math.cos(base + k * 0.2) * 305,
+                  vy: Math.sin(base + k * 0.2) * 305,
+                  r: 8,
+                  color: d.color || "#ff9f1c",
+                  life: 2.3,
+                });
+              }
+            }
+            b.actStep++;
+            if (b.actStep >= (d.dashes || 3) * 2) {
+              b.actType = null;
+            } else {
+              b.actTimer = d.pause || 0.22;
+            }
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "pulse_rings") {
+        // Концентрические пульсы с разным смещением
+        b.vx *= 0.85;
+        b.vy *= 0.85;
+        if (b.actTimer <= 0) {
+          const cnt = d.count || 12;
+          const off = b.actStep * (Math.PI / cnt);
+          const spd = (d.speed || 240) + b.actStep * (d.speedStep || 20);
+          for (let k = 0; k < cnt; k++) {
+            const a = off + (Math.PI * 2 * k) / cnt;
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              r: 7.5,
+              color: d.color || "#ff4d6d",
+              shape: d.shape || null,
+              curve: d.curve ? (b.actStep % 2 === 0 ? d.curve : -d.curve) : 0,
+              life: 2.7,
+            });
+          }
+          sfx.hit();
+          b.actStep++;
+          if (b.actStep >= (d.waves || 3)) {
+            b.actType = null;
+          } else {
+            b.actTimer = d.interval || 0.36;
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "void_rifts") {
+        // Портальные разломы по углам, стреляющие залпами к игроку
+        b.vx *= 0.88;
+        b.vy *= 0.88;
+        if (b.actTimer <= 0) {
+          const pts = d.points || [];
+          for (const pt of pts) {
+            const a = Math.atan2(p.y - pt.y, p.x - pt.x);
+            this.spawnParticles(pt.x, pt.y, d.color || "#c77dff", 10, 110);
+            for (const off of [-0.18, 0, 0.18]) {
+              this.spawnBossShot({
+                x: pt.x,
+                y: pt.y,
+                vx: Math.cos(a + off) * 285,
+                vy: Math.sin(a + off) * 285,
+                r: 7.5,
+                color: d.color || "#c77dff",
+                shape: "octa",
+                life: 2.7,
+              });
+            }
+          }
+          sfx.finger();
+          b.actStep++;
+          if (b.actStep >= (d.waves || 2)) {
+            b.actType = null;
+          } else {
+            b.actTimer = 0.65;
+          }
+        }
+        return true;
+      }
+
+      if (b.actType === "dual_spiral") {
+        // Двойная противоположная или реверсивная спираль
+        b.vx *= 0.85;
+        b.vy *= 0.85;
+        d.tick = (d.tick || 0) - dt;
+        d.angA = (d.angA || 0) + dt * (d.speedA || 4.8);
+        d.angB = (d.angB || 0) - dt * (d.speedB || 4.8);
+        if (d.reverseAt && !d._rev && b.actTimer <= d.reverseAt) {
+          d._rev = true;
+          d.speedA = -(d.speedA || 4.8);
+          d.speedB = -(d.speedB || 4.8);
+          this.shockwaves.push({
+            x: b.x,
+            y: b.y,
+            r: 12,
+            maxR: 150,
+            color: "#ffd166",
+            life: 0.28,
+            maxLife: 0.28,
           });
         }
+        if (d.tick <= 0) {
+          d.tick = d.interval || 0.12;
+          const arms = d.arms || 2;
+          for (let k = 0; k < arms; k++) {
+            const a1 = d.angA + (k * Math.PI * 2) / arms;
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(a1) * (d.shotSpd || 240),
+              vy: Math.sin(a1) * (d.shotSpd || 240),
+              r: 7,
+              color: d.colA || "#72efdd",
+              shape: d.shape || "octa",
+              life: 2.8,
+            });
+            if (d.dual) {
+              const a2 = d.angB + (k * Math.PI * 2) / arms;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a2) * (d.shotSpd || 240),
+                vy: Math.sin(a2) * (d.shotSpd || 240),
+                r: 7,
+                color: d.colB || "#4cc9f0",
+                shape: d.shape || "octa",
+                life: 2.8,
+              });
+            }
+          }
+        }
+        if (b.actTimer <= 0) {
+          b.actType = null;
+        }
+        return true;
       }
-      const rage = b.phase2 ? 0.72 : 1.0;
 
-      // Очередь выстрелов (используется для кровавого ливня / огненного дыхания)
+      if (b.actType === "hold_beam") {
+        b.vx *= 0.8;
+        b.vy *= 0.8;
+        if (b.actTimer <= 0) b.actType = null;
+        return true;
+      }
+
+      b.actType = null;
+      return false;
+    }
+
+    updateBossAI(b, dt, dx, dy, dist, slowMult, room, smart, target) {
+      const p = target || this.player;
+      const tier = b.floorTier || 0;
+      const tierColors = [
+        "#80ed99",
+        "#ff7b00",
+        "#34d399",
+        "#f5c451",
+        "#72efdd",
+        "#ff595e",
+        "#c77dff",
+        "#f72585",
+      ];
+      this.triggerBossPhase2(b, tierColors[tier] || "#ff4d6d");
+
+      const titanRate =
+        this.activePacts && this.activePacts.has("titan") ? 0.75 : 1.0;
+      const rage = (b.phase2 ? 0.76 : 1.0) * titanRate;
+
+      // Обработка активной очереди выстрелов (burst)
       if (b.burstLeft > 0) {
         b.burstTimer -= dt;
         if (b.burstTimer <= 0) {
           b.burstLeft--;
-          b.burstTimer = b.burstInterval || 0.16;
+          b.burstTimer = b.burstInterval || 0.14;
           const base = Math.atan2(
-            p.y + p.vy * 0.18 - b.y,
-            p.x + p.vx * 0.18 - b.x,
+            p.y + p.vy * 0.16 - b.y,
+            p.x + p.vx * 0.16 - b.x,
           );
-          const spread = b.burstSpread || [-0.22, 0, 0.22];
-          spread.forEach((off) => {
-            const spd = b.burstSpeed || 290;
-            this.enemyShots.push({
+          const spread = b.burstSpread || [-0.2, 0, 0.2];
+          for (const off of spread) {
+            const spd = b.burstSpeed || 295;
+            this.spawnBossShot({
               x: b.x,
               y: b.y,
               vx: Math.cos(base + off) * spd,
               vy: Math.sin(base + off) * spd,
               r: b.burstR || 8,
-              color: b.burstColor || "#ff4d6d",
+              color: b.burstColor || "#ff7b00",
+              shape: b.burstShape || null,
               life: 2.5,
             });
-          });
+          }
           sfx.hit();
         }
       }
 
-      // Спиральный обстрел
-      if (b.spiralTimer > 0) {
-        b.spiralTimer -= dt;
-        b.spiralAngle += dt * (b.phase2 ? 7.8 : 5.6);
-        if (Math.random() < dt * (b.phase2 ? 22 : 16)) {
-          const arms =
-            b.floorTier >= 3 ? (b.phase2 ? 4 : 3) : b.phase2 ? 3 : 2;
-          for (let arm = 0; arm < arms; arm++) {
-            const a = b.spiralAngle + (arm * Math.PI * 2) / arms;
-            this.enemyShots.push({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 245,
-              vy: Math.sin(a) * 245,
-              r: 7,
-              color: b.floorTier >= 3 ? "#c77dff" : "#ff9f1c",
-              life: 2.8,
-            });
-          }
-        }
-      }
-
-      // Телеграфируемый удар по земле (Slam)
-      if (b.slamWindup > 0) {
-        b.slamWindup -= dt;
-        b.vx *= 0.8;
-        b.vy *= 0.8;
-        if (b.slamWindup <= 0) {
-          this.shake(12, 0.28);
-          sfx.bombExplode();
-          this.shockwaves.push({
-            x: b.x,
-            y: b.y,
-            r: 16,
-            maxR: 190,
-            color: "#ff7b00",
-            life: 0.35,
-            maxLife: 0.35,
-          });
-          const count = b.phase2 ? 18 : 14;
-          for (let k = 0; k < count; k++) {
-            const a = (Math.PI * 2 * k) / count;
-            this.enemyShots.push({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 265,
-              vy: Math.sin(a) * 265,
-              r: 8.5,
-              color: "#ff7b00",
-              life: 2.8,
-            });
-            if (b.phase2) {
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a + 0.17) * 180,
-                vy: Math.sin(a + 0.17) * 180,
-                r: 7,
-                color: "#ffd166",
-                life: 3.0,
-              });
-            }
-          }
-        }
-      }
-
-      // Прыжок и серия прыжков
+      // Прыжок босса (Матка Ржавчины / Кузнец Шлака)
       if (b.jumpHeight > 0 || b.jumpVel !== 0) {
         b.jumpHeight += b.jumpVel * dt;
         b.jumpVel -= 780 * dt;
@@ -17189,376 +20616,834 @@
           pushOutOfObstacles(b, room);
           this.shake(10, 0.24);
           sfx.bombExplode();
+          const landCol = b.jumpLandColor || tierColors[tier] || "#ff7b00";
           this.shockwaves.push({
             x: b.x,
             y: b.y,
             r: 12,
-            maxR: 135,
-            color: b.floorTier >= 2 ? "#ff9f1c" : "#ff4d6d",
+            maxR: 145,
+            color: landCol,
             life: 0.3,
             maxLife: 0.3,
           });
-          const count = 12 + b.floorTier * 2 + (b.phase2 ? 4 : 0);
-          const offset = (b.jumpsLeft || 0) * 0.25;
-          for (let k = 0; k < count; k++) {
-            const a = offset + (Math.PI * 2 * k) / count;
-            this.enemyShots.push({
+          if (b.jumpSpawnPuddle) {
+            this.spawnBossZone({
               x: b.x,
               y: b.y,
-              vx: Math.cos(a) * 255,
-              vy: Math.sin(a) * 255,
+              r: 64,
+              timer: 0.05,
+              active: 3.4,
+              puddle: true,
+              color: "#ff595e",
+              cause: "Сгорел в луже расплавленного шлака",
+            });
+          }
+          const cnt = b.phase2 ? 14 : 10;
+          const off = (b.jumpsLeft || 0) * (Math.PI / cnt);
+          for (let k = 0; k < cnt; k++) {
+            const a = off + (Math.PI * 2 * k) / cnt;
+            this.spawnBossShot({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(a) * 245,
+              vy: Math.sin(a) * 245,
               r: 8,
-              color: b.floorTier >= 2 ? "#ff9f1c" : "#ff4d6d",
-              life: 2.8,
+              color: landCol,
+              life: 2.6,
             });
           }
           if (b.jumpsLeft > 0) {
             b.jumpsLeft--;
-            b.jumpVel = 345;
+            b.jumpVel = 360;
+          } else {
+            b.jumpSpawnPuddle = false;
           }
         }
       }
 
-      // Рывок и серия рывков
+      // Стандартный рывок босса (если активен)
       if (b.dashWindup > 0) {
         b.dashWindup -= dt;
         b.vx *= 0.8;
         b.vy *= 0.8;
         if (b.dashWindup <= 0) {
           b.dashTimer = 0.42;
-          const leadX = p.x + p.vx * 0.18 - b.x;
-          const leadY = p.y + p.vy * 0.18 - b.y;
-          const lLen = Math.hypot(leadX, leadY) || 1;
-          b.dashX = leadX / lLen;
-          b.dashY = leadY / lLen;
+          const lx = p.x + p.vx * 0.16 - b.x,
+            ly = p.y + p.vy * 0.16 - b.y;
+          const ll = Math.hypot(lx, ly) || 1;
+          b.dashX = lx / ll;
+          b.dashY = ly / ll;
           sfx.roll();
         }
       } else if (b.dashTimer > 0) {
         b.dashTimer -= dt;
-        b.vx = b.dashX * (b.speed * 3.35) * slowMult;
-        b.vy = b.dashY * (b.speed * 3.35) * slowMult;
-        if (Math.random() < dt * 26) {
-          this.spawnParticles(
-            b.x,
-            b.y,
-            b.floorTier >= 2 ? "#ff7b00" : "#ff4d6d",
-            2,
-            85,
-          );
-          if (b.floorTier >= 1 && Math.random() < 0.45) {
-            this.enemyShots.push({
-              x: b.x,
-              y: b.y,
-              vx: randRange(-35, 35),
-              vy: randRange(-35, 35),
-              r: 7,
-              color: b.floorTier >= 3 ? "#c77dff" : "#ff7b00",
-              life: 1.6,
-            });
+        b.vx = b.dashX * (b.speed * 3.25) * slowMult;
+        b.vy = b.dashY * (b.speed * 3.25) * slowMult;
+        if (b.dashDropZones && Math.random() < dt * 7) {
+          this.spawnBossZone({
+            x: b.x,
+            y: b.y,
+            r: 44,
+            timer: 0.65,
+            active: 0.25,
+            color: tierColors[tier] || "#80ed99",
+            cause: "Подорвался на мине босса",
+          });
+        }
+        if (b.dashTimer <= 0) {
+          if (b.dashesLeft > 0) {
+            b.dashesLeft--;
+            b.dashWindup = 0.22;
+          } else {
+            b.dashDropZones = false;
           }
         }
-        if (b.dashTimer <= 0 && b.dashesLeft > 0) {
-          b.dashesLeft--;
-          b.dashWindup = 0.24;
-        }
-      } else if (b.slamWindup <= 0) {
+      } else if (this.tickBossActiveAction(b, dt, p, room, slowMult)) {
+        // Активное спецдействие босса управляет движением само
+      } else {
         const dirX = b.jumpHeight > 0 ? dx / dist : smart.x;
         const dirY = b.jumpHeight > 0 ? dy / dist : smart.y;
-        const spd = b.speed * slowMult * (b.jumpHeight > 0 ? 1.95 : 0.92);
-        b.vx += (dirX * spd - b.vx) * Math.min(1, dt * 6.5);
-        b.vy += (dirY * spd - b.vy) * Math.min(1, dt * 6.5);
+        const spd = b.speed * slowMult * (b.jumpHeight > 0 ? 1.85 : 0.88);
+        b.vx += (dirX * spd - b.vx) * Math.min(1, dt * 6);
+        b.vy += (dirY * spd - b.vy) * Math.min(1, dt * 6);
       }
 
-      // Выбор следующей уникальной атаки в зависимости от босса этажа
+      // Запуск следующей НЕПОВТОРЯЮЩЕЙСЯ атаки из 5 уникальных
       b.phaseTimer -= dt * slowMult;
-      if (
-        b.phaseTimer <= 0 &&
-        b.jumpHeight <= 0 &&
-        b.dashTimer <= 0 &&
-        b.dashWindup <= 0 &&
-        b.slamWindup <= 0
-      ) {
-        b.attackIndex = (b.attackIndex + 1) % 4;
-        b.phaseTimer = Math.max(0.78, (1.68 - Math.min(6, b.floorTier) * 0.1) * rage);
+      const busy =
+        b.actType ||
+        b.jumpHeight > 0 ||
+        b.dashTimer > 0 ||
+        b.dashWindup > 0 ||
+        b.burstLeft > 0;
+      if (b.phaseTimer <= 0 && !busy) {
+        const atk = this.pickBossAttack(b, 5);
+        const baseA = Math.atan2(dy, dx);
+        b.phaseTimer = Math.max(0.85, (1.72 - Math.min(6, tier) * 0.08) * rage);
 
-        if (b.floorTier === 2) {
-          // ЭТАЖ III: КОСТЯНОЙ СТРАЖ (веер костей, прыжок, призыв бродяг, рывок)
-          if (b.attackIndex === 0) {
-            b.burstLeft = b.phase2 ? 4 : 3;
-            b.burstTimer = 0.02;
-            b.burstInterval = 0.14;
-            b.burstSpread = [-0.3, -0.1, 0.1, 0.3];
-            b.burstSpeed = 300;
-            b.burstColor = "#34d399";
-          } else if (b.attackIndex === 1) {
-            b.jumpVel = 375;
+        if (tier === 0) {
+          // === ЭТАЖ I: МАТКА РЖАВЧИНЫ (5 уникальных атак) ===
+          if (atk === 0) {
+            const list = [];
+            const cnt = b.phase2 ? 4 : 3;
+            for (let k = 0; k < cnt; k++) {
+              const a = (Math.PI * 2 * k) / cnt + Math.random() * 0.6;
+              list.push({
+                x: p.x + Math.cos(a) * (k === 0 ? 0 : 92),
+                y: p.y + Math.sin(a) * (k === 0 ? 0 : 92),
+                r: 48,
+                timer: 0.72,
+                active: 3.4,
+                puddle: true,
+                color: "#80ed99",
+                cause: "Разъеден кислотой Матки Ржавчины",
+              });
+            }
+            b.actType = "step_zones";
+            b.actStep = 0;
+            b.actTimer = 0.05;
+            b.actData = { list, interval: 0.16 };
+          } else if (atk === 1) {
+            if (room.enemies.length < 3) {
+              room.enemies.push(createEnemy("fly", b.x - 44, b.y, this.floorIndex, 1, false));
+              if (b.phase2) room.enemies.push(createEnemy("fly", b.x + 44, b.y, this.floorIndex, 1, false));
+            }
+            const n = b.phase2 ? 5 : 3;
+            for (let k = 0; k < n; k++) {
+              const off = (k / Math.max(1, n - 1) - 0.5) * 0.85;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + off) * 235,
+                vy: Math.sin(baseA + off) * 235,
+                r: 9.5,
+                color: "#70e000",
+                splitAt: 0.75,
+                splitCount: 4,
+                splitSpeed: 215,
+                splitColor: "#b5e48c",
+                life: 2.0,
+              });
+            }
+          } else if (atk === 2) {
+            const n = b.phase2 ? 7 : 5;
+            for (let k = 0; k < n; k++) {
+              const off = (k / (n - 1) - 0.5) * 1.15;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + off) * 270,
+                vy: Math.sin(baseA + off) * 270,
+                r: 8,
+                color: "#ccff33",
+                bounces: 2,
+                life: 3.6,
+              });
+            }
+          } else if (atk === 3) {
+            b.jumpVel = 365;
             b.jumpsLeft = b.phase2 ? 2 : 1;
-          } else if (b.attackIndex === 2) {
-            const cnt = b.phase2 ? 12 : 8;
+            b.jumpLandColor = "#80ed99";
+          } else {
+            b.dashWindup = 0.34;
+            b.dashesLeft = b.phase2 ? 1 : 0;
+            b.dashDropZones = true;
+          }
+        } else if (tier === 1) {
+          // === ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК (5 уникальных атак) ===
+          if (atk === 0) {
+            b.actType = "burrow";
+            b.actStep = 0;
+            b.actTimer = b.phase2 ? 1.05 : 1.25;
+            b.burrowed = b.actTimer;
+            this.spawnParticles(b.x, b.y, "#8d6e63", 20, 150);
+            sfx.bombExplode();
+          } else if (atk === 1) {
+            const list = [];
+            const cnt = b.phase2 ? 7 : 5;
+            for (let k = 0; k < cnt; k++) {
+              const frac = (k + 0.5) / cnt;
+              list.push({
+                x: WALL_X + 75 + frac * (CANVAS_W - WALL_X * 2 - 150),
+                y:
+                  WALL_Y +
+                  65 +
+                  ((k % 2 === 0 ? frac : 1 - frac) * (CANVAS_H - WALL_Y * 2 - 130)),
+                r: 52,
+                timer: 0.72,
+                active: 0.28,
+                color: "#f4a261",
+                burstCount: 4,
+                burstSpeed: 215,
+                cause: "Раздавлен камнепадом Бурильщика",
+              });
+            }
+            b.actType = "step_zones";
+            b.actStep = 0;
+            b.actTimer = 0.05;
+            b.actData = { list, interval: 0.14 };
+          } else if (atk === 2) {
+            b.actType = "drill_drift";
+            b.actTimer = b.phase2 ? 1.5 : 1.15;
+            b.actData = {
+              dx: Math.cos(baseA),
+              dy: Math.sin(baseA),
+              spd: b.phase2 ? 395 : 345,
+              emit: 0.08,
+            };
+            sfx.roll();
+          } else if (atk === 3) {
+            const n = b.phase2 ? 7 : 5;
+            for (let k = 0; k < n; k++) {
+              const off = (k / (n - 1) - 0.5) * 0.9;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + off) * 330,
+                vy: Math.sin(baseA + off) * 330,
+                r: 10.5,
+                color: "#d4a373",
+                shape: "box",
+                accel: -0.75,
+                splitAt: 0.85,
+                splitCount: 4,
+                splitSpeed: 225,
+                splitColor: "#ff9f1c",
+                life: 2.2,
+              });
+            }
+          } else {
+            const dirs = b.phase2
+              ? [0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4, Math.PI, (5 * Math.PI) / 4, (3 * Math.PI) / 2, (7 * Math.PI) / 4]
+              : [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2];
+            for (const a of dirs) {
+              this.spawnBossBeam({
+                x: b.x,
+                y: b.y,
+                angle: a,
+                len: 680,
+                w: 22,
+                timer: 0.72,
+                active: 0.45,
+                color: "#ff7b00",
+                cause: "Сожжён сейсмическим разломом",
+              });
+            }
+            b.actType = "hold_beam";
+            b.actTimer = 0.85;
+          }
+        } else if (tier === 2) {
+          // === ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА (5 уникальных атак) ===
+          if (atk === 0) {
+            const n = b.phase2 ? 6 : 4;
+            for (let k = 0; k < n; k++) {
+              const off = (k / (n - 1) - 0.5) * 1.2;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + off) * 310,
+                vy: Math.sin(baseA + off) * 310,
+                r: 9,
+                color: "#72efdd",
+                shape: "box",
+                boomAt: 0.72,
+                life: 2.4,
+              });
+            }
+          } else if (atk === 1) {
+            const pairs = b.phase2 ? 5 : 3;
+            for (let k = 0; k < pairs; k++) {
+              const spd = 225 + k * 28;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA - 0.65) * spd,
+                vy: Math.sin(baseA - 0.65) * spd,
+                r: 8,
+                color: "#34d399",
+                shape: "octa",
+                curve: 0.85,
+                life: 2.6,
+              });
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + 0.65) * spd,
+                vy: Math.sin(baseA + 0.65) * spd,
+                r: 8,
+                color: "#34d399",
+                shape: "octa",
+                curve: -0.85,
+                life: 2.6,
+              });
+            }
+          } else if (atk === 2) {
+            this.spawnBossPull({
+              x: b.x,
+              y: b.y,
+              r: 280,
+              force: -230,
+              active: 1.1,
+              color: "#a7f3d0",
+              followOwner: true,
+              owner: b,
+            });
+            b.actType = "pulse_rings";
+            b.actStep = 0;
+            b.actTimer = 0.05;
+            b.actData = {
+              waves: b.phase2 ? 3 : 2,
+              count: 10,
+              speed: 225,
+              interval: 0.42,
+              color: "#a7f3d0",
+              shape: "octa",
+            };
+            sfx.bkb();
+          } else if (atk === 3) {
+            this.spawnParticles(b.x, b.y, "#34d399", 20, 150);
+            b.x = CANVAS_W - b.x;
+            b.y = CANVAS_H - b.y;
+            b.x = clamp(b.x, WALL_X + b.r + 20, CANVAS_W - WALL_X - b.r - 20);
+            b.y = clamp(b.y, WALL_Y + b.r + 20, CANVAS_H - WALL_Y - b.r - 20);
+            if (room.enemies.length < 3) {
+              room.enemies.push(createEnemy("cultist", b.x, b.y + 38, this.floorIndex, 1, false));
+            }
+            for (let k = -1; k <= 1; k += 2) {
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + k * 0.8) * 180,
+                vy: Math.sin(baseA + k * 0.8) * 180,
+                r: 9,
+                color: "#72efdd",
+                homing: true,
+                life: 3.1,
+              });
+            }
+          } else {
+            const horizontal = Math.random() < 0.5;
+            const gap = randInt(2, 6);
+            const total = 9;
+            for (let k = 0; k < total; k++) {
+              if (k === gap || k === gap + 1) continue;
+              if (horizontal) {
+                const sy = WALL_Y + 45 + (k / (total - 1)) * (CANVAS_H - WALL_Y * 2 - 90);
+                const fromLeft = b.x < CANVAS_W / 2;
+                this.spawnBossShot({
+                  x: fromLeft ? WALL_X + 18 : CANVAS_W - WALL_X - 18,
+                  y: sy,
+                  vx: fromLeft ? 230 : -230,
+                  vy: 0,
+                  r: 9,
+                  color: "#d8f3dc",
+                  shape: "octa",
+                  life: 3.8,
+                });
+              } else {
+                const sx = WALL_X + 55 + (k / (total - 1)) * (CANVAS_W - WALL_X * 2 - 110);
+                const fromTop = b.y < CANVAS_H / 2;
+                this.spawnBossShot({
+                  x: sx,
+                  y: fromTop ? WALL_Y + 18 : CANVAS_H - WALL_Y - 18,
+                  vx: 0,
+                  vy: fromTop ? 225 : -225,
+                  r: 9,
+                  color: "#d8f3dc",
+                  shape: "octa",
+                  life: 3.8,
+                });
+              }
+            }
+          }
+        } else if (tier === 3) {
+          // === ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ (5 уникальных атак) ===
+          if (atk === 0) {
+            const dir = Math.random() < 0.5 ? 1 : -1;
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA + 0.55,
+              rotSpeed: dir * (b.phase2 ? 1.15 : 0.85),
+              len: 680,
+              w: 20,
+              timer: 0.72,
+              active: 1.55,
+              color: "#72efdd",
+              followOwner: true,
+              owner: b,
+              cause: "Разрезан минутной стрелой Часовщика",
+            });
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA - 0.55 + Math.PI,
+              rotSpeed: -dir * 0.55,
+              len: 680,
+              w: 22,
+              timer: 0.72,
+              active: 1.55,
+              color: "#f5c451",
+              followOwner: true,
+              owner: b,
+              cause: "Разрезан часовой стрелой Часовщика",
+            });
+            b.actType = "hold_beam";
+            b.actTimer = 1.9;
+          } else if (atk === 1) {
+            const n = b.phase2 ? 8 : 6;
+            for (let k = 0; k < n; k++) {
+              const a = baseA + (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * 140,
+                vy: Math.sin(a) * 140,
+                r: 9,
+                color: "#f5c451",
+                shape: "box",
+                accel: 1.05,
+                bounces: 2,
+                life: 3.4,
+              });
+            }
+          } else if (atk === 2) {
+            const cnt = b.phase2 ? 6 : 5;
+            const list = [];
             for (let k = 0; k < cnt; k++) {
               const a = (Math.PI * 2 * k) / cnt;
-              this.enemyShots.push({
+              list.push({
+                x: p.x + Math.cos(a) * 95,
+                y: p.y + Math.sin(a) * 95,
+                r: 44,
+                timer: 0.82,
+                active: 0.25,
+                color: "#ffd166",
+                cause: "Попал в часовую мину",
+              });
+            }
+            b.actType = "step_zones";
+            b.actStep = 0;
+            b.actTimer = 0.04;
+            b.actData = { list, interval: 0.1 };
+          } else if (atk === 3) {
+            b.burstLeft = b.phase2 ? 5 : 4;
+            b.burstTimer = 0.02;
+            b.burstInterval = 0.15;
+            b.burstSpread = [-0.42, -0.21, 0, 0.21, 0.42];
+            b.burstSpeed = 295;
+            b.burstColor = "#72efdd";
+            b.burstShape = "octa";
+          } else {
+            b.actType = "double_blink";
+            b.actStep = 0;
+            b.actTimer = 0.08;
+            b.actData = {
+              count: b.phase2 ? 3 : 2,
+              interval: 0.52,
+              color: "#f5c451",
+              shape: "box",
+              boomAt: 0.65,
+              speed: 300,
+            };
+          }
+        } else if (tier === 4) {
+          // === ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА (5 уникальных атак) ===
+          if (atk === 0) {
+            const n = b.phase2 ? 6 : 4;
+            for (let k = 0; k < n; k++) {
+              const a = baseA + (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
                 x: b.x,
                 y: b.y,
                 vx: Math.cos(a) * 235,
                 vy: Math.sin(a) * 235,
-                r: 8,
-                color: "#d8f3dc",
-                life: 2.7,
+                r: 10,
+                color: "#caf0f8",
+                shape: "octa",
+                splitAt: 0.68,
+                splitCount: 6,
+                splitSpeed: 215,
+                splitColor: "#48cae4",
+                splitShape: "octa",
+                life: 2.0,
               });
             }
-            if (room.enemies.length < 3) {
-              room.enemies.push(
-                createEnemy("gaper", b.x + (Math.random() < 0.5 ? -50 : 50), b.y, this.floorIndex),
-              );
-            }
-          } else {
-            b.dashWindup = 0.3;
-            b.dashesLeft = b.phase2 ? 2 : 1;
-          }
-        } else if (b.floorTier === 4) {
-          // ЭТАЖ V: ВЛАДЫКА ИНЕЯ (ледяные спирали, веер кристаллов, удар, самонаведение)
-          if (b.attackIndex === 0) {
-            b.spiralTimer = b.phase2 ? 1.55 : 1.15;
-            b.spiralAngle = Math.atan2(dy, dx);
-          } else if (b.attackIndex === 1) {
-            const base = Math.atan2(dy, dx);
-            const n = b.phase2 ? 9 : 7;
-            for (let k = 0; k < n; k++) {
-              const off = (k / (n - 1) - 0.5) * 1.1;
-              this.enemyShots.push({
+          } else if (atk === 1) {
+            b.actType = "dual_spiral";
+            b.actTimer = b.phase2 ? 1.65 : 1.25;
+            b.actData = {
+              dual: true,
+              arms: 2,
+              angA: baseA,
+              angB: baseA,
+              speedA: 4.5,
+              speedB: 4.5,
+              interval: 0.13,
+              shotSpd: 245,
+              colA: "#72efdd",
+              colB: "#4cc9f0",
+              shape: "octa",
+            };
+          } else if (atk === 2) {
+            for (const off of [-0.34, 0, 0.34]) {
+              this.spawnBossBeam({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(base + off) * 310,
-                vy: Math.sin(base + off) * 310,
-                r: 8,
+                angle: baseA + off,
+                len: 700,
+                w: 18,
+                timer: 0.68,
+                active: 0.48,
                 color: "#72efdd",
-                life: 2.7,
+                cause: "Пронзён призменным лучом Вдовы",
               });
             }
-          } else if (b.attackIndex === 2) {
-            b.slamWindup = 0.48;
+            b.actType = "hold_beam";
+            b.actTimer = 0.9;
+          } else if (atk === 3) {
+            const cnt = b.phase2 ? 6 : 4;
+            for (let k = 0; k < cnt; k++) {
+              const a = (Math.PI * 2 * k) / cnt;
+              const sx = clamp(p.x + Math.cos(a) * 165, WALL_X + 24, CANVAS_W - WALL_X - 24);
+              const sy = clamp(p.y + Math.sin(a) * 145, WALL_Y + 24, CANVAS_H - WALL_Y - 24);
+              this.spawnBossShot({
+                x: sx,
+                y: sy,
+                vx: 0,
+                vy: 0,
+                r: 8.5,
+                color: "#90e0ef",
+                shape: "octa",
+                retargetAt: 0.65,
+                retargetSpeed: 310,
+                life: 2.8,
+              });
+            }
           } else {
-            for (let k = -1; k <= 1; k += 2) {
-              const a = Math.atan2(dy, dx) + k * 0.75;
-              this.enemyShots.push({
+            b.actType = "zigzag";
+            b.actStep = 0;
+            b.actTimer = 0.18;
+            b.actData = {
+              dashes: b.phase2 ? 4 : 3,
+              spd: 465,
+              dashDur: 0.32,
+              pause: 0.18,
+              off: 0.25,
+              trail: true,
+              color: "#72efdd",
+              shape: "octa",
+            };
+          }
+        } else if (tier === 5) {
+          // === ЭТАЖ VI: КУЗНЕЦ ШЛАКА (5 уникальных атак) ===
+          if (atk === 0) {
+            const list = [];
+            const rings = b.phase2 ? [95, 175, 255] : [100, 185];
+            rings.forEach((rad, ri) => {
+              const n = 5 + ri * 2;
+              for (let k = 0; k < n; k++) {
+                const a = ri * 0.4 + (Math.PI * 2 * k) / n;
+                list.push({
+                  x: b.x + Math.cos(a) * rad,
+                  y: b.y + Math.sin(a) * rad,
+                  r: 44,
+                  timer: 0.65 + ri * 0.25,
+                  active: 0.26,
+                  color: ri % 2 === 0 ? "#ff595e" : "#ff9f1c",
+                  cause: "Смят ударом наковальни",
+                });
+              }
+            });
+            for (const item of list) this.spawnBossZone(item);
+            this.shake(10, 0.24);
+            b.actType = "hold_beam";
+            b.actTimer = 0.75;
+          } else if (atk === 1) {
+            const n = b.phase2 ? 5 : 4;
+            for (let k = 0; k < n; k++) {
+              const off = (k / (n - 1) - 0.5) * 1.0;
+              this.spawnBossShot({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(a) * 195,
-                vy: Math.sin(a) * 195,
-                r: 9,
-                color: "#4cc9f0",
-                life: 3.1,
-                homing: true,
+                vx: Math.cos(baseA + off) * 260,
+                vy: Math.sin(baseA + off) * 260,
+                r: 11,
+                color: "#ff595e",
+                splitAt: 0.62,
+                splitCount: 6,
+                splitSpeed: 235,
+                splitColor: "#ffd166",
+                life: 1.9,
               });
             }
-            b.dashWindup = 0.3;
-            b.dashesLeft = 1;
-          }
-        } else if (b.floorTier === 5) {
-          // ЭТАЖ VI: ИНФЕРНАЛЬНЫЙ ТИТАН (огненные удары, конус пламени, двойные рывки)
-          if (b.attackIndex === 0) {
-            b.slamWindup = 0.48;
-          } else if (b.attackIndex === 1) {
-            b.burstLeft = b.phase2 ? 6 : 4;
+          } else if (atk === 2) {
+            b.burstLeft = b.phase2 ? 7 : 5;
             b.burstTimer = 0.02;
-            b.burstInterval = 0.12;
-            b.burstSpread = [-0.36, -0.18, 0, 0.18, 0.36];
+            b.burstInterval = 0.1;
+            b.burstSpread = [-0.26, -0.13, 0, 0.13, 0.26];
             b.burstSpeed = 320;
             b.burstColor = "#ff7b00";
-          } else if (b.attackIndex === 2) {
-            b.dashWindup = 0.28;
-            b.dashesLeft = b.phase2 ? 3 : 2;
-          } else {
-            b.jumpVel = 390;
-            b.jumpsLeft = b.phase2 ? 2 : 1;
-          }
-        } else if (b.floorTier === 0) {
-          // ЭТАЖ I: ВЕЛИКИЙ СГУСТОК
-          if (b.attackIndex === 0) {
-            b.jumpVel = 360;
-            b.jumpsLeft = b.phase2 ? 2 : 1;
-            if (room.enemies.length < 3)
-              room.enemies.push(
-                createEnemy(
-                  "fly",
-                  b.x + (Math.random() < 0.5 ? -45 : 45),
-                  b.y,
-                  this.floorIndex,
-                ),
-              );
-          } else if (b.attackIndex === 1) {
-            // Кровавый ливень (3 очереди подряд)
-            b.burstLeft = b.phase2 ? 4 : 3;
-            b.burstTimer = 0.02;
-            b.burstInterval = 0.16;
-            b.burstSpread = [-0.26, 0, 0.26];
-            b.burstSpeed = 285;
-            b.burstColor = "#ff4d6d";
-          } else if (b.attackIndex === 2) {
-            // Двойной залп (+ медленный, × быстрый)
-            for (let k = 0; k < 8; k++) {
-              const a = (Math.PI * 2 * k) / 8;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 185,
-                vy: Math.sin(a) * 185,
-                r: 9.5,
-                color: "#c9184a",
-                life: 2.9,
-              });
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a + 0.39) * 285,
-                vy: Math.sin(a + 0.39) * 285,
-                r: 6.5,
-                color: "#ff758f",
-                life: 2.4,
-              });
-            }
-          } else {
-            b.spiralTimer = b.phase2 ? 1.35 : 0.95;
-            b.spiralAngle = Math.atan2(dy, dx);
-          }
-        } else if (b.floorTier === 1) {
-          // ЭТАЖ II: ДЕМОН ПРИБЕЖИЩА
-          if (b.attackIndex === 0) {
-            b.dashWindup = 0.34;
-            b.dashesLeft = b.phase2 ? 2 : 1;
-          } else if (b.attackIndex === 1) {
-            b.slamWindup = 0.52;
-          } else if (b.attackIndex === 2) {
-            // Веер каменных обломков разной скорости
-            const base = Math.atan2(
-              p.y + p.vy * 0.2 - b.y,
-              p.x + p.vx * 0.2 - b.x,
-            );
-            const n = b.phase2 ? 9 : 7;
-            for (let k = 0; k < n; k++) {
-              const off = (k / (n - 1) - 0.5) * 0.95;
-              const spd = 210 + (k % 3) * 55;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(base + off) * spd,
-                vy: Math.sin(base + off) * spd,
-                r: 8.5,
-                color: "#f4a261",
-                life: 2.6,
-              });
-            }
-          } else {
-            b.jumpVel = 390;
-            b.jumpsLeft = b.phase2 ? 1 : 0;
-          }
-        } else if (b.floorTier === 3) {
-          // ЭТАЖ IV: РОШАН, ПОВЕЛИТЕЛЬ ПЕПЛА
-          if (b.attackIndex === 0) {
-            b.slamWindup = 0.52;
-          } else if (b.attackIndex === 1) {
-            // Огненное дыхание (4 тика конуса)
-            b.burstLeft = b.phase2 ? 5 : 4;
-            b.burstTimer = 0.02;
-            b.burstInterval = 0.13;
-            b.burstSpread = [-0.32, -0.16, 0, 0.16, 0.32];
-            b.burstSpeed = 305;
-            b.burstColor = "#ff7b00";
-          } else if (b.attackIndex === 2) {
-            b.dashWindup = 0.32;
-            b.dashesLeft = b.phase2 ? 2 : 1;
-          } else {
-            // Пепельный вихрь + самонаводящиеся угли
-            b.spiralTimer = b.phase2 ? 1.5 : 1.1;
-            b.spiralAngle = Math.atan2(dy, dx);
-            for (let k = -1; k <= 1; k += 2) {
-              const a = Math.atan2(dy, dx) + k * 0.85;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 195,
-                vy: Math.sin(a) * 195,
-                r: 8.5,
-                color: "#ffd166",
-                life: 3.0,
-                homing: true,
-              });
-            }
-          }
-        } else {
-          // ЭТАЖ IV: ТЁМНЫЙ РОШАН
-          if (b.attackIndex === 0) {
-            // Теневой блинк на фланг игрока + ударная волна + веер
-            this.spawnParticles(b.x, b.y, "#c77dff", 22, 160);
-            const angle =
-              Math.atan2(dy, dx) + (Math.random() < 0.5 ? 1.45 : -1.45);
-            b.x = clamp(
-              p.x + Math.cos(angle) * 210,
-              WALL_X + b.r + 12,
-              CANVAS_W - WALL_X - b.r - 12,
-            );
-            b.y = clamp(
-              p.y + Math.sin(angle) * 180,
-              WALL_Y + b.r + 12,
-              CANVAS_H - WALL_Y - b.r - 12,
-            );
-            pushOutOfObstacles(b, room);
-            this.shockwaves.push({
+          } else if (atk === 3) {
+            const dir = Math.random() < 0.5 ? 1 : -1;
+            this.spawnBossBeam({
               x: b.x,
               y: b.y,
-              r: 12,
-              maxR: 150,
-              color: "#c77dff",
-              life: 0.32,
-              maxLife: 0.32,
+              angle: baseA - dir * 0.75,
+              rotSpeed: dir * (b.phase2 ? 1.25 : 0.95),
+              len: 720,
+              w: 32,
+              timer: 0.72,
+              active: 1.35,
+              color: "#ff6b00",
+              followOwner: true,
+              owner: b,
+              cause: "Расплавлен литейным лучом Кузнеца",
             });
-            const base = Math.atan2(p.y - b.y, p.x - b.x);
-            [-0.45, -0.22, 0, 0.22, 0.45].forEach((off) => {
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(base + off) * 305,
-                vy: Math.sin(base + off) * 305,
-                r: 8,
-                color: "#c77dff",
-                life: 2.6,
-              });
-            });
-          } else if (b.attackIndex === 1) {
-            b.spiralTimer = b.phase2 ? 1.65 : 1.2;
-            b.spiralAngle = Math.atan2(dy, dx);
-          } else if (b.attackIndex === 2) {
-            // Кольцо тьмы + 3 самонаводящиеся сферы
-            for (let k = 0; k < 12; k++) {
-              const a = (Math.PI * 2 * k) / 12;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 240,
-                vy: Math.sin(a) * 240,
-                r: 7.5,
-                color: "#9d4edd",
-                life: 2.7,
-              });
-            }
-            for (let k = -1; k <= 1; k++) {
-              const a = Math.atan2(dy, dx) + k * 0.7;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 185,
-                vy: Math.sin(a) * 185,
-                r: 9,
-                color: "#ff2a5f",
-                life: 3.1,
-                homing: true,
-              });
-            }
+            b.actType = "hold_beam";
+            b.actTimer = 1.65;
           } else {
-            b.dashWindup = 0.28;
-            b.dashesLeft = b.phase2 ? 2 : 1;
-            if (b.phase2) b.slamWindup = 0.45;
+            b.jumpVel = 390;
+            b.jumpsLeft = b.phase2 ? 2 : 1;
+            b.jumpLandColor = "#ff7b00";
+            b.jumpSpawnPuddle = true;
+          }
+        } else if (tier === 6) {
+          // === ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ (5 уникальных атак) ===
+          if (atk === 0) {
+            const dir = Math.random() < 0.5 ? 1 : -1;
+            for (let k = 0; k < 4; k++) {
+              this.spawnBossBeam({
+                x: b.x,
+                y: b.y,
+                angle: baseA + (Math.PI / 2) * k + Math.PI / 4,
+                rotSpeed: dir * (b.phase2 ? 0.85 : 0.62),
+                len: 720,
+                w: 18,
+                timer: 0.76,
+                active: 1.65,
+                color: "#f5c451",
+                followOwner: true,
+                owner: b,
+                cause: "Осуждён крестом Затмения",
+              });
+            }
+            b.actType = "hold_beam";
+            b.actTimer = 1.95;
+          } else if (atk === 1) {
+            this.spawnBossPull({
+              x: b.x,
+              y: b.y,
+              r: 310,
+              force: 185,
+              active: 1.55,
+              color: "#c77dff",
+              followOwner: true,
+              owner: b,
+            });
+            b.actType = "pulse_rings";
+            b.actStep = 0;
+            b.actTimer = 0.25;
+            b.actData = {
+              waves: b.phase2 ? 3 : 2,
+              count: 10,
+              speed: 245,
+              interval: 0.45,
+              color: "#c77dff",
+              curve: 0.45,
+            };
+          } else if (atk === 2) {
+            const n = b.phase2 ? 10 : 7;
+            for (let k = 0; k < n; k++) {
+              const a = (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x + Math.cos(a) * 58,
+                y: b.y + Math.sin(a) * 58,
+                vx: Math.cos(a) * 95,
+                vy: Math.sin(a) * 95,
+                r: 8.5,
+                color: "#f5c451",
+                shape: "box",
+                retargetAt: 0.45 + k * 0.14,
+                retargetSpeed: 365,
+                life: 3.4,
+              });
+            }
+          } else if (atk === 3) {
+            b.actType = "pillar_chase";
+            b.actStep = 0;
+            b.actTimer = 0.05;
+            b.actData = {
+              count: b.phase2 ? 7 : 5,
+              interval: 0.26,
+              r: 48,
+              warn: 0.58,
+              color: "#f5c451",
+              burstCount: 4,
+              burstSpeed: 215,
+              cause: "Испепелён столбом Затмения",
+            };
+          } else {
+            b.actType = "double_blink";
+            b.actStep = 0;
+            b.actTimer = 0.06;
+            b.actData = {
+              count: b.phase2 ? 3 : 2,
+              interval: 0.5,
+              color: "#c77dff",
+              shape: "box",
+              boomAt: 0.68,
+              speed: 315,
+            };
+          }
+        } else {
+          // === ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ (5 уникальных атак) ===
+          if (atk === 0) {
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA - 0.8,
+              rotSpeed: 0.95,
+              len: 750,
+              w: 22,
+              timer: 0.68,
+              active: 1.35,
+              color: "#f72585",
+              followOwner: true,
+              owner: b,
+              cause: "Поглощён лучом Левиафана",
+            });
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA + 0.8,
+              rotSpeed: -0.95,
+              len: 750,
+              w: 22,
+              timer: 0.68,
+              active: 1.35,
+              color: "#4cc9f0",
+              followOwner: true,
+              owner: b,
+              cause: "Поглощён лучом Левиафана",
+            });
+            b.actType = "hold_beam";
+            b.actTimer = 1.65;
+          } else if (atk === 1) {
+            b.actType = "dual_spiral";
+            b.actTimer = b.phase2 ? 1.85 : 1.45;
+            b.actData = {
+              dual: false,
+              arms: b.phase2 ? 4 : 3,
+              angA: baseA,
+              speedA: 5.2,
+              reverseAt: 0.72,
+              interval: 0.11,
+              shotSpd: 265,
+              colA: "#c77dff",
+              shape: "octa",
+            };
+          } else if (atk === 2) {
+            this.spawnBossPull({
+              x: b.x,
+              y: b.y,
+              r: 330,
+              force: 205,
+              active: 1.25,
+              color: "#f72585",
+              followOwner: true,
+              owner: b,
+            });
+            this.spawnBossZone({
+              x: b.x,
+              y: b.y,
+              r: 105,
+              timer: 0.95,
+              active: 0.3,
+              color: "#f72585",
+              cause: "Раздавлен коллапсом Пустоты",
+            });
+            const n = b.phase2 ? 10 : 8;
+            for (let k = 0; k < n; k++) {
+              const a = (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * 245,
+                vy: Math.sin(a) * 245,
+                r: 8,
+                color: "#4cc9f0",
+                bounces: 2,
+                life: 3.4,
+              });
+            }
+          } else if (atk === 3) {
+            b.actType = "void_rifts";
+            b.actStep = 0;
+            b.actTimer = 0.2;
+            b.actData = {
+              waves: b.phase2 ? 3 : 2,
+              color: "#c77dff",
+              points: [
+                { x: WALL_X + 65, y: WALL_Y + 55 },
+                { x: CANVAS_W - WALL_X - 65, y: WALL_Y + 55 },
+                { x: WALL_X + 65, y: CANVAS_H - WALL_Y - 55 },
+                { x: CANVAS_W - WALL_X - 65, y: CANVAS_H - WALL_Y - 55 },
+              ],
+            };
+          } else {
+            b.actType = "zigzag";
+            b.actStep = 0;
+            b.actTimer = 0.16;
+            b.actData = {
+              dashes: b.phase2 ? 4 : 3,
+              spd: 495,
+              dashDur: 0.32,
+              pause: 0.16,
+              off: 0.32,
+              endSlash: true,
+              color: "#f72585",
+            };
           }
         }
       }
@@ -17576,285 +21461,440 @@
       target,
     ) {
       const p = target || this.player;
-      if (!b.phase2 && b.hp <= b.maxHp * 0.5) {
-        b.phase2 = true;
-        b.speed *= 1.2;
-        this.shake(14, 0.4);
-        sfx.bkb();
-        this.shockwaves.push({
-          x: b.x,
-          y: b.y,
-          r: 18,
-          maxR: 260,
-          color: "#ffd166",
-          life: 0.45,
-          maxLife: 0.45,
-        });
-        this.spawnParticles(b.x, b.y, "#ffd166", 36, 230);
-        this.addFloatText(
-          b.x,
-          b.y - b.r - 12,
-          "ФАЗА II — ЯРОСТЬ!",
-          "#ffd166",
-        );
-      }
-      const rage = b.phase2 ? 0.72 : 1.0;
-      b.phaseTimer -= dt * slowMult;
+      const styleColors = {
+        mother: "#ff4d6d",
+        gwyn: "#ff9f1c",
+        ancient: "#4cc9f0",
+        delirium: "#c77dff",
+      };
+      this.triggerBossPhase2(b, styleColors[b.bossStyle] || "#ffd166");
 
-      if (b.bossStyle === "mother") {
-        // МАТЬ БЕЗДНЫ: плотный bullet-hell, шахматные кольца, кресты и призыв мух
-        b.vx +=
-          (smart.x * b.speed * slowMult * 0.82 - b.vx) *
-          Math.min(1, dt * 6);
-        b.vy +=
-          (smart.y * b.speed * slowMult * 0.82 - b.vy) *
-          Math.min(1, dt * 6);
-        if (b.phaseTimer <= 0) {
-          b.attackIndex = (b.attackIndex + 1) % 4;
-          b.phaseTimer = 1.18 * rage;
-          if (b.attackIndex === 0) {
-            const count = b.phase2 ? 20 : 14;
-            const off = performance.now() * 0.003;
-            for (let k = 0; k < count; k++) {
-              const a = off + (Math.PI * 2 * k) / count;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 265,
-                vy: Math.sin(a) * 265,
+      const titanRate =
+        this.activePacts && this.activePacts.has("titan") ? 0.75 : 1.0;
+      const rage = (b.phase2 ? 0.75 : 1.0) * titanRate;
+
+      if (b.bossStyle === "ancient") {
+        b.x = CANVAS_W / 2;
+        b.y = CANVAS_H / 2 - 20;
+        b.vx = 0;
+        b.vy = 0;
+      }
+
+      const activeHandled = this.tickBossActiveAction(b, dt, p, room, slowMult);
+      if (!activeHandled && b.bossStyle !== "ancient") {
+        const moveSpd = b.speed * slowMult * (b.bossStyle === "mother" ? 0.8 : 0.92);
+        b.vx += (smart.x * moveSpd - b.vx) * Math.min(1, dt * 6.5);
+        b.vy += (smart.y * moveSpd - b.vy) * Math.min(1, dt * 6.5);
+      }
+
+      b.phaseTimer -= dt * slowMult;
+      if (b.phaseTimer <= 0 && !b.actType) {
+        const atk = this.pickBossAttack(b, 5);
+        const baseA = Math.atan2(dy, dx);
+        b.phaseTimer = Math.max(0.82, 1.38 * rage);
+
+        if (b.bossStyle === "mother") {
+          // === ФИНАЛ I: МАТРИАРХ КОКОНА (5 уникальных атак) ===
+          if (atk === 0) {
+            const cols = b.phase2 ? 6 : 5;
+            const rows = b.phase2 ? 4 : 3;
+            for (let c = 0; c < cols; c++) {
+              const x = WALL_X + 75 + (c / (cols - 1)) * (CANVAS_W - WALL_X * 2 - 150);
+              this.spawnBossShot({
+                x,
+                y: WALL_Y + 14,
+                vx: 0,
+                vy: 235,
                 r: 8,
-                color: "#ff4d6d",
-                life: 3.1,
+                color: "#f3d5e0",
+                life: 3.4,
               });
             }
-          } else if (b.attackIndex === 1) {
-            const base = Math.atan2(dy, dx);
-            for (let k = -3; k <= 3; k++) {
-              this.enemyShots.push({
+            for (let r = 0; r < rows; r++) {
+              const y = WALL_Y + 65 + (r / (rows - 1)) * (CANVAS_H - WALL_Y * 2 - 130);
+              this.spawnBossShot({
+                x: WALL_X + 14,
+                y,
+                vx: 245,
+                vy: 0,
+                r: 8,
+                color: "#ff758f",
+                life: 3.6,
+              });
+            }
+          } else if (atk === 1) {
+            const cnt = b.phase2 ? 6 : 4;
+            const list = [];
+            for (let k = 0; k < cnt; k++) {
+              list.push({
+                x: k === 0 ? p.x : randRange(WALL_X + 90, CANVAS_W - WALL_X - 90),
+                y: k === 0 ? p.y : randRange(WALL_Y + 80, CANVAS_H - WALL_Y - 80),
+                r: 48,
+                timer: 0.78,
+                active: 0.25,
+                color: "#ff4d6d",
+                burstCount: 4,
+                burstSpeed: 245,
+                burstOffset: k * 0.39,
+                cause: "Раздавлен падением кокона",
+              });
+            }
+            b.actType = "step_zones";
+            b.actStep = 0;
+            b.actTimer = 0.04;
+            b.actData = { list, interval: 0.14 };
+          } else if (atk === 2) {
+            b.actType = "pulse_rings";
+            b.actStep = 0;
+            b.actTimer = 0.04;
+            b.actData = {
+              waves: 3,
+              count: b.phase2 ? 14 : 10,
+              speed: 230,
+              speedStep: 25,
+              interval: 0.34,
+              color: "#ff4d6d",
+              curve: 0.38,
+            };
+          } else if (atk === 3) {
+            if (room.enemies.length < 4) {
+              room.enemies.push(createEnemy("fly", b.x - 52, b.y, this.floorIndex, 1, false));
+              room.enemies.push(createEnemy("fly", b.x + 52, b.y, this.floorIndex, 1, false));
+            }
+            for (let k = 0; k < 5; k++) {
+              const spd = 235 + k * 24;
+              this.spawnBossShot({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(base + k * 0.14) * 315,
-                vy: Math.sin(base + k * 0.14) * 315,
-                r: 9,
+                vx: Math.cos(baseA - 0.58) * spd,
+                vy: Math.sin(baseA - 0.58) * spd,
+                r: 8.5,
                 color: "#c9184a",
+                curve: 0.78,
+                life: 2.6,
+              });
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + 0.58) * spd,
+                vy: Math.sin(baseA + 0.58) * spd,
+                r: 8.5,
+                color: "#c9184a",
+                curve: -0.78,
                 life: 2.6,
               });
             }
-          } else if (b.attackIndex === 2) {
-            // Двойной крестообразный залп (8 направлений разной скорости)
-            for (let k = 0; k < 8; k++) {
-              const a = (Math.PI * 2 * k) / 8;
-              for (const spd of [190, 295]) {
-                this.enemyShots.push({
-                  x: b.x,
-                  y: b.y,
-                  vx: Math.cos(a) * spd,
-                  vy: Math.sin(a) * spd,
-                  r: 8,
-                  color: "#ff758f",
-                  life: 2.8,
-                });
-              }
+          } else {
+            const n = b.phase2 ? 8 : 6;
+            for (let k = 0; k < n; k++) {
+              const a = (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x + Math.cos(a) * 62,
+                y: b.y + Math.sin(a) * 62,
+                vx: Math.cos(a) * 90,
+                vy: Math.sin(a) * 90,
+                r: 8.5,
+                color: "#ff758f",
+                shape: "octa",
+                retargetAt: 0.45 + k * 0.13,
+                retargetSpeed: 355,
+                life: 3.3,
+              });
             }
-          } else if (room.enemies.length < 4) {
-            room.enemies.push(
-              createEnemy("fly", b.x - 45, b.y, this.floorIndex),
-            );
-            room.enemies.push(
-              createEnemy("fly", b.x + 45, b.y, this.floorIndex),
-            );
           }
-        }
-      } else if (b.bossStyle === "gwyn") {
-        // ГВИН: стремительные огненные рывки, разрезы пламенем и взрыв Горнила
-        if (b.dashWindup > 0) {
-          b.dashWindup -= dt;
-          b.vx *= 0.8;
-          b.vy *= 0.8;
-          if (b.dashWindup <= 0) {
-            b.dashTimer = 0.44;
-            b.dashX = dx / dist;
-            b.dashY = dy / dist;
-            sfx.roll();
-          }
-        } else if (b.dashTimer > 0) {
-          b.dashTimer -= dt;
-          b.vx = b.dashX * 470 * slowMult;
-          b.vy = b.dashY * 470 * slowMult;
-          if (Math.random() < dt * 32) {
-            this.enemyShots.push({
+        } else if (b.bossStyle === "gwyn") {
+          // === ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА (5 уникальных атак) ===
+          if (atk === 0) {
+            b.actType = "zigzag";
+            b.actStep = 0;
+            b.actTimer = 0.18;
+            b.actData = {
+              dashes: b.phase2 ? 4 : 3,
+              spd: 500,
+              dashDur: 0.32,
+              pause: 0.18,
+              off: 0.18,
+              trail: true,
+              endSlash: true,
+              color: "#ff9f1c",
+            };
+          } else if (atk === 1) {
+            const dir = Math.random() < 0.5 ? 1 : -1;
+            this.spawnBossBeam({
               x: b.x,
               y: b.y,
-              vx: randRange(-45, 45),
-              vy: randRange(-45, 45),
-              r: 7.5,
-              color: "#ff7b00",
-              life: 1.6,
+              angle: baseA - dir * 1.05,
+              rotSpeed: dir * (b.phase2 ? 1.45 : 1.15),
+              len: 740,
+              w: 28,
+              timer: 0.68,
+              active: 1.45,
+              color: "#ffb703",
+              followOwner: true,
+              owner: b,
+              cause: "Испепелён клинком Соляриса",
             });
-          }
-          if (b.dashTimer <= 0 && b.dashesLeft > 0) {
-            b.dashesLeft--;
-            b.dashWindup = 0.22;
-          }
-        } else {
-          b.vx +=
-            (smart.x * b.speed * slowMult * 0.95 - b.vx) *
-            Math.min(1, dt * 7);
-          b.vy +=
-            (smart.y * b.speed * slowMult * 0.95 - b.vy) *
-            Math.min(1, dt * 7);
-        }
-        if (b.phaseTimer <= 0 && b.dashTimer <= 0 && b.dashWindup <= 0) {
-          b.attackIndex = (b.attackIndex + 1) % 3;
-          b.phaseTimer = 1.25 * rage;
-          if (b.attackIndex === 0) {
-            b.dashWindup = 0.28;
-            b.dashesLeft = b.phase2 ? 2 : 1;
-          } else if (b.attackIndex === 1) {
-            // Огненный разрез (дуга пламени)
-            const base = Math.atan2(dy, dx);
-            const n = b.phase2 ? 4 : 3;
-            for (let k = -n; k <= n; k++) {
-              const spd = 330 - Math.abs(k) * 20;
-              this.enemyShots.push({
+            b.actType = "hold_beam";
+            b.actTimer = 1.75;
+          } else if (atk === 2) {
+            const n = b.phase2 ? 10 : 8;
+            for (let k = 0; k < n; k++) {
+              const a = baseA + (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(base + k * 0.16) * spd,
-                vy: Math.sin(base + k * 0.16) * spd,
-                r: 8.5,
-                color: "#ff9f1c",
+                vx: Math.cos(a) * 245,
+                vy: Math.sin(a) * 245,
+                r: 10,
+                color: "#ff7b00",
+                splitAt: 0.65,
+                splitCount: 4,
+                splitSpeed: 235,
+                splitColor: "#ffd166",
+                life: 1.9,
+              });
+            }
+          } else if (atk === 3) {
+            b.actType = "pillar_chase";
+            b.actStep = 0;
+            b.actTimer = 0.04;
+            b.actData = {
+              count: b.phase2 ? 7 : 5,
+              interval: 0.24,
+              r: 52,
+              warn: 0.58,
+              puddle: true,
+              active: 2.2,
+              color: "#ff595e",
+              cause: "Сожжён небесным пламенем Соляриса",
+            };
+          } else {
+            const n = b.phase2 ? 8 : 6;
+            for (let k = 0; k < n; k++) {
+              const off = (k / (n - 1) - 0.5) * 1.45;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(baseA + off) * 320,
+                vy: Math.sin(baseA + off) * 320,
+                r: 9,
+                color: "#ffd166",
+                shape: "box",
+                boomAt: 0.72,
                 life: 2.5,
               });
             }
-          } else {
-            // Взрыв Горнила
-            this.shake(10, 0.24);
-            sfx.bombExplode();
-            this.shockwaves.push({
-              x: b.x,
-              y: b.y,
-              r: 16,
-              maxR: 210,
-              color: "#ffb703",
-              life: 0.38,
-              maxLife: 0.38,
-            });
-            for (let k = 0; k < 16; k++) {
-              const a = (Math.PI * 2 * k) / 16;
-              this.enemyShots.push({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(a) * 265,
-                vy: Math.sin(a) * 265,
-                r: 8,
-                color: "#ffb703",
-                life: 2.7,
-              });
-            }
           }
-        }
-      } else if (b.bossStyle === "ancient") {
-        // ТРОН ДРЕВНИХ: вращающиеся кристальные залпы, импульс, самонаводка и защитники
-        b.x = CANVAS_W / 2;
-        b.y = CANVAS_H / 2 - 20;
-        if (b.phaseTimer <= 0) {
-          b.attackIndex = (b.attackIndex + 1) % 4;
-          b.phaseTimer = 0.92 * rage;
-          const off = performance.now() * 0.004;
-          const count = b.phase2 ? 16 : 12;
-          if (b.attackIndex === 0 || b.attackIndex === 2) {
-            for (let k = 0; k < count; k++) {
-              const a = off + (Math.PI * 2 * k) / count;
-              this.enemyShots.push({
+        } else if (b.bossStyle === "ancient") {
+          // === ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА (5 уникальных атак) ===
+          if (atk === 0) {
+            const beams = b.phase2 ? 4 : 3;
+            const dir = Math.random() < 0.5 ? 1 : -1;
+            for (let k = 0; k < beams; k++) {
+              this.spawnBossBeam({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(a) * 255,
-                vy: Math.sin(a) * 255,
-                r: 8,
+                angle: baseA + 0.5 + (Math.PI * 2 * k) / beams,
+                rotSpeed: dir * (b.phase2 ? 0.88 : 0.68),
+                len: 740,
+                w: 20,
+                timer: 0.78,
+                active: 1.8,
                 color: "#4cc9f0",
-                life: 3.1,
-                homing: b.attackIndex === 2 && k % 3 === 0,
+                cause: "Разрезан гироскопом Монолита",
               });
             }
-          } else if (b.attackIndex === 1) {
-            this.shockwaves.push({
+            b.actType = "hold_beam";
+            b.actTimer = 2.1;
+          } else if (atk === 1) {
+            const parity = Math.random() < 0.5 ? 0 : 1;
+            for (let gx = 0; gx < 5; gx++) {
+              for (let gy = 0; gy < 3; gy++) {
+                if ((gx + gy) % 2 !== parity) continue;
+                this.spawnBossZone({
+                  x: WALL_X + 85 + (gx / 4) * (CANVAS_W - WALL_X * 2 - 170),
+                  y: WALL_Y + 75 + (gy / 2) * (CANVAS_H - WALL_Y * 2 - 150),
+                  r: 56,
+                  timer: 0.88,
+                  active: 0.3,
+                  color: "#72efdd",
+                  cause: "Стёрт матрицей Архитектора",
+                });
+              }
+            }
+            b.actType = "hold_beam";
+            b.actTimer = 0.95;
+          } else if (atk === 2) {
+            const n = b.phase2 ? 14 : 10;
+            for (let k = 0; k < n; k++) {
+              const a = baseA + (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * 260,
+                vy: Math.sin(a) * 260,
+                r: 8,
+                color: "#90e0ef",
+                shape: "octa",
+                bounces: 2,
+                life: 3.6,
+              });
+            }
+          } else if (atk === 3) {
+            this.spawnBossPull({
               x: b.x,
               y: b.y,
-              r: 20,
-              maxR: 260,
-              color: "#72efdd",
-              life: 0.42,
-              maxLife: 0.42,
+              r: 360,
+              force: -220,
+              active: 1.3,
+              color: "#4cc9f0",
             });
             if (room.enemies.length < 3) {
               room.enemies.push(
                 createEnemy(
-                  "hollow",
-                  CANVAS_W / 2 + (Math.random() < 0.5 ? -190 : 190),
+                  "turret",
+                  CANVAS_W / 2 + (Math.random() < 0.5 ? -210 : 210),
                   CANVAS_H / 2,
                   this.floorIndex,
+                  1,
+                  false,
                 ),
               );
             }
-          } else {
-            // Прицельный кристальный веер
-            const base = Math.atan2(dy, dx);
-            for (let k = -2; k <= 2; k++) {
-              this.enemyShots.push({
+            for (let k = 0; k < 4; k++) {
+              const a = (Math.PI / 2) * k + 0.4;
+              this.spawnBossShot({
                 x: b.x,
                 y: b.y,
-                vx: Math.cos(base + k * 0.18) * 320,
-                vy: Math.sin(base + k * 0.18) * 320,
+                vx: Math.cos(a) * 190,
+                vy: Math.sin(a) * 190,
                 r: 9,
-                color: "#90e0ef",
-                life: 2.6,
+                color: "#72efdd",
+                shape: "octa",
+                homing: true,
+                life: 3.1,
+              });
+            }
+          } else {
+            const n = b.phase2 ? 10 : 8;
+            for (let k = 0; k < n; k++) {
+              const a = (Math.PI * 2 * k) / n;
+              this.spawnBossShot({
+                x: b.x + Math.cos(a) * 76,
+                y: b.y + Math.sin(a) * 76,
+                vx: Math.cos(a) * 115,
+                vy: Math.sin(a) * 115,
+                r: 8.5,
+                color: "#ffd166",
+                shape: "octa",
+                retargetAt: 0.55 + k * 0.11,
+                retargetSpeed: 350,
+                life: 3.4,
               });
             }
           }
-        }
-      } else {
-        // ДЕЛИРИУМ ТРЁХ МИРОВ: телепорты + рывки + смесь всех стихий
-        b.vx +=
-          ((dx / dist) * b.speed * slowMult - b.vx) * Math.min(1, dt * 6);
-        b.vy +=
-          ((dy / dist) * b.speed * slowMult - b.vy) * Math.min(1, dt * 6);
-        if (b.phaseTimer <= 0) {
-          b.attackIndex = (b.attackIndex + 1) % 3;
-          b.phaseTimer = 1.05 * rage;
-          if (b.attackIndex === 0) {
-            this.spawnParticles(b.x, b.y, "#c77dff", 22, 160);
-            b.x = randRange(WALL_X + 95, CANVAS_W - WALL_X - 95);
-            b.y = randRange(WALL_Y + 85, CANVAS_H - WALL_Y - 85);
-            this.shockwaves.push({
-              x: b.x,
-              y: b.y,
-              r: 12,
-              maxR: 160,
+        } else {
+          // === ФИНАЛ IV: АРХИВ БЕЗУМИЯ (5 уникальных атак) ===
+          if (atk === 0) {
+            b.actType = "double_blink";
+            b.actStep = 0;
+            b.actTimer = 0.06;
+            b.actData = {
+              count: b.phase2 ? 4 : 3,
+              interval: 0.46,
               color: "#c77dff",
-              life: 0.32,
-              maxLife: 0.32,
-            });
-          } else if (b.attackIndex === 1) {
-            // Внезапный хаотичный рывок
-            b.vx = (dx / dist) * 520;
-            b.vy = (dy / dist) * 520;
-            sfx.roll();
-          }
-          const cols = ["#ff4d6d", "#ffd166", "#4cc9f0"];
-          const count = b.phase2 ? 16 : 12;
-          for (let k = 0; k < count; k++) {
-            const a =
-              (Math.PI * 2 * k) / count + performance.now() * 0.002;
-            this.enemyShots.push({
+              shape: "octa",
+              bounces: 1,
+              speed: 310,
+            };
+          } else if (atk === 1) {
+            b.actType = "dual_spiral";
+            b.actTimer = b.phase2 ? 2.0 : 1.6;
+            b.actData = {
+              dual: true,
+              arms: 2,
+              angA: baseA,
+              angB: baseA + 0.4,
+              speedA: 5.5,
+              speedB: 4.2,
+              reverseAt: 0.85,
+              interval: 0.11,
+              shotSpd: 265,
+              colA: "#ff4d6d",
+              colB: "#4cc9f0",
+              shape: "octa",
+            };
+          } else if (atk === 2) {
+            this.spawnBossBeam({
               x: b.x,
               y: b.y,
-              vx: Math.cos(a) * 275,
-              vy: Math.sin(a) * 275,
-              r: 8,
-              color: cols[k % 3],
-              life: 3.0,
-              homing: k % 4 === 0,
+              angle: baseA - 0.85,
+              rotSpeed: 1.05,
+              len: 760,
+              w: 22,
+              timer: 0.66,
+              active: 1.35,
+              color: "#ff4d6d",
+              followOwner: true,
+              owner: b,
+              cause: "Разрезан сбоем Архива",
             });
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA + 0.85,
+              rotSpeed: -1.05,
+              len: 760,
+              w: 22,
+              timer: 0.66,
+              active: 1.35,
+              color: "#ffd166",
+              followOwner: true,
+              owner: b,
+              cause: "Разрезан сбоем Архива",
+            });
+            b.actType = "hold_beam";
+            b.actTimer = 1.65;
+          } else if (atk === 3) {
+            const n = b.phase2 ? 12 : 8;
+            for (let k = 0; k < n; k++) {
+              const a = baseA + (Math.PI * 2 * k) / n;
+              const isBoom = k % 2 === 0;
+              this.spawnBossShot({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * (isBoom ? 315 : 260),
+                vy: Math.sin(a) * (isBoom ? 315 : 260),
+                r: 8.5,
+                color: isBoom ? "#ffd166" : "#c77dff",
+                shape: "box",
+                boomAt: isBoom ? 0.68 : 0,
+                bounces: isBoom ? 0 : 2,
+                life: 3.1,
+              });
+            }
+          } else {
+            this.spawnBossPull({
+              x: CANVAS_W / 2,
+              y: CANVAS_H / 2,
+              r: 360,
+              force: 185,
+              active: 1.6,
+              color: "#c77dff",
+            });
+            b.actType = "pillar_chase";
+            b.actStep = 0;
+            b.actTimer = 0.08;
+            b.actData = {
+              count: b.phase2 ? 7 : 5,
+              interval: 0.24,
+              r: 50,
+              warn: 0.62,
+              color: "#c77dff",
+              burstCount: 4,
+              burstSpeed: 230,
+              cause: "Стёрт сингулярностью Архива",
+            };
           }
         }
       }
@@ -17895,6 +21935,7 @@
           p.coins -= ped.price;
         }
         ped.taken = true;
+        if (room.type === "shop") room.shopPedestalSold = true;
         if (ped.exclusiveGroup) {
           for (const otherPed of room.pedestals) {
             if (otherPed !== ped && otherPed.exclusiveGroup === ped.exclusiveGroup) {
@@ -17908,15 +21949,26 @@
           actor.slot === 0
             ? this.ownedItems
             : (actor.ownedItems || (actor.ownedItems = new Set()));
+        const stacksMap =
+          actor.slot === 0
+            ? this.itemStacks
+            : (actor.itemStacks || (actor.itemStacks = {}));
         const prevSynIds = new Set(
           getActiveSynergies(ownedSet).map((syn) => syn.id),
         );
         ped.item.apply(actor);
-        if (ped.item.id === "pyro" && actor.slot !== 0) {
-          p.bombs += 2;
-          actor.bombs = Math.max(0, (actor.bombs || 0) - 2);
+        if (ped.item.id === "ember_hearth" && actor.slot !== 0) {
+          addBombs(p, 1);
+          actor.bombs = Math.max(0, (actor.bombs || 0) - 1);
         }
+        if (ped.item.id === "coin_bellows" && actor.slot !== 0) {
+          addCoins(p, 5);
+          actor.coins = Math.max(0, (actor.coins || 0) - 5);
+        }
+        clampPlayerResources(actor, p);
         ownedSet.add(ped.item.id);
+        const newStack = (stacksMap[ped.item.id] || 0) + 1;
+        stacksMap[ped.item.id] = newStack;
         const nowSyns = getActiveSynergies(ownedSet);
         actor.synergies = new Set(nowSyns.map((syn) => syn.id));
         const unlockedSyns = nowSyns.filter((syn) => !prevSynIds.has(syn.id));
@@ -17935,21 +21987,25 @@
               ? "[Хост] "
               : `[Игрок ${actor.slot + 1}] `
             : "";
+        const rarInfo = ITEM_RARITIES[ped.item.rarity] || ITEM_RARITIES.common;
+        const stackSuffix = newStack > 1 ? ` ×${newStack}` : "";
         if (unlockedSyns.length > 0) {
           const syn = unlockedSyns[0];
           this.showBanner(
             `СИНЕРГИЯ: ${syn.name.toUpperCase()}`,
-            `${whoPed}${ped.item.name} • ${syn.desc}`,
+            `${whoPed}${ped.item.name}${stackSuffix} • ${syn.desc}`,
             syn.color,
           );
           this.spawnParticles(ped.x, ped.y, syn.color, 34, 210);
         } else {
           this.showBanner(
-            ped.item.name.toUpperCase(),
-            whoPed + ped.item.desc,
-            ped.item.color,
+            `${ped.item.name.toUpperCase()}${stackSuffix}`,
+            `${whoPed}[${rarInfo.label}] ${ped.item.desc}`,
+            ped.item.rarity === "legendary" || ped.item.rarity === "epic"
+              ? rarInfo.color
+              : ped.item.color,
           );
-          this.spawnParticles(ped.x, ped.y, ped.item.color, 24, 170);
+          this.spawnParticles(ped.x, ped.y, rarInfo.color, 24, 170);
         }
       }
 
@@ -17984,23 +22040,29 @@
 
         let taken = true;
         if (pk.kind === "coin") {
-          p.coins++;
-          sfx.coin();
-          this.addFloatText(pk.x, pk.y - 12, "+1 Монета", "#ffd166");
+          if (p.coins < MAX_COINS) {
+            addCoins(p, 1);
+            sfx.coin();
+            this.addFloatText(pk.x, pk.y - 12, "+1 Монета", "#ffd166");
+          } else taken = false;
         } else if (pk.kind === "bomb" || pk.kind === "shop_bomb") {
-          p.bombs++;
-          sfx.coin();
-          this.addFloatText(pk.x, pk.y - 12, "+1 Бомба", "#cbd5e1");
+          if (p.bombs < MAX_BOMBS) {
+            addBombs(p, 1);
+            sfx.coin();
+            this.addFloatText(pk.x, pk.y - 12, "+1 Бомба", "#cbd5e1");
+          } else taken = false;
         } else if (pk.kind === "heart" || pk.kind === "shop_heart") {
           if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
             actor.hp = Math.min(actor.maxHp, actor.hp + 2);
-            sfx.estus();
+            sfx.heart();
             this.addFloatText(pk.x, pk.y - 12, "+1 Сердце", "#ff595e");
           } else taken = false;
         } else if (pk.kind === "soul_heart" || pk.kind === "shop_soul") {
-          actor.soulHearts += 2;
-          sfx.estus();
-          this.addFloatText(pk.x, pk.y - 12, "+1 Душа", "#4cc9f0");
+          if ((actor.soulHearts || 0) < getMaxSoulHearts(actor)) {
+            addSoulHearts(actor, 2);
+            sfx.soulHeart();
+            this.addFloatText(pk.x, pk.y - 12, "+1 Душа", "#4cc9f0");
+          } else taken = false;
         } else if (pk.kind === "shop_usable" && pk.usable) {
           actor.usableItem = pk.usable;
           sfx.item();
@@ -18035,43 +22097,48 @@
           );
         } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
           const isGold = pk.kind === "chest_gold";
-          sfx.item();
+          sfx.chest();
           this.spawnParticles(pk.x, pk.y, isGold ? "#ffd166" : "#d4a373", 24, 180);
-          const coins = isGold ? randInt(3, 4) : randInt(2, 3);
-          p.coins += coins;
+          const gotCoins = addCoins(p, isGold ? randInt(2, 3) : randInt(1, 2));
           if (isGold) {
-            actor.soulHearts += 2;
-            if (Math.random() < 0.38) {
-              const bonusItem = pickRandomItem(this);
-              room.pedestals.push({
-                x: pk.x,
-                y: pk.y,
-                item: bonusItem,
-                price: 0,
-                taken: false,
-              });
-              this.showBanner(
-                "ЗОЛОТОЙ СУНДУК!",
-                `${whoPk}+${coins}$, +1 Душа и артефакт: ${bonusItem.name}!`,
+            const gotSoul = Math.random() < 0.55 ? addSoulHearts(actor, 2) : 0;
+            if (Math.random() < 0.52) {
+              const gotBomb = addBombs(p, 1);
+              this.addFloatText(
+                pk.x,
+                pk.y - 18,
+                `ЗОЛОТОЙ СУНДУК! +${gotCoins}$${gotSoul > 0 ? " +ДУША" : ""}${gotBomb > 0 ? " +БОМБА" : ""}`,
                 "#ffd166",
               );
             } else {
-              p.bombs++;
               const runes = ["rune_dd", "rune_haste", "rune_regen"];
               addSafePickup(room, {
                 kind: runes[randInt(0, 2)],
                 x: pk.x + 28,
                 y: pk.y,
               });
-              this.addFloatText(pk.x, pk.y - 18, `ЗОЛОТОЙ СУНДУК! +${coins}$ +ДУША +БОМБА`, "#ffd166");
+              this.addFloatText(
+                pk.x,
+                pk.y - 18,
+                `ЗОЛОТОЙ СУНДУК! +${gotCoins}$${gotSoul > 0 ? " +ДУША" : ""} +РУНА`,
+                "#ffd166",
+              );
             }
           } else {
-            if (Math.random() < 0.5) {
-              p.bombs++;
-              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${coins}$ +1 БОМБА`, "#e9d8a6");
-            } else {
+            const wr = Math.random();
+            if (wr < 0.4) {
+              const gotBomb = addBombs(p, 1);
+              this.addFloatText(
+                pk.x,
+                pk.y - 16,
+                `СУНДУК! +${gotCoins}$${gotBomb > 0 ? " +1 БОМБА" : ""}`,
+                "#e9d8a6",
+              );
+            } else if (wr < 0.8) {
               addSafePickup(room, { kind: "heart", x: pk.x + 24, y: pk.y });
-              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${coins}$ +СЕРДЦЕ`, "#e9d8a6");
+              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${gotCoins}$ +СЕРДЦЕ`, "#e9d8a6");
+            } else {
+              this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${gotCoins}$`, "#e9d8a6");
             }
           }
         }
@@ -18199,6 +22266,7 @@
           pl.vx = 0;
           pl.vy = 0;
           pl.rollTimer = 0;
+          pl.posHistory = [];
           pl.mantleActive = !!pl.holyMantle;
           if (
             !pl.isGhost &&
@@ -18214,6 +22282,7 @@
         this.beams = [];
         this.enemyShots = [];
         this.bombs = [];
+        this.hazards = [];
         this.roomTransition = 0.2;
         this.roomGraceTimer = nextRoom.enemies.length > 0 ? 0.5 : 0;
         this.timeFreezeTimer = 0;
@@ -18270,25 +22339,75 @@
         sfx.bkb();
         this.spawnParticles(p.x, p.y, "#90e0ef", 18, 150);
         this.addFloatText(p.x, p.y - 24, "МАНТИЯ!", "#90e0ef");
-        if (p.synergies && p.synergies.has("bastion")) {
+        if (p.synergies && p.synergies.has("unbreakable_bastion")) {
           this.triggerFrostNova(p, this.currentRoom);
         }
         return;
       }
-      if (p.evasion > 0 && Math.random() < p.evasion) {
+      const pTfEva =
+        p.synergies &&
+        p.synergies.has("thunder_fortress") &&
+        Math.hypot(p.vx || 0, p.vy || 0) < 18
+          ? 0.3
+          : 0;
+      const pEva = Math.min(0.85, (p.evasion || 0) + (p.refractTimer > 0 ? 0.4 : 0) + pTfEva);
+      if (pEva > 0 && Math.random() < pEva) {
         this.addFloatText(p.x, p.y - 24, "УКЛОНЕНИЕ!", "#80ed99");
         p.invuln = 0.4;
         return;
       }
-      p.invuln = 1.0;
+      p.invuln = this.activePacts && this.activePacts.has("fragile") ? 0.6 : 1.0;
       this.roomDamageTaken = true;
       this.combo = 0;
       this.comboTimer = 0;
       this.shake(8, 0.22);
       sfx.hurt();
       this.spawnParticles(p.x, p.y, "#e63946", 14, 140);
+      if (this.activePacts && this.activePacts.has("blood")) {
+        p.mana = Math.max(0, (p.mana || 0) - 15);
+        p.stamina = Math.max(0, (p.stamina || 0) - 15);
+        this.addFloatText(p.x, p.y - 40, "-15 МАНА/ВЫН.", "#ff4d6d");
+      }
+      if (this.activePacts && this.activePacts.has("greed") && (p.coins || 0) > 0) {
+        const lostG = Math.min(2, p.coins);
+        p.coins -= lostG;
+        this.addFloatText(p.x, p.y - 52, `-${lostG}$ АЛЧНОСТЬ`, "#ffd166");
+      }
+      if (
+        p.doubleDmgTaken &&
+        !(p.synergies && p.synergies.has("unbreakable_bastion"))
+      ) {
+        dmg *= 2;
+      }
+      if (p.coinDamage && !(p.synergies && p.synergies.has("golden_fever"))) {
+        const lost = Math.min(3, p.coins || 0);
+        if (lost > 0) {
+          p.coins -= lost;
+          this.addFloatText(p.x, p.y - 32, `-${lost}$ ВЕСЫ`, "#f4b400");
+        }
+      }
       if (p.frostNovaOnHit) {
         this.triggerFrostNova(p, this.currentRoom);
+      }
+      if (p.thornBurstOnHit) {
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * 2 * k) / 8;
+          this.tears.push({
+            ownerSlot: 0,
+            x: p.x + Math.cos(a) * 14,
+            y: p.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 440,
+            vy: Math.sin(a) * 440,
+            r: 8,
+            life: 0.9,
+            bounces: 0,
+            hitSet: new Set(),
+            poison: true,
+            color: "#80ed99",
+            bonusDmg: 12 + p.damage * 1.8,
+            useBonusDmg: true,
+          });
+        }
       }
 
       if (p.soulHearts > 0) {
@@ -18306,8 +22425,8 @@
           p.invuln = 2.5;
           sfx.item();
           this.showBanner(
-            "AEGIS OF THE IMMORTAL",
-            "Ты восстал из мёртвых!",
+            "ПЕЧАТЬ ФЕНИКСА",
+            "Ты восстал из пепла!",
             "#ffd166",
           );
           this.spawnParticles(p.x, p.y, "#ffd166", 32, 200);
@@ -18342,10 +22461,8 @@
           : this.charConfig.name;
       const myItemsCount =
         this.netRole === "client"
-          ? me.ownedItems
-            ? me.ownedItems.size
-            : 0
-          : this.ownedItems.size;
+          ? getTotalItemStacks(me.itemStacks, me.ownedItems)
+          : getTotalItemStacks(this.itemStacks, this.ownedItems);
 
       document.getElementById("death-cause").textContent =
         `${cause || "Персонаж погиб"}`;
@@ -18389,10 +22506,8 @@
           : this.charConfig.name;
       const myItemsCount =
         this.netRole === "client"
-          ? me.ownedItems
-            ? me.ownedItems.size
-            : 0
-          : this.ownedItems.size;
+          ? getTotalItemStacks(me.itemStacks, me.ownedItems)
+          : getTotalItemStacks(this.itemStacks, this.ownedItems);
       const unlocked = getUnlockedEndings();
 
       document.getElementById("victory-badge").textContent = end.badge;
@@ -18454,6 +22569,8 @@
       this.renderBrimChargeBar();
 
       const mobileView = isMobileLayout();
+      const ftMaxW = Math.min(mobileView ? 210 : 320, window.innerWidth - 28);
+      const ftLineH = mobileView ? 15 : 22;
       for (const ft of this.floatingTexts) {
         const pos = this.renderer3d
           ? this.renderer3d.projectTo2D(ft.x, ft.y, 32)
@@ -18463,15 +22580,41 @@
         ctx.globalAlpha = clamp(ft.life * 1.4, 0, 1);
         ctx.font = mobileView
           ? "800 13px Rubik, sans-serif"
-          : "800 20px Rubik, sans-serif";
+          : "800 19px Rubik, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
         ctx.strokeStyle = "#120a0d";
-        ctx.lineWidth = mobileView ? 3 : 4.5;
-        ctx.strokeText(ft.text, pos.x, pos.y);
+        ctx.lineWidth = mobileView ? 3 : 4.2;
+
+        const txt = String(ft.text || "");
+        const lines = [];
+        if (ctx.measureText(txt).width <= ftMaxW) {
+          lines.push(txt);
+        } else {
+          let curL = "";
+          for (const w of txt.split(/\s+/)) {
+            const nxt = curL ? `${curL} ${w}` : w;
+            if (curL && ctx.measureText(nxt).width > ftMaxW) {
+              lines.push(curL);
+              curL = w;
+            } else {
+              curL = nxt;
+            }
+          }
+          if (curL) lines.push(curL);
+        }
+
+        let maxLW = 0;
+        for (const ln of lines) maxLW = Math.max(maxLW, ctx.measureText(ln).width);
+        const drawX = clamp(pos.x, maxLW / 2 + 12, Math.max(maxLW / 2 + 12, window.innerWidth - maxLW / 2 - 12));
+        const startY = pos.y - ((lines.length - 1) * ftLineH) / 2;
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, pos.x, pos.y);
+        lines.forEach((ln, idx) => {
+          const ly = startY + idx * ftLineH;
+          ctx.strokeText(ln, drawX, ly);
+          ctx.fillText(ln, drawX, ly);
+        });
         ctx.restore();
       }
 
@@ -18485,18 +22628,58 @@
       const cur = this.currentRoom;
       if (!cur) return;
       let visCount = 0;
+      let lootCount = 0;
       for (const rm of this.rooms.values()) {
-        if (rm.visited) visCount++;
+        if (rm.visited) {
+          visCount++;
+          if (
+            rm.pedestals.some((pd) => !pd.taken) ||
+            rm.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold")
+          ) {
+            lootCount++;
+          }
+        }
       }
-      const mSig = `${this.floorIndex}|${this.currentRoomKey}|${this.secretsFound}|${this.inFinalArena ? 1 : 0}|${visCount}`;
+      const mSig = `${this.floorIndex}|${this.currentRoomKey}|${this.secretsFound}|${this.inFinalArena ? 1 : 0}|${visCount}|${lootCount}`;
       if (mSig === this._lastMinimapSig) return;
       this._lastMinimapSig = mSig;
-      miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
-      const cx = miniCanvas.width / 2,
-        cy = miniCanvas.height / 2;
-      const rw = 13,
-        rh = 9;
 
+      // HiDPI буфер 204x136 для чёткой прорисовки миникарты
+      if (miniCanvas.width !== 204 || miniCanvas.height !== 136) {
+        miniCanvas.width = 204;
+        miniCanvas.height = 136;
+      }
+      const W = 102;
+      const H = 68;
+      miniCtx.setTransform(2, 0, 0, 2, 0, 0);
+      miniCtx.clearRect(0, 0, W, H);
+
+      // Тонкая тактическая сетка фона
+      miniCtx.fillStyle = "rgba(10, 12, 18, 0.55)";
+      miniCtx.fillRect(0, 0, W, H);
+      miniCtx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+      miniCtx.lineWidth = 0.5;
+      for (let gx = 12; gx < W; gx += 16) {
+        miniCtx.beginPath();
+        miniCtx.moveTo(gx, 0);
+        miniCtx.lineTo(gx, H);
+        miniCtx.stroke();
+      }
+      for (let gy = 10; gy < H; gy += 12) {
+        miniCtx.beginPath();
+        miniCtx.moveTo(0, gy);
+        miniCtx.lineTo(W, gy);
+        miniCtx.stroke();
+      }
+
+      const cx = W / 2;
+      const cy = H / 2;
+      const rw = 14;
+      const rh = 10;
+      const stepX = rw + 3.5;
+      const stepY = rh + 3.5;
+
+      const visible = [];
       for (const [k, room] of this.rooms.entries()) {
         if (room.type === "secret" && !room.secretFound) continue;
         const seen =
@@ -18505,29 +22688,90 @@
             (d) => d && d.opened && this.rooms.get(d.targetKey)?.visited,
           );
         if (!seen && !this.inFinalArena) continue;
+        visible.push([k, room]);
+      }
 
-        const rx = cx + (room.gx - cur.gx) * (rw + 2) - rw / 2;
-        const ry = cy + (room.gy - cur.gy) * (rh + 2) - rh / 2;
+      // Коридоры между соединёнными комнатами
+      miniCtx.strokeStyle = "rgba(244, 234, 220, 0.34)";
+      miniCtx.lineWidth = 2.2;
+      for (const [, room] of visible) {
+        const x1 = cx + (room.gx - cur.gx) * stepX;
+        const y1 = cy + (room.gy - cur.gy) * stepY;
+        for (const d of Object.values(room.doors)) {
+          if (!d || !d.opened) continue;
+          const nb = this.rooms.get(d.targetKey);
+          if (!nb) continue;
+          if (nb.type === "secret" && !nb.secretFound) continue;
+          const x2 = cx + (nb.gx - cur.gx) * stepX;
+          const y2 = cy + (nb.gy - cur.gy) * stepY;
+          miniCtx.beginPath();
+          miniCtx.moveTo(x1, y1);
+          miniCtx.lineTo(x2, y2);
+          miniCtx.stroke();
+        }
+      }
+
+      // Комнаты с фаской, иконками и индикатором несобранного лута
+      for (const [k, room] of visible) {
+        const rx = cx + (room.gx - cur.gx) * stepX - rw / 2;
+        const ry = cy + (room.gy - cur.gy) * stepY - rh / 2;
         const fogHidden = this.floorModId === "abyss_fog" && !room.visited;
-        if (k === this.currentRoomKey) miniCtx.fillStyle = "#ffffff";
-        else if (fogHidden) miniCtx.fillStyle = "rgba(120, 100, 95, 0.38)";
-        else if (room.type === "boss" || room.type === "final")
-          miniCtx.fillStyle = "#e63946";
-        else if (room.type === "treasure") miniCtx.fillStyle = "#ffd166";
-        else if (room.type === "shop") miniCtx.fillStyle = "#52b788";
-        else if (room.type === "altar") miniCtx.fillStyle = "#ff6b35";
-        else if (room.type === "crypt") miniCtx.fillStyle = "#b5179e";
-        else if (room.type === "secret") miniCtx.fillStyle = "#c77dff";
-        else if (room.visited) miniCtx.fillStyle = "#8d7b74";
-        else miniCtx.fillStyle = "rgba(120, 100, 95, 0.35)";
-        miniCtx.fillRect(rx, ry, rw, rh);
+        const isCur = k === this.currentRoomKey;
 
-        if (!fogHidden && (room.type === "secret" || room.type === "altar" || room.type === "crypt")) {
-          miniCtx.fillStyle = "#140c1a";
-          miniCtx.font = "800 8px Rubik";
-          miniCtx.textAlign = "center";
-          const mk = room.type === "altar" ? "✦" : room.type === "crypt" ? "☠" : "?";
-          miniCtx.fillText(mk, rx + rw / 2, ry + rh - 1);
+        let fill = "rgba(120, 108, 118, 0.36)";
+        if (isCur) fill = "#f8fafc";
+        else if (fogHidden) fill = "rgba(110, 100, 112, 0.36)";
+        else if (room.type === "boss" || room.type === "final") fill = "#e63946";
+        else if (room.type === "treasure") fill = "#f5c451";
+        else if (room.type === "shop") fill = "#34d399";
+        else if (room.type === "altar") fill = "#fb923c";
+        else if (room.type === "crypt") fill = "#c026d3";
+        else if (room.type === "secret") fill = "#c084fc";
+        else if (room.visited) fill = "#7c7280";
+
+        drawRoundRect(miniCtx, rx, ry, rw, rh, 2.2);
+        miniCtx.fillStyle = fill;
+        miniCtx.fill();
+
+        // Внутренний блик и чёткая рамка
+        if (room.visited || isCur) {
+          miniCtx.fillStyle = "rgba(255,255,255,0.16)";
+          miniCtx.fillRect(rx + 1, ry + 1, rw - 2, 1.5);
+        }
+        miniCtx.strokeStyle = isCur ? "#f5c451" : "rgba(10, 8, 14, 0.85)";
+        miniCtx.lineWidth = isCur ? 1.4 : 0.9;
+        drawRoundRect(miniCtx, rx, ry, rw, rh, 2.2);
+        miniCtx.stroke();
+
+        // Иконки особых комнат
+        if (!fogHidden) {
+          let mk = "";
+          if (room.type === "boss" || room.type === "final") mk = "B";
+          else if (room.type === "treasure") mk = "★";
+          else if (room.type === "shop") mk = "$";
+          else if (room.type === "altar") mk = "✦";
+          else if (room.type === "crypt") mk = "☠";
+          else if (room.type === "secret") mk = "?";
+          if (mk) {
+            miniCtx.fillStyle = isCur ? "#14171f" : "#120c18";
+            miniCtx.font = "800 7px Rubik, sans-serif";
+            miniCtx.textAlign = "center";
+            miniCtx.textBaseline = "middle";
+            miniCtx.fillText(mk, rx + rw / 2, ry + rh / 2 + 0.5);
+          }
+        }
+
+        // Золотая точка в углу, если в посещённой комнате осталась награда
+        const hasLoot =
+          room.visited &&
+          !isCur &&
+          (room.pedestals.some((pd) => !pd.taken) ||
+            room.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold"));
+        if (hasLoot) {
+          miniCtx.fillStyle = "#ffe066";
+          miniCtx.beginPath();
+          miniCtx.arc(rx + rw - 1.8, ry + 1.8, 1.6, 0, Math.PI * 2);
+          miniCtx.fill();
         }
       }
     }
@@ -18670,12 +22914,26 @@
         ctx.fill();
         ctx.stroke();
 
+        const myStacksPanel =
+          this.netRole === "client"
+            ? p.itemStacks || {}
+            : this.itemStacks || {};
         visible.forEach((it, idx) => {
           const col = idx % cols;
           const row = Math.floor(idx / cols);
           const ix = startX + col * cell + cell / 2;
           const iy = startY + row * cell + cell / 2;
           drawItemIcon(ctx, it.icon, it.color, ix, iy, iconSz);
+          const stCnt = myStacksPanel[it.id] || 1;
+          if (stCnt > 1) {
+            ctx.font = mobile ? "800 8px Rubik, sans-serif" : "800 10px Rubik, sans-serif";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "bottom";
+            ctx.fillStyle = "#0d0f14";
+            ctx.fillText(`×${stCnt}`, ix + cell / 2 - 1, iy + cell / 2);
+            ctx.fillStyle = "#fde047";
+            ctx.fillText(`×${stCnt}`, ix + cell / 2 - 2, iy + cell / 2 - 1);
+          }
         });
 
         // Клик по любому месту панели предметов (или ▼) открывает полноэкранный список со скроллом
@@ -18731,20 +22989,40 @@
             potSyns.length > 0
               ? ` | Синергия: ${potSyns.map((s) => s.name).join(", ")}`
               : "";
+          const rarObj = ITEM_RARITIES[ped.item.rarity] || ITEM_RARITIES.common;
+          const myStacksPrev =
+            this.netRole === "client"
+              ? p.itemStacks || {}
+              : this.itemStacks || {};
+          const curSt = myStacksPrev[ped.item.id] || 0;
+          const stackNote =
+            curSt > 0 && (ped.item.maxStacks || 1) > 1
+              ? ` • СТАК ×${curSt + 1}`
+              : "";
+          const baseTag =
+            ped.bloodCost > 0
+              ? (p.maxHp || 0) >= 4
+                ? "СДЕЛКА КРОВИ (♥1)"
+                : "СДЕЛКА КРОВИ (♦2)"
+              : ped.item.risky && potSyns.length > 0
+                ? "РИСКОВЫЙ • СИНЕРГИЯ!"
+                : ped.item.risky
+                  ? "РИСКОВЫЙ (+ / −)"
+                  : potSyns.length > 0
+                    ? "СИНЕРГИЯ!"
+                    : "АРТЕФАКТ";
           preview = {
-            name: ped.item.name,
+            name: ped.item.name + (curSt > 0 ? ` (×${curSt + 1})` : ""),
             desc: ped.item.desc + synLine,
-            color: ped.item.color,
+            color:
+              ped.item.rarity === "legendary" || ped.item.rarity === "epic"
+                ? rarObj.color
+                : ped.item.color,
             icon: ped.item.icon,
             price: ped.price || 0,
-            tag:
-              ped.bloodCost > 0
-                ? (p.maxHp || 0) >= 4
-                  ? "СДЕЛКА КРОВИ • ЦЕНА: ♥1 КОНТЕЙНЕР"
-                  : "СДЕЛКА КРОВИ • ЦЕНА: ♦2 ДУШИ"
-                : potSyns.length > 0
-                  ? "ПАССИВНЫЙ • СИНЕРГИЯ"
-                  : "ПАССИВНЫЙ ПРЕДМЕТ",
+            risky: !!ped.item.risky,
+            tags: ITEM_STAT_TAGS[ped.item.id] || null,
+            tag: `${rarObj.label.toUpperCase()} • ${baseTag}${stackNote}`,
           };
         }
       }
@@ -18792,7 +23070,7 @@
           if (d < 145) {
             preview = {
               name: "Алтарь Испытания",
-              desc: "Встань в круг (или нажми G): победи волну чемпионов и получи артефакт, руну и золотой сундук!",
+              desc: "Встань в круг (или нажми G): победи волну чемпионов и получи артефакт, руну и сундук!",
               color: "#ff9f1c",
               icon: null,
               price: 0,
@@ -18804,39 +23082,82 @@
 
       if (!preview) return;
 
-      // Перенос длинного описания на строки
+      // Перенос заголовка, подзаголовка, тегов и описания на строки (без обрезки)
       const mobPrev = isMobileLayout();
       const descFont = mobPrev ? "600 10px Rubik, sans-serif" : "600 12px Rubik, sans-serif";
       const titleFont = mobPrev ? "800 11px Rubik, sans-serif" : "800 13px Rubik, sans-serif";
       const tagFont = mobPrev ? "700 8px Rubik, sans-serif" : "700 9.5px Rubik, sans-serif";
+      const chipFont = mobPrev ? "700 8.5px Rubik, sans-serif" : "700 10px Rubik, sans-serif";
       const lineH = mobPrev ? 13 : 16;
-      const boxW = mobPrev ? 210 : 292;
+      const titleLineH = mobPrev ? 13 : 16;
+      const subLineH = mobPrev ? 11 : 13;
+      const boxW = mobPrev ? Math.min(240, window.innerWidth - 20) : 308;
       const pad = mobPrev ? 10 : 14;
       const maxW = boxW - pad * 2;
+      const textOffX = mobPrev ? 33 : 42;
+      const headMaxW = boxW - textOffX - pad;
+
+      const wrapText = (str, font, maxWidth) => {
+        ctx.font = font;
+        const out = [];
+        let curL = "";
+        for (const w of String(str || "").split(/\s+/)) {
+          const test = curL ? `${curL} ${w}` : w;
+          if (curL && ctx.measureText(test).width > maxWidth) {
+            out.push(curL);
+            curL = w;
+          } else {
+            curL = test;
+          }
+        }
+        if (curL) out.push(curL);
+        return out.length ? out : [""];
+      };
 
       ctx.save();
-      ctx.font = descFont;
-      const words = preview.desc.split(" ");
-      const lines = [];
-      let line = "";
-      for (const w of words) {
-        const test = line ? `${line} ${w}` : w;
-        if (ctx.measureText(test).width > maxW && line) {
-          lines.push(line);
-          line = w;
-        } else {
-          line = test;
-        }
-      }
-      if (line) lines.push(line);
+      const subTag =
+        preview.price > 0
+          ? `${preview.tag} • ${preview.price}$`
+          : preview.tag;
+      const titleLines = wrapText(preview.name, titleFont, headMaxW);
+      const subLines = wrapText(subTag, tagFont, headMaxW);
+      const lines = wrapText(preview.desc, descFont, maxW);
 
-      const headerH = mobPrev ? 34 : 46;
-      const boxH = headerH + lines.length * lineH + (mobPrev ? 8 : 10);
+      // Предрасчёт многострочных тегов (+ / −)
+      const chipH = mobPrev ? 13 : 16;
+      const chipGap = 4;
+      const chipLayout = [];
+      let chipRows = 0;
+      if (Array.isArray(preview.tags) && preview.tags.length > 0) {
+        ctx.font = chipFont;
+        let rx = 0;
+        let rowIdx = 0;
+        for (const [label, kind] of preview.tags) {
+          const tw = Math.min(
+            maxW,
+            Math.ceil(ctx.measureText(label).width) + (mobPrev ? 8 : 10),
+          );
+          if (rx > 0 && rx + tw > maxW) {
+            rowIdx++;
+            rx = 0;
+          }
+          chipLayout.push({ label, kind, x: rx, row: rowIdx, w: tw });
+          rx += tw + chipGap;
+        }
+        chipRows = rowIdx + 1;
+      }
+
+      const headerTop = mobPrev ? 7 : 10;
+      const headerContentH =
+        headerTop + titleLines.length * titleLineH + 2 + subLines.length * subLineH + 6;
+      const headerH = Math.max(mobPrev ? 34 : 46, headerContentH);
+      const tagBlockH = chipRows > 0 ? chipRows * (chipH + 4) + 2 : 0;
+      const boxH = headerH + tagBlockH + lines.length * lineH + (mobPrev ? 8 : 10);
       const boxX = mobPrev ? Math.round((window.innerWidth - boxW) / 2) : 14;
       const boxY = mobPrev ? 48 : 82;
 
-      ctx.fillStyle = "rgba(18, 20, 26, 0.9)";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.fillStyle = "rgba(18, 20, 26, 0.92)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
       ctx.lineWidth = 1;
       drawRoundRect(ctx, boxX, boxY, boxW, boxH, mobPrev ? 8 : 11);
       ctx.fill();
@@ -18847,7 +23168,7 @@
 
       // Иконка предмета
       const iconX = boxX + (mobPrev ? 18 : 22);
-      const iconY = boxY + (mobPrev ? 18 : 26);
+      const iconY = boxY + Math.min(headerH / 2, mobPrev ? 18 : 26);
       if (preview.icon) {
         drawItemIcon(
           ctx,
@@ -18864,27 +23185,47 @@
         ctx.fill();
       }
 
-      // Заголовок и цена
-      const textX = boxX + (mobPrev ? 33 : 42);
+      // Заголовок и подзаголовок с переносом
+      const textX = boxX + textOffX;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       ctx.font = titleFont;
       ctx.fillStyle = preview.color || "#ffd166";
-      ctx.fillText(preview.name, textX, boxY + (mobPrev ? 7 : 10));
+      titleLines.forEach((ln, idx) => {
+        ctx.fillText(ln, textX, boxY + headerTop + idx * titleLineH);
+      });
 
       ctx.font = tagFont;
       ctx.fillStyle = "#bcaaa4";
-      const subTag =
-        preview.price > 0
-          ? `${preview.tag} • ${preview.price}$`
-          : preview.tag;
-      ctx.fillText(subTag, textX, boxY + (mobPrev ? 20 : 27));
+      const subStartY = boxY + headerTop + titleLines.length * titleLineH + 2;
+      subLines.forEach((ln, idx) => {
+        ctx.fillText(ln, textX, subStartY + idx * subLineH);
+      });
+
+      // Зелёные (+) и красные (−) теги характеристик с переносом на новые строки
+      if (chipLayout.length > 0) {
+        ctx.font = chipFont;
+        const baseTy = boxY + headerH;
+        for (const ch of chipLayout) {
+          const tx = boxX + pad + ch.x;
+          const ty = baseTy + ch.row * (chipH + 4);
+          const isNeg = ch.kind === "n";
+          ctx.fillStyle = isNeg ? "rgba(248, 113, 113, 0.2)" : "rgba(52, 211, 153, 0.18)";
+          ctx.strokeStyle = isNeg ? "rgba(248, 113, 113, 0.5)" : "rgba(52, 211, 153, 0.45)";
+          ctx.lineWidth = 1;
+          drawRoundRect(ctx, tx, ty, ch.w, chipH, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = isNeg ? "#fca5a5" : "#6ee7b7";
+          ctx.fillText(ch.label, tx + (mobPrev ? 4 : 5), ty + (mobPrev ? 2 : 3));
+        }
+      }
 
       // Описание / статы
       ctx.font = descFont;
       ctx.fillStyle = "#f8efe2";
       lines.forEach((ln, idx) => {
-        ctx.fillText(ln, boxX + pad, boxY + headerH + idx * lineH);
+        ctx.fillText(ln, boxX + pad, boxY + headerH + tagBlockH + idx * lineH);
       });
       ctx.restore();
     }
@@ -19061,7 +23402,7 @@
       ctx.restore();
     }
 
-    // Большая карта этажа при удержании Tab или по кнопке карты
+    // Большая детализированная карта этажа при удержании Tab или по кнопке карты
     renderFullMap() {
       const cur = this.currentRoom;
       if (!cur) return;
@@ -19071,30 +23412,71 @@
       const mobMap = isMobileLayout();
 
       ctx.save();
-      const panelW = mobMap ? Math.min(W * 0.62, 460) : Math.min(W * 0.72, 740);
-      const panelH = mobMap ? Math.min(H * 0.66, 240) : Math.min(H * 0.68, 480);
+      const panelW = mobMap ? Math.min(W * 0.66, 480) : Math.min(W * 0.74, 760);
+      const panelH = mobMap ? Math.min(H * 0.7, 255) : Math.min(H * 0.7, 500);
       const px = (W - panelW) / 2;
-      const py = mobMap ? Math.max(48, (H - panelH) / 2) : (H - panelH) / 2;
+      const py = mobMap ? Math.max(46, (H - panelH) / 2) : (H - panelH) / 2;
 
-      // Фон и рамка панели
-      ctx.fillStyle = "rgba(18, 20, 26, 0.94)";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = 1;
+      // Фон и рамка панели с чертёжной сеткой
+      ctx.fillStyle = "rgba(15, 18, 25, 0.95)";
+      ctx.strokeStyle = "rgba(245, 196, 81, 0.28)";
+      ctx.lineWidth = 1.4;
       drawRoundRect(ctx, px, py, panelW, panelH, mobMap ? 10 : 14);
       ctx.fill();
       ctx.stroke();
 
-      // Заголовок
-      ctx.font = mobMap ? "700 12px Rubik, sans-serif" : "700 16px Rubik, sans-serif";
-      ctx.fillStyle = "#f3f4f6";
+      // Заголовок + подзаголовок (модификатор этажа / Печати Тьмы)
+      const curMod = this.floorModId ? FLOOR_MODIFIERS_BY_ID.get(this.floorModId) : null;
+      const heatLvl = getHeatLevel(this.activePacts);
+      const metaParts = [];
+      if (curMod) metaParts.push(curMod.name);
+      if (heatLvl > 0) metaParts.push(`Печати Тьмы: ${heatLvl}`);
+      const hasMeta = metaParts.length > 0;
+
+      ctx.font = mobMap ? "800 12px Rubik, sans-serif" : "800 16px Rubik, sans-serif";
+      ctx.fillStyle = "#f8fafc";
       ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       ctx.fillText(
         `КАРТА: ${this.getFloorTitle().toUpperCase()}`,
         W / 2,
-        py + (mobMap ? 20 : 32),
+        py + (mobMap ? 16 : 24),
       );
+      if (hasMeta) {
+        ctx.font = mobMap ? "600 9px Rubik, sans-serif" : "600 11.5px Rubik, sans-serif";
+        ctx.fillStyle = "#f5c451";
+        ctx.fillText(metaParts.join("  •  "), W / 2, py + (mobMap ? 28 : 42));
+      }
 
-      // Собираем все видимые комнаты и находим их центр
+      // Перенос легенды внизу, чтобы текст никогда не выходил за края карты
+      const legendStr = mobMap
+        ? "★ Клад • $ Магазин • ✦ Алтарь • ☠ Склеп • ? Тайник • BOSS Босс"
+        : "★ Сокровище  •  $ Магазин  •  ✦ Алтарь  •  ☠ Склеп  •  ? Секретка  •  BOSS Босс  •  ● Награда";
+      const legFont = mobMap ? "600 9px Rubik, sans-serif" : "600 12px Rubik, sans-serif";
+      ctx.font = legFont;
+      const legLines = [];
+      const legMaxW = panelW - 28;
+      if (ctx.measureText(legendStr).width <= legMaxW) {
+        legLines.push(legendStr);
+      } else {
+        const items = legendStr.split("•").map((s) => s.trim());
+        let ln = "";
+        for (const it of items) {
+          const nxt = ln ? `${ln}  •  ${it}` : it;
+          if (ln && ctx.measureText(nxt).width > legMaxW) {
+            legLines.push(ln);
+            ln = it;
+          } else {
+            ln = nxt;
+          }
+        }
+        if (ln) legLines.push(ln);
+      }
+      const legLineH = mobMap ? 12 : 16;
+      const footerH = legLines.length * legLineH + (mobMap ? 10 : 14);
+      const headerH = hasMeta ? (mobMap ? 36 : 54) : (mobMap ? 26 : 42);
+
+      // Собираем видимые комнаты и вычисляем авто-масштаб
       const visibleRooms = [];
       let minGx = Infinity,
         maxGx = -Infinity;
@@ -19117,23 +23499,53 @@
         if (room.gy > maxGy) maxGy = room.gy;
       }
 
+      const mapAreaX = px + 10;
+      const mapAreaY = py + headerH;
+      const mapAreaW = panelW - 20;
+      const mapAreaH = Math.max(60, panelH - headerH - footerH);
+
       const midGx = (minGx + maxGx) / 2;
       const midGy = (minGy + maxGy) / 2;
-      const cx = W / 2;
-      const cy = py + panelH / 2 + 4;
-      const rw = mobMap ? 32 : 56,
-        rh = mobMap ? 22 : 38,
-        gap = mobMap ? 7 : 12;
+      const spanX = Math.max(1, maxGx - minGx + 1);
+      const spanY = Math.max(1, maxGy - minGy + 1);
+      const baseRw = mobMap ? 34 : 58;
+      const baseRh = mobMap ? 23 : 40;
+      const baseGap = mobMap ? 8 : 14;
+      const fitScale = Math.min(
+        1,
+        (mapAreaW - 20) / (spanX * (baseRw + baseGap)),
+        (mapAreaH - 18) / (spanY * (baseRh + baseGap)),
+      );
+      const rw = baseRw * fitScale;
+      const rh = baseRh * fitScale;
+      const gap = baseGap * fitScale;
+      const cx = mapAreaX + mapAreaW / 2;
+      const cy = mapAreaY + mapAreaH / 2;
 
-      // Обрезка по внутренней области, чтобы комнаты не налезали на текст
+      // Внутренняя область карты с чертёжной сеткой
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(px + 8, py + (mobMap ? 28 : 44), panelW - 16, panelH - (mobMap ? 50 : 78));
+      drawRoundRect(ctx, mapAreaX, mapAreaY, mapAreaW, mapAreaH, 8);
+      ctx.fillStyle = "rgba(9, 11, 16, 0.72)";
+      ctx.fill();
       ctx.clip();
 
-      // Связи между открытыми комнатами
-      ctx.strokeStyle = "rgba(244, 234, 220, 0.35)";
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+      ctx.lineWidth = 1;
+      const gStep = mobMap ? 18 : 26;
+      for (let gx = mapAreaX + gStep; gx < mapAreaX + mapAreaW; gx += gStep) {
+        ctx.beginPath();
+        ctx.moveTo(gx, mapAreaY);
+        ctx.lineTo(gx, mapAreaY + mapAreaH);
+        ctx.stroke();
+      }
+      for (let gy = mapAreaY + gStep; gy < mapAreaY + mapAreaH; gy += gStep) {
+        ctx.beginPath();
+        ctx.moveTo(mapAreaX, gy);
+        ctx.lineTo(mapAreaX + mapAreaW, gy);
+        ctx.stroke();
+      }
+
+      // Коридоры между комнатами
       for (const [, room] of visibleRooms) {
         const rx = cx + (room.gx - midGx) * (rw + gap);
         const ry = cy + (room.gy - midGy) * (rh + gap);
@@ -19141,38 +23553,54 @@
           if (!d || !d.opened) continue;
           const nb = this.rooms.get(d.targetKey);
           if (!nb) continue;
+          if (nb.type === "secret" && !nb.secretFound) continue;
           const nx = cx + (nb.gx - midGx) * (rw + gap);
           const ny = cy + (nb.gy - midGy) * (rh + gap);
+          ctx.save();
+          ctx.strokeStyle = d.secret
+            ? "rgba(199, 125, 255, 0.65)"
+            : "rgba(244, 234, 220, 0.36)";
+          ctx.lineWidth = Math.max(3, 5 * fitScale);
+          if (d.secret) ctx.setLineDash([4, 3]);
           ctx.beginPath();
           ctx.moveTo(rx, ry);
           ctx.lineTo(nx, ny);
           ctx.stroke();
+          ctx.restore();
         }
       }
 
-      // Сами комнаты
+      // Карточки комнат
       for (const [k, room] of visibleRooms) {
         const rx = cx + (room.gx - midGx) * (rw + gap) - rw / 2;
         const ry = cy + (room.gy - midGy) * (rh + gap) - rh / 2;
-
+        const isCur = k === this.currentRoomKey;
         const fogHidden = this.floorModId === "abyss_fog" && !room.visited;
-        if (k === this.currentRoomKey) ctx.fillStyle = "#ffffff";
-        else if (fogHidden) ctx.fillStyle = "rgba(120, 100, 95, 0.45)";
-        else if (room.type === "boss" || room.type === "final")
-          ctx.fillStyle = "#e63946";
-        else if (room.type === "treasure") ctx.fillStyle = "#ffd166";
-        else if (room.type === "shop") ctx.fillStyle = "#52b788";
-        else if (room.type === "altar") ctx.fillStyle = "#ff6b35";
-        else if (room.type === "crypt") ctx.fillStyle = "#b5179e";
-        else if (room.type === "secret") ctx.fillStyle = "#c77dff";
-        else if (room.visited) ctx.fillStyle = "#8d7b74";
-        else ctx.fillStyle = "rgba(120, 100, 95, 0.45)";
 
-        ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle =
-          k === this.currentRoomKey ? "#ffd166" : "#1b1416";
-        ctx.lineWidth = k === this.currentRoomKey ? 3 : 1.5;
-        ctx.strokeRect(rx, ry, rw, rh);
+        let fill = "rgba(110, 100, 114, 0.42)";
+        if (isCur) fill = "#f8fafc";
+        else if (fogHidden) fill = "rgba(110, 100, 114, 0.42)";
+        else if (room.type === "boss" || room.type === "final") fill = "#e63946";
+        else if (room.type === "treasure") fill = "#f5c451";
+        else if (room.type === "shop") fill = "#34d399";
+        else if (room.type === "altar") fill = "#fb923c";
+        else if (room.type === "crypt") fill = "#c026d3";
+        else if (room.type === "secret") fill = "#c084fc";
+        else if (room.visited) fill = "#6f697a";
+
+        drawRoundRect(ctx, rx, ry, rw, rh, Math.max(3, 5 * fitScale));
+        ctx.fillStyle = fill;
+        ctx.fill();
+
+        if (room.visited || isCur) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+          ctx.fillRect(rx + 2, ry + 2, rw - 4, Math.max(2, rh * 0.16));
+        }
+
+        ctx.strokeStyle = isCur ? "#f5c451" : "rgba(12, 10, 18, 0.9)";
+        ctx.lineWidth = isCur ? 2.6 : 1.4;
+        drawRoundRect(ctx, rx, ry, rw, rh, Math.max(3, 5 * fitScale));
+        ctx.stroke();
 
         let mark = "";
         if (fogHidden) mark = "?";
@@ -19185,28 +23613,43 @@
         else if (room.type === "start") mark = "S";
 
         if (mark) {
-          ctx.font = "800 13px Rubik";
+          const mFontSz = Math.max(
+            9,
+            Math.round((mark === "BOSS" ? 11 : 14) * fitScale * (mobMap ? 0.85 : 1)),
+          );
+          ctx.font = `800 ${mFontSz}px Rubik, sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle =
-            k === this.currentRoomKey ? "#140f12" : "#140c1a";
+          ctx.fillStyle = isCur ? "#14171f" : "#120c18";
           ctx.fillText(mark, rx + rw / 2, ry + rh / 2 + 1);
+        }
+
+        // Маркер несобранной награды в комнате
+        const hasLoot =
+          room.visited &&
+          (room.pedestals.some((pd) => !pd.taken) ||
+            room.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold"));
+        if (hasLoot) {
+          ctx.fillStyle = "#ffe066";
+          ctx.strokeStyle = "#120c18";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(rx + rw - 5, ry + 5, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
         }
       }
       ctx.restore();
 
-      // Легенда внизу карты
-      ctx.font = mobMap ? "600 9px Rubik, sans-serif" : "600 13px Rubik, sans-serif";
-      ctx.fillStyle = "#d8c3a5";
+      // Легенда внизу карты (автоперенос на 1-2 строки)
+      ctx.font = legFont;
+      ctx.fillStyle = "#cbd5e1";
       ctx.textAlign = "center";
-      ctx.textBaseline = "alphabetic";
-      ctx.fillText(
-        mobMap
-          ? "★ Клад • $ Магазин • ✦ Алтарь • ☠ Склеп • ? Тайник • BOSS"
-          : "★ Сокровище  •  $ Магазин  •  ✦ Алтарь  •  ☠ Склеп  •  ? Секретка  •  BOSS Босс",
-        W / 2,
-        py + panelH - (mobMap ? 8 : 14),
-      );
+      ctx.textBaseline = "middle";
+      const legStartY = py + panelH - footerH + legLineH * 0.65 + (mobMap ? 2 : 4);
+      legLines.forEach((ln, idx) => {
+        ctx.fillText(ln, W / 2, legStartY + idx * legLineH);
+      });
       ctx.restore();
     }
 
@@ -19336,6 +23779,8 @@
         coinsEl: document.getElementById("hud-coins"),
         bombsEl: document.getElementById("hud-bombs"),
         levelEl: document.getElementById("hud-level"),
+        pactsBadge: document.getElementById("hud-pacts-badge"),
+        pactsVal: document.getElementById("hud-pacts-val"),
         floorEl: document.getElementById("hud-floor-name"),
         buffsEl: document.getElementById("hud-buffs"),
         spPill: document.getElementById("skill-points-pill"),
@@ -19379,7 +23824,7 @@
             html += heartSvg("#4cc9f0", "#023e8a");
           }
           if (me.aegis) {
-            html += `<svg class="svg-icon" title="Aegis of the Immortal" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.8"/></svg>`;
+            html += `<svg class="svg-icon" title="Печать Феникса" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.8"/></svg>`;
           }
         }
         h.heartsEl.innerHTML = html;
@@ -19442,13 +23887,20 @@
         : null;
       if (curMod) buffs.push(curMod.short);
       const runHeat = getHeatLevel(this.activePacts);
-      if (runHeat > 0) buffs.push(`ПЕЧАТИ ${runHeat}`);
+      const pactsKey = `${runHeat}|${Array.from(this.activePacts || []).sort().join(",")}`;
+      if (h.pactsBadge && prev.pactsKey !== pactsKey) {
+        prev.pactsKey = pactsKey;
+        h.pactsBadge.classList.toggle("hidden", runHeat <= 0);
+        h.pactsBadge.classList.toggle("heat-high", runHeat >= 4);
+        if (h.pactsVal) h.pactsVal.textContent = String(runHeat);
+      }
       if ((this.combo || 0) >= 3) {
         const cTag = this.combo >= 10 ? "ШТОРМ" : this.combo >= 6 ? "ПЛАМЯ" : "ПОТОК";
         buffs.push(`${cTag} x${this.combo}`);
       }
       if (me.counterTimer > 0) buffs.push(`КОНТР ${me.counterTimer.toFixed(1)}с`);
-      if (me.bkbTimer > 0) buffs.push(`BKB ${me.bkbTimer.toFixed(0)}с`);
+      if (me.bkbTimer > 0) buffs.push(`НАБАТ ${me.bkbTimer.toFixed(0)}с`);
+      if (me.refractTimer > 0) buffs.push(`ПРЕЛ. ${me.refractTimer.toFixed(0)}с`);
       if (me.ddTimer > 0) buffs.push(`DD ${me.ddTimer.toFixed(0)}с`);
       if (me.hasteTimer > 0) buffs.push(`HASTE ${me.hasteTimer.toFixed(0)}с`);
       if (me.regenTimer > 0) buffs.push(`REGEN ${me.regenTimer.toFixed(0)}с`);
@@ -19466,7 +23918,8 @@
         const ui = h.slots[i];
         const canUp = !!(slot && sp > 0 && slot.level < 3);
         if (canUp) anyUpgradable = true;
-        const metaKey = slot ? `${slot.id}|${slot.level}|${canUp ? 1 : 0}` : "empty";
+        const manaMult = me.manaCostMult || 1;
+        const metaKey = slot ? `${slot.id}|${slot.level}|${canUp ? 1 : 0}|${Math.round(manaMult * 100)}` : "empty";
         if (ui.prevKey !== metaKey) {
           ui.prevKey = metaKey;
           if (!slot) {
@@ -19492,7 +23945,7 @@
             ui.btn.removeAttribute("title");
             ui.btn.dataset.tipTitle = `${def.fullName} (Ур. ${slot.level}/3)`;
             ui.btn.dataset.tip = def.desc(Math.max(1, slot.level));
-            ui.costEl.textContent = def.mana;
+            ui.costEl.textContent = Math.round(def.mana * manaMult);
             ui.iconEl.innerHTML = def.svg;
             ui.nameEl.textContent = def.name;
             ui.lvlEl.textContent = slot.level > 0 ? `Ур.${slot.level}` : "";
@@ -19594,7 +24047,7 @@
         : `${info.short} — закрыта`;
       chip.dataset.tip = ok
         ? `${info.title}. ${info.desc}`
-        : `Пройдите 4-й этаж и войдите в портал к боссу «${info.bossName}».`;
+        : `Пройдите 8-й этаж и войдите в портал к боссу «${info.bossName}».`;
       chip.dataset.tipTap = "1";
       wrap.appendChild(chip);
     });
@@ -19603,7 +24056,9 @@
   function buildCharacterSelector() {
     const grid = document.getElementById("char-grid");
     if (!grid) return;
-    if (!isCharUnlocked(selectedCharId)) selectedCharId = "isaac";
+    if (!isCharUnlocked(selectedCharId) || !CHARACTERS.some((c) => c.id === selectedCharId)) {
+      selectedCharId = "alchemist";
+    }
     grid.innerHTML = "";
     CHARACTERS.forEach((ch) => {
       const unlocked = isCharUnlocked(ch.id);
@@ -19736,9 +24191,14 @@
       window.game.netRole === "client"
         ? p.ownedItems || new Set()
         : window.game.ownedItems;
+    const myStacks =
+      window.game.netRole === "client"
+        ? p.itemStacks || {}
+        : window.game.itemStacks || {};
     const ownedList = Array.from(myItems)
       .map((id) => ITEMS_DB.find((it) => it.id === id))
       .filter(Boolean);
+    const totalOwnedStacks = getTotalItemStacks(myStacks, myItems);
     const activeSyns = getActiveSynergies(myItems);
     const synBar = document.getElementById("items-synergies-bar");
     if (synBar) {
@@ -19773,7 +24233,10 @@
     }
 
     if (titleEl) {
-      titleEl.textContent = `Предметы (${ownedList.length})`;
+      titleEl.textContent =
+        totalOwnedStacks > ownedList.length
+          ? `Предметы (${totalOwnedStacks}, уник. ${ownedList.length})`
+          : `Предметы (${ownedList.length})`;
     }
 
     const mobile = isMobileLayout();
@@ -19812,9 +24275,14 @@
       (itemsModalPage + 1) * perPage,
     );
     slice.forEach((it) => {
+      const rarObj = ITEM_RARITIES[it.rarity] || ITEM_RARITIES.common;
+      const stCount = myStacks[it.id] || 1;
       const card = document.createElement("div");
-      card.className = "item-modal-card";
-      card.dataset.tipTitle = it.name;
+      card.className = `item-modal-card rarity-${rarObj.id}`;
+      card.dataset.tipTitle = stCount > 1 ? `${it.name} (×${stCount})` : it.name;
+      card.dataset.tipSub =
+        rarObj.label +
+        ((it.maxStacks || 1) > 1 ? ` • Стакается до ×${it.maxStacks}` : "");
       card.dataset.tip = it.desc;
       card.dataset.tipTap = "1";
 
@@ -19826,10 +24294,27 @@
 
       const info = document.createElement("div");
       info.className = "item-modal-info";
+
+      const head = document.createElement("div");
+      head.className = "item-modal-head";
       const nm = document.createElement("div");
       nm.className = "item-modal-name";
       nm.style.color = it.color || "#ffd166";
       nm.textContent = it.name;
+
+      const badgesRight = document.createElement("div");
+      badgesRight.className = "item-badges-right";
+      if (stCount > 1) {
+        const sb = document.createElement("span");
+        sb.className = "item-stack-badge";
+        sb.textContent = `×${stCount}`;
+        badgesRight.appendChild(sb);
+      }
+      const rb = document.createElement("span");
+      rb.className = `rarity-badge ${rarObj.id}`;
+      rb.textContent = rarObj.label;
+      badgesRight.appendChild(rb);
+      head.append(nm, badgesRight);
 
       const tagsWrap = document.createElement("div");
       tagsWrap.className = "item-stat-tags";
@@ -19840,7 +24325,7 @@
         sp.textContent = txt;
         tagsWrap.appendChild(sp);
       });
-      info.append(nm, tagsWrap);
+      info.append(head, tagsWrap);
 
       card.append(ic, info);
       listEl.appendChild(card);
@@ -20658,6 +25143,21 @@
 
     if (targetEl.dataset.tipMode === "controls") {
       tip.innerHTML = buildControlsTooltipHtml();
+    } else if (targetEl.dataset.tipMode === "pacts") {
+      const activeSet =
+        window.game && window.game.activePacts
+          ? window.game.activePacts
+          : getActivePactSet();
+      const heat = getHeatLevel(activeSet);
+      const list = PACTS_DB.filter((p) => activeSet.has(p.id));
+      if (list.length === 0) return;
+      const rows = list
+        .map(
+          (p) =>
+            `<div class="ui-tip-pact-row"><div class="ui-tip-pact-name">${escapeTipText(p.name)} (+${p.heat})</div><div class="ui-tip-pact-desc">${escapeTipText(p.desc)}</div></div>`,
+        )
+        .join("");
+      tip.innerHTML = `<div class="ui-tip-title">Печати Тьмы • Уровень ${heat}</div><div class="ui-tip-pacts-list">${rows}</div>`;
     } else {
       const ttl = targetEl.dataset.tipTitle || "";
       const sub = targetEl.dataset.tipSub || "";

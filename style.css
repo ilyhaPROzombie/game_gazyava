@@ -5999,10 +5999,10 @@ body {
 
 
 /* ====================================================================
-   6 ГЕРОЕВ (В Т.Ч. РАЗБЛОКИРУЕМЫЕ), ЗАЛ ИСПЫТАНИЙ (ПЕЧАТИ + ПОДВИГИ)
+   8 УНИКАЛЬНЫХ ГЕРОЕВ (4x2), ЗАЛ ИСПЫТАНИЙ (ПЕЧАТИ + ПОДВИГИ)
    ==================================================================== */
 .char-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   gap: 8px !important;
 }
 
@@ -6274,26 +6274,26 @@ body {
   line-height: 1.35;
 }
 
-/* Лобби: 6 персонажей в ряд */
+/* Лобби: 8 персонажей (4x2) */
 .mp-lobby-chars {
-  grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
 }
 
 @media (max-width: 960px), (pointer: coarse) {
   #start-screen .char-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     gap: 5px !important;
     margin-bottom: 5px !important;
   }
 
   #start-screen .char-card {
-    padding: 5px 3px !important;
-    gap: 3px !important;
+    padding: 4px 4px !important;
+    gap: 2px !important;
   }
 
   #start-screen .char-portrait {
-    width: 28px !important;
-    height: 28px !important;
+    width: 24px !important;
+    height: 24px !important;
   }
 
   #start-screen .char-name {
@@ -6382,11 +6382,11 @@ body {
   }
 
   #mp-screen .mp-lobby-chars {
-    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   }
 
   .mp-death-chars:not(.hidden) {
-    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   }
 }
 
@@ -6401,3 +6401,161 @@ body {
   display: none !important;
 }
 
+
+/* ====================================================================
+   РЕДКОСТЬ И СТАКИ ПРЕДМЕТОВ
+   ==================================================================== */
+.item-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.item-modal-head .item-modal-name {
+  margin-bottom: 0 !important;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-badges-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rarity-badge {
+  font-size: 0.56rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 5px;
+  letter-spacing: 0.25px;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.rarity-badge.common {
+  background: rgba(203, 213, 225, 0.14);
+  color: #cbd5e1;
+}
+
+.rarity-badge.rare {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.rarity-badge.epic {
+  background: rgba(192, 132, 252, 0.2);
+  color: #d8b4fe;
+}
+
+.rarity-badge.legendary {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde047;
+}
+
+.item-stack-badge {
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(245, 196, 81, 0.2);
+  border: 1px solid rgba(245, 196, 81, 0.45);
+  color: #fde68a;
+  line-height: 1.2;
+}
+
+.item-modal-card.rarity-rare {
+  border-color: rgba(56, 189, 248, 0.32) !important;
+}
+
+.item-modal-card.rarity-epic {
+  border-color: rgba(192, 132, 252, 0.4) !important;
+}
+
+.item-modal-card.rarity-legendary {
+  border-color: rgba(251, 191, 36, 0.52) !important;
+  background: rgba(251, 191, 36, 0.05) !important;
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  .rarity-badge {
+    font-size: 0.48rem;
+    padding: 1px 4px;
+  }
+
+  .item-stack-badge {
+    font-size: 0.54rem;
+    padding: 1px 4px;
+  }
+}
+
+/* Компактный значок активных Печатей Тьмы в верхнем HUD */
+.hud-pacts-pill {
+  background: rgba(239, 68, 68, 0.16) !important;
+  border: 1px solid rgba(248, 113, 113, 0.45) !important;
+  border-radius: 999px !important;
+  padding: 2px 8px 2px 6px !important;
+  color: #fca5a5 !important;
+  font-weight: 800;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.hud-pacts-pill:hover,
+.hud-pacts-pill.tip-active {
+  background: rgba(239, 68, 68, 0.26) !important;
+  border-color: rgba(252, 165, 165, 0.78) !important;
+  color: #ffffff !important;
+}
+
+.hud-pacts-pill.heat-high {
+  background: rgba(220, 38, 38, 0.24) !important;
+  border-color: rgba(245, 196, 81, 0.65) !important;
+  color: #fde68a !important;
+}
+
+.hud-pacts-pill #hud-pacts-val {
+  color: #f5c451;
+}
+
+.ui-tip-pacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.ui-tip-pact-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ui-tip-pact-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.ui-tip-pact-name {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fca5a5;
+}
+
+.ui-tip-pact-desc {
+  font-size: 0.7rem;
+  color: #d1d5db;
+  line-height: 1.3;
+}
+
+@media (max-width: 760px), (max-height: 460px) {
+  .hud-pacts-pill {
+    padding: 1.5px 6px 1.5px 4.5px !important;
+  }
+}
