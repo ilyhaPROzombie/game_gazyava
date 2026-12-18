@@ -258,11 +258,13 @@
   document.addEventListener("contextmenu", (e) => e.preventDefault());
   document.addEventListener("dragstart", (e) => e.preventDefault());
 
-  // Настройки производительности и звука (FPS, счётчик FPS, громкость эффектов)
+  // Настройки производительности, звука и музыки
   const DEFAULT_GAME_SETTINGS = {
     maxFps: 0,
     showFps: false,
-    sfxVolume: 100,
+    sfxVolume: 75,
+    musicVolume: 55,
+    musicEnabled: true,
   };
 
   function loadGameSettings() {
@@ -274,11 +276,16 @@
       const maxFps = [0, 30, 60, 120].includes(fpsVal) ? fpsVal : 0;
       const sfxVol = Number.isFinite(Number(raw.sfxVolume))
         ? clamp(Math.round(Number(raw.sfxVolume)), 0, 100)
-        : 100;
+        : 75;
+      const musVol = Number.isFinite(Number(raw.musicVolume))
+        ? clamp(Math.round(Number(raw.musicVolume)), 0, 100)
+        : 55;
       return {
         maxFps,
         showFps: !!raw.showFps,
         sfxVolume: sfxVol,
+        musicVolume: musVol,
+        musicEnabled: raw.musicEnabled !== undefined ? !!raw.musicEnabled : true,
       };
     } catch (e) {
       return { ...DEFAULT_GAME_SETTINGS };
@@ -299,15 +306,22 @@
   let audioCtx = null;
   let muted = false;
   let appAudioSuspended = false;
+  let audioGestureUnlocked = false;
 
-  function ensureAudio() {
+  function ensureAudio(fromGesture = false) {
+    if (fromGesture) audioGestureUnlocked = true;
     if (muted || appAudioSuspended || document.hidden) return null;
+    if (!audioGestureUnlocked && (!audioCtx || audioCtx.state !== "running")) {
+      return null;
+    }
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) audioCtx = new AC();
     }
     if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+      if (fromGesture || audioGestureUnlocked) {
+        audioCtx.resume().catch(() => {});
+      }
     }
     return audioCtx;
   }
@@ -502,10 +516,10 @@
         _addWarmNote(d, sr, 0.008, 185, 0.13, 0.14, "marimba", rnd);
       }),
 
-      // 5. Монета: чистый, узнаваемый и тёплый двойной перезвон челесты (B5 -> E6, приятно слушать)
-      coin: _bakeBuf(ac, 0.34, (d, sr) => {
-        _addWarmNote(d, sr, 0.0, 987.77, 0.14, 0.34, "celesta", rnd);
-        _addWarmNote(d, sr, 0.058, 1318.51, 0.26, 0.38, "celesta", rnd);
+      // 5. Монета: мягкий, нейтральный и спокойный двойной тон маримбы (G5 -> B5, без резкого звона)
+      coin: _bakeBuf(ac, 0.24, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 587.33, 0.11, 0.24, "marimba", rnd);
+        _addWarmNote(d, sr, 0.052, 783.99, 0.17, 0.26, "marimba", rnd);
       }),
 
       // 6. Артефакт: благородная тёплая мелодия на челесте/маримбе (Ре-мажор 9)
@@ -616,6 +630,30 @@
         _addWarmNote(d, sr, 0.04, 392.0, 0.16, 0.2, "marimba", rnd);
         _addWarmNote(d, sr, 0.105, 523.25, 0.19, 0.18, "marimba", rnd);
       }),
+
+      // 21. Смерть героя: глухой нисходящий колокол + затухающий эхо-аккорд
+      death: _bakeBuf(ac, 1.35, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.45, 92, 34, 0.44);
+        _addSoftNoise(d, sr, 0.0, 0.36, 55, 380, 0.22, 0.012, rnd);
+        _addWarmNote(d, sr, 0.02, 220.0, 0.85, 0.26, "glass", rnd);
+        _addWarmNote(d, sr, 0.16, 174.61, 0.95, 0.24, "glass", rnd);
+        _addWarmNote(d, sr, 0.34, 146.83, 0.98, 0.26, "marimba", rnd);
+      }),
+
+      // 22. Победа: торжественный восходящий перелив на челесте и маримбе
+      victory: _bakeBuf(ac, 1.45, (d, sr) => {
+        const notes = [
+          [0.0, 523.25, 0.42],
+          [0.1, 659.25, 0.46],
+          [0.2, 783.99, 0.54],
+          [0.32, 1046.5, 0.95],
+          [0.44, 1318.51, 0.95],
+        ];
+        for (const [st, f, dur] of notes) {
+          _addWarmNote(d, sr, st, f, dur, 0.24, "celesta", rnd);
+          _addWarmNote(d, sr, st, f * 0.5, dur * 0.85, 0.14, "marimba", rnd);
+        }
+      }),
     };
   }
 
@@ -678,28 +716,328 @@
     } catch (e) {}
   }
 
+  // Нейтральные, сбалансированные по громкости звуки (не бьют по ушам)
   const sfx = {
-    tear: () => _playSample("tear", 0.44, 0.09, 0.0, 42),
-    brimstone: () => _playSample("brimstone", 0.6, 0.04, 0.14, 90),
-    hit: () => _playSample("hit", 0.5, 0.11, 0.0, 34),
-    crit: () => _playSample("crit", 0.58, 0.05, 0.12, 36),
-    hurt: () => _playSample("hurt", 0.66, 0.04, 0.0, 90),
-    coin: () => _playSample("coin", 0.56, 0.04, 0.16, 30),
-    item: () => _playSample("item", 0.66, 0.01, 0.32, 90),
-    roll: () => _playSample("roll", 0.48, 0.08, 0.0, 65),
-    estus: () => _playSample("estus", 0.62, 0.02, 0.24, 90),
-    heart: () => _playSample("heart", 0.56, 0.03, 0.14, 45),
-    soulHeart: () => _playSample("soulHeart", 0.56, 0.03, 0.26, 45),
-    bombPlace: () => _playSample("bombPlace", 0.54, 0.05, 0.0, 65),
-    chest: () => _playSample("chest", 0.62, 0.02, 0.22, 70),
-    bkb: () => _playSample("bkb", 0.6, 0.02, 0.28, 90),
-    finger: () => _playSample("finger", 0.56, 0.06, 0.12, 55),
-    bombExplode: () => _playSample("bombExplode", 0.72, 0.05, 0.14, 65),
-    secret: () => _playSample("secret", 0.66, 0.01, 0.36, 100),
-    levelUp: () => _playSample("levelUp", 0.66, 0.01, 0.32, 100),
-    doorClose: () => _playSample("doorClose", 0.58, 0.04, 0.08, 80),
-    doorOpen: () => _playSample("doorOpen", 0.56, 0.04, 0.14, 80),
+    tear: () => _playSample("tear", 0.24, 0.09, 0.0, 48),
+    brimstone: () => _playSample("brimstone", 0.34, 0.04, 0.1, 95),
+    hit: () => _playSample("hit", 0.28, 0.11, 0.0, 38),
+    crit: () => _playSample("crit", 0.32, 0.05, 0.08, 42),
+    hurt: () => _playSample("hurt", 0.38, 0.04, 0.0, 95),
+    coin: () => _playSample("coin", 0.22, 0.04, 0.08, 40),
+    item: () => _playSample("item", 0.34, 0.01, 0.22, 95),
+    roll: () => _playSample("roll", 0.26, 0.08, 0.0, 70),
+    estus: () => _playSample("estus", 0.32, 0.02, 0.16, 95),
+    heart: () => _playSample("heart", 0.26, 0.03, 0.08, 50),
+    soulHeart: () => _playSample("soulHeart", 0.26, 0.03, 0.18, 50),
+    bombPlace: () => _playSample("bombPlace", 0.28, 0.05, 0.0, 70),
+    chest: () => _playSample("chest", 0.32, 0.02, 0.14, 75),
+    bkb: () => _playSample("bkb", 0.32, 0.02, 0.18, 95),
+    finger: () => _playSample("finger", 0.3, 0.06, 0.08, 60),
+    bombExplode: () => _playSample("bombExplode", 0.42, 0.05, 0.1, 70),
+    secret: () => _playSample("secret", 0.36, 0.01, 0.24, 100),
+    levelUp: () => _playSample("levelUp", 0.34, 0.01, 0.22, 100),
+    doorClose: () => _playSample("doorClose", 0.32, 0.04, 0.06, 85),
+    doorOpen: () => _playSample("doorOpen", 0.3, 0.04, 0.1, 85),
+    death: () => _playSample("death", 0.4, 0.01, 0.26, 250),
+    victory: () => _playSample("victory", 0.38, 0.01, 0.28, 250),
   };
+
+  // Мягкий процедурный саундтрек: отдельная тема для меню, всех 8 этажей и финальной арены
+  const MUSIC_THEMES = {
+    menu: {
+      bpm: 78,
+      padWave: "sine",
+      leadWave: "triangle",
+      cutoff: 920,
+      chords: [
+        [146.83, 220.0, 261.63, 329.63], // Dm9
+        [116.54, 174.61, 220.0, 293.66], // Bbmaj7
+        [130.81, 196.0, 246.94, 329.63], // Cmaj7
+        [110.0, 164.81, 220.0, 261.63],  // Am7
+      ],
+      arp: [293.66, 349.23, 440.0, 523.25, 440.0, 329.63, 392.0, 329.63],
+    },
+    floor_0: {
+      // Подвал I — тёплый приглушённый ре-минор, осторожная поступь
+      bpm: 88,
+      padWave: "triangle",
+      leadWave: "sine",
+      cutoff: 820,
+      chords: [
+        [146.83, 220.0, 261.63],
+        [130.81, 196.0, 261.63],
+        [116.54, 174.61, 220.0],
+        [110.0, 164.81, 220.0],
+      ],
+      arp: [293.66, 0, 349.23, 329.63, 293.66, 220.0, 261.63, 0],
+    },
+    floor_1: {
+      // Пещеры II — эхо сырых гротов, до-минор
+      bpm: 82,
+      padWave: "sine",
+      leadWave: "sine",
+      cutoff: 760,
+      chords: [
+        [130.81, 196.0, 233.08],
+        [103.83, 155.56, 207.65],
+        [116.54, 174.61, 233.08],
+        [98.0, 146.83, 196.0],
+      ],
+      arp: [261.63, 311.13, 0, 392.0, 349.23, 0, 311.13, 233.08],
+    },
+    floor_2: {
+      // Катакомбы III — таинственный ми-минор с мягким басом
+      bpm: 92,
+      padWave: "triangle",
+      leadWave: "triangle",
+      cutoff: 840,
+      chords: [
+        [164.81, 246.94, 293.66],
+        [130.81, 196.0, 246.94],
+        [146.83, 220.0, 293.66],
+        [123.47, 185.0, 246.94],
+      ],
+      arp: [329.63, 392.0, 493.88, 0, 440.0, 392.0, 369.99, 293.66],
+    },
+    floor_3: {
+      // Глубины IV — мистический фа-диез минор, медленный пульс
+      bpm: 86,
+      padWave: "sine",
+      leadWave: "triangle",
+      cutoff: 780,
+      chords: [
+        [185.0, 220.0, 277.18],
+        [146.83, 220.0, 277.18],
+        [164.81, 246.94, 329.63],
+        [138.59, 207.65, 246.94],
+      ],
+      arp: [369.99, 0, 440.0, 554.37, 493.88, 440.0, 329.63, 0],
+    },
+    floor_4: {
+      // Ледяной Чертог V — хрустальный ля-минор с высокими колокольчиками
+      bpm: 84,
+      padWave: "sine",
+      leadWave: "sine",
+      cutoff: 1250,
+      chords: [
+        [220.0, 261.63, 329.63],
+        [174.61, 220.0, 261.63],
+        [196.0, 246.94, 293.66],
+        [164.81, 246.94, 329.63],
+      ],
+      arp: [659.25, 523.25, 440.0, 587.33, 659.25, 0, 523.25, 493.88],
+    },
+    floor_5: {
+      // Багровое Горнило VI — ритмичный фригийский жар кузницы
+      bpm: 102,
+      padWave: "triangle",
+      leadWave: "triangle",
+      cutoff: 900,
+      chords: [
+        [110.0, 164.81, 220.0],
+        [116.54, 174.61, 233.08],
+        [130.81, 196.0, 261.63],
+        [116.54, 164.81, 233.08],
+      ],
+      arp: [220.0, 233.08, 329.63, 233.08, 220.0, 349.23, 329.63, 233.08],
+    },
+    floor_6: {
+      // Собор Теней VII — торжественный органный соль-минор
+      bpm: 80,
+      padWave: "triangle",
+      leadWave: "sine",
+      cutoff: 880,
+      chords: [
+        [196.0, 233.08, 293.66],
+        [155.56, 196.0, 233.08],
+        [174.61, 220.0, 261.63],
+        [146.83, 185.0, 220.0],
+      ],
+      arp: [392.0, 466.16, 587.33, 466.16, 392.0, 349.23, 369.99, 293.66],
+    },
+    floor_7: {
+      // Бездна VIII — глубокий гипнотический пульс пустоты
+      bpm: 94,
+      padWave: "sine",
+      leadWave: "triangle",
+      cutoff: 720,
+      chords: [
+        [123.47, 185.0, 246.94],
+        [130.81, 196.0, 246.94],
+        [110.0, 164.81, 220.0],
+        [116.54, 174.61, 220.0],
+      ],
+      arp: [246.94, 0, 293.66, 369.99, 329.63, 293.66, 261.63, 246.94],
+    },
+    final: {
+      // Финальная арена — напряжённый эпичный ритм без резких частот
+      bpm: 112,
+      padWave: "triangle",
+      leadWave: "triangle",
+      cutoff: 1020,
+      chords: [
+        [146.83, 220.0, 293.66],
+        [116.54, 174.61, 233.08],
+        [130.81, 196.0, 261.63],
+        [110.0, 164.81, 220.0],
+      ],
+      arp: [293.66, 440.0, 349.23, 440.0, 523.25, 440.0, 392.0, 329.63],
+    },
+  };
+
+  class MusicManager {
+    constructor() {
+      this.currentId = "menu";
+      this.step = 0;
+      this.timer = null;
+      this.bus = null;
+      this.filter = null;
+      this.duck = 1.0;
+    }
+
+    _ensureBus(ac) {
+      if (this.bus && this.filter) return true;
+      try {
+        const flt = ac.createBiquadFilter();
+        flt.type = "lowpass";
+        flt.frequency.value = 880;
+        flt.Q.value = 0.6;
+        const g = ac.createGain();
+        g.gain.value = 0.0001;
+        flt.connect(g);
+        g.connect(ac.destination);
+        this.filter = flt;
+        this.bus = g;
+        this.syncVolume();
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    getTargetGain() {
+      if (muted || appAudioSuspended || document.hidden || !gameSettings.musicEnabled) {
+        return 0;
+      }
+      const vol = clamp((gameSettings.musicVolume ?? 55) / 100, 0, 1);
+      return vol * 0.14 * this.duck;
+    }
+
+    syncVolume() {
+      if (!this.bus || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const target = this.getTargetGain();
+        this.bus.gain.cancelScheduledValues(now);
+        this.bus.gain.setTargetAtTime(Math.max(0.0001, target), now, 0.16);
+      } catch (e) {}
+    }
+
+    setDuck(val) {
+      this.duck = clamp(val, 0.25, 1.0);
+      this.syncVolume();
+    }
+
+    play(themeId) {
+      const nextId = MUSIC_THEMES[themeId] ? themeId : "menu";
+      const changed = this.currentId !== nextId;
+      this.currentId = nextId;
+      if (changed) this.step = 0;
+      if (!this.timer) {
+        this._scheduleLoop();
+      }
+      this.syncVolume();
+    }
+
+    unlock() {
+      const ac = ensureAudio(true);
+      if (!ac) return;
+      this._ensureBus(ac);
+      if (!this.timer) this._scheduleLoop();
+      this.syncVolume();
+    }
+
+    _scheduleLoop() {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      const theme = MUSIC_THEMES[this.currentId] || MUSIC_THEMES.menu;
+      const stepMs = Math.round((60000 / theme.bpm) / 2); // 8th-note grid
+      this._tickStep(theme, stepMs / 1000);
+      this.timer = setTimeout(() => this._scheduleLoop(), stepMs);
+    }
+
+    _tickStep(theme, stepSec) {
+      if (!audioGestureUnlocked || !audioCtx || audioCtx.state !== "running") return;
+      if (this.getTargetGain() <= 0.0005) return;
+      const ac = audioCtx;
+      if (!this._ensureBus(ac)) return;
+
+      const now = ac.currentTime + 0.02;
+      try {
+        this.filter.frequency.setTargetAtTime(theme.cutoff || 880, now, 0.3);
+      } catch (e) {}
+
+      const chordIdx = Math.floor(this.step / 8) % theme.chords.length;
+      const posInBar = this.step % 8;
+      const chord = theme.chords[chordIdx];
+
+      // Тёплый аккордовый пэд на начале каждого такта
+      if (posInBar === 0) {
+        const padDur = stepSec * 8.2;
+        for (let i = 0; i < chord.length; i++) {
+          this._playTone(ac, chord[i], now, padDur, theme.padWave, i === 0 ? 0.28 : 0.14, 0.35);
+        }
+        // Глубокий мягкий суб-бас на октаву ниже
+        this._playTone(ac, chord[0] * 0.5, now, padDur * 0.9, "sine", 0.24, 0.22);
+      }
+
+      // Деликатная мелодическая линия / арпеджио
+      const arpFreq = theme.arp[posInBar % theme.arp.length];
+      if (arpFreq > 0) {
+        const noteDur = stepSec * (posInBar % 2 === 0 ? 1.85 : 1.35);
+        this._playTone(ac, arpFreq, now, noteDur, theme.leadWave, 0.16, 0.025);
+      }
+
+      // Лёгкий приглушённый пульс на сильных долях (только в бою / на этажах, не в меню)
+      if (this.currentId !== "menu" && (posInBar === 0 || posInBar === 4)) {
+        this._playTone(ac, chord[0] * 0.5, now, stepSec * 0.75, "sine", posInBar === 0 ? 0.16 : 0.09, 0.012);
+      }
+
+      this.step = (this.step + 1) % (theme.chords.length * 8);
+    }
+
+    _playTone(ac, freq, start, dur, type, peak, atk) {
+      try {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(Math.max(36, freq), start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(peak, start + Math.min(atk, dur * 0.45));
+        g.gain.exponentialRampToValueAtTime(0.0006, start + dur);
+        osc.connect(g);
+        g.connect(this.bus);
+        osc.start(start);
+        osc.stop(start + dur + 0.04);
+      } catch (e) {}
+    }
+  }
+
+  const music = new MusicManager();
+
+  // Авторазблокировка аудио/музыки на первом действии пользователя (без предупреждений браузера)
+  const _unlockMusicOnce = () => {
+    audioGestureUnlocked = true;
+    music.unlock();
+    if (audioCtx && audioCtx.state === "running") {
+      window.removeEventListener("pointerdown", _unlockMusicOnce);
+      window.removeEventListener("keydown", _unlockMusicOnce);
+    }
+  };
+  window.addEventListener("pointerdown", _unlockMusicOnce, { passive: true });
+  window.addEventListener("keydown", _unlockMusicOnce, { passive: true });
 
   const ICON_SOUND_ON =
     '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/></svg>';
@@ -707,13 +1045,14 @@
     '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="#9e8f8a"/><path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="#ff595e" stroke-width="2.2" stroke-linecap="round"/></svg>';
 
   function syncAudioSettingsUI() {
-    const btn = document.getElementById("btn-mute");
-    if (btn) {
+    ["btn-mute", "btn-menu-mute"].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
       btn.innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
       btn.removeAttribute("title");
-      btn.dataset.tip = muted ? "Звук: ВЫКЛ (M)" : "Звук: ВКЛ (M)";
+      btn.dataset.tip = muted ? "Звук и музыка: ВЫКЛ (M)" : "Звук и музыка: ВКЛ (M)";
       btn.classList.toggle("is-muted", muted);
-    }
+    });
     const sfxChk = document.getElementById("opt-sfx-enabled");
     if (sfxChk) sfxChk.checked = !muted;
     const sfxVol = document.getElementById("opt-sfx-volume");
@@ -722,6 +1061,16 @@
       sfxVol.value = String(gameSettings.sfxVolume);
     }
     if (sfxVolVal) sfxVolVal.textContent = `${gameSettings.sfxVolume}%`;
+
+    const musChk = document.getElementById("opt-music-enabled");
+    if (musChk) musChk.checked = !!gameSettings.musicEnabled;
+    const musVol = document.getElementById("opt-music-volume");
+    const musVolVal = document.getElementById("opt-music-volume-val");
+    if (musVol && Number(musVol.value) !== gameSettings.musicVolume) {
+      musVol.value = String(gameSettings.musicVolume);
+    }
+    if (musVolVal) musVolVal.textContent = `${gameSettings.musicVolume}%`;
+    if (typeof music !== "undefined" && music) music.syncVolume();
   }
 
   function syncGameSettingsUI() {
@@ -737,6 +1086,7 @@
   }
 
   function toggleMute() {
+    audioGestureUnlocked = true;
     muted = !muted;
     if (muted && audioCtx && audioCtx.state === "running") {
       audioCtx.suspend().catch(() => {});
@@ -744,6 +1094,7 @@
       audioCtx.resume().catch(() => {});
     }
     syncAudioSettingsUI();
+    if (!muted) music.unlock();
   }
 
   // ====================================================================
@@ -1206,8 +1557,14 @@
     {
       id: "alchemist",
       name: "Сольвер",
+      roleClass: "Универсал",
       tag: "Алхимия",
-      desc: "3 сердца, 3 бомбы, бонус к монетам. Уникальные навыки: Кислота, Ртуть, Алембик.",
+      desc: "Сбалансированный боец с запасом бомб и бонусом к золоту.",
+      tags: [
+        ["+18% монет", "p"],
+        ["+3 бомбы", "p"],
+        ["−Нет душ", "n"],
+      ],
       hp: 6,
       maxHp: 6,
       soulHearts: 0,
@@ -1228,8 +1585,14 @@
     {
       id: "warden",
       name: "Бастион",
+      roleClass: "Танк",
       tag: "Страж Колокола",
-      desc: "4 сердца, 130 выносл., тяжёлый шаг и мощный удар. Навыки: Набат, Звон, Бастион.",
+      desc: "Живучий воин с тяжёлыми ударами и защитным барьером.",
+      tags: [
+        ["+4 сердца", "p"],
+        ["+Высокий урон", "p"],
+        ["−Медленный", "n"],
+      ],
       hp: 8,
       maxHp: 8,
       soulHearts: 0,
@@ -1250,8 +1613,14 @@
     {
       id: "chronomancer",
       name: "Хронар",
+      roleClass: "Контроль",
       tag: "Часовщик",
-      desc: "2.5 сердца, 1 душа, 145 маны, −18% КД. Навыки: Стазис, Маятник, Откат.",
+      desc: "Повелитель времени с частыми навыками и заморозкой врагов.",
+      tags: [
+        ["+145 маны", "p"],
+        ["+−18% КД", "p"],
+        ["−Мало выносл.", "n"],
+      ],
       hp: 5,
       maxHp: 6,
       soulHearts: 2,
@@ -1273,8 +1642,15 @@
     {
       id: "pyro_glass",
       name: "Пирия",
+      roleClass: "Пиромант",
       tag: "Стеклодув",
-      desc: "4 души, полёт, короткий луч расплавленного стекла. Навыки: Стекло, Горн, Закалка.",
+      desc: "Парит над ямами и выжигает врагов лучом расплавленного стекла.",
+      tags: [
+        ["+Полёт", "p"],
+        ["+Термолуч", "p"],
+        ["−Нет красных ♥", "n"],
+        ["−Медл. огонь", "n"],
+      ],
       hp: 0,
       maxHp: 0,
       soulHearts: 8,
@@ -1297,8 +1673,14 @@
     {
       id: "thornweaver",
       name: "Вереск",
+      roleClass: "Отравитель",
       tag: "Ткач Терний",
-      desc: "3 сердца, 1 душа, ядовитые атаки по умолчанию. Навыки: Тернии, Споры, Кора.",
+      desc: "Изматывает комнаты ядом, спорами и защитным панцирем.",
+      tags: [
+        ["+Яд со старта", "p"],
+        ["+Хороший запас HP", "p"],
+        ["−Ниже урон", "n"],
+      ],
       hp: 6,
       maxHp: 6,
       soulHearts: 2,
@@ -1320,9 +1702,16 @@
     {
       id: "mirage",
       name: "Мираж",
+      roleClass: "Ассасин",
       tag: "Зеркальщик",
-      desc: "2 сердца, 1 душа, +25% крит, высокая скорость, ниже базовый урон. Навыки: Блик, Осколки, Сдвиг.",
+      desc: "Сверхбыстрый боец, играющий от критов и телепортов.",
       unlockHint: "Убейте любого босса без урона или 150 врагов за все забеги.",
+      tags: [
+        ["+25% крит", "p"],
+        ["+Макс. скорость", "p"],
+        ["−Всего 2 сердца", "n"],
+        ["−Низкий урон", "n"],
+      ],
       hp: 4,
       maxHp: 4,
       soulHearts: 2,
@@ -1344,9 +1733,16 @@
     {
       id: "volt_smith",
       name: "Громобой",
+      roleClass: "Маг / АоЕ",
       tag: "Механик Искр",
-      desc: "3.5 души, 140 маны, встроенная цепная молния, медленнее шаг. Навыки: Разряд, Магнит, Катушка.",
+      desc: "Зачищает толпы цепными молниями и магнитной стяжкой.",
       unlockHint: "Дойдите до 5-го этажа или откройте любую концовку.",
+      tags: [
+        ["+Цепная молния", "p"],
+        ["+140 маны", "p"],
+        ["−Нет красных ♥", "n"],
+        ["−Медленный шаг", "n"],
+      ],
       hp: 0,
       maxHp: 0,
       soulHearts: 7,
@@ -1368,9 +1764,15 @@
     {
       id: "stargazer",
       name: "Астра",
+      roleClass: "Стрелок / Маг",
       tag: "Звездочёт",
-      desc: "2 сердца, 2 души, звёздное самонаведение слёз, 135 маны. Навыки: Воронка, Кометы, Затмение.",
+      desc: "Дальний боец с самонаводящимися звёздными слезами и кометами.",
       unlockHint: "Зачистите Склеп Элиты или активируйте любую синергию предметов.",
+      tags: [
+        ["+Самонаведение", "p"],
+        ["+135 маны", "p"],
+        ["−1 бомба", "n"],
+      ],
       hp: 4,
       maxHp: 4,
       soulHearts: 4,
@@ -3021,30 +3423,47 @@
     }
   }
 
+  function mountSettingsBody(targetMountId, showCloseBtn) {
+    const body = document.getElementById("settings-body");
+    const mount = document.getElementById(targetMountId);
+    if (body && mount && body.parentElement !== mount) {
+      mount.appendChild(body);
+    }
+    document
+      .getElementById("btn-controls-close")
+      ?.classList.toggle("hidden", !showCloseBtn);
+  }
+
   function openControlsModal(returnState, initialTab = "general") {
     controlsReturnState = returnState;
     listeningAction = null;
     syncGameSettingsUI();
     renderControlsModal();
     switchSettingsTab(initialTab);
-    document.getElementById("start-screen").classList.add("hidden");
-    document.getElementById("pause-screen").classList.add("hidden");
-    document.getElementById("controls-screen").classList.remove("hidden");
+    if (returnState === STATE.MENU) {
+      mountSettingsBody("menu-settings-mount", false);
+      switchMenuTab("settings");
+      return;
+    }
+    mountSettingsBody("pause-settings-mount", true);
+    document.getElementById("pause-screen")?.classList.add("hidden");
+    document.getElementById("controls-screen")?.classList.remove("hidden");
   }
 
   function closeControlsModal() {
     listeningAction = null;
-    document.getElementById("controls-screen").classList.add("hidden");
+    document.getElementById("controls-screen")?.classList.add("hidden");
+    mountSettingsBody("menu-settings-mount", false);
     if (controlsReturnState === STATE.PAUSED) {
-      if (net.role === "client") {
+      if (net.role === "client" && !clientLocalPauseOpen) {
         document
           .getElementById("client-pause-screen")
           ?.classList.remove("hidden");
       } else {
-        document.getElementById("pause-screen").classList.remove("hidden");
+        document.getElementById("pause-screen")?.classList.remove("hidden");
       }
     } else {
-      document.getElementById("start-screen").classList.remove("hidden");
+      switchMenuTab("play");
     }
   }
 
@@ -3110,24 +3529,26 @@
         closeItemsModal();
         return;
       }
-      if (
-        !document
-          .getElementById("trials-screen")
-          ?.classList.contains("hidden")
-      ) {
-        closeTrialsModal();
+      if (touchMapOpen) {
+        toggleTouchMap();
         return;
       }
       if (
         !document
           .getElementById("controls-screen")
-          .classList.contains("hidden")
+          ?.classList.contains("hidden")
       ) {
         closeControlsModal();
         return;
       }
+      if (gameState === STATE.MENU && activeMenuTab !== "play") {
+        switchMenuTab("play");
+        return;
+      }
       if (gameState === STATE.PLAYING) {
-        if (!window.game || window.game.netRole !== "client") {
+        if (window.game && window.game.netRole === "client") {
+          toggleClientLocalPause();
+        } else {
           setGamePaused(true, "Хост");
         }
       } else if (gameState === STATE.PAUSED) {
@@ -3197,6 +3618,7 @@
     if (typeof voice !== "undefined" && voice.setAppMuted) {
       voice.setAppMuted(true);
     }
+    if (typeof music !== "undefined" && music) music.syncVolume();
     if (
       gameState === STATE.PLAYING &&
       window.game &&
@@ -3221,6 +3643,7 @@
     if (typeof voice !== "undefined" && voice.setAppMuted) {
       voice.setAppMuted(false);
     }
+    if (typeof music !== "undefined" && music) music.syncVolume();
     if (autoPausedByVisibility) {
       autoPausedByVisibility = false;
       const settingsHidden = document
@@ -7370,7 +7793,10 @@
         subEl.textContent = "До 4 игроков";
       }
       const closeBtn = document.getElementById("btn-mp-close");
-      if (closeBtn) closeBtn.textContent = "Назад в меню";
+      if (closeBtn) {
+        closeBtn.textContent = "Покинуть комнату";
+        closeBtn.classList.add("hidden");
+      }
       const codeEl = document.getElementById("mp-room-code");
       if (codeEl) codeEl.textContent = "";
       const stEl = document.getElementById("mp-status");
@@ -7454,7 +7880,10 @@
       const subEl = document.getElementById("mp-subtitle");
       if (subEl) subEl.textContent = "Отправьте код друзьям для подключения";
       const closeBtn = document.getElementById("btn-mp-close");
-      if (closeBtn) closeBtn.textContent = "Закрыть комнату";
+      if (closeBtn) {
+        closeBtn.textContent = "Закрыть комнату";
+        closeBtn.classList.remove("hidden");
+      }
       this.lobbyHostReady = false;
       this.syncLobby();
       this.setStatus(
@@ -7918,7 +8347,7 @@
         document.getElementById("mp-host-box")?.classList.remove("hidden");
         document.getElementById("mp-join-box")?.classList.remove("hidden");
         const closeBtn = document.getElementById("btn-mp-close");
-        if (closeBtn) closeBtn.textContent = "Назад в меню";
+        if (closeBtn) closeBtn.classList.add("hidden");
         this.setStatus("Соединение с комнатой разорвано.", true);
       }
     }
@@ -8310,7 +8739,10 @@
           subEl.textContent = "Выберите персонажа и подтвердите готовность";
         }
         const closeBtn = document.getElementById("btn-mp-close");
-        if (closeBtn) closeBtn.textContent = "Покинуть лобби";
+        if (closeBtn) {
+          closeBtn.textContent = "Покинуть лобби";
+          closeBtn.classList.remove("hidden");
+        }
       }
 
       if (charsWrap && !charsWrap.children.length) {
@@ -9329,13 +9761,18 @@
 
       this.geo = {
         box: new THREE.BoxGeometry(1, 1, 1),
-        sphere: new THREE.SphereGeometry(1, 14, 12),
-        cyl: new THREE.CylinderGeometry(1, 1, 1, 14),
-        cone: new THREE.ConeGeometry(0.5, 1, 12),
-        ring: new THREE.RingGeometry(0.8, 1, 24),
+        sphere: new THREE.SphereGeometry(1, 20, 16),
+        cyl: new THREE.CylinderGeometry(1, 1, 1, 20),
+        cylBarrel: new THREE.CylinderGeometry(1, 1, 1, 24),
+        cylSmooth: new THREE.CylinderGeometry(1, 1, 1, 36),
+        cone: new THREE.ConeGeometry(0.5, 1, 20),
+        ring: new THREE.RingGeometry(0.8, 1, 32),
+        ringSmooth: new THREE.RingGeometry(0.84, 1, 48),
         octa: new THREE.OctahedronGeometry(1, 0),
         plane: new THREE.PlaneGeometry(1, 1),
       };
+      this.menuParallax = { tx: 0, ty: 0, x: 0, y: 0 };
+      this.menuHeroSwitch = { id: "", pop: 1 };
       this.matCache = new Map();
       this.floorMatCache = new Map();
       this.wallMatCache = new Map();
@@ -9363,12 +9800,46 @@
       this.initPostShader();
       this.resize();
       window.addEventListener("resize", () => this.resize());
+      window.addEventListener(
+        "pointermove",
+        (ev) => {
+          if (gameState !== STATE.MENU || ev.pointerType !== "mouse") return;
+          const w = window.innerWidth || 1;
+          const h = window.innerHeight || 1;
+          this.menuParallax.tx = clamp((ev.clientX / w) * 2 - 1, -1, 1);
+          this.menuParallax.ty = clamp((ev.clientY / h) * 2 - 1, -1, 1);
+        },
+        { passive: true },
+      );
+      window.addEventListener("mouseleave", () => {
+        this.menuParallax.tx = 0;
+        this.menuParallax.ty = 0;
+      });
+      window.addEventListener("blur", () => {
+        this.menuParallax.tx = 0;
+        this.menuParallax.ty = 0;
+      });
     }
 
-    // Общие процедурные микро-текстуры (камень/ткань и кованый металл) — убирают ощущение пластмассы на ВСЕХ объектах
+    _prepTex(canvasEl, wrap = true, repeatX = 1, repeatY = 1) {
+      const tex = new THREE.CanvasTexture(canvasEl);
+      if (wrap) {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+      }
+      if (repeatX !== 1 || repeatY !== 1) {
+        tex.repeat.set(repeatX, repeatY);
+      }
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      return tex;
+    }
+
+    // Мягкие 256px микро-текстуры с плавными переходами (без пикселизации и резкого шума)
     _initTactileTextures() {
       const makeGrain = (isMetal) => {
-        const S = 128;
+        const S = 256;
         const c = document.createElement("canvas");
         c.width = S;
         c.height = S;
@@ -9379,66 +9850,63 @@
         bc.height = S;
         const bg = bc.getContext("2d");
 
-        g.fillStyle = isMetal ? "#e2e2e4" : "#e5e3df";
+        g.fillStyle = isMetal ? "#e6e6e8" : "#e7e5e2";
         g.fillRect(0, 0, S, S);
         bg.fillStyle = "#808080";
         bg.fillRect(0, 0, S, S);
 
-        // Крупные органические потёртости / пятна фактуры
-        for (let i = 0; i < 64; i++) {
+        // Мягкие бесшовные перепады тона (рисуем с переносом через края, чтобы не было швов)
+        const drawSoftBlob = (ctx2, x, y, r, colInner) => {
+          for (const ox of [-S, 0, S]) {
+            if (x + ox + r < 0 || x + ox - r > S) continue;
+            for (const oy of [-S, 0, S]) {
+              if (y + oy + r < 0 || y + oy - r > S) continue;
+              const grd = ctx2.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+              grd.addColorStop(0, colInner);
+              grd.addColorStop(1, "rgba(0,0,0,0)");
+              ctx2.fillStyle = grd;
+              ctx2.beginPath();
+              ctx2.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+              ctx2.fill();
+            }
+          }
+        };
+
+        for (let i = 0; i < 72; i++) {
           const x = this._hash2D(i, 3, isMetal ? 301 : 101) * S;
           const y = this._hash2D(i, 7, isMetal ? 307 : 107) * S;
-          const r = 6 + this._hash2D(i, 11, isMetal ? 311 : 113) * 18;
+          const r = 14 + this._hash2D(i, 11, isMetal ? 311 : 113) * 32;
           const dark = this._hash2D(i, 13, 19) > 0.5;
-          g.fillStyle = dark ? "rgba(0,0,0,0.065)" : "rgba(255,255,255,0.055)";
-          g.beginPath();
-          g.arc(x, y, r, 0, Math.PI * 2);
-          g.fill();
-          bg.fillStyle = dark ? "rgba(40,40,40,0.22)" : "rgba(220,220,220,0.2)";
-          bg.beginPath();
-          bg.arc(x, y, r * 0.85, 0, Math.PI * 2);
-          bg.fill();
+          drawSoftBlob(g, x, y, r, dark ? "rgba(0,0,0,0.045)" : "rgba(255,255,255,0.04)");
+          drawSoftBlob(bg, x, y, r * 0.9, dark ? "rgba(40,40,40,0.14)" : "rgba(215,215,215,0.12)");
         }
 
-        if (isMetal) {
-          // Изотропная кованая фактура (следы молота без направленных полос -> 0 растяжений)
-          for (let i = 0; i < 140; i++) {
-            const x = this._hash2D(i, 21, 401) * S;
-            const y = this._hash2D(i, 23, 409) * S;
-            const r = 1.4 + this._hash2D(i, 29, 419) * 3.6;
-            const light = this._hash2D(i, 31, 421) > 0.48;
-            g.fillStyle = light ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.12)";
-            g.beginPath();
-            g.arc(x, y, r, 0, Math.PI * 2);
-            g.fill();
-            bg.fillStyle = light ? "rgba(210,210,210,0.32)" : "rgba(55,55,55,0.34)";
-            bg.beginPath();
-            bg.arc(x, y, r, 0, Math.PI * 2);
-            bg.fill();
-          }
-        } else {
-          // Мелкое зерно ткани/камня/кожи
-          for (let i = 0; i < 360; i++) {
-            const x = this._hash2D(i, 41, 211) * S;
-            const y = this._hash2D(i, 43, 223) * S;
-            const sz = 1 + this._hash2D(i, 47, 227) * 2.2;
-            const dark = this._hash2D(i, 53, 229) > 0.48;
-            g.fillStyle = dark ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.06)";
-            g.fillRect(x, y, sz, sz);
-            bg.fillStyle = dark ? "rgba(30,30,30,0.35)" : "rgba(225,225,225,0.3)";
-            bg.fillRect(x, y, sz, sz);
-          }
+        const count = isMetal ? 180 : 280;
+        for (let i = 0; i < count; i++) {
+          const x = this._hash2D(i, 21, isMetal ? 401 : 211) * S;
+          const y = this._hash2D(i, 23, isMetal ? 409 : 223) * S;
+          const r = isMetal
+            ? 2.2 + this._hash2D(i, 29, 419) * 5.2
+            : 1.8 + this._hash2D(i, 47, 227) * 4.2;
+          const light = this._hash2D(i, 31, isMetal ? 421 : 229) > 0.48;
+          drawSoftBlob(
+            g,
+            x,
+            y,
+            r,
+            light ? "rgba(255,255,255,0.055)" : "rgba(0,0,0,0.06)",
+          );
+          drawSoftBlob(
+            bg,
+            x,
+            y,
+            r,
+            light ? "rgba(210,210,210,0.16)" : "rgba(55,55,55,0.18)",
+          );
         }
 
-        const mapTex = new THREE.CanvasTexture(c);
-        mapTex.wrapS = THREE.RepeatWrapping;
-        mapTex.wrapT = THREE.RepeatWrapping;
-        mapTex.repeat.set(2, 2);
-
-        const bumpTex = new THREE.CanvasTexture(bc);
-        bumpTex.wrapS = THREE.RepeatWrapping;
-        bumpTex.wrapT = THREE.RepeatWrapping;
-        bumpTex.repeat.set(2, 2);
+        const mapTex = this._prepTex(c, true, 1.5, 1.5);
+        const bumpTex = this._prepTex(bc, true, 1.5, 1.5);
         return { mapTex, bumpTex };
       };
 
@@ -9523,8 +9991,8 @@
               float lS = lumaOf(texture2D(tDiffuse, clamp(vUv - vec2(0.0, px.y), 0.001, 0.999)).rgb);
               float lE = lumaOf(texture2D(tDiffuse, clamp(vUv + vec2(px.x, 0.0), 0.001, 0.999)).rgb);
               float lW = lumaOf(texture2D(tDiffuse, clamp(vUv - vec2(px.x, 0.0), 0.001, 0.999)).rgb);
-              float edge = abs(lN - lS) + abs(lE - lW) + abs(4.0 * lC - (lN + lS + lE + lW)) * 0.45;
-              float ink = smoothstep(0.09, 0.34, edge) * 0.26;
+              float edge = abs(lN - lS) + abs(lE - lW) + abs(4.0 * lC - (lN + lS + lE + lW)) * 0.35;
+              float ink = smoothstep(0.11, 0.36, edge) * 0.22;
 
               // 2. Избирательный мягкий bloom только для огня, слёз, лучей и магии
               vec3 glow = vec3(0.0);
@@ -9659,7 +10127,7 @@
       const key = `${colA}_${colB}_${roomType}_${tier}`;
       let mat = this.floorMatCache.get(key);
       if (!mat) {
-        const tileSz = 64;
+        const tileSz = window.innerWidth <= 920 ? 96 : 128;
         const W = GRID_COLS * tileSz;
         const H = GRID_ROWS * tileSz;
         const c = document.createElement("canvas");
@@ -9737,16 +10205,21 @@
               bg.fill();
             }
 
-            // Минеральная крошка и мелкие выбоины
-            for (let s = 0; s < 22; s++) {
-              const sx = tx + 4 + this._hash2D(col * 19 + s, r * 7, 11) * (tileSz - 8);
-              const sy = ty + 4 + this._hash2D(col * 7, r * 23 + s, 19) * (tileSz - 8);
-              const sr = 1 + this._hash2D(col + s, r + s, 29) * 2.4;
+            // Мягкая минеральная зернистость камня (без пиксельной крошки)
+            const spScale = tileSz / 64;
+            for (let s = 0; s < 24; s++) {
+              const sx = tx + 5 * spScale + this._hash2D(col * 19 + s, r * 7, 11) * (tileSz - 10 * spScale);
+              const sy = ty + 5 * spScale + this._hash2D(col * 7, r * 23 + s, 19) * (tileSz - 10 * spScale);
+              const sr = (1.2 + this._hash2D(col + s, r + s, 29) * 2.6) * spScale;
               const bright = this._hash2D(s, col * 3 + r, 37) > 0.62;
-              g.fillStyle = bright ? "rgba(255,245,230,0.065)" : "rgba(0,0,0,0.14)";
-              g.fillRect(sx, sy, sr, sr);
-              bg.fillStyle = bright ? "rgba(230,230,230,0.28)" : "rgba(25,25,25,0.38)";
-              bg.fillRect(sx, sy, sr, sr);
+              g.fillStyle = bright ? "rgba(255,245,230,0.045)" : "rgba(0,0,0,0.095)";
+              g.beginPath();
+              g.arc(sx, sy, sr, 0, Math.PI * 2);
+              g.fill();
+              bg.fillStyle = bright ? "rgba(220,220,220,0.18)" : "rgba(35,35,35,0.24)";
+              bg.beginPath();
+              bg.arc(sx, sy, sr, 0, Math.PI * 2);
+              bg.fill();
             }
 
             // Процедурные трещины и сколы углов
@@ -9806,9 +10279,12 @@
           }
         }
 
-        // Уникальная резьба пола по типу комнаты
-        const mx = W / 2;
-        const my = H / 2;
+        // Уникальная резьба пола по типу комнаты (масштабируем под разрешение плитки)
+        const rSc = tileSz / 64;
+        g.save();
+        g.scale(rSc, rSc);
+        const mx = (W / rSc) / 2;
+        const my = (H / rSc) / 2;
         if (roomType === "boss" || roomType === "final") {
           g.save();
           g.strokeStyle = roomType === "final" ? "rgba(199, 125, 255, 0.3)" : "rgba(220, 52, 66, 0.28)";
@@ -9938,6 +10414,8 @@
           g.restore();
         }
 
+        g.restore();
+
         // Глубокое впечённое затенение (Ambient Occlusion) вдоль всех 4 стен и углов
         const aoTop = g.createLinearGradient(0, 0, 0, 72);
         aoTop.addColorStop(0, "rgba(0,0,0,0.56)");
@@ -9963,18 +10441,13 @@
         g.fillStyle = aoR;
         g.fillRect(W - 72, 0, 72, H);
 
-        const tex = new THREE.CanvasTexture(c);
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-        const bump = new THREE.CanvasTexture(bc);
-        bump.minFilter = THREE.LinearFilter;
-        bump.magFilter = THREE.LinearFilter;
+        const tex = this._prepTex(c, false);
+        const bump = this._prepTex(bc, false);
 
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.22,
+          bumpScale: 0.14,
           roughness: tier === 4 ? 0.56 : 0.94,
           metalness: tier === 4 ? 0.12 : 0.02,
         });
@@ -10027,8 +10500,8 @@
       const key = `w_${wallCol}_${wallDark}`;
       let mat = this.wallMatCache.get(key);
       if (!mat) {
-        const W = 256;
-        const H = 128;
+        const W = 512;
+        const H = 256;
         const c = document.createElement("canvas");
         c.width = W;
         c.height = H;
@@ -10075,18 +10548,13 @@
           }
         }
 
-        const tex = new THREE.CanvasTexture(c);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-        const bump = new THREE.CanvasTexture(bc);
-        bump.wrapS = THREE.RepeatWrapping;
-        bump.wrapT = THREE.RepeatWrapping;
+        const tex = this._prepTex(c, true);
+        const bump = this._prepTex(bc, true);
 
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.26,
+          bumpScale: 0.16,
           roughness: 0.94,
           metalness: 0.03,
         });
@@ -10100,7 +10568,7 @@
       const key = `cap_${wallDark}_${wallCol}`;
       let mat = this.wallMatCache.get(key);
       if (!mat) {
-        const S = 128;
+        const S = 256;
         const c = document.createElement("canvas");
         c.width = S;
         c.height = S;
@@ -10145,18 +10613,13 @@
           }
         }
 
-        const tex = new THREE.CanvasTexture(c);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-        const bump = new THREE.CanvasTexture(bc);
-        bump.wrapS = THREE.RepeatWrapping;
-        bump.wrapT = THREE.RepeatWrapping;
+        const tex = this._prepTex(c, true);
+        const bump = this._prepTex(bc, true);
 
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.22,
+          bumpScale: 0.15,
           roughness: 0.92,
           metalness: 0.04,
         });
@@ -10170,7 +10633,7 @@
       const key = `dframe_${frameCol}`;
       let mat = this.propMatCache.get(key);
       if (!mat) {
-        const S = 128;
+        const S = 256;
         const c = document.createElement("canvas");
         c.width = S;
         c.height = S;
@@ -10216,17 +10679,13 @@
           bg.fillRect(x, y, sz, sz);
         }
 
-        const tex = new THREE.CanvasTexture(c);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        const bump = new THREE.CanvasTexture(bc);
-        bump.wrapS = THREE.RepeatWrapping;
-        bump.wrapT = THREE.RepeatWrapping;
+        const tex = this._prepTex(c, true);
+        const bump = this._prepTex(bc, true);
 
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.16,
+          bumpScale: 0.12,
           roughness: 0.86,
           metalness: 0.1,
         });
@@ -10239,7 +10698,7 @@
       const key = `rock_${rockCol}`;
       let mat = this.propMatCache.get(key);
       if (!mat) {
-        const S = 128;
+        const S = 256;
         const c = document.createElement("canvas");
         c.width = S;
         c.height = S;
@@ -10251,53 +10710,59 @@
 
         g.fillStyle = this._shadeHex(rockCol, -10);
         g.fillRect(0, 0, S, S);
-        bg.fillStyle = "#888888";
+        bg.fillStyle = "#848484";
         bg.fillRect(0, 0, S, S);
 
-        for (let i = 0; i < 64; i++) {
+        for (let i = 0; i < 84; i++) {
           const px = this._hash2D(i, 1, 91) * S;
           const py = this._hash2D(i, 2, 91) * S;
-          const r = 5 + this._hash2D(i, 3, 91) * 14;
-          const d = Math.round((this._hash2D(i, 5, 91) - 0.5) * 34) - 6;
-          g.fillStyle = this._shadeHex(rockCol, d);
+          const r = 10 + this._hash2D(i, 3, 91) * 28;
+          const d = Math.round((this._hash2D(i, 5, 91) - 0.5) * 26) - 4;
+          const grd = g.createRadialGradient(px, py, 0, px, py, r);
+          grd.addColorStop(0, this._shadeHex(rockCol, d));
+          grd.addColorStop(1, "rgba(0,0,0,0)");
+          g.fillStyle = grd;
           g.beginPath();
           g.arc(px, py, r, 0, Math.PI * 2);
           g.fill();
-          bg.fillStyle = `rgb(${135 + d * 2},${135 + d * 2},${135 + d * 2})`;
+
+          const bv = clamp(132 + d * 2, 55, 210);
+          const bgrd = bg.createRadialGradient(px, py, 0, px, py, r * 0.9);
+          bgrd.addColorStop(0, `rgba(${bv},${bv},${bv},0.55)`);
+          bgrd.addColorStop(1, "rgba(128,128,128,0)");
+          bg.fillStyle = bgrd;
           bg.beginPath();
-          bg.arc(px, py, r * 0.85, 0, Math.PI * 2);
+          bg.arc(px, py, r * 0.9, 0, Math.PI * 2);
           bg.fill();
         }
-        g.strokeStyle = "rgba(0,0,0,0.42)";
-        g.lineWidth = 2;
+        g.strokeStyle = "rgba(0,0,0,0.34)";
+        g.lineWidth = 2.4;
+        g.lineCap = "round";
         g.beginPath();
-        g.moveTo(20, 14);
-        g.lineTo(54, 48);
-        g.lineTo(96, 38);
-        g.moveTo(54, 48);
-        g.lineTo(66, 102);
+        g.moveTo(42, 28);
+        g.lineTo(108, 96);
+        g.lineTo(192, 76);
+        g.moveTo(108, 96);
+        g.lineTo(132, 204);
         g.stroke();
 
-        bg.strokeStyle = "#161616";
-        bg.lineWidth = 2.8;
+        bg.strokeStyle = "#222222";
+        bg.lineWidth = 3.2;
+        bg.lineCap = "round";
         bg.beginPath();
-        bg.moveTo(20, 14);
-        bg.lineTo(54, 48);
-        bg.lineTo(96, 38);
-        bg.moveTo(54, 48);
-        bg.lineTo(66, 102);
+        bg.moveTo(42, 28);
+        bg.lineTo(108, 96);
+        g.lineTo(192, 76);
+        bg.moveTo(108, 96);
+        bg.lineTo(132, 204);
         bg.stroke();
 
-        const tex = new THREE.CanvasTexture(c);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        const bump = new THREE.CanvasTexture(bc);
-        bump.wrapS = THREE.RepeatWrapping;
-        bump.wrapT = THREE.RepeatWrapping;
+        const tex = this._prepTex(c, true);
+        const bump = this._prepTex(bc, true);
         mat = new THREE.MeshStandardMaterial({
           map: tex,
           bumpMap: bump,
-          bumpScale: 0.26,
+          bumpScale: 0.16,
           roughness: 0.94,
           metalness: 0.04,
         });
@@ -10306,50 +10771,398 @@
       return mat;
     }
 
-    getBarrelMat(damaged = false) {
-      const key = damaged ? "barrel_dmg" : "barrel_ok";
-      let mat = this.propMatCache.get(key);
-      if (!mat) {
-        const S = 128;
+    // Детализированные 512px материалы для круглого подиума в меню (без растяжений и пикселей)
+    getDaisMaterials() {
+      const key = "menu_dais_mats_v1";
+      let cached = this.propMatCache.get(key);
+      if (cached) return cached;
+
+      const makeRadialTop = (baseHex, accentGold, ringCount) => {
+        const S = 512;
+        const cx = S / 2;
+        const cy = S / 2;
+        const R = S * 0.49;
         const c = document.createElement("canvas");
         c.width = S;
         c.height = S;
         const g = c.getContext("2d");
+
         const bc = document.createElement("canvas");
         bc.width = S;
         bc.height = S;
         const bg = bc.getContext("2d");
 
-        const base = damaged ? "#b02020" : "#6f2119";
-        g.fillStyle = base;
+        g.fillStyle = this._shadeHex(baseHex, -12);
         g.fillRect(0, 0, S, S);
         bg.fillStyle = "#888888";
         bg.fillRect(0, 0, S, S);
-        const planks = 8;
+
+        // Радиальная резная каменная кладка из 16 секторов
+        const segs = 16;
+        for (let i = 0; i < segs; i++) {
+          const a0 = (i / segs) * Math.PI * 2;
+          const a1 = ((i + 1) / segs) * Math.PI * 2;
+          const shift = Math.round((this._hash2D(i, ringCount, 521) - 0.5) * 14);
+          g.fillStyle = this._shadeHex(baseHex, shift);
+          g.beginPath();
+          g.moveTo(cx, cy);
+          g.arc(cx, cy, R, a0, a1);
+          g.closePath();
+          g.fill();
+
+          const bv = clamp(148 + shift * 2, 100, 195);
+          bg.fillStyle = `rgb(${bv},${bv},${bv})`;
+          bg.beginPath();
+          bg.moveTo(cx, cy);
+          bg.arc(cx, cy, R, a0, a1);
+          bg.closePath();
+          bg.fill();
+        }
+
+        // Мягкое выветривание камня
+        for (let i = 0; i < 90; i++) {
+          const x = this._hash2D(i, 11, 541) * S;
+          const y = this._hash2D(i, 17, 547) * S;
+          const rad = 14 + this._hash2D(i, 23, 557) * 38;
+          const dark = this._hash2D(i, 29, 563) > 0.45;
+          const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+          grd.addColorStop(0, dark ? "rgba(0,0,0,0.08)" : "rgba(255,244,225,0.05)");
+          grd.addColorStop(1, "rgba(0,0,0,0)");
+          g.fillStyle = grd;
+          g.beginPath();
+          g.arc(x, y, rad, 0, Math.PI * 2);
+          g.fill();
+        }
+
+        // Тонкие швы между каменными сегментами
+        g.strokeStyle = "rgba(10, 8, 12, 0.55)";
+        g.lineWidth = 3;
+        bg.strokeStyle = "#181818";
+        bg.lineWidth = 4;
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const rStart = accentGold ? R * 0.34 : R * 0.62;
+          g.beginPath();
+          g.moveTo(cx + Math.cos(a) * rStart, cy + Math.sin(a) * rStart);
+          g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+          g.stroke();
+
+          bg.beginPath();
+          bg.moveTo(cx + Math.cos(a) * rStart, cy + Math.sin(a) * rStart);
+          bg.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+          bg.stroke();
+        }
+
+        // Концентрические резные кольца и фаска по краю
+        g.strokeStyle = "rgba(255, 240, 215, 0.14)";
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(cx, cy, R - 4, 0, Math.PI * 2);
+        g.stroke();
+
+        g.strokeStyle = "rgba(0, 0, 0, 0.45)";
+        g.lineWidth = 4;
+        g.beginPath();
+        g.arc(cx, cy, R * (accentGold ? 0.84 : 0.72), 0, Math.PI * 2);
+        g.stroke();
+
+        if (accentGold) {
+          // Центральный каменный медальон + золотая инкрустация без алиасинга
+          g.fillStyle = this._shadeHex(baseHex, -8);
+          g.beginPath();
+          g.arc(cx, cy, R * 0.34, 0, Math.PI * 2);
+          g.fill();
+
+          g.strokeStyle = "rgba(217, 168, 78, 0.65)";
+          g.lineWidth = 5;
+          g.beginPath();
+          g.arc(cx, cy, R * 0.89, 0, Math.PI * 2);
+          g.stroke();
+
+          g.strokeStyle = "rgba(217, 168, 78, 0.35)";
+          g.lineWidth = 2.5;
+          g.beginPath();
+          g.arc(cx, cy, R * 0.34, 0, Math.PI * 2);
+          g.stroke();
+        }
+
+        return new THREE.MeshStandardMaterial({
+          map: this._prepTex(c, false),
+          bumpMap: this._prepTex(bc, false),
+          bumpScale: 0.1,
+          roughness: 0.88,
+          metalness: 0.06,
+        });
+      };
+
+      const makeRimSide = (baseHex) => {
+        const W = 512;
+        const H = 128;
+        const c = document.createElement("canvas");
+        c.width = W;
+        c.height = H;
+        const g = c.getContext("2d");
+
+        const bc = document.createElement("canvas");
+        bc.width = W;
+        bc.height = H;
+        const bg = bc.getContext("2d");
+
+        g.fillStyle = this._shadeHex(baseHex, -22);
+        g.fillRect(0, 0, W, H);
+        bg.fillStyle = "#222222";
+        bg.fillRect(0, 0, W, H);
+
+        const blocks = 8;
+        const bw = W / blocks;
+        for (let i = 0; i < blocks; i++) {
+          const shift = Math.round((this._hash2D(i, 4, 601) - 0.5) * 16);
+          g.fillStyle = this._shadeHex(baseHex, shift);
+          g.fillRect(i * bw + 3, 6, bw - 6, H - 12);
+          g.fillStyle = "rgba(255,244,225,0.1)";
+          g.fillRect(i * bw + 3, 6, bw - 6, 6);
+          g.fillStyle = "rgba(0,0,0,0.34)";
+          g.fillRect(i * bw + 3, H - 12, bw - 6, 6);
+
+          const bv = clamp(150 + shift * 2, 100, 200);
+          bg.fillStyle = `rgb(${bv},${bv},${bv})`;
+          bg.fillRect(i * bw + 3, 6, bw - 6, H - 12);
+        }
+
+        return new THREE.MeshStandardMaterial({
+          map: this._prepTex(c, true, 2, 1),
+          bumpMap: this._prepTex(bc, true, 2, 1),
+          bumpScale: 0.12,
+          roughness: 0.9,
+          metalness: 0.05,
+        });
+      };
+
+      const outerSide = makeRimSide("#3b3033");
+      const outerTop = makeRadialTop("#43373b", false, 1);
+      const innerSide = makeRimSide("#4d3f43");
+      const innerTop = makeRadialTop("#54464a", true, 2);
+      const bottomMat = this.getMat("#1b1518", { hero: true, rough: 0.95 });
+
+      cached = {
+        outer: [outerSide, outerTop, bottomMat],
+        inner: [innerSide, innerTop, bottomMat],
+      };
+      this.propMatCache.set(key, cached);
+      return cached;
+    }
+
+    // Детализированная бочка с порохом/динамитом: отдельные 256px текстуры стенок и верхней крышки
+    getBarrelMat(damaged = false) {
+      const key = damaged ? "barrel_dmg_v2" : "barrel_ok_v2";
+      let mats = this.propMatCache.get(key);
+      if (!mats) {
+        const S = 256;
+        const base = damaged ? "#b82420" : "#7c241b";
+
+        // 1. Боковая поверхность бочки (доски + древесные волокна + клёпаный пояс + знак огня)
+        const cSide = document.createElement("canvas");
+        cSide.width = S;
+        cSide.height = S;
+        const gs = cSide.getContext("2d");
+
+        const bcSide = document.createElement("canvas");
+        bcSide.width = S;
+        bcSide.height = S;
+        const bgs = bcSide.getContext("2d");
+
+        gs.fillStyle = this._shadeHex(base, -26);
+        gs.fillRect(0, 0, S, S);
+        bgs.fillStyle = "#181818";
+        bgs.fillRect(0, 0, S, S);
+
+        const planks = 10;
         const pw = S / planks;
         for (let i = 0; i < planks; i++) {
-          const d = i % 2 ? 10 : -10;
-          g.fillStyle = this._shadeHex(base, d);
-          g.fillRect(i * pw + 1.5, 0, pw - 3, S);
-          g.fillStyle = damaged ? "rgba(255,145,30,0.55)" : "rgba(0,0,0,0.48)";
-          g.fillRect(i * pw, 0, 2, S);
-          bg.fillStyle = "#181818";
-          bg.fillRect(i * pw, 0, 2.5, S);
+          const shift = Math.round((this._hash2D(i, 3, 701) - 0.5) * 18);
+          const x0 = i * pw;
+          const pGrad = gs.createLinearGradient(x0, 0, x0 + pw, 0);
+          pGrad.addColorStop(0, this._shadeHex(base, shift - 16));
+          pGrad.addColorStop(0.25, this._shadeHex(base, shift + 8));
+          pGrad.addColorStop(0.75, this._shadeHex(base, shift + 2));
+          pGrad.addColorStop(1, this._shadeHex(base, shift - 18));
+          gs.fillStyle = pGrad;
+          gs.fillRect(x0 + 1.5, 0, pw - 3, S);
+
+          // Мягкие волокна дерева
+          gs.strokeStyle = "rgba(0,0,0,0.12)";
+          gs.lineWidth = 1.2;
+          for (let f = 0; f < 3; f++) {
+            const fx = x0 + 4 + ((f + 0.5) / 3) * (pw - 8);
+            gs.beginPath();
+            gs.moveTo(fx, 0);
+            gs.lineTo(fx + (this._hash2D(i, f, 709) - 0.5) * 3, S);
+            gs.stroke();
+          }
+
+          // Шов между досками
+          gs.fillStyle = damaged ? "rgba(255,140,35,0.6)" : "rgba(12,6,8,0.68)";
+          gs.fillRect(x0, 0, 2.2, S);
+
+          bgs.fillStyle = `rgb(${150 + shift * 2},${150 + shift * 2},${150 + shift * 2})`;
+          bgs.fillRect(x0 + 2, 0, pw - 4, S);
         }
-        const tex = new THREE.CanvasTexture(c);
-        const bump = new THREE.CanvasTexture(bc);
-        mat = new THREE.MeshStandardMaterial({
-          map: tex,
-          bumpMap: bump,
-          bumpScale: 0.18,
-          emissive: damaged ? "#ff7b00" : "#4a0b1c",
-          emissiveIntensity: damaged ? 0.95 : 0.2,
-          roughness: 0.82,
-          metalness: 0.1,
+
+        // Тонкая жёлто-янтарная полоса опасности по центру бочки
+        gs.fillStyle = damaged ? "rgba(255, 224, 102, 0.55)" : "rgba(235, 168, 62, 0.34)";
+        gs.fillRect(0, S * 0.455, S, S * 0.09);
+        gs.fillStyle = "rgba(18, 10, 12, 0.38)";
+        gs.fillRect(0, S * 0.445, S, 3);
+        gs.fillRect(0, S * 0.545, S, 3);
+
+        // Затемнение у верхнего и нижнего ободов
+        const rimTop = gs.createLinearGradient(0, 0, 0, 32);
+        rimTop.addColorStop(0, "rgba(0,0,0,0.42)");
+        rimTop.addColorStop(1, "rgba(0,0,0,0)");
+        gs.fillStyle = rimTop;
+        gs.fillRect(0, 0, S, 32);
+
+        const rimBot = gs.createLinearGradient(0, S, 0, S - 32);
+        rimBot.addColorStop(0, "rgba(0,0,0,0.48)");
+        rimBot.addColorStop(1, "rgba(0,0,0,0)");
+        gs.fillStyle = rimBot;
+        gs.fillRect(0, S - 32, S, 32);
+
+        // 2. Верхняя крышка бочки (круглая утопленная крышка, доски, железный обод с заклёпками, отверстие фитиля)
+        const cTop = document.createElement("canvas");
+        cTop.width = S;
+        cTop.height = S;
+        const gt = cTop.getContext("2d");
+
+        const bcTop = document.createElement("canvas");
+        bcTop.width = S;
+        bcTop.height = S;
+        const bgt = bcTop.getContext("2d");
+
+        const cx = S / 2;
+        const cy = S / 2;
+        const R = S * 0.495;
+
+        // Внешний кованый обод крышки
+        gt.fillStyle = "#2b2e3b";
+        gt.fillRect(0, 0, S, S);
+        bgt.fillStyle = "#c8c8c8";
+        bgt.fillRect(0, 0, S, S);
+
+        // Внутренняя утопленная деревянная крышка
+        const innerR = R * 0.84;
+        gt.save();
+        gt.beginPath();
+        gt.arc(cx, cy, innerR, 0, Math.PI * 2);
+        gt.clip();
+
+        const topPlanks = 6;
+        const tph = (innerR * 2) / topPlanks;
+        for (let i = 0; i < topPlanks; i++) {
+          const y0 = cy - innerR + i * tph;
+          const shift = Math.round((this._hash2D(i, 7, 733) - 0.5) * 18) - 8;
+          gt.fillStyle = this._shadeHex(base, shift);
+          gt.fillRect(cx - innerR, y0, innerR * 2, tph - 1.5);
+          gt.fillStyle = "rgba(10, 6, 8, 0.55)";
+          gt.fillRect(cx - innerR, y0 + tph - 2, innerR * 2, 2.2);
+
+          // Лёгкая текстура волокон вдоль доски крышки
+          gt.strokeStyle = "rgba(0,0,0,0.12)";
+          gt.lineWidth = 1.2;
+          for (let f = 0; f < 3; f++) {
+            const fy = y0 + 5 + f * (tph / 3.4);
+            gt.beginPath();
+            gt.moveTo(cx - innerR, fy);
+            gt.lineTo(cx + innerR, fy + (this._hash2D(i, f, 739) - 0.5) * 3);
+            gt.stroke();
+          }
+
+          bgt.fillStyle = `rgb(${128 + shift * 2},${128 + shift * 2},${128 + shift * 2})`;
+          bgt.fillRect(cx - innerR, y0, innerR * 2, tph - 2);
+          bgt.fillStyle = "#181818";
+          bgt.fillRect(cx - innerR, y0 + tph - 2.2, innerR * 2, 2.5);
+        }
+
+        // Тень от выступающего борта бочки внутри крышки
+        const innerAo = gt.createRadialGradient(cx, cy, innerR * 0.58, cx, cy, innerR);
+        innerAo.addColorStop(0, "rgba(0,0,0,0)");
+        innerAo.addColorStop(0.82, "rgba(0,0,0,0.22)");
+        innerAo.addColorStop(1, "rgba(0,0,0,0.62)");
+        gt.fillStyle = innerAo;
+        gt.fillRect(cx - innerR, cy - innerR, innerR * 2, innerR * 2);
+        gt.restore();
+
+        // Металлический обод, фаска и 12 заклёпок
+        gt.strokeStyle = "#484e61";
+        gt.lineWidth = 5;
+        gt.beginPath();
+        gt.arc(cx, cy, R * 0.92, 0, Math.PI * 2);
+        gt.stroke();
+
+        gt.strokeStyle = "#12131a";
+        gt.lineWidth = 3;
+        gt.beginPath();
+        gt.arc(cx, cy, innerR, 0, Math.PI * 2);
+        gt.stroke();
+
+        bgt.strokeStyle = "#e8e8e8";
+        bgt.lineWidth = 16;
+        bgt.beginPath();
+        bgt.arc(cx, cy, R * 0.92, 0, Math.PI * 2);
+        bgt.stroke();
+
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const rx = cx + Math.cos(a) * R * 0.91;
+          const ry = cy + Math.sin(a) * R * 0.91;
+          gt.fillStyle = "#8a92a6";
+          gt.beginPath();
+          gt.arc(rx, ry, 3.2, 0, Math.PI * 2);
+          gt.fill();
+          bgt.fillStyle = "#ffffff";
+          bgt.beginPath();
+          bgt.arc(rx, ry, 3.8, 0, Math.PI * 2);
+          bgt.fill();
+        }
+
+        // Центральная железная пробка / гнездо фитиля с мягким жарким отблеском
+        gt.fillStyle = "#222530";
+        gt.beginPath();
+        gt.arc(cx, cy, 24, 0, Math.PI * 2);
+        gt.fill();
+        gt.strokeStyle = "#7a8296";
+        gt.lineWidth = 3;
+        gt.stroke();
+
+        gt.fillStyle = damaged ? "#ff9f1c" : "#4a2018";
+        gt.beginPath();
+        gt.arc(cx, cy, 12, 0, Math.PI * 2);
+        gt.fill();
+
+        const sideMat = new THREE.MeshStandardMaterial({
+          map: this._prepTex(cSide, true),
+          bumpMap: this._prepTex(bcSide, true),
+          bumpScale: 0.14,
+          emissive: damaged ? "#ff7b00" : "#3a0914",
+          emissiveIntensity: damaged ? 0.85 : 0.15,
+          roughness: 0.84,
+          metalness: 0.08,
         });
-        this.propMatCache.set(key, mat);
+        const topMat = new THREE.MeshStandardMaterial({
+          map: this._prepTex(cTop, false),
+          bumpMap: this._prepTex(bcTop, false),
+          bumpScale: 0.14,
+          emissive: damaged ? "#ff7b00" : "#2a0810",
+          emissiveIntensity: damaged ? 0.65 : 0.1,
+          roughness: 0.8,
+          metalness: 0.16,
+        });
+        const botMat = this.getMat("#261212", { hero: true, rough: 0.95 });
+
+        mats = [sideMat, topMat, botMat];
+        this.propMatCache.set(key, mats);
       }
-      return mat;
+      return mats;
     }
 
     getMat(color, opts = {}) {
@@ -10376,6 +11189,29 @@
       const metal = opts.metal ?? 0.06;
       const em = opts.emissive || "";
       const emInt = em ? Math.round((opts.emissiveInt ?? 0.7) * 10) / 10 : 0;
+      // Чистые PBR-материалы для героев (hero: true) — исключают растяжение UV на ремнях, мантиях и конусах
+      if (opts.hero) {
+        const rough = Math.round(
+          clamp(opts.rough ?? (metal > 0.25 ? 0.36 : 0.84), 0.2, 0.96) * 10,
+        ) / 10;
+        const mVal = Math.round(clamp(metal, 0, 0.85) * 100) / 100;
+        const key = `h_${color}_${em}_${emInt}_${op}_${rough}_${mVal}_${side}`;
+        let mat = this.matCache.get(key);
+        if (!mat) {
+          mat = new THREE.MeshStandardMaterial({
+            color,
+            emissive: em || "#000000",
+            emissiveIntensity: emInt,
+            roughness: rough,
+            metalness: mVal,
+            transparent: op < 1,
+            opacity: op,
+            side,
+          });
+          this.matCache.set(key, mat);
+        }
+        return mat;
+      }
       const useGrain = !opts.flat && op >= 0.95 && emInt < 1.15;
       if (metal <= 0.18) {
         const rough = Math.round(clamp(opts.rough ?? 0.88, 0.62, 0.98) * 10) / 10;
@@ -10387,7 +11223,7 @@
                 color,
                 map: this.grainTex || null,
                 bumpMap: this.grainBumpTex || null,
-                bumpScale: 0.09,
+                bumpScale: 0.035,
                 emissive: em || "#000000",
                 emissiveIntensity: emInt,
                 roughness: rough,
@@ -10416,7 +11252,7 @@
           color,
           map: useGrain ? this.metalGrainTex || null : null,
           bumpMap: useGrain ? this.metalBumpTex || null : null,
-          bumpScale: 0.11,
+          bumpScale: 0.045,
           emissive: em || "#000000",
           emissiveIntensity: emInt,
           roughness: rough,
@@ -10712,29 +11548,82 @@
       return m;
     }
 
-    // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ) ---
+    // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ + IDLE / ХОДЬБА / ОТДАЧА / СМЕРТЬ / ПОБЕДА) ---
     buildHero3D(charId, p, t) {
       const g = this.allocGroup();
+      const hMat = (col, o = {}) => this.getMat(col, { ...o, hero: true });
+      const speedLen = Math.hypot(p.vx || 0, p.vy || 0);
+      const isMoving = speedLen > 18;
+      const isMenu = !!p.isMenuIdle;
+      const isDead = p.animState === "dead";
+      const isWin = p.animState === "victory";
+      const breath = Math.sin(t * (charId === "warden" ? 1.55 : charId === "mirage" ? 2.75 : 2.1));
+      const walkCycle = isMoving ? Math.sin(t * 10.5) : 0;
+      const walk = walkCycle * 0.16;
+      const stepHop = isMoving && !p.flying && !p.isGhost && !isDead ? Math.abs(Math.sin(t * 10.5)) * 0.085 : 0;
       const bobY = p.isGhost
         ? 0.85 + Math.sin(t * 3.2) * 0.16
         : p.flying
-          ? 0.95 + Math.sin(t * 2.2) * 0.14
-          : 0;
-      const walk =
-        Math.hypot(p.vx, p.vy) > 18 ? Math.sin(t * 10) * 0.16 : 0;
-      const faceAngle = Math.atan2(p.faceX, p.faceY);
+          ? 0.88 + Math.sin(t * 2.15) * 0.14
+          : isMenu && charId === "stargazer"
+            ? 0.18 + Math.sin(t * 1.9) * 0.08
+            : isMenu && charId === "chronomancer"
+              ? 0.09 + Math.sin(t * 1.65) * 0.055
+              : isMenu && charId === "mirage"
+                ? Math.abs(Math.sin(t * 2.4)) * 0.045
+                : 0;
+      const faceAngle = Math.atan2(p.faceX || 0, p.faceY === undefined ? 1 : p.faceY);
 
-      g.position.set(0, 0.55 + bobY, 0);
+      g.position.set(0, 0.55 + bobY + stepHop, 0);
       g.rotation.y = faceAngle;
-      if (p.rollTimer > 0) g.rotation.x = (0.28 - p.rollTimer) * 22;
+
+      // Лёгкое дыхание (squash & stretch без нагрузки на GPU)
+      const bAmt = isDead ? 0 : breath * (isMenu ? 0.028 : 0.018);
+      g.scale.set(1 - bAmt * 0.45, 1 + bAmt, 1 - bAmt * 0.45);
+
+      if (isDead) {
+        const fall = clamp((p.deathFall || 0) / 0.62, 0, 1);
+        const ease = 1 - Math.pow(1 - fall, 3);
+        g.rotation.z = ease * 1.48;
+        g.rotation.x = ease * 0.22;
+        g.position.y = Math.max(0.24, g.position.y * (1 - ease * 0.62));
+      } else if (isWin) {
+        g.position.y += Math.abs(Math.sin(t * 3.8)) * 0.26;
+        g.rotation.z = Math.sin(t * 1.9) * 0.09;
+        g.rotation.x = -0.06;
+      } else if (p.rollTimer > 0) {
+        const rp = 1 - clamp(p.rollTimer / 0.28, 0, 1);
+        g.rotation.x = rp * Math.PI * 2;
+        g.position.y += Math.sin(rp * Math.PI) * 0.28;
+      } else {
+        const recoil = clamp((p.shootAnim || 0) / 0.12, 0, 1);
+        const menuLean = isMenu
+          ? charId === "pyro_glass"
+            ? 0.06 + Math.sin(t * 1.6) * 0.04
+            : charId === "mirage"
+              ? 0.09 + Math.sin(t * 2.4) * 0.03
+              : 0
+          : 0;
+        const menuSway = isMenu
+          ? charId === "thornweaver"
+            ? Math.sin(t * 1.35) * 0.055
+            : charId === "stargazer"
+              ? Math.sin(t * 1.2) * 0.045
+              : 0
+          : 0;
+        g.rotation.x = (isMoving ? 0.11 : menuLean) - recoil * 0.15;
+        g.rotation.z = isMoving ? walkCycle * 0.05 : menuSway;
+      }
 
       if (charId === "warden") {
         // Бастион — бронзовый страж колокола с щитом-твердыней, табардом и боевым кадилом
-        const bronze = this.getMat("#a87e58", { metal: 0.68, rough: 0.38 });
-        const darkBronze = this.getMat("#6b4c35", { metal: 0.55, rough: 0.48 });
-        const iron = this.getMat("#2b2e3b", { metal: 0.58, rough: 0.46 });
-        const tabard = this.getMat("#5c2026", { rough: 0.92 });
-        const glow = this.getMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.35 });
+        const bronze = hMat("#a87e58", { metal: 0.68, rough: 0.38 });
+        const darkBronze = hMat("#6b4c35", { metal: 0.55, rough: 0.48 });
+        const iron = hMat("#2b2e3b", { metal: 0.58, rough: 0.46 });
+        const tabard = hMat("#5c2026", { rough: 0.92 });
+        const glow = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.35 });
+        const guardBob = isDead ? 0 : Math.sin(t * 1.55) * 0.04;
+        const bellSwing = isDead ? 0 : Math.sin(t * 2.1) * 0.06;
         // Кираса, пояс, табард и сапоги
         this.addPart(g, this.geo.cyl, iron, 0.42, 0.56, 0.36, 0, -0.15, 0);
         this.addPart(g, this.geo.box, tabard, 0.28, 0.54, 0.08, 0, -0.22, 0.35);
@@ -10745,63 +11634,74 @@
         this.addPart(g, this.geo.cyl, bronze, 0.48, 0.12, 0.48, 0, 0.23, 0);
         this.addPart(g, this.geo.cone, bronze, 0.94, 0.66, 0.94, 0, 0.52, 0);
         this.addPart(g, this.geo.cyl, darkBronze, 0.2, 0.14, 0.2, 0, 0.84, 0);
-        this.addPart(g, this.geo.sphere, glow, 0.13, 0.13, 0.13, 0, 0.93, 0, false);
+        const topGem = 0.13 + (isDead ? 0 : Math.sin(t * 3.1) * 0.015);
+        this.addPart(g, this.geo.sphere, glow, topGem, topGem, topGem, 0, 0.93, 0, false);
         this.addPart(g, this.geo.box, iron, 0.58, 0.12, 0.14, 0, 0.42, 0.38, false);
         this.addPart(g, this.geo.box, glow, 0.13, 0.05, 0.06, -0.14, 0.42, 0.45, false);
         this.addPart(g, this.geo.box, glow, 0.13, 0.05, 0.06, 0.14, 0.42, 0.45, false);
         for (const s of [-1, 1]) {
           // Многослойные наплечники, руки и латные сапоги
-          this.addPart(g, this.geo.sphere, bronze, 0.25, 0.2, 0.25, s * 0.48, 0.08, 0);
-          this.addPart(g, this.geo.cyl, darkBronze, 0.22, 0.09, 0.22, s * 0.48, -0.02, 0);
+          this.addPart(g, this.geo.sphere, bronze, 0.25, 0.2, 0.25, s * 0.48, 0.08 + guardBob * 0.35, 0);
+          this.addPart(g, this.geo.cyl, darkBronze, 0.22, 0.09, 0.22, s * 0.48, -0.02 + guardBob * 0.35, 0);
           this.addPart(g, this.geo.cyl, iron, 0.12, 0.34, 0.12, s * 0.48, -0.19, -walk * s);
           this.addPart(g, this.geo.cyl, iron, 0.14, 0.28, 0.14, s * 0.18, -0.45, walk * s);
           this.addPart(g, this.geo.box, darkBronze, 0.19, 0.1, 0.26, s * 0.18, -0.56, 0.05 + walk * s);
         }
-        // Башенный щит на левой руке
-        const shield = this.addPart(g, this.geo.box, darkBronze, 0.12, 0.68, 0.48, -0.58, -0.12, 0.16);
-        shield.rotation.y = 0.28;
-        this.addPart(g, this.geo.box, bronze, 0.14, 0.54, 0.1, -0.6, -0.12, 0.16, false);
-        this.addPart(g, this.geo.box, bronze, 0.14, 0.1, 0.38, -0.6, -0.12, 0.16, false);
-        // Боевой посох-колокол справа
-        this.addPart(g, this.geo.cyl, iron, 0.055, 1.05, 0.055, 0.56, 0.02, 0.22);
-        this.addPart(g, this.geo.cone, bronze, 0.36, 0.34, 0.36, 0.56, 0.56, 0.22);
-        this.addPart(g, this.geo.sphere, glow, 0.12, 0.12, 0.12, 0.56, 0.39, 0.22, false);
+        // Башенный щит на левой руке (живое защитное покачивание)
+        const shY = -0.12 + guardBob;
+        const shield = this.addPart(g, this.geo.box, darkBronze, 0.12, 0.68, 0.48, -0.58, shY, 0.16);
+        shield.rotation.y = 0.28 + guardBob * 1.4;
+        const shV = this.addPart(g, this.geo.box, bronze, 0.14, 0.54, 0.1, -0.6, shY, 0.16, false);
+        shV.rotation.y = shield.rotation.y;
+        const shH = this.addPart(g, this.geo.box, bronze, 0.14, 0.1, 0.38, -0.6, shY, 0.16, false);
+        shH.rotation.y = shield.rotation.y;
+        // Боевой посох-колокол справа (ритмичное качание и звонкий язык)
+        const stY = isWin ? 0.2 : 0.02 - guardBob * 0.6;
+        const staff = this.addPart(g, this.geo.cyl, iron, 0.055, 1.05, 0.055, 0.56, stY, 0.22);
+        staff.rotation.x = bellSwing;
+        const bell = this.addPart(g, this.geo.cone, bronze, 0.36, 0.34, 0.36, 0.56, stY + 0.54, 0.22 + bellSwing * 0.4);
+        bell.rotation.x = bellSwing;
+        this.addPart(g, this.geo.sphere, glow, 0.12, 0.12, 0.12, 0.56 + Math.sin(t * 3.4) * 0.025, stY + 0.37, 0.22 + bellSwing * 0.35, false);
       } else if (charId === "chronomancer") {
         // Хронар — часовщик в камзоле с латунным поясом, шестернёй-нимбом и маятником
-        const coat = this.getMat("#1b2642", { rough: 0.9 });
-        const trim = this.getMat("#30426b", { rough: 0.85 });
-        const brass = this.getMat("#e6b84c", { metal: 0.72, rough: 0.32 });
-        const cyan = this.getMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.45 });
+        const coat = hMat("#1b2642", { rough: 0.9 });
+        const trim = hMat("#30426b", { rough: 0.85 });
+        const brass = hMat("#e6b84c", { metal: 0.72, rough: 0.32 });
+        const cyan = hMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.45 });
         this.addPart(g, this.geo.cone, coat, 0.94, 0.92, 0.94, 0, -0.12, 0);
         this.addPart(g, this.geo.box, trim, 0.26, 0.72, 0.1, 0, -0.16, 0.32);
         this.addPart(g, this.geo.cyl, brass, 0.39, 0.09, 0.39, 0, -0.16, 0);
         this.addPart(g, this.geo.cyl, brass, 0.46, 0.06, 0.46, 0, -0.52, 0, false);
         // Капюшон и воротник
         this.addPart(g, this.geo.cyl, trim, 0.38, 0.14, 0.38, 0, 0.15, 0);
-        this.addPart(g, this.geo.sphere, this.getMat("#0c111f"), 0.42, 0.42, 0.42, 0, 0.4, 0);
+        this.addPart(g, this.geo.sphere, hMat("#0c111f"), 0.42, 0.42, 0.42, 0, 0.4, 0);
         const hood = this.addPart(g, this.geo.cone, coat, 0.86, 0.62, 0.86, 0, 0.58, -0.1);
         hood.rotation.x = -0.32;
         this.addPart(g, this.geo.sphere, cyan, 0.075, 0.075, 0.06, -0.15, 0.42, 0.4, false);
         this.addPart(g, this.geo.sphere, cyan, 0.085, 0.085, 0.06, 0.15, 0.42, 0.4, false);
         const mono = this.addPart(g, this.geo.ring, brass, 0.17, 0.17, 1, 0.15, 0.42, 0.44, false);
         mono.rotation.z = t * 1.4;
-        // Вращающийся циферблат со стрелками за спиной
+        // Вращающийся циферблат с тикающей секундной стрелкой за спиной
+        const tickStep = Math.floor(t * 2.2) + Math.pow(t * 2.2 - Math.floor(t * 2.2), 6);
         const halo = this.addPart(g, this.geo.ring, brass, 0.58, 0.58, 1, 0, 0.62, -0.38, false);
-        halo.rotation.z = t * 1.4;
+        halo.rotation.z = isDead ? 0 : t * 0.9;
         const hHand = this.addPart(g, this.geo.box, cyan, 0.05, 0.46, 0.04, 0, 0.62, -0.36, false);
-        hHand.rotation.z = t * 2.2;
+        hHand.rotation.z = isDead ? 0 : -tickStep * 0.5236;
         const mHand = this.addPart(g, this.geo.box, brass, 0.05, 0.3, 0.04, 0, 0.62, -0.35, false);
-        mHand.rotation.z = -t * 0.7;
-        // Посох с маятником
-        this.addPart(g, this.geo.cyl, brass, 0.045, 0.96, 0.045, 0.5, 0.02, 0.18);
-        const pend = this.addPart(g, this.geo.octa, cyan, 0.16, 0.25, 0.16, 0.5, 0.56 + Math.sin(t * 3.4) * 0.06, 0.18, false);
-        pend.rotation.y = t * 2.5;
+        mHand.rotation.z = isDead ? 0 : -t * 0.55;
+        // Посох с парящим маятником
+        const pSwing = isDead ? 0 : Math.sin(t * 2.4) * 0.065;
+        const cStaff = this.addPart(g, this.geo.cyl, brass, 0.045, 0.96, 0.045, 0.5, isWin ? 0.16 : 0.02, 0.18);
+        cStaff.rotation.z = pSwing;
+        const pend = this.addPart(g, this.geo.octa, cyan, 0.16, 0.25, 0.16, 0.5 - pSwing * 0.5, (isWin ? 0.72 : 0.56) + Math.sin(t * 3.4) * 0.075, 0.18, false);
+        pend.rotation.y = t * 2.8;
+        pend.rotation.x = Math.sin(t * 2.4) * 0.25;
       } else if (charId === "pyro_glass") {
         // Пирия — стеклодув пепла с обсидиановой маской, плащом и тиглем за спиной
-        const obs = this.getMat("#24191f", { rough: 0.62, metal: 0.28 });
-        const mantle = this.getMat("#3d1e24", { rough: 0.9 });
-        const magma = this.getMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.5 });
-        const amber = this.getMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.15 });
+        const obs = hMat("#24191f", { rough: 0.62, metal: 0.28 });
+        const mantle = hMat("#3d1e24", { rough: 0.9 });
+        const magma = hMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.5 });
+        const amber = hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.15 });
         this.addPart(g, this.geo.cone, mantle, 0.78, 0.68, 0.76, 0, -0.2, 0);
         this.addPart(g, this.geo.cyl, obs, 0.32, 0.5, 0.3, 0, -0.16, 0);
         this.addPart(g, this.geo.cyl, magma, 0.36, 0.07, 0.36, 0, -0.26, 0, false);
@@ -10810,23 +11710,26 @@
         this.addPart(g, this.geo.box, magma, 0.06, 0.46, 0.12, 0, 0.41, 0.41, false);
         const crack = this.addPart(g, this.geo.box, magma, 0.28, 0.04, 0.08, 0.1, 0.52, 0.42, false);
         crack.rotation.z = 0.48;
-        // Тигель с лавой за спиной
+        // Тигель с кипящей лавой за спиной
         this.addPart(g, this.geo.cyl, obs, 0.24, 0.4, 0.22, 0, -0.02, -0.38);
-        this.addPart(g, this.geo.sphere, amber, 0.2, 0.14, 0.18, 0, 0.2, -0.38, false);
+        const lavaPulse = isDead ? 1 : 1 + Math.sin(t * 4.6) * 0.14;
+        this.addPart(g, this.geo.sphere, amber, 0.2 * lavaPulse, 0.14 * lavaPulse, 0.18 * lavaPulse, 0, 0.2 + (lavaPulse - 1) * 0.12, -0.38, false);
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.sphere, amber, 0.1, 0.065, 0.06, s * 0.18, 0.41, 0.44, false);
           this.addPart(g, this.geo.sphere, obs, 0.18, 0.15, 0.18, s * 0.38, 0.04, 0);
-          this.addPart(g, this.geo.cyl, obs, 0.09, 0.28, 0.09, s * 0.38, -0.17, -walk * s);
+          const armSwing = isMenu ? Math.sin(t * 2.2 + s) * 0.08 : -walk * s;
+          this.addPart(g, this.geo.cyl, obs, 0.09, 0.28, 0.09, s * 0.38, -0.17, armSwing);
         }
-        const crown = this.addPart(g, this.geo.ring, magma, 0.44, 0.44, 1, 0, 0.9 + Math.sin(t * 3) * 0.05, 0, false);
-        crown.rotation.x = Math.PI / 2;
-        crown.rotation.z = t * 1.5;
+        const crownPulse = isDead ? 0.44 : 0.44 + Math.sin(t * 3.2) * 0.035;
+        const crown = this.addPart(g, this.geo.ring, magma, crownPulse, crownPulse, 1, 0, 0.9 + Math.sin(t * 3) * 0.065, 0, false);
+        crown.rotation.x = Math.PI / 2 + Math.sin(t * 1.9) * 0.14;
+        crown.rotation.z = t * 1.8;
       } else if (charId === "thornweaver") {
         // Вереск — лесной друид с накидкой из мха, ветвистыми рогами и посохом спор
-        const moss = this.getMat("#2b4a34", { rough: 0.94 });
-        const leaf = this.getMat("#3d6b47", { rough: 0.92 });
-        const bark = this.getMat("#543620", { rough: 0.94 });
-        const spore = this.getMat("#70e000", { emissive: "#70e000", emissiveInt: 1.4 });
+        const moss = hMat("#2b4a34", { rough: 0.94 });
+        const leaf = hMat("#3d6b47", { rough: 0.92 });
+        const bark = hMat("#543620", { rough: 0.94 });
+        const spore = hMat("#70e000", { emissive: "#70e000", emissiveInt: 1.4 });
         this.addPart(g, this.geo.cone, moss, 0.9, 0.88, 0.9, 0, -0.14, 0);
         this.addPart(g, this.geo.cyl, leaf, 0.46, 0.18, 0.46, 0, 0.08, 0);
         this.addPart(g, this.geo.cyl, bark, 0.38, 0.08, 0.38, 0, -0.2, 0);
@@ -10837,24 +11740,29 @@
           ant.rotation.z = -s * 0.54;
           const twig = this.addPart(g, this.geo.cyl, bark, 0.035, 0.32, 0.035, s * 0.48, 0.96, 0.06);
           twig.rotation.z = s * 0.32;
-          this.addPart(g, this.geo.sphere, spore, 0.07, 0.07, 0.07, s * 0.54, 1.08, 0.08, false);
+          const spR = isDead ? 0.07 : 0.07 + Math.sin(t * 3.4 + s * 1.5) * 0.018;
+          this.addPart(g, this.geo.sphere, spore, spR, spR, spR, s * 0.54, 1.08 + Math.sin(t * 2.6 + s) * 0.025, 0.08, false);
           this.addPart(g, this.geo.sphere, spore, 0.085, 0.085, 0.06, s * 0.16, 0.4, 0.42, false);
           this.addPart(g, this.geo.cyl, bark, 0.09, 0.28, 0.09, s * 0.4, -0.14, -walk * s);
         }
-        // Посох с парящим споровым бутоном
-        this.addPart(g, this.geo.cyl, bark, 0.05, 0.95, 0.05, -0.5, 0.0, 0.16);
-        this.addPart(g, this.geo.octa, spore, 0.16, 0.2, 0.16, -0.5, 0.54 + Math.sin(t * 3) * 0.06, 0.16, false);
+        // Посох с парящим и вращающимся споровым бутоном
+        const staffY = isWin ? 0.16 : Math.sin(t * 1.8) * 0.035;
+        this.addPart(g, this.geo.cyl, bark, 0.05, 0.95, 0.05, -0.5, staffY, 0.16);
+        const bud = this.addPart(g, this.geo.octa, spore, 0.16, 0.2, 0.16, -0.5, staffY + 0.55 + Math.sin(t * 3.2) * 0.07, 0.16, false);
+        bud.rotation.y = t * 2.4;
+        bud.rotation.z = Math.sin(t * 2.1) * 0.22;
       } else if (charId === "mirage") {
         // Мираж — зеркальный ассасин с шарфом, парными клинками и призмой
-        const cloth = this.getMat("#17232c", { rough: 0.88 });
-        const scarf = this.getMat("#1f4d43", { rough: 0.9 });
-        const emerald = this.getMat("#34d399", { emissive: "#34d399", emissiveInt: 1.45 });
-        const glass = this.getMat("#a7f3d0", { metal: 0.78, rough: 0.22 });
+        const cloth = hMat("#17232c", { rough: 0.88 });
+        const scarf = hMat("#1f4d43", { rough: 0.9 });
+        const emerald = hMat("#34d399", { emissive: "#34d399", emissiveInt: 1.45 });
+        const glass = hMat("#a7f3d0", { metal: 0.78, rough: 0.22 });
         this.addPart(g, this.geo.cyl, cloth, 0.31, 0.5, 0.28, 0, -0.17, 0);
         this.addPart(g, this.geo.cyl, scarf, 0.36, 0.14, 0.34, 0, 0.1, 0);
         // Развевающийся шарф за спиной
         const tail = this.addPart(g, this.geo.box, scarf, 0.24, 0.58, 0.07, 0, -0.14, -0.34 - Math.abs(walk) * 0.3);
-        tail.rotation.x = 0.28 + Math.sin(t * 5) * 0.12;
+        tail.rotation.x = 0.28 + Math.sin(t * 4.8) * 0.14;
+        tail.rotation.z = Math.sin(t * 2.7) * 0.1;
         this.addPart(g, this.geo.octa, cloth, 0.47, 0.48, 0.45, 0, 0.39, 0);
         this.addPart(g, this.geo.box, glass, 0.05, 0.42, 0.08, 0, 0.42, 0.42, false);
         for (const s of [-1, 1]) {
@@ -10863,19 +11771,21 @@
           this.addPart(g, this.geo.cyl, cloth, 0.09, 0.28, 0.09, s * 0.38, -0.16, -walk * s);
           this.addPart(g, this.geo.cyl, cloth, 0.11, 0.26, 0.11, s * 0.15, -0.44, walk * s);
           this.addPart(g, this.geo.box, scarf, 0.15, 0.09, 0.22, s * 0.15, -0.55, 0.04 + walk * s);
-          // Парные зеркальные клинки
-          const dag = this.addPart(g, this.geo.box, glass, 0.055, 0.52, 0.09, s * 0.46, -0.1, 0.24);
-          dag.rotation.x = 0.95;
-          dag.rotation.z = s * 0.18;
+          // Парные зеркальные клинки (встречное боевое покачивание)
+          const dagWave = isDead ? 0 : Math.sin(t * 3.1 + s * 1.4) * 0.18;
+          const dag = this.addPart(g, this.geo.box, glass, 0.055, 0.52, 0.09, s * 0.46, -0.1 + dagWave * 0.2, 0.24);
+          dag.rotation.x = (isWin ? 0.35 : 0.95) + dagWave;
+          dag.rotation.z = s * (0.18 + Math.sin(t * 2.4) * 0.08);
         }
-        const prism = this.addPart(g, this.geo.octa, glass, 0.18, 0.32, 0.18, 0, 0.54 + Math.sin(t * 3.5) * 0.08, -0.48, false);
-        prism.rotation.y = t * 2.8;
+        const prism = this.addPart(g, this.geo.octa, glass, 0.18, 0.32, 0.18, 0, 0.54 + Math.sin(t * 3.5) * 0.09, -0.48, false);
+        prism.rotation.y = t * 3.1;
+        prism.rotation.x = Math.sin(t * 2.0) * 0.32;
       } else if (charId === "volt_smith") {
         // Громобой — механик искр в медном шлеме, фартуке, с катушками Теслы и ключом
-        const copper = this.getMat("#8a5528", { metal: 0.68, rough: 0.38 });
-        const leather = this.getMat("#472e1e", { rough: 0.92 });
-        const suit = this.getMat("#1d2838", { rough: 0.88 });
-        const volt = this.getMat("#38bdf8", { emissive: "#38bdf8", emissiveInt: 1.55 });
+        const copper = hMat("#8a5528", { metal: 0.68, rough: 0.38 });
+        const leather = hMat("#472e1e", { rough: 0.92 });
+        const suit = hMat("#1d2838", { rough: 0.88 });
+        const volt = hMat("#38bdf8", { emissive: "#38bdf8", emissiveInt: 1.55 });
         this.addPart(g, this.geo.cyl, suit, 0.37, 0.52, 0.34, 0, -0.15, 0);
         this.addPart(g, this.geo.box, leather, 0.44, 0.5, 0.1, 0, -0.2, 0.32);
         this.addPart(g, this.geo.cyl, copper, 0.42, 0.09, 0.38, 0, -0.24, 0);
@@ -10883,37 +11793,41 @@
         this.addPart(g, this.geo.sphere, copper, 0.46, 0.46, 0.46, 0, 0.39, 0);
         this.addPart(g, this.geo.box, leather, 0.54, 0.08, 0.2, 0, 0.5, 0.38);
         this.addPart(g, this.geo.box, volt, 0.46, 0.13, 0.12, 0, 0.39, 0.42, false);
-        // Аккумулятор за спиной
+        // Аккумулятор за спиной (мерцающий зарядный стержень)
         this.addPart(g, this.geo.box, copper, 0.44, 0.46, 0.24, 0, -0.06, -0.36);
-        this.addPart(g, this.geo.cyl, volt, 0.09, 0.34, 0.09, 0, -0.06, -0.47, false);
+        const coreH = 0.3 + (isDead ? 0 : Math.sin(t * 5.2) * 0.05);
+        this.addPart(g, this.geo.cyl, volt, 0.095, coreH, 0.095, 0, -0.06, -0.47, false);
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.cyl, copper, 0.1, 0.44, 0.1, s * 0.48, 0.26, -0.1);
           this.addPart(g, this.geo.cyl, suit, 0.14, 0.06, 0.14, s * 0.48, 0.34, -0.1);
-          this.addPart(g, this.geo.sphere, volt, 0.13, 0.13, 0.13, s * 0.48, 0.54 + Math.sin(t * 8 + s) * 0.04, -0.1, false);
+          const orbR = isDead ? 0.12 : 0.125 + Math.abs(Math.sin(t * 7.5 + s * 1.3)) * 0.032;
+          this.addPart(g, this.geo.sphere, volt, orbR, orbR, orbR, s * 0.48, 0.54 + Math.sin(t * 8 + s) * 0.045, -0.1, false);
           this.addPart(g, this.geo.cyl, suit, 0.11, 0.28, 0.11, s * 0.16, -0.44, walk * s);
           this.addPart(g, this.geo.box, leather, 0.17, 0.1, 0.24, s * 0.16, -0.55, 0.04 + walk * s);
         }
       } else if (charId === "stargazer") {
         // Астра — звездочёт бездны в звёздной мантии с полумесяцем и астролябией
-        const robe = this.getMat("#26163f", { rough: 0.92 });
-        const trim = this.getMat("#472673", { rough: 0.86 });
-        const gold = this.getMat("#e8b848", { metal: 0.72, rough: 0.3 });
-        const star = this.getMat("#e0aaff", { emissive: "#c77dff", emissiveInt: 1.5 });
+        const robe = hMat("#26163f", { rough: 0.92 });
+        const trim = hMat("#472673", { rough: 0.86 });
+        const gold = hMat("#e8b848", { metal: 0.72, rough: 0.3 });
+        const star = hMat("#e0aaff", { emissive: "#c77dff", emissiveInt: 1.5 });
         this.addPart(g, this.geo.cone, robe, 0.94, 0.92, 0.94, 0, -0.12, 0);
         this.addPart(g, this.geo.box, gold, 0.16, 0.76, 0.08, 0, -0.15, 0.35);
         this.addPart(g, this.geo.cyl, trim, 0.42, 0.15, 0.42, 0, 0.12, 0);
-        this.addPart(g, this.geo.sphere, this.getMat("#100820"), 0.44, 0.44, 0.44, 0, 0.39, 0);
+        this.addPart(g, this.geo.sphere, hMat("#100820"), 0.44, 0.44, 0.44, 0, 0.39, 0);
         const cowl = this.addPart(g, this.geo.cone, robe, 0.9, 0.64, 0.9, 0, 0.56, -0.1);
         cowl.rotation.x = -0.28;
         this.addPart(g, this.geo.cyl, gold, 0.38, 0.07, 0.38, 0, 0.74, 0.04);
-        const cres = this.addPart(g, this.geo.ring, gold, 0.22, 0.22, 1, 0, 0.84, 0.26, false);
-        cres.rotation.z = 0.2;
+        const cres = this.addPart(g, this.geo.ring, gold, 0.22, 0.22, 1, 0, 0.84 + Math.sin(t * 2.6) * 0.025, 0.26, false);
+        cres.rotation.z = 0.2 + Math.sin(t * 1.8) * 0.16;
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.sphere, star, 0.085, 0.085, 0.06, s * 0.15, 0.4, 0.42, false);
         }
+        // Прецессирующая золотая астролябия и наклонная орбита звезды
         const astro = this.addPart(g, this.geo.ring, gold, 0.66, 0.66, 1, 0, 0.42, 0, false);
-        astro.rotation.x = Math.PI / 2 + 0.35;
-        astro.rotation.y = t * 1.1;
+        astro.rotation.x = Math.PI / 2 + 0.35 + Math.sin(t * 1.4) * 0.14;
+        astro.rotation.y = t * 1.25;
+        const orbA = t * 2.3;
         const orbitS = this.addPart(
           g,
           this.geo.octa,
@@ -10921,45 +11835,49 @@
           0.17,
           0.17,
           0.17,
-          Math.cos(t * 2.2) * 0.64,
-          0.42 + Math.sin(t * 3) * 0.08,
-          Math.sin(t * 2.2) * 0.64,
+          Math.cos(orbA) * 0.66,
+          0.42 + Math.sin(orbA) * 0.22,
+          Math.sin(orbA) * 0.66,
           false,
         );
-        orbitS.rotation.y = t * 3;
+        orbitS.rotation.y = t * 3.4;
+        orbitS.rotation.x = t * 1.8;
       } else {
         // Сольвер (alchemist) — плащ, ремень с зельями, латунные очки и алембик за спиной
-        const coat = this.getMat("#2a352c", { rough: 0.92 });
-        const leather = this.getMat("#4f3422", { rough: 0.92 });
-        const brass = this.getMat("#e4b448", { metal: 0.68, rough: 0.34 });
-        const lens = this.getMat("#80ed99", { emissive: "#38b000", emissiveInt: 1.3 });
-        // Пальто, накидка на плечи и кожаный пояс с флаконами
+        const coat = hMat("#2a352c", { rough: 0.92 });
+        const leather = hMat("#4f3422", { rough: 0.92 });
+        const brass = hMat("#e4b448", { metal: 0.68, rough: 0.34 });
+        const lens = hMat("#80ed99", { emissive: "#38b000", emissiveInt: 1.3 });
+        const vialBob = isDead ? 0 : Math.sin(t * 3.1) * 0.025;
+        // Пальто, накидка на плечи и кожаный пояс с покачивающимися флаконами
         this.addPart(g, this.geo.cone, coat, 0.84, 0.78, 0.8, 0, -0.18, 0);
         this.addPart(g, this.geo.cyl, leather, 0.38, 0.1, 0.36, 0, -0.22, 0);
         this.addPart(g, this.geo.box, brass, 0.14, 0.11, 0.08, 0, -0.22, 0.37);
-        this.addPart(g, this.geo.sphere, lens, 0.08, 0.11, 0.08, -0.28, -0.24, 0.24, false);
-        this.addPart(g, this.geo.sphere, this.getMat("#ffb703", { emissive: "#ff9f1c", emissiveInt: 0.9 }), 0.08, 0.11, 0.08, 0.28, -0.24, 0.24, false);
+        this.addPart(g, this.geo.sphere, lens, 0.08, 0.11, 0.08, -0.28, -0.24 + vialBob, 0.24, false);
+        this.addPart(g, this.geo.sphere, hMat("#ffb703", { emissive: "#ff9f1c", emissiveInt: 0.9 }), 0.08, 0.11, 0.08, 0.28, -0.24 - vialBob, 0.24, false);
         // Капюшон, ремешок и латунные очки
         this.addPart(g, this.geo.cyl, leather, 0.4, 0.13, 0.38, 0, 0.1, 0);
         this.addPart(g, this.geo.sphere, coat, 0.47, 0.46, 0.46, 0, 0.39, 0);
         const hood = this.addPart(g, this.geo.cone, coat, 0.82, 0.48, 0.82, 0, 0.58, -0.12);
         hood.rotation.x = -0.34;
-        this.addPart(g, this.geo.box, this.getMat("#141a15"), 0.54, 0.17, 0.12, 0, 0.4, 0.41, false);
+        this.addPart(g, this.geo.box, hMat("#141a15"), 0.54, 0.17, 0.12, 0, 0.4, 0.41, false);
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.cyl, brass, 0.15, 0.09, 0.15, s * 0.16, 0.4, 0.45, false);
           this.addPart(g, this.geo.sphere, lens, 0.11, 0.11, 0.06, s * 0.16, 0.4, 0.49, false);
-          this.addPart(g, this.geo.cyl, coat, 0.1, 0.28, 0.1, s * 0.4, -0.14, -walk * s);
+          const armZ = isMenu ? Math.sin(t * 2.1 + s) * 0.05 : -walk * s;
+          this.addPart(g, this.geo.cyl, coat, 0.1, 0.28, 0.1, s * 0.4, -0.14, armZ);
           this.addPart(g, this.geo.cyl, leather, 0.12, 0.25, 0.12, s * 0.16, -0.45, walk * s);
           this.addPart(g, this.geo.box, leather, 0.16, 0.09, 0.23, s * 0.16, -0.55, 0.04 + walk * s);
         }
-        // Алембик за спиной
-        this.addPart(g, this.geo.sphere, lens, 0.2, 0.23, 0.2, 0, -0.04, -0.4, false);
+        // Пульсирующий алембик за спиной
+        const alPulse = isDead ? 1 : 1 + Math.sin(t * 3.6) * 0.06;
+        this.addPart(g, this.geo.sphere, lens, 0.2 * alPulse, 0.23 * alPulse, 0.2 * alPulse, 0, -0.04, -0.4, false);
         this.addPart(g, this.geo.cyl, brass, 0.08, 0.18, 0.08, 0, 0.19, -0.4, false);
         this.addPart(g, this.geo.cyl, leather, 0.1, 0.06, 0.1, 0, 0.29, -0.4, false);
       }
 
       if (p.flying) {
-        const wMat = this.getMat(
+        const wMat = hMat(
           charId === "pyro_glass" ? "#ff7b00" : "#f8f9fa",
           {
             rough: 0.45,
@@ -10968,6 +11886,8 @@
             opacity: charId === "pyro_glass" ? 0.85 : 1,
           },
         );
+        const flap = Math.sin(t * (isWin ? 7.2 : 4.4));
+        const tipLag = Math.sin(t * (isWin ? 7.2 : 4.4) - 0.55);
         for (const s of [-1, 1]) {
           const wing = this.addPart(
             g,
@@ -10980,7 +11900,7 @@
             0.12,
             -0.2,
           );
-          wing.rotation.z = s * (0.25 + Math.sin(t * 4.8) * 0.24);
+          wing.rotation.z = s * (0.24 + flap * 0.26);
           const tip = this.addPart(
             g,
             this.geo.cone,
@@ -10989,10 +11909,10 @@
             0.42,
             0.08,
             s * 1.12,
-            0.24 + Math.sin(t * 4.8) * 0.14,
+            0.24 + tipLag * 0.16,
             -0.2,
           );
-          tip.rotation.z = -s * 1.1;
+          tip.rotation.z = -s * (1.08 - tipLag * 0.18);
         }
       }
 
@@ -11000,7 +11920,7 @@
         const halo = this.addPart(
           g,
           this.geo.ring,
-          this.getMat("#ffd166", {
+          hMat("#ffd166", {
             emissive: "#ffd166",
             side: THREE.DoubleSide,
           }),
@@ -11019,7 +11939,7 @@
         this.addPart(
           g,
           this.geo.sphere,
-          this.getMat("#e9c46a", { emissive: "#ffd166", opacity: 0.28 }),
+          hMat("#e9c46a", { emissive: "#ffd166", opacity: 0.28 }),
           1.18,
           1.18,
           1.18,
@@ -11034,7 +11954,7 @@
         const refRing = this.addPart(
           g,
           this.geo.ring,
-          this.getMat("#6ee7b7", {
+          hMat("#6ee7b7", {
             emissive: "#34d399",
             opacity: 0.72,
             side: THREE.DoubleSide,
@@ -11054,7 +11974,7 @@
         const mRing = this.addPart(
           g,
           this.geo.ring,
-          this.getMat("#90e0ef", {
+          hMat("#90e0ef", {
             emissive: "#4cc9f0",
             opacity: 0.65,
             side: THREE.DoubleSide,
@@ -11074,7 +11994,7 @@
         const cRing = this.addPart(
           g,
           this.geo.ring,
-          this.getMat("#72efdd", {
+          hMat("#72efdd", {
             emissive: "#ffd166",
             emissiveInt: 1.2,
             opacity: 0.85,
@@ -11103,7 +12023,7 @@
         this.addPart(
           g,
           this.geo.sphere,
-          this.getMat(bCol, {
+          hMat(bCol, {
             emissive: bCol,
             emissiveInt: 1.2,
             opacity: 0.88,
@@ -11119,7 +12039,7 @@
       }
 
       if (p.isGhost) {
-        const ghostMat = this.getMat("#bde0fe", {
+        const ghostMat = hMat("#bde0fe", {
           emissive: "#4cc9f0",
           emissiveInt: 0.75,
           opacity: 0.48,
@@ -13354,7 +14274,7 @@
         } else if (o.kind === "barrel") {
           this.addPart(
             this.roomGroup,
-            this.geo.cyl,
+            this.geo.cylBarrel,
             this.getBarrelMat(o.hp <= 1),
             ow * 0.44,
             1.02,
@@ -13489,25 +14409,76 @@
           ? randRange(-game.shakeMag, game.shakeMag) * 0.04
           : 0;
       const zScale = this.camZoom || 1;
-      const targetCamY = 22 * zScale;
-      const targetCamZ = 16.5 * zScale + cam3.z * (0.18 / zScale);
-      this.camera.position.x +=
-        (cam3.x * (0.22 / zScale) - this.camera.position.x) * 0.12;
-      this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
-      this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.12;
-      this.camera.lookAt(
-        cam3.x * 0.12 + shakeX,
-        0,
-        cam3.z * 0.12 + 0.6 + shakeZ,
-      );
-      this.playerLight.position.set(cam3.x, 3.2, cam3.z + 1.2);
+      const kick = game.camKick || 0;
+      const endKind = game.endAnimKind;
+      const endT = game.endAnimElapsed || 0;
 
-      // 1. Герой 1 (Хост)
-      if (p.hp > 0 || p.soulHearts > 0 || p.isGhost) {
+      if (endKind === "death") {
+        const k = 1 - Math.pow(1 - clamp(endT / 1.8, 0, 1), 3);
+        const desX = cam3.x * (0.22 / zScale) + (cam3.x * 0.72 - cam3.x * (0.22 / zScale)) * k + Math.sin(endT * 0.55) * 0.9 * k;
+        const desY = (22 - k * 8.5) * zScale;
+        const desZ = (16.5 - k * 5.8) * zScale + cam3.z * (0.18 / zScale + k * 0.45);
+        this.camera.position.x += (desX - this.camera.position.x) * 0.1;
+        this.camera.position.y += (desY - this.camera.position.y) * 0.1;
+        this.camera.position.z += (desZ - this.camera.position.z) * 0.1;
+        this.camera.lookAt(
+          cam3.x * (0.12 + k * 0.78) + shakeX,
+          0.18 * k,
+          cam3.z * (0.12 + k * 0.78) + 0.6 * (1 - k * 0.5) + shakeZ,
+        );
+      } else if (endKind === "victory") {
+        const k = 1 - Math.pow(1 - clamp(endT / 1.6, 0, 1), 3);
+        const orbit = endT * 0.68;
+        const radius = (11.5 - k * 2.2) * Math.min(1.4, zScale);
+        const desX = cam3.x + Math.sin(orbit) * radius * k + (cam3.x * (0.22 / zScale) - cam3.x) * (1 - k);
+        const desY = (22 - k * 10.5) * zScale;
+        const desZ = cam3.z + Math.cos(orbit) * radius * k + (16.5 * zScale - cam3.z) * (1 - k);
+        this.camera.position.x += (desX - this.camera.position.x) * 0.08;
+        this.camera.position.y += (desY - this.camera.position.y) * 0.08;
+        this.camera.position.z += (desZ - this.camera.position.z) * 0.08;
+        this.camera.lookAt(
+          cam3.x * (0.12 + k * 0.88),
+          0.55 * k,
+          cam3.z * (0.12 + k * 0.88),
+        );
+      } else {
+        const targetCamY = (22 - kick * 1.15) * zScale;
+        const targetCamZ = (16.5 - kick * 0.75) * zScale + cam3.z * (0.18 / zScale);
+        this.camera.position.x +=
+          (cam3.x * (0.22 / zScale) - this.camera.position.x) * 0.14;
+        this.camera.position.y += (targetCamY - this.camera.position.y) * 0.18;
+        this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.14;
+        this.camera.lookAt(
+          cam3.x * 0.12 + shakeX,
+          0,
+          cam3.z * 0.12 + 0.6 + shakeZ,
+        );
+      }
+
+      this.playerLight.position.set(cam3.x, 3.2, cam3.z + 1.2);
+      if (endKind === "death") {
+        const dim = clamp(endT / 1.5, 0, 1);
+        this.playerLight.color.set("#d62839");
+        this.playerLight.intensity = 1.05 - dim * 0.42;
+      } else if (endKind === "victory") {
+        this.playerLight.color.set(game.endAnimColor || "#ffd166");
+        this.playerLight.intensity = 1.55 + Math.sin(endT * 4.5) * 0.25;
+      } else if ((game.lightFlashTimer || 0) > 0) {
+        const lf = clamp(game.lightFlashTimer / 0.22, 0, 1);
+        this.playerLight.color.set(game.lightFlashColor || "#ffd166");
+        this.playerLight.intensity = 1.05 + lf * 1.45;
+      } else {
+        this.playerLight.color.set("#ffbe73");
+        this.playerLight.intensity = 1.05;
+      }
+
+      // 1. Герой 1 (Хост — рендерим и в анимации падения при смерти)
+      if (p.hp > 0 || p.soulHearts > 0 || p.isGhost || p.animState === "dead") {
         const hero = this.buildHero3D(game.charConfig.id, p, t);
         hero.position.x = p3.x;
         hero.position.z = p3.z;
         if (
+          p.animState !== "dead" &&
           p.invuln > 0 &&
           p.rollTimer <= 0 &&
           Math.floor(p.invuln * 18) % 2 === 0
@@ -13637,14 +14608,32 @@
         }
       }
 
-      // 2. Враги и боссы
+      // 2. Враги и боссы (с пружинистой отдачей при попадании)
       for (const e of room.enemies) {
         const jumpVisual = (e.jumpHeight || 0) * 1.45;
         const ep = this.to3D(e.x, e.y, jumpVisual);
         const targetP = game.getTargetPlayer(e.x, e.y);
         const em = this.buildEnemy3D(e, targetP, t);
         em.position.set(ep.x, ep.y, ep.z);
+        if (e.hitFlash > 0) {
+          const sq = clamp(e.hitFlash / 0.1, 0, 1);
+          em.scale.set(1 + sq * 0.16, 1 - sq * 0.14, 1 + sq * 0.16);
+        }
         this.dynamicGroup.add(em);
+      }
+
+      // 2.5. Анимация растворения поверженных врагов и боссов
+      for (const de of game.dyingEnemies || []) {
+        const frac = clamp(de.life / Math.max(0.05, de.maxLife), 0, 1);
+        const prog = 1 - frac;
+        const ep = this.to3D(de.x, de.y, (de.jumpHeight || 0) * 1.45);
+        const dm = this.buildEnemy3D(de, camTarget, t);
+        dm.position.set(ep.x, ep.y + prog * (de.isBoss ? 0.55 : 0.25), ep.z);
+        dm.rotation.y += prog * (de.isBoss ? 4.8 : 6.2) * (de.spinDir || 1);
+        const scXZ = Math.max(0.04, frac * (1 + prog * 0.28));
+        const scY = Math.max(0.04, Math.pow(frac, 1.35));
+        dm.scale.set(scXZ, scY, scXZ);
+        this.dynamicGroup.add(dm);
       }
 
       // 3. Автомат реролла в магазине
@@ -14547,25 +15536,29 @@
         );
       }
 
-      // 8. 3D-частицы (кровь, искры, взрывы)
+      // 8. 3D-частицы с высотой, дугой полёта и отскоком от пола
       for (const pt of game.particles) {
         const pp = this.to3D(pt.x, pt.y, 0);
-        const rad = pt.r * this.scale * 0.85;
-        this.addPart(
+        const lifeFrac = clamp(pt.life / Math.max(0.05, pt.maxLife), 0, 1);
+        const rad = pt.r * this.scale * (0.45 + 0.65 * lifeFrac);
+        const py = 0.16 + Math.max(0, pt.z !== undefined ? pt.z * this.scale : 0.4);
+        const mesh = this.addPart(
           this.dynamicGroup,
           this.geo.box,
           this.getMat(pt.color, {
             unlit: true,
-            opacity: clamp(pt.life / pt.maxLife, 0, 1),
+            opacity: clamp(lifeFrac * 1.15, 0.1, 1),
           }),
           rad,
           rad,
           rad,
           pp.x,
-          0.55,
+          py,
           pp.z,
           false,
         );
+        mesh.rotation.y = lifeFrac * 5.2;
+        mesh.rotation.x = lifeFrac * 3.4;
       }
 
       // Лёгкое живое мерцание пламени настенных факелов
@@ -14611,9 +15604,259 @@
         const me = game.getLocalPlayer ? game.getLocalPlayer() : p;
         const totHp = me.isGhost ? 99 : (me.hp || 0) + (me.soulHearts || 0);
         // Красная индикация включается только на 1 HP (1 сердце или полсердца: totHp <= 2)
-        u.uLowHp.value = totHp <= 1 ? 1.0 : totHp <= 2 ? 0.6 : 0.0;
+        u.uLowHp.value =
+          game.endAnimKind === "death"
+            ? 0.85
+            : game.endAnimKind === "victory"
+              ? 0.0
+              : totHp <= 1
+                ? 1.0
+                : totHp <= 2
+                  ? 0.6
+                  : 0.0;
         u.uHitPulse.value =
           game.shakeTimer > 0 ? clamp(game.shakeMag / 14, 0, 1) : 0.0;
+
+        this.renderer.setRenderTarget(this.rt);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.postScene, this.postCamera);
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    // Живая 3D-комната подземелья на фоне главного меню с выбранным героем
+    syncMenuRoom() {
+      const sig = "menu_diorama_v2";
+      if (this.lastRoomSig === sig) return;
+      this.lastRoomSig = sig;
+
+      this.clearGroup(this.roomGroup);
+      this.torchFlames = [];
+
+      const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
+      const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      const floorMat = this.getFloorMat("#463a3e", "#3c3136", "treasure", 0);
+      const wallMat = this.getWallMat("#3c2f33", "#1d1619");
+      const capMat = this.getCapMat("#1d1619", "#3c2f33");
+      const rockMat = this.getRockMat("#4a3f42");
+
+      // Пол каменного зала
+      const floor = new THREE.Mesh(this.geo.box, floorMat);
+      floor.scale.set(innerW, 0.4, innerH);
+      floor.position.set(0, -0.2, 0);
+      floor.receiveShadow = true;
+      this.roomGroup.add(floor);
+
+      // Стены с карнизами
+      const wallH = 3.0;
+      const wallT = 1.4;
+      const capH = 0.16;
+      const walls = [
+        [0, wallH / 2, -innerH / 2 - wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
+        [0, wallH / 2, innerH / 2 + wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
+        [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
+        [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
+      ];
+      for (const [wx, wy, wz, sx, sy, sz, csx, csz] of walls) {
+        this.addTiledBox(this.roomGroup, wallMat, sx, sy, sz, wx, wy, wz, 3.8, 1.9, true, true);
+        this.addTiledBox(this.roomGroup, capMat, csx, capH, csz, wx, wallH + capH / 2, wz, 2.6, 2.6, false, true);
+      }
+
+      // Арка закрытого входа в подземелье на задней стене
+      const gateFrameMat = this.getDoorFrameMat("#5a4236");
+      const gateVoidMat = this.getMat("#09070b", { rough: 1.0, flat: true });
+      const gateBarMat = this.getMat("#7b8596", { metal: 0.72, rough: 0.36 });
+      const gz = -innerH / 2 + 0.08;
+      this.addTiledBox(this.roomGroup, gateFrameMat, 2.9, 2.55, 0.55, 0, 1.28, gz, 1.4, 1.4, true, true);
+      this.addPart(this.roomGroup, this.geo.box, gateVoidMat, 2.1, 2.15, 0.35, 0, 1.08, gz + 0.14, false);
+      for (let bx = -0.82; bx <= 0.84; bx += 0.41) {
+        this.addPart(this.roomGroup, this.geo.cyl, gateBarMat, 0.055, 2.12, 0.055, bx, 1.08, gz + 0.32, false);
+      }
+      this.addPart(this.roomGroup, this.geo.box, gateBarMat, 2.1, 0.09, 0.08, 0, 1.48, gz + 0.32, false);
+
+      // Центральный каменный подиум под героем (36 граней + радиальная 512px текстура без растяжений)
+      const daisMats = this.getDaisMaterials();
+      const daisOuter = new THREE.Mesh(this.geo.cylSmooth, daisMats.outer);
+      daisOuter.scale.set(2.38, 0.18, 2.38);
+      daisOuter.position.set(0, 0.09, -0.3);
+      daisOuter.receiveShadow = true;
+      this.roomGroup.add(daisOuter);
+
+      const daisInner = new THREE.Mesh(this.geo.cylSmooth, daisMats.inner);
+      daisInner.scale.set(1.76, 0.28, 1.76);
+      daisInner.position.set(0, 0.14, -0.3);
+      daisInner.receiveShadow = true;
+      this.roomGroup.add(daisInner);
+
+      const rimMat = this.getMat("#d9a84e", {
+        hero: true,
+        emissive: "#9a6318",
+        emissiveInt: 0.35,
+        metal: 0.68,
+        rough: 0.34,
+      });
+      const rim = new THREE.Mesh(this.geo.ringSmooth, rimMat);
+      rim.scale.set(1.73, 1.73, 1);
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(0, 0.286, -0.3);
+      this.roomGroup.add(rim);
+
+      // Четыре колонны с горящими факелами по бокам зала
+      const ironMat = this.getMat("#2c2f3c", { metal: 0.72, rough: 0.42 });
+      const flameMat = this.getMat("#ff9f1c", {
+        emissive: "#ff6b00",
+        emissiveInt: 1.55,
+        rough: 0.2,
+      });
+      const pillars = [
+        [-5.6, -4.2],
+        [5.6, -4.2],
+        [-7.8, 1.6],
+        [7.8, 1.6],
+      ];
+      for (const [px, pz] of pillars) {
+        this.addTiledBox(this.roomGroup, rockMat, 1.15, 2.4, 1.15, px, 1.2, pz, 1.5, 1.5, true, true);
+        this.addTiledBox(this.roomGroup, capMat, 1.32, 0.22, 1.32, px, 2.45, pz, 1.5, 1.5, false, true);
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.36, 0.26, 0.36, px, 2.66, pz, false);
+        const fl = this.addPart(this.roomGroup, this.geo.cone, flameMat, 0.44, 0.68, 0.44, px, 3.04, pz, false);
+        this.torchFlames.push(fl);
+      }
+
+      // Настенные факелы рядом с воротами
+      for (const tx of [-2.4, 2.4]) {
+        const tz = -innerH / 2 + 0.18;
+        this.addPart(this.roomGroup, this.geo.box, ironMat, 0.16, 0.24, 0.12, tx, 1.62, tz, false);
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.08, 0.56, 0.08, tx, 1.7, tz, false);
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.18, 0.12, 0.18, tx, 1.96, tz, false);
+        const fl = this.addPart(this.roomGroup, this.geo.cone, flameMat, 0.32, 0.48, 0.32, tx, 2.22, tz, false);
+        this.torchFlames.push(fl);
+      }
+
+      // Детали из игры по краям зала (пороховые бочки с проработанной крышкой, обручами и фитилём)
+      const barrelMat = this.getBarrelMat(false);
+      const fuseMat = this.getMat("#cbb28a", { hero: true, rough: 0.92 });
+      const sparkMat = this.getMat("#ffae33", {
+        hero: true,
+        emissive: "#ff6b00",
+        emissiveInt: 1.5,
+        rough: 0.25,
+      });
+      const sideProps = [
+        [-6.6, -2.5],
+        [6.8, -2.1],
+      ];
+      for (const [bx, bz] of sideProps) {
+        this.addPart(this.roomGroup, this.geo.cylBarrel, barrelMat, 0.48, 0.96, 0.48, bx, 0.48, bz, true);
+        this.addPart(this.roomGroup, this.geo.cylBarrel, ironMat, 0.505, 0.085, 0.505, bx, 0.22, bz, false);
+        this.addPart(this.roomGroup, this.geo.cylBarrel, ironMat, 0.505, 0.085, 0.505, bx, 0.74, bz, false);
+        // Пробка и фитиль сверху крышки
+        this.addPart(this.roomGroup, this.geo.cyl, ironMat, 0.1, 0.07, 0.1, bx, 0.985, bz, false);
+        const fuse = this.addPart(this.roomGroup, this.geo.cyl, fuseMat, 0.028, 0.18, 0.028, bx + 0.02, 1.07, bz, false);
+        fuse.rotation.z = -0.35;
+        this.addPart(this.roomGroup, this.geo.octa, sparkMat, 0.075, 0.09, 0.075, bx + 0.06, 1.15, bz, false);
+      }
+      this.addTiledBox(this.roomGroup, rockMat, 1.35, 0.95, 1.25, -8.8, 0.48, -3.4, 1.2, 1.2, true, true);
+      this.addTiledBox(this.roomGroup, rockMat, 1.25, 0.85, 1.35, 8.7, 0.43, -3.6, 1.2, 1.2, true, true);
+    }
+
+    renderMenuBackdrop(charId, tab = "play") {
+      this._usePool = false;
+      this.syncMenuRoom();
+      this.resetDynamicPool();
+      this._usePool = true;
+
+      const now = performance.now();
+      const t = now * 0.004;
+      const mp = this.menuParallax;
+      mp.x += (mp.tx - mp.x) * 0.08;
+      mp.y += (mp.ty - mp.y) * 0.08;
+
+      const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+      const sw = this.menuHeroSwitch;
+      if (sw.id !== ch.id) {
+        sw.id = ch.id;
+        sw.pop = 0;
+      }
+      sw.pop = Math.min(1, sw.pop + 0.085);
+      // Лёгкий пружинистый выход при переключении героя на подиуме
+      const popEase = sw.pop >= 1 ? 1 : 1 - Math.pow(1 - sw.pop, 3) * Math.cos(sw.pop * Math.PI * 1.4);
+      const yaw = Math.sin(t * 0.2) * 0.24 + mp.x * 0.32 + (1 - popEase) * 0.9;
+      const dummyPlayer = {
+        vx: 0,
+        vy: 0,
+        faceX: Math.sin(yaw),
+        faceY: Math.cos(yaw),
+        flying: !!ch.flying,
+        isGhost: false,
+        rollTimer: 0,
+        isMenuIdle: true,
+      };
+
+      const hero = this.buildHero3D(ch.id, dummyPlayer, t);
+      hero.position.x = 0;
+      hero.position.z = -0.3;
+      hero.position.y += 0.28 + (1 - popEase) * 0.22;
+      const baseSc = 1.26 * (0.86 + popEase * 0.14);
+      hero.scale.multiplyScalar(baseSc);
+      this.dynamicGroup.add(hero);
+
+      // Несколько мягких парящих искр от факелов в воздухе
+      const emberMat = this.getMat("#ffbe73", {
+        emissive: "#ff9f1c",
+        emissiveInt: 1.5,
+        unlit: true,
+      });
+      for (let i = 0; i < 8; i++) {
+        const phase = t * 0.35 + i * 1.37;
+        const ex = Math.sin(phase * 0.9 + i) * 6.5;
+        const ez = -3.8 + ((i * 1.4) % 5.6);
+        const ey = 0.5 + ((phase * 0.7 + i * 0.6) % 3.6);
+        this.addPart(this.dynamicGroup, this.geo.sphere, emberMat, 0.045, 0.045, 0.045, ex, ey, ez, false);
+      }
+
+      // Мерцание пламени факелов
+      for (let i = 0; i < this.torchFlames.length; i++) {
+        const fl = this.torchFlames[i];
+        const f = 0.88 + Math.sin(now * 0.011 + i * 2.1) * 0.16;
+        fl.scale.set(0.36 * (0.95 + (f - 0.88) * 0.35), 0.56 * f, 0.36 * (0.95 + (f - 0.88) * 0.35));
+      }
+
+      const zScale = this.camZoom || 1;
+      const isPlay = tab === "play";
+      const parScale = isPlay ? 1.0 : 0.65;
+      const camX = Math.sin(t * 0.1) * 0.48 + mp.x * 1.15 * parScale;
+      const targetY = (isPlay ? 5.6 : 7.8) * Math.min(1.25, zScale) - mp.y * 0.44 * parScale;
+      const targetZ = (isPlay ? 9.6 : 12.2) * Math.min(1.25, zScale) - mp.y * 0.32 * parScale;
+      this.camera.position.set(camX, targetY, targetZ);
+      // На вкладке «Игра» смещаем точку взгляда чуть ниже, чтобы герой оказался в верхней половине экрана над карточками
+      this.camera.lookAt(
+        mp.x * 0.26 * parScale,
+        (isPlay ? 0.15 : 0.75) - mp.y * 0.14 * parScale,
+        isPlay ? 1.55 : -0.2,
+      );
+
+      this.playerLight.position.set(0.4, 3.3, 1.5);
+      this.playerLight.color.set("#ffbe73");
+      this.playerLight.intensity = 1.25 + Math.sin(now * 0.008) * 0.1;
+
+      this._usedGroups = Math.max(this._usedGroups, this._groupPoolIdx);
+      this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
+      this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
+
+      if (this.rt && this.postMat) {
+        const u = this.postMat.uniforms;
+        u.uTime.value = now * 0.001;
+        const pv = this._tmpVec3.set(0, 1.1, -0.3).project(this.camera);
+        u.uPlayerUv.value.set(
+          clamp(pv.x * 0.5 + 0.5, 0.1, 0.9),
+          clamp(pv.y * 0.5 + 0.5, 0.1, 0.9),
+        );
+        u.uBiomeTint.value.set("#f2be7a");
+        u.uShadowTint.value.set("#111018");
+        u.uLowHp.value = 0.0;
+        u.uHitPulse.value = 0.0;
 
         this.renderer.setRenderTarget(this.rt);
         this.renderer.render(this.scene, this.camera);
@@ -14651,12 +15894,22 @@
       this.secretsFound = 0;
       this.shakeTimer = 0;
       this.shakeMag = 0;
+      this.hitstopTimer = 0;
+      this.camKick = 0;
+      this.lightFlashTimer = 0;
+      this.lightFlashColor = "#ffd166";
       this.bannerTimer = 0;
       this.tears = [];
       this.beams = [];
       this.enemyShots = [];
       this.bombs = [];
       this.particles = [];
+      this.dyingEnemies = [];
+      this.endAnimTimer = 0;
+      this.endAnimElapsed = 0;
+      this.endAnimKind = null;
+      this.endAnimColor = "#ffd166";
+      this.endAnimSparkCd = 0;
       this.lightningArcs = [];
       this.shockwaves = [];
       this.hazards = [];
@@ -14675,7 +15928,7 @@
 
       document
         .getElementById("btn-pause")
-        ?.classList.toggle("hidden", this.netRole === "client");
+        ?.classList.remove("hidden");
       if (this.netRole !== "none") {
         const roster = opts.roster || [];
         for (const r of roster) {
@@ -15034,6 +16287,7 @@
         const inp = net.getInput(rp.slot);
 
         if (rp.shootCd > 0) rp.shootCd -= dt;
+        if (rp.shootAnim > 0) rp.shootAnim = Math.max(0, rp.shootAnim - dt);
         if (rp.invuln > 0) rp.invuln -= dt;
         if (rp.rollCd > 0) rp.rollCd -= dt;
         if (rp.counterTimer > 0) rp.counterTimer = Math.max(0, rp.counterTimer - dt);
@@ -15728,6 +16982,8 @@
       if (roomChanged) {
         this.floatingTexts = [];
         this.particles = [];
+        this.dyingEnemies = [];
+        this.roomTransition = 0.2;
       }
 
       const oldP1 = { x: this.player.x, y: this.player.y };
@@ -16111,6 +17367,21 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
+      this.dyingEnemies = [];
+      this.endAnimTimer = 0;
+      this.endAnimElapsed = 0;
+      this.endAnimKind = null;
+      if (this.player) {
+        this.player.animState = null;
+        this.player.deathFall = 0;
+      }
+      for (const rp of this.remotePlayers || []) {
+        if (rp) {
+          rp.animState = null;
+          rp.deathFall = 0;
+        }
+      }
+      this.roomTransition = 0.24;
       this.hazards = [];
       this.roomGraceTimer = 0;
       this.timeFreezeTimer = 0;
@@ -16126,6 +17397,9 @@
       const subText = mod
         ? `${mod.name}: ${mod.desc}`
         : `Этаж ${floorNum} из ${FLOOR_THEMES.length} • Сила врагов: ×${Math.pow(1.36, index).toFixed(1)}`;
+      if (typeof music !== "undefined" && music && gameState !== STATE.MENU) {
+        music.play(`floor_${index % FLOOR_THEMES.length}`);
+      }
       this.showBanner(
         (theme.name + suffix).toUpperCase(),
         subText,
@@ -16137,6 +17411,7 @@
     enterFinalArena(endingId) {
       this.inFinalArena = true;
       this.finalEndingId = endingId;
+      if (typeof music !== "undefined" && music) music.play("final");
       const end = ENDINGS[endingId];
       let totalItems = this.ownedItems.size;
       for (const rp of this.remotePlayers)
@@ -16198,6 +17473,21 @@
       this.enemyShots = [];
       this.bombs = [];
       this.shockwaves = [];
+      this.dyingEnemies = [];
+      this.endAnimTimer = 0;
+      this.endAnimElapsed = 0;
+      this.endAnimKind = null;
+      if (this.player) {
+        this.player.animState = null;
+        this.player.deathFall = 0;
+      }
+      for (const rp of this.remotePlayers || []) {
+        if (rp) {
+          rp.animState = null;
+          rp.deathFall = 0;
+        }
+      }
+      this.roomTransition = 0.24;
       this.hazards = [];
       this.roomGraceTimer = 0.5;
       this.timeFreezeTimer = 0;
@@ -16239,28 +17529,42 @@
     shake(mag, dur) {
       this.shakeMag = Math.max(this.shakeMag, mag);
       this.shakeTimer = Math.max(this.shakeTimer, dur);
+      this.camKick = Math.max(this.camKick || 0, clamp(mag / 11, 0, 1.1));
+    }
+
+    flashLight(color = "#ffd166", dur = 0.18) {
+      this.lightFlashColor = color;
+      this.lightFlashTimer = Math.max(this.lightFlashTimer || 0, dur);
+    }
+
+    triggerHitstop(sec = 0.028) {
+      if (this.netRole !== "none") return;
+      this.hitstopTimer = Math.max(this.hitstopTimer || 0, sec);
     }
 
     spawnParticles(x, y, color, count = 8, speed = 120) {
-      const MAX_PARTICLES = 100;
+      const MAX_PARTICLES = 140;
       const roomLeft = MAX_PARTICLES - this.particles.length;
       if (roomLeft < count) {
         const drop = Math.min(this.particles.length, count - roomLeft);
         if (drop > 0) this.particles.splice(0, drop);
       }
-      const n = Math.min(count, 24);
+      const n = Math.min(count, 28);
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2;
-        const s = Math.random() * speed;
+        const s = (0.35 + Math.random() * 0.85) * speed;
+        const life = randRange(0.24, 0.58);
         this.particles.push({
           x,
           y,
+          z: randRange(6, 20),
           vx: Math.cos(a) * s,
           vy: Math.sin(a) * s,
-          r: randRange(2.2, 5.2),
+          vz: randRange(65, 175),
+          r: randRange(2.6, 5.8),
           color,
-          life: randRange(0.22, 0.55),
-          maxLife: 0.55,
+          life,
+          maxLife: life,
         });
       }
     }
@@ -16416,7 +17720,16 @@
       p.invuln = Math.max(p.invuln, 0.34);
       p.stamina -= 28;
       sfx.roll();
-      this.spawnParticles(p.x, p.y, "#d8c3a5", 8, 90);
+      this.spawnParticles(p.x, p.y, "#e8d5b7", 12, 115);
+      this.shockwaves.push({
+        x: p.x,
+        y: p.y,
+        r: 8,
+        maxR: 46,
+        color: "#e8d5b7",
+        life: 0.2,
+        maxLife: 0.2,
+      });
     }
 
     tryEstus() {
@@ -17488,8 +18801,16 @@
           const pt = this.particles[i];
           pt.x += pt.vx * dt;
           pt.y += pt.vy * dt;
-          pt.vx *= Math.pow(0.1, dt);
-          pt.vy *= Math.pow(0.1, dt);
+          pt.vx *= Math.pow(0.14, dt);
+          pt.vy *= Math.pow(0.14, dt);
+          if (pt.z !== undefined) {
+            pt.vz = (pt.vz || 0) - 460 * dt;
+            pt.z += pt.vz * dt;
+            if (pt.z < 0) {
+              pt.z = 0;
+              pt.vz = Math.abs(pt.vz) * 0.36;
+            }
+          }
           pt.life -= dt;
           if (pt.life <= 0) this.particles.splice(i, 1);
         }
@@ -17521,6 +18842,12 @@
           document.getElementById("banner").classList.remove("show");
       }
       if (this.shakeTimer > 0) this.shakeTimer -= dt;
+      if (this.camKick > 0) this.camKick = Math.max(0, this.camKick - dt * 5.2);
+      if (this.lightFlashTimer > 0) this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+        return;
+      }
       if (this.roomTransition > 0) this.roomTransition -= dt;
       if (this.roomGraceTimer > 0)
         this.roomGraceTimer = Math.max(0, this.roomGraceTimer - dt);
@@ -17535,6 +18862,7 @@
         }
       }
       if (p.shootCd > 0) p.shootCd -= dt;
+      if (p.shootAnim > 0) p.shootAnim = Math.max(0, p.shootAnim - dt);
       if (p.invuln > 0) p.invuln -= dt;
       if (p.rollCd > 0) p.rollCd -= dt;
       if (p.counterTimer > 0) p.counterTimer = Math.max(0, p.counterTimer - dt);
@@ -17689,6 +19017,7 @@
           p.shootCd =
             (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP)) *
             (p.hasteTimer > 0 ? 0.8 : 1);
+          p.shootAnim = 0.12;
           const baseA = Math.atan2(dy, dx);
           const angles = getShotAngles(p.multiShot);
           const sizeMult =
@@ -17717,6 +19046,13 @@
               hitSet: new Set(),
             });
           }
+          this.spawnParticles(
+            p.x + Math.cos(baseA) * 16,
+            p.y + Math.sin(baseA) * 16,
+            dynamoReady ? "#38bdf8" : p.pyro ? "#ff9f1c" : p.poison ? "#80ed99" : "#a8e0ff",
+            3,
+            75,
+          );
           sfx.tear();
         }
       }
@@ -17735,8 +19071,16 @@
         const pt = this.particles[i];
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
-        pt.vx *= Math.pow(0.1, dt);
-        pt.vy *= Math.pow(0.1, dt);
+        pt.vx *= Math.pow(0.14, dt);
+        pt.vy *= Math.pow(0.14, dt);
+        if (pt.z !== undefined) {
+          pt.vz = (pt.vz || 0) - 460 * dt;
+          pt.z += pt.vz * dt;
+          if (pt.z < 0) {
+            pt.z = 0;
+            pt.vz = Math.abs(pt.vz) * 0.36;
+          }
+        }
         pt.life -= dt;
         if (pt.life <= 0) this.particles.splice(i, 1);
       }
@@ -17744,6 +19088,12 @@
         this.lightningArcs[i].life -= dt;
         if (this.lightningArcs[i].life <= 0)
           this.lightningArcs.splice(i, 1);
+      }
+      for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+        const de = this.dyingEnemies[i];
+        de.life -= dt;
+        de.hitFlash = Math.max(0, (de.life / Math.max(0.05, de.maxLife)) * 0.1);
+        if (de.life <= 0) this.dyingEnemies.splice(i, 1);
       }
       for (let i = this.shockwaves.length - 1; i >= 0; i--) {
         const sw = this.shockwaves[i];
@@ -18221,6 +19571,7 @@
           points: null,
         });
       }
+      p.shootAnim = 0.22;
       sfx.brimstone();
       this.shake(isFull ? 7 : 4, 0.2);
     }
@@ -18802,6 +20153,19 @@
       }
       if (isCrit) {
         sfx.crit();
+        this.triggerHitstop(0.022);
+        this.shake(3.4, 0.1);
+        this.flashLight("#ffd166", 0.12);
+        this.spawnParticles(e.x, e.y, "#ffd166", 7, 155);
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y,
+          r: 6,
+          maxR: Math.max(36, e.r * 1.9),
+          color: "#ffd166",
+          life: 0.18,
+          maxLife: 0.18,
+        });
         this.addFloatText(
           e.x,
           e.y - e.r - 6,
@@ -18894,13 +20258,51 @@
           });
         }
       }
+      if (this.dyingEnemies.length < 24) {
+        this.dyingEnemies.push({
+          kind: e.kind,
+          bossStyle: e.bossStyle,
+          isBoss: !!e.isBoss,
+          isFinalBoss: !!e.isFinalBoss,
+          floorTier: e.floorTier || 0,
+          champion: e.champion || null,
+          phase2: !!e.phase2,
+          x: e.x,
+          y: e.y,
+          r: e.r,
+          jumpHeight: e.jumpHeight || 0,
+          hitFlash: 0.1,
+          slowTimer: 0,
+          poisonTimer: 0,
+          burrowed: 0,
+          life: e.isBoss ? 0.68 : 0.34,
+          maxLife: e.isBoss ? 0.68 : 0.34,
+          spinDir: Math.random() < 0.5 ? -1 : 1,
+        });
+      }
       this.spawnParticles(
         e.x,
         e.y,
         e.isBoss ? "#ffd166" : "#c1121f",
-        e.isBoss ? 36 : 14,
-        e.isBoss ? 220 : 120,
+        e.isBoss ? 36 : 16,
+        e.isBoss ? 240 : 155,
       );
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: 8,
+        maxR: e.isBoss ? 150 : Math.max(44, e.r * 2.4),
+        color: e.isBoss ? "#ffd166" : "#ff4d6d",
+        life: e.isBoss ? 0.42 : 0.22,
+        maxLife: e.isBoss ? 0.42 : 0.22,
+      });
+      if (e.isBoss) {
+        this.triggerHitstop(0.055);
+        this.shake(12, 0.35);
+        this.flashLight("#ffd166", 0.32);
+      } else {
+        this.shake(2.6, 0.08);
+      }
       room.decals.push({
         x: e.x,
         y: e.y,
@@ -19527,6 +20929,16 @@
       const R = 105;
       sfx.bombExplode();
       this.shake(11, 0.28);
+      this.flashLight("#ff7b00", 0.24);
+      this.shockwaves.push({
+        x: bx,
+        y: by,
+        r: 14,
+        maxR: R * 1.15,
+        color: "#ff9f1c",
+        life: 0.32,
+        maxLife: 0.32,
+      });
       this.spawnParticles(bx, by, "#ff7b00", 28, 220);
       this.spawnParticles(bx, by, "#ffd166", 16, 150);
       room.decals.push({
@@ -22283,7 +23695,8 @@
         this.enemyShots = [];
         this.bombs = [];
         this.hazards = [];
-        this.roomTransition = 0.2;
+        this.dyingEnemies = [];
+        this.roomTransition = 0.22;
         this.roomGraceTimer = nextRoom.enemies.length > 0 ? 0.5 : 0;
         this.timeFreezeTimer = 0;
         return true;
@@ -22451,8 +23864,105 @@
       }
     }
 
+    updateEndAnimation(dt) {
+      if (this.endAnimTimer <= 0) return;
+      this.endAnimTimer = Math.max(0, this.endAnimTimer - dt);
+      this.endAnimElapsed += dt;
+      if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.camKick > 0) this.camKick = Math.max(0, this.camKick - dt * 4.2);
+      if (this.lightFlashTimer > 0) this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
+
+      const me = this.getLocalPlayer ? this.getLocalPlayer() : this.player;
+      for (const pl of this.getAllPlayers()) {
+        if (!pl) continue;
+        if (pl.animState === "dead") {
+          pl.deathFall = Math.min(1, (pl.deathFall || 0) + dt);
+        }
+      }
+
+      this.endAnimSparkCd -= dt;
+      if (this.endAnimSparkCd <= 0 && me) {
+        if (this.endAnimKind === "death") {
+          this.endAnimSparkCd = 0.14;
+          const col = Math.random() < 0.55 ? "#ff4d6d" : "#90e0ef";
+          this.spawnParticles(me.x + randRange(-14, 14), me.y + randRange(-14, 14), col, 2, 75);
+        } else if (this.endAnimKind === "victory") {
+          this.endAnimSparkCd = 0.1;
+          const col = Math.random() < 0.5 ? "#ffd166" : (this.endAnimColor || "#80ed99");
+          this.spawnParticles(me.x + randRange(-55, 55), me.y + randRange(-45, 45), col, 3, 130);
+        }
+      }
+
+      for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+        const de = this.dyingEnemies[i];
+        de.life -= dt;
+        de.hitFlash = Math.max(0, (de.life / Math.max(0.05, de.maxLife)) * 0.1);
+        if (de.life <= 0) this.dyingEnemies.splice(i, 1);
+      }
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const pt = this.particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.vx *= 0.94;
+        pt.vy *= 0.94;
+        if (pt.z !== undefined) {
+          pt.vz = (pt.vz || 0) - 220 * dt;
+          pt.z += pt.vz * dt;
+          if (pt.z < 0) {
+            pt.z = 0;
+            pt.vz = Math.abs(pt.vz) * 0.35;
+          }
+        }
+        pt.life -= dt;
+        if (pt.life <= 0) this.particles.splice(i, 1);
+      }
+      for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+        const sw = this.shockwaves[i];
+        sw.life -= dt;
+        sw.r = sw.maxR * (1 - clamp(sw.life / sw.maxLife, 0, 1));
+        if (sw.life <= 0) this.shockwaves.splice(i, 1);
+      }
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const ft = this.floatingTexts[i];
+        ft.y -= 28 * dt;
+        ft.life -= dt;
+        if (ft.life <= 0) this.floatingTexts.splice(i, 1);
+      }
+    }
+
     showDeath(cause) {
       gameState = STATE.DEAD;
+      this.endAnimKind = "death";
+      this.endAnimTimer = 2.6;
+      this.endAnimElapsed = 0;
+      this.endAnimColor = "#ff4d6d";
+      this.endAnimSparkCd = 0.05;
+      music.setDuck(0.45);
+      sfx.death();
+      this.shake(10, 0.36);
+      this.flashLight("#ff2a5f", 0.45);
+      for (const pl of this.getAllPlayers()) {
+        if (!pl) continue;
+        pl.animState = "dead";
+        pl.deathFall = 0;
+        pl.vx = 0;
+        pl.vy = 0;
+        pl.invuln = 0;
+      }
+      const fallen = this.getLocalPlayer();
+      if (fallen) {
+        this.spawnParticles(fallen.x, fallen.y, "#ff4d6d", 26, 175);
+        this.spawnParticles(fallen.x, fallen.y, "#90e0ef", 12, 130);
+        this.shockwaves.push({
+          x: fallen.x,
+          y: fallen.y,
+          r: 10,
+          maxR: 135,
+          color: "#ff2a5f",
+          life: 0.52,
+          maxLife: 0.52,
+        });
+      }
       const me = this.getLocalPlayer();
       const myCharName =
         this.netRole === "client"
@@ -22498,6 +24008,31 @@
 
     showVictory(end) {
       gameState = STATE.VICTORY;
+      this.endAnimKind = "victory";
+      this.endAnimTimer = 3.4;
+      this.endAnimElapsed = 0;
+      this.endAnimColor = (end && end.portalColor) || "#ffd166";
+      this.endAnimSparkCd = 0.05;
+      music.setDuck(0.65);
+      sfx.victory();
+      this.flashLight(this.endAnimColor, 0.55);
+      for (const pl of this.getAllPlayers()) {
+        if (!pl || pl.isGhost) continue;
+        pl.animState = "victory";
+        pl.vx = 0;
+        pl.vy = 0;
+        this.spawnParticles(pl.x, pl.y, "#ffd166", 24, 195);
+        this.spawnParticles(pl.x, pl.y, this.endAnimColor, 18, 165);
+        this.shockwaves.push({
+          x: pl.x,
+          y: pl.y,
+          r: 12,
+          maxR: 175,
+          color: this.endAnimColor,
+          life: 0.62,
+          maxLife: 0.62,
+        });
+      }
       const me = this.getLocalPlayer();
       const myCharName =
         this.netRole === "client"
@@ -22622,6 +24157,14 @@
       this.renderItemPreview();
       if (isActionDown("map") || touchMapOpen) this.renderFullMap();
       this.renderMinimap();
+
+      if (this.roomTransition > 0) {
+        const a = clamp((this.roomTransition / 0.22) * 0.56, 0, 0.56);
+        ctx.save();
+        ctx.fillStyle = `rgba(8, 6, 12, ${a.toFixed(3)})`;
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.restore();
+      }
     }
 
     renderMinimap() {
@@ -24030,27 +25573,268 @@
   }
 
   // ====================================================================
-  // 10. ГЛАВНОЕ МЕНЮ, ВЫБОР ПЕРСОНАЖА И ЗАПУСК ЦИКЛА
+  // 10. ГЛАВНОЕ МЕНЮ, СЛАЙДЕРЫ ГЕРОЕВ, ПАУЗА-ИНВЕНТАРЬ, ДОСТИЖЕНИЯ И ЦИКЛ
   // ====================================================================
-  function renderMenuEndings() {
-    const unlocked = getUnlockedEndings();
-    const wrap = document.getElementById("menu-endings-chips");
-    if (!wrap) return;
-    wrap.innerHTML = "";
-    Object.entries(ENDINGS).forEach(([key, info]) => {
-      const chip = document.createElement("span");
-      const ok = unlocked.includes(key);
-      chip.className = "end-chip" + (ok ? " unlocked" : "");
-      chip.textContent = info.short;
-      chip.dataset.tipTitle = ok
-        ? `${info.short} — открыта`
-        : `${info.short} — закрыта`;
-      chip.dataset.tip = ok
-        ? `${info.title}. ${info.desc}`
-        : `Пройдите 8-й этаж и войдите в портал к боссу «${info.bossName}».`;
-      chip.dataset.tipTap = "1";
-      wrap.appendChild(chip);
+
+  // Компактные SVG-иконки для карточек героев и инвентаря в паузе
+  const STAT_SVG = {
+    heart: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.7-9.5-9.2C1 8.4 3.4 4.5 7.2 4.5c2.1 0 3.7 1.1 4.8 2.7 1.1-1.6 2.7-2.7 4.8-2.7 3.8 0 6.2 3.9 4.7 7.3C19.5 16.3 12 21 12 21z" fill="#ef4444" stroke="#fca5a5" stroke-width="1.2"/></svg>',
+    soul: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.7-9.5-9.2C1 8.4 3.4 4.5 7.2 4.5c2.1 0 3.7 1.1 4.8 2.7 1.1-1.6 2.7-2.7 4.8-2.7 3.8 0 6.2 3.9 4.7 7.3C19.5 16.3 12 21 12 21z" fill="#38bdf8" stroke="#bae6fd" stroke-width="1.2"/></svg>',
+    dmg: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M19 4l-7 7-3-3-5 5 3 3-3 3 2 2 3-3 3 3 5-5-3-3 7-7V4h-2z" fill="#f97316" stroke="#fed7aa" stroke-width="1"/></svg>',
+    rate: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#facc15" stroke="#fef08a" stroke-width="1"/></svg>',
+    speed: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M3 14h10l3-4h5l-4 7H3v-3zm4-5h7l2-3H9L7 9z" fill="#34d399"/></svg>',
+    mana: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M12 3s6 6.8 6 11a6 6 0 1 1-12 0c0-4.2 6-11 6-11z" fill="#60a5fa" stroke="#bfdbfe" stroke-width="1.2"/></svg>',
+    estus: '<svg class="st-ic" viewBox="0 0 24 24"><path d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z" fill="#f59e0b" stroke="#fde68a" stroke-width="1.2"/></svg>',
+    bomb: '<svg class="st-ic" viewBox="0 0 24 24"><circle cx="11" cy="14" r="6.8" fill="#64748b" stroke="#cbd5e1" stroke-width="1.2"/><path d="M15 8l3-4" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/><circle cx="19" cy="4" r="2" fill="#ef4444"/></svg>',
+    coin: '<svg class="st-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="#f5c451" stroke="#fef08a" stroke-width="1.5"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" fill="#7c4d00">$</text></svg>',
+    crit: '<svg class="st-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="#fbbf24" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="#f43f5e"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  };
+
+  function fmtHalf(v) {
+    const n = (v || 0) / 2;
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+
+  function buildHeroDetailHtml(ch) {
+    if (!ch) return "";
+    const unlocked = isCharUnlocked(ch.id);
+    const statItems = [];
+    if (ch.maxHp > 0) {
+      statItems.push(
+        `<span class="hero-stat-inline">${STAT_SVG.heart}<b>${fmtHalf(ch.hp)}/${fmtHalf(ch.maxHp)}</b></span>`,
+      );
+    }
+    if (ch.soulHearts > 0) {
+      statItems.push(
+        `<span class="hero-stat-inline">${STAT_SVG.soul}<b>${fmtHalf(ch.soulHearts)}</b></span>`,
+      );
+    }
+    statItems.push(
+      `<span class="hero-stat-inline">${STAT_SVG.dmg}<b>${ch.damage.toFixed(1)}</b></span>`,
+      `<span class="hero-stat-inline">${STAT_SVG.rate}<b>${ch.fireRate.toFixed(1)}</b></span>`,
+      `<span class="hero-stat-inline">${STAT_SVG.speed}<b>${ch.speed}</b></span>`,
+    );
+
+    const tagsHtml = (ch.tags || [])
+      .map(
+        ([txt, kind]) =>
+          `<span class="hero-trait ${kind === "n" ? "neg" : "pos"}">${escapeTipText(txt)}</span>`,
+      )
+      .join("");
+
+    const kitNames = (ch.kit || [])
+      .map((id) => ABILITIES_DB[id]?.name || id)
+      .join(" · ");
+
+    return `
+      <div class="hero-tip-head">
+        <span class="ui-tip-title">${escapeTipText(ch.name)}</span>
+        <span class="hero-tip-sub-inline">${escapeTipText(ch.tag)}${!unlocked ? " · Закрыт" : ""}</span>
+      </div>
+      ${!unlocked && ch.unlockHint ? `<div class="hero-tip-lock">${escapeTipText(ch.unlockHint)}</div>` : ""}
+      <div class="hero-tip-stats-plain">${statItems.join("")}</div>
+      <div class="hero-traits-row">${tagsHtml}</div>
+      <div class="hero-tip-kit">${escapeTipText(kitNames)}</div>
+    `;
+  }
+
+  let activeMenuTab = "play";
+
+  function syncMenuHeroCaption(charId = selectedCharId) {
+    const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+    if (!ch) return;
+    const nameEl = document.getElementById("menu-caption-name");
+    const roleEl = document.getElementById("menu-caption-role");
+    const descEl = document.getElementById("menu-caption-desc");
+    if (nameEl) nameEl.textContent = ch.name;
+    if (roleEl) roleEl.textContent = ch.roleClass || ch.tag;
+    if (descEl) descEl.textContent = ch.desc || "";
+  }
+
+  function syncMenuBodyClass() {
+    const inMenu = gameState === STATE.MENU;
+    document.body.classList.toggle("in-menu", inMenu);
+    if (inMenu) {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+  }
+
+  function switchMenuTab(tab) {
+    const valid = ["play", "mp", "trials", "achievements", "settings"];
+    const next = valid.includes(tab) ? tab : "play";
+    if (activeMenuTab === "mp" && next !== "mp" && net.role !== "none") {
+      net.disconnect();
+    }
+    activeMenuTab = next;
+    const startEl = document.getElementById("start-screen");
+    if (startEl) startEl.dataset.activeTab = next;
+    hideUiTooltip();
+
+    valid.forEach((t) => {
+      document
+        .getElementById(`menu-view-${t}`)
+        ?.classList.toggle("hidden", t !== next);
+      document
+        .getElementById(`nav-tab-${t}`)
+        ?.classList.toggle("active", t === next);
     });
+
+    if (next === "play") {
+      buildCharacterSelector();
+      requestAnimationFrame(refreshAllHeroSliders);
+    } else if (next === "mp") {
+      requestAnimationFrame(refreshAllHeroSliders);
+    } else if (next === "trials") {
+      renderTrialsModal();
+    } else if (next === "achievements") {
+      renderAchievementsModal();
+    } else if (next === "settings") {
+      mountSettingsBody("menu-settings-mount", false);
+      syncGameSettingsUI();
+      renderControlsModal();
+      switchSettingsTab(activeSettingsTab);
+    }
+  }
+
+  // Универсальный контроллер слайдера героев (на ПК: стрелки + свайп/колесо; на телефонах: только свайп)
+  const heroSliderRegistry = new Map();
+
+  function attachHeroSlider(viewportId, prevId, nextId, dotsId) {
+    const vp = document.getElementById(viewportId);
+    if (!vp) return null;
+    const prevBtn = prevId ? document.getElementById(prevId) : null;
+    const nextBtn = nextId ? document.getElementById(nextId) : null;
+    const dotsEl = dotsId ? document.getElementById(dotsId) : null;
+
+    if (heroSliderRegistry.has(viewportId)) {
+      const existing = heroSliderRegistry.get(viewportId);
+      existing.refresh();
+      return existing;
+    }
+
+    let pageCount = 1;
+
+    const getStepPx = () => Math.max(180, vp.clientWidth * 0.86);
+
+    const refresh = () => {
+      const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
+      const canPrev = vp.scrollLeft > 4;
+      const canNext = vp.scrollLeft < maxScroll - 4;
+      if (prevBtn) {
+        prevBtn.disabled = !canPrev;
+        prevBtn.classList.toggle("at-edge", !canPrev);
+      }
+      if (nextBtn) {
+        nextBtn.disabled = !canNext;
+        nextBtn.classList.toggle("at-edge", !canNext);
+      }
+      if (dotsEl) {
+        const vw = Math.max(1, vp.clientWidth);
+        pageCount = maxScroll <= 8 ? 1 : Math.max(2, Math.ceil(vp.scrollWidth / vw));
+        const activeIdx =
+          maxScroll <= 8
+            ? 0
+            : Math.min(
+                pageCount - 1,
+                Math.round((vp.scrollLeft / maxScroll) * (pageCount - 1)),
+              );
+        if (dotsEl.children.length !== pageCount) {
+          dotsEl.innerHTML = "";
+          for (let i = 0; i < pageCount; i++) {
+            const dot = document.createElement("button");
+            dot.type = "button";
+            dot.className = "hero-slider-dot";
+            dot.setAttribute("aria-label", `Страница ${i + 1}`);
+            dot.addEventListener("click", () => {
+              const ms = Math.max(0, vp.scrollWidth - vp.clientWidth);
+              const target = pageCount <= 1 ? 0 : (i / (pageCount - 1)) * ms;
+              vp.scrollTo({ left: target, behavior: "smooth" });
+            });
+            dotsEl.appendChild(dot);
+          }
+        }
+        dotsEl.classList.toggle("hidden", pageCount <= 1);
+        Array.from(dotsEl.children).forEach((d, idx) =>
+          d.classList.toggle("active", idx === activeIdx),
+        );
+      }
+    };
+
+    const scrollByDir = (dir) => {
+      vp.scrollBy({ left: dir * getStepPx(), behavior: "smooth" });
+    };
+
+    prevBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      scrollByDir(-1);
+    });
+    nextBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      scrollByDir(1);
+    });
+
+    vp.addEventListener("scroll", refresh, { passive: true });
+    vp.addEventListener(
+      "wheel",
+      (ev) => {
+        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          const maxScroll = vp.scrollWidth - vp.clientWidth;
+          if (maxScroll > 4) {
+            ev.preventDefault();
+            vp.scrollLeft += ev.deltaY;
+          }
+        }
+      },
+      { passive: false },
+    );
+
+    // Плавный свайп мышью на ПК (тач-свайп работает нативно через overflow-x: auto)
+    let dragActive = false;
+    let dragStartX = 0;
+    let dragScrollLeft = 0;
+    let dragMoved = false;
+
+    vp.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "touch" || ev.button !== 0) return;
+      dragActive = true;
+      dragMoved = false;
+      dragStartX = ev.clientX;
+      dragScrollLeft = vp.scrollLeft;
+      vp.classList.add("is-dragging");
+    });
+
+    window.addEventListener("pointermove", (ev) => {
+      if (!dragActive) return;
+      const dx = ev.clientX - dragStartX;
+      if (Math.abs(dx) > 6) dragMoved = true;
+      if (dragMoved) {
+        vp.scrollLeft = dragScrollLeft - dx;
+      }
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (!dragActive) return;
+      dragActive = false;
+      vp.classList.remove("is-dragging");
+      if (dragMoved) {
+        vp.dataset.justDragged = String(performance.now());
+      }
+    });
+
+    const ctrl = { refresh };
+    heroSliderRegistry.set(viewportId, ctrl);
+    requestAnimationFrame(refresh);
+    return ctrl;
+  }
+
+  function refreshAllHeroSliders() {
+    for (const ctrl of heroSliderRegistry.values()) {
+      ctrl.refresh();
+    }
+  }
+
+  function renderMenuEndings() {
+    renderAchievementsModal();
   }
 
   function buildCharacterSelector() {
@@ -24059,6 +25843,12 @@
     if (!isCharUnlocked(selectedCharId) || !CHARACTERS.some((c) => c.id === selectedCharId)) {
       selectedCharId = "alchemist";
     }
+    const cntEl = document.getElementById("menu-hero-count");
+    if (cntEl) {
+      const unlockedCnt = CHARACTERS.filter((c) => isCharUnlocked(c.id)).length;
+      cntEl.textContent = `Открыто ${unlockedCnt} из ${CHARACTERS.length}`;
+    }
+
     grid.innerHTML = "";
     CHARACTERS.forEach((ch) => {
       const unlocked = isCharUnlocked(ch.id);
@@ -24068,16 +25858,10 @@
         (unlocked && ch.id === selectedCharId ? " selected" : "") +
         (!unlocked ? " locked" : "");
       card.dataset.id = ch.id;
-      const hpParts = [];
-      if (ch.maxHp > 0) hpParts.push(`HP ${ch.hp / 2}/${ch.maxHp / 2}`);
-      if (ch.soulHearts > 0) hpParts.push(`Души ${ch.soulHearts / 2}`);
-      if (unlocked) {
-        card.dataset.tipTitle = `${ch.name} • ${ch.tag}`;
-        card.dataset.tip = `${ch.desc} (${hpParts.join(", ")}, урон ${ch.damage}, скор. ${ch.fireRate})`;
-      } else {
-        card.dataset.tipTitle = `${ch.name} — закрыт`;
-        card.dataset.tipSub = ch.unlockHint || "Откройте подвиг в Зале Испытаний";
-        card.dataset.tip = ch.desc;
+      card.dataset.tipMode = "hero";
+      card.dataset.heroId = ch.id;
+
+      if (!unlocked) {
         const lock = document.createElement("span");
         lock.className = "char-lock-badge";
         lock.textContent = "🔒";
@@ -24085,30 +25869,35 @@
       }
 
       const pCanvas = document.createElement("canvas");
-      pCanvas.width = 56;
-      pCanvas.height = 56;
+      pCanvas.width = 62;
+      pCanvas.height = 62;
       pCanvas.className = "char-portrait";
       const pCtx = pCanvas.getContext("2d");
       pCtx.save();
-      pCtx.translate(28, 30);
-      drawHeroSprite(pCtx, ch.id, 16, !!ch.flying);
+      pCtx.translate(31, 33);
+      drawHeroSprite(pCtx, ch.id, 18, !!ch.flying);
       pCtx.restore();
 
       const nameEl = document.createElement("div");
       nameEl.className = "char-name";
       nameEl.textContent = ch.name;
 
-      const tagEl = document.createElement("div");
-      tagEl.className = "char-tag";
-      tagEl.textContent = unlocked ? ch.tag : "Закрыт";
+      const roleEl = document.createElement("div");
+      roleEl.className = "char-tag";
+      roleEl.textContent = unlocked ? ch.roleClass || ch.tag : "Закрыт";
 
-      card.append(pCanvas, nameEl, tagEl);
+      card.append(pCanvas, nameEl, roleEl);
       card.addEventListener("click", () => {
+        const vp = document.getElementById("char-slider-viewport");
+        if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) {
+          return;
+        }
         if (!unlocked) {
           sfx.hurt();
           showUiTooltip(card, true);
           return;
         }
+        const wasSelected = selectedCharId === ch.id;
         selectedCharId = ch.id;
         document
           .querySelectorAll(".char-card")
@@ -24118,23 +25907,34 @@
               c.dataset.id === selectedCharId,
             ),
           );
+        syncMenuHeroCaption(selectedCharId);
         sfx.coin();
-        if (isMobileLayout()) {
+        if (isMobileLayout() && wasSelected) {
           showUiTooltip(card, true);
         }
       });
       grid.appendChild(card);
     });
+    syncMenuHeroCaption(selectedCharId);
+    attachHeroSlider(
+      "char-slider-viewport",
+      "btn-hero-prev",
+      "btn-hero-next",
+      "hero-slider-dots",
+    );
   }
 
   function buildDeathHeroPicker() {
-    const wrap = document.getElementById("mp-death-chars");
+    const wrap = document.getElementById("mp-death-chars-track");
     if (!wrap) return;
     wrap.innerHTML = "";
     CHARACTERS.filter((ch) => isCharUnlocked(ch.id)).forEach((ch) => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "mp-mini-char";
       btn.dataset.id = ch.id;
+      btn.dataset.tipMode = "hero";
+      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
       c.width = 34;
@@ -24146,16 +25946,24 @@
       cCtx.restore();
 
       const info = document.createElement("div");
-      info.innerHTML = `<div style="font-weight:800;font-size:0.84rem;">${ch.name}</div><div style="font-size:0.7rem;color:#c8b6a6;">${ch.tag}</div>`;
+      info.innerHTML = `<div style="font-weight:800;font-size:0.82rem;">${ch.name}</div><div style="font-size:0.68rem;color:#c8b6a6;">${ch.roleClass || ch.tag}</div>`;
 
       btn.append(c, info);
       btn.addEventListener("click", () => {
+        const vp = document.getElementById("mp-death-viewport");
+        if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) return;
         sfx.coin();
         net.setRematchHero(ch.id);
-        wrap.classList.add("hidden");
+        document.getElementById("mp-death-chars")?.classList.add("hidden");
       });
       wrap.appendChild(btn);
     });
+    attachHeroSlider(
+      "mp-death-viewport",
+      "btn-mp-death-prev",
+      "btn-mp-death-next",
+      "mp-death-dots",
+    );
   }
 
   document
@@ -24169,10 +25977,12 @@
     .getElementById("btn-mp-change-hero")
     .addEventListener("click", () => {
       const wrap = document.getElementById("mp-death-chars");
+      const track = document.getElementById("mp-death-chars-track");
       if (!wrap) return;
-      if (!wrap.children.length) buildDeathHeroPicker();
+      if (track && !track.children.length) buildDeathHeroPicker();
       wrap.classList.toggle("hidden");
       net.renderRematchUI();
+      requestAnimationFrame(() => heroSliderRegistry.get("mp-death-viewport")?.refresh());
     });
 
   let itemsModalPage = 0;
@@ -24349,10 +26159,263 @@
     document.getElementById("items-modal")?.classList.add("hidden");
   }
 
+  // --- ПРОРАБОТАННЫЙ ИНВЕНТАРЬ В ОКНЕ ПАУЗЫ ---
+  let pauseInvPage = 0;
+  let clientLocalPauseOpen = false;
+
+  function renderPauseInventory() {
+    if (!window.game) return;
+    const p = window.game.getLocalPlayer();
+    const charId =
+      window.game.netRole === "client"
+        ? p.charId || selectedCharId
+        : window.game.charConfig.id;
+    const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+    const theme = FLOOR_THEMES[window.game.floorIndex % FLOOR_THEMES.length];
+
+    // 1. Карточка героя в левой колонке паузы
+    const heroBox = document.getElementById("pause-inv-hero");
+    if (heroBox) {
+      heroBox.innerHTML = "";
+      const c = document.createElement("canvas");
+      c.width = 46;
+      c.height = 46;
+      const g = c.getContext("2d");
+      g.save();
+      g.translate(23, 25);
+      drawHeroSprite(g, ch.id, 14, !!p.flying);
+      g.restore();
+
+      const meta = document.createElement("div");
+      meta.className = "pause-hero-meta";
+      meta.innerHTML =
+        `<div class="pause-hero-name">${escapeTipText(ch.name)} <span class="pause-hero-cls">${escapeTipText(ch.roleClass || "")}</span></div>` +
+        `<div class="pause-hero-sub">${escapeTipText(theme.name)} • Ур. ${window.game.player.level || 1}</div>`;
+      heroBox.append(c, meta);
+    }
+
+    // 2. Живые характеристики героя с иконками
+    const statsBox = document.getElementById("pause-inv-stats");
+    if (statsBox) {
+      const effDmg = window.game.getEffectiveDamage
+        ? window.game.getEffectiveDamage(p)
+        : p.damage || ch.damage;
+      const critPct = Math.round((p.critChance || 0) * 100);
+      const chips = [];
+      if ((p.maxHp || 0) > 0) {
+        chips.push(`<span class="hero-stat-chip" data-tip="Красное здоровье">${STAT_SVG.heart}<b>${fmtHalf(p.hp)}/${fmtHalf(p.maxHp)}</b></span>`);
+      }
+      if ((p.soulHearts || 0) > 0) {
+        chips.push(`<span class="hero-stat-chip" data-tip="Сердца души">${STAT_SVG.soul}<b>${fmtHalf(p.soulHearts)}</b></span>`);
+      }
+      chips.push(
+        `<span class="hero-stat-chip" data-tip="Эффективный урон">${STAT_SVG.dmg}<b>${effDmg.toFixed(1)}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Скорострельность">${STAT_SVG.rate}<b>${(p.fireRate || 0).toFixed(1)}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Скорость движения">${STAT_SVG.speed}<b>${Math.round(p.speed || 0)}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Шанс крита">${STAT_SVG.crit}<b>${critPct}%</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Фляги Эстуса">${STAT_SVG.estus}<b>${p.estus || 0}/${p.maxEstus || 0}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Бомбы отряда">${STAT_SVG.bomb}<b>${window.game.player.bombs || 0}</b></span>`,
+        `<span class="hero-stat-chip" data-tip="Монеты отряда">${STAT_SVG.coin}<b>${window.game.player.coins || 0}</b></span>`,
+      );
+      statsBox.innerHTML = chips.join("");
+    }
+
+    // 3. Навыки и карманный предмет
+    const skillsBox = document.getElementById("pause-inv-skills");
+    if (skillsBox) {
+      const parts = [];
+      (p.abilities || []).forEach((slot, idx) => {
+        if (!slot || !slot.id) return;
+        const def = ABILITIES_DB[slot.id];
+        if (!def) return;
+        const lvl = slot.level || 0;
+        const tipDesc = def.desc(Math.max(1, lvl));
+        parts.push(
+          `<div class="pause-skill-chip ${lvl === 0 ? "locked" : ""}" data-tip-title="${escapeTipText(def.fullName)} (Ур. ${lvl}/3)" data-tip="${escapeTipText(tipDesc)}" data-tip-tap="1">` +
+            `<svg class="st-ic" viewBox="0 0 24 24">${def.svg}</svg>` +
+            `<span>${escapeTipText(def.name)}</span>` +
+            `<b class="pause-skill-lvl">${lvl > 0 ? "Ур." + lvl : "—"}</b>` +
+          `</div>`,
+        );
+      });
+      if (p.usableItem) {
+        const u = p.usableItem;
+        parts.push(
+          `<div class="pause-skill-chip pocket" data-tip-title="${escapeTipText(u.fullName)}" data-tip="${escapeTipText(u.desc)}" data-tip-tap="1">` +
+            `<svg class="st-ic" viewBox="0 0 24 24">${u.svg}</svg>` +
+            `<span>${escapeTipText(u.name)}</span>` +
+            `<b class="pause-skill-lvl">F</b>` +
+          `</div>`,
+        );
+      }
+      skillsBox.innerHTML = parts.join("");
+    }
+
+    // 4. Активные синергии
+    const myItems =
+      window.game.netRole === "client"
+        ? p.ownedItems || new Set()
+        : window.game.ownedItems;
+    const myStacks =
+      window.game.netRole === "client"
+        ? p.itemStacks || {}
+        : window.game.itemStacks || {};
+    const activeSyns = getActiveSynergies(myItems);
+    const synBox = document.getElementById("pause-inv-synergies");
+    if (synBox) {
+      synBox.innerHTML = `<span class="synergy-bar-lbl">Синергии (${activeSyns.length})</span>`;
+      if (activeSyns.length > 0) {
+        activeSyns.forEach((syn) => {
+          const chip = document.createElement("span");
+          chip.className = "synergy-chip";
+          chip.dataset.tipTitle = syn.name;
+          const comboLbl = getSynergyPairLabel(syn, myItems);
+          if (comboLbl) chip.dataset.tipSub = comboLbl;
+          chip.dataset.tip = syn.desc;
+          chip.dataset.tipTap = "1";
+          chip.innerHTML =
+            `<span class="synergy-chip-dot" style="background:${syn.color}"></span>` +
+            `<span class="synergy-chip-name">${syn.name}</span>`;
+          synBox.appendChild(chip);
+        });
+      } else {
+        const emp = document.createElement("span");
+        emp.className = "synergy-empty";
+        emp.textContent = "Пока не активированы";
+        synBox.appendChild(emp);
+      }
+    }
+
+    // 5. Сетка артефактов с пагинацией (без скролла)
+    const ownedList = Array.from(myItems)
+      .map((id) => ITEMS_DB.find((it) => it.id === id))
+      .filter(Boolean);
+    const totalOwnedStacks = getTotalItemStacks(myStacks, myItems);
+    const titleEl = document.getElementById("pause-inv-items-title");
+    if (titleEl) {
+      titleEl.textContent =
+        totalOwnedStacks > ownedList.length
+          ? `Артефакты (${totalOwnedStacks}, уник. ${ownedList.length})`
+          : `Артефакты (${ownedList.length})`;
+    }
+
+    const gridEl = document.getElementById("pause-inv-grid");
+    const prevBtn = document.getElementById("btn-pause-inv-prev");
+    const nextBtn = document.getElementById("btn-pause-inv-next");
+    const pageInfo = document.getElementById("pause-inv-page");
+    if (!gridEl) return;
+
+    const veryShort = window.innerHeight <= 450;
+    const compact = window.innerWidth <= 920 || window.innerHeight <= 580;
+    const perPage = veryShort ? 4 : compact ? 6 : 8;
+    const totalPages = Math.max(1, Math.ceil(ownedList.length / perPage));
+    pauseInvPage = clamp(pauseInvPage, 0, totalPages - 1);
+
+    const multi = totalPages > 1;
+    prevBtn?.classList.toggle("hidden", !multi);
+    nextBtn?.classList.toggle("hidden", !multi);
+    pageInfo?.classList.toggle("hidden", !multi);
+    if (prevBtn) prevBtn.disabled = pauseInvPage <= 0;
+    if (nextBtn) nextBtn.disabled = pauseInvPage >= totalPages - 1;
+    if (pageInfo) pageInfo.textContent = `${pauseInvPage + 1} / ${totalPages}`;
+
+    gridEl.innerHTML = "";
+    if (ownedList.length === 0) {
+      gridEl.innerHTML =
+        '<div class="items-modal-empty pause-inv-empty">Артефакты появятся здесь по ходу забега</div>';
+      return;
+    }
+
+    const slice = ownedList.slice(
+      pauseInvPage * perPage,
+      (pauseInvPage + 1) * perPage,
+    );
+    slice.forEach((it) => {
+      const rarObj = ITEM_RARITIES[it.rarity] || ITEM_RARITIES.common;
+      const stCount = myStacks[it.id] || 1;
+      const card = document.createElement("div");
+      card.className = `item-modal-card pause-item-card rarity-${rarObj.id}`;
+      card.dataset.tipTitle = stCount > 1 ? `${it.name} (×${stCount})` : it.name;
+      card.dataset.tipSub =
+        rarObj.label +
+        ((it.maxStacks || 1) > 1 ? ` • Стакается до ×${it.maxStacks}` : "");
+      card.dataset.tip = it.desc;
+      card.dataset.tipTap = "1";
+
+      const ic = document.createElement("canvas");
+      ic.width = 32;
+      ic.height = 32;
+      drawItemIcon(ic.getContext("2d"), it.icon, it.color, 16, 16, 24);
+
+      const info = document.createElement("div");
+      info.className = "item-modal-info";
+
+      const head = document.createElement("div");
+      head.className = "item-modal-head";
+      const nm = document.createElement("div");
+      nm.className = "item-modal-name";
+      nm.style.color = it.color || "#ffd166";
+      nm.textContent = it.name;
+
+      const badgesRight = document.createElement("div");
+      badgesRight.className = "item-badges-right";
+      if (stCount > 1) {
+        const sb = document.createElement("span");
+        sb.className = "item-stack-badge";
+        sb.textContent = `×${stCount}`;
+        badgesRight.appendChild(sb);
+      }
+      const rb = document.createElement("span");
+      rb.className = `rarity-badge ${rarObj.id}`;
+      rb.textContent = rarObj.label;
+      badgesRight.appendChild(rb);
+      head.append(nm, badgesRight);
+
+      const tagsWrap = document.createElement("div");
+      tagsWrap.className = "item-stat-tags";
+      const tags = ITEM_STAT_TAGS[it.id] || [[it.desc, "p"]];
+      tags.slice(0, 2).forEach(([txt, kind]) => {
+        const sp = document.createElement("span");
+        sp.className = "stat-tag " + (kind === "n" ? "neg" : "pos");
+        sp.textContent = txt;
+        tagsWrap.appendChild(sp);
+      });
+      info.append(head, tagsWrap);
+
+      card.append(ic, info);
+      gridEl.appendChild(card);
+    });
+  }
+
+  function toggleClientLocalPause(forceState = null) {
+    if (!window.game || window.game.netRole !== "client") return;
+    const next = forceState !== null ? !!forceState : !clientLocalPauseOpen;
+    clientLocalPauseOpen = next;
+    const ps = document.getElementById("pause-screen");
+    if (!ps) return;
+    if (next) {
+      pauseInvPage = 0;
+      const sub = document.getElementById("pause-subtitle");
+      if (sub) sub.textContent = "Меню гостя — игра у хоста продолжается";
+      document.getElementById("btn-pause-restart")?.classList.add("hidden");
+      renderPauseInventory();
+      ps.classList.remove("hidden");
+      music.setDuck(0.5);
+    } else {
+      ps.classList.add("hidden");
+      music.setDuck(1.0);
+    }
+  }
+
   function setGamePaused(paused, by = "Хост") {
+    if (window.game && window.game.netRole === "client") {
+      toggleClientLocalPause(paused);
+      return;
+    }
     if (paused) {
       if (gameState !== STATE.PLAYING) return;
       gameState = STATE.PAUSED;
+      pauseInvPage = 0;
       net.pauseStartTs = performance.now();
       net.pausedBy = by;
       const sub = document.getElementById("pause-subtitle");
@@ -24362,13 +26425,18 @@
             ? `${by} поставил игру на паузу — союзники ждут`
             : "Подземелье замерло в ожидании...";
       }
+      document.getElementById("btn-pause-restart")?.classList.remove("hidden");
+      renderPauseInventory();
       document.getElementById("pause-screen").classList.remove("hidden");
+      music.setDuck(0.45);
       if (window.game && window.game.netRole === "host") {
         net.sendPause(true, by);
       }
     } else {
+      clientLocalPauseOpen = false;
       document.getElementById("pause-screen").classList.add("hidden");
       document.getElementById("client-pause-screen")?.classList.add("hidden");
+      music.setDuck(1.0);
       if (gameState === STATE.PAUSED) {
         gameState = STATE.PLAYING;
       }
@@ -24381,38 +26449,48 @@
   function hideAllOverlays() {
     hideUiTooltip();
     closeItemsModal();
+    clientLocalPauseOpen = false;
+    touchMapOpen = false;
+    document.getElementById("minimap")?.classList.remove("active-map");
     document.getElementById("start-screen").classList.add("hidden");
     document.getElementById("pause-screen").classList.add("hidden");
     document.getElementById("client-pause-screen")?.classList.add("hidden");
+    document.getElementById("controls-screen")?.classList.add("hidden");
     document.getElementById("death-screen").classList.add("hidden");
     document.getElementById("victory-screen").classList.add("hidden");
-    document.getElementById("mp-screen").classList.add("hidden");
-    document.getElementById("trials-screen")?.classList.add("hidden");
     document.getElementById("skill-points-pill")?.classList.add("hidden");
   }
 
   function openMainMenu() {
     net.disconnect();
     gameState = STATE.MENU;
-    buildCharacterSelector();
-    renderMenuEndings();
-    syncTrialsMenuBadge();
+    syncMenuBodyClass();
     hideAllOverlays();
     document.getElementById("start-screen").classList.remove("hidden");
+    syncTrialsMenuBadge();
+    syncAchievementsMenuBadge();
+    switchMenuTab("play");
+    music.setDuck(1.0);
+    music.play("menu");
   }
 
   function startNewRun() {
     if (document.activeElement) document.activeElement.blur();
-    ensureAudio();
+    ensureAudio(true);
     hideAllOverlays();
+    music.setDuck(1.0);
     window.game = new Game(selectedCharId);
     gameState = STATE.PLAYING;
+    syncMenuBodyClass();
+    music.play("floor_0");
   }
 
   function startOnlineGame(role, roster, mySlot = 0) {
     if (document.activeElement) document.activeElement.blur();
-    ensureAudio();
+    ensureAudio(true);
     hideAllOverlays();
+    document.body.classList.remove("in-menu");
+    music.setDuck(1.0);
     const hostEntry = (roster || []).find((r) => r.slot === 0);
     const myEntry = (roster || []).find((r) => r.slot === mySlot);
     const hostCharId = hostEntry ? hostEntry.charId : selectedCharId;
@@ -24424,12 +26502,14 @@
       mySlot,
     });
     gameState = STATE.PLAYING;
+    music.play("floor_0");
   }
 
-  document.getElementById("btn-open-mp").addEventListener("click", () => {
-    hideUiTooltip();
-    document.getElementById("start-screen").classList.add("hidden");
-    document.getElementById("mp-screen").classList.remove("hidden");
+  document.querySelectorAll(".menu-nav-btn[data-menu-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sfx.coin();
+      switchMenuTab(btn.dataset.menuTab);
+    });
   });
 
   function buildLobbyHeroPicker() {
@@ -24441,29 +26521,41 @@
       btn.type = "button";
       btn.className = "mp-lobby-char-btn";
       btn.dataset.id = ch.id;
-      btn.dataset.tipTitle = `${ch.name} • ${ch.tag}`;
-      btn.dataset.tip = ch.desc;
+      btn.dataset.tipMode = "hero";
+      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
-      c.width = 32;
-      c.height = 32;
+      c.width = 34;
+      c.height = 34;
       const cCtx = c.getContext("2d");
       cCtx.save();
-      cCtx.translate(16, 17);
-      drawHeroSprite(cCtx, ch.id, 10, !!ch.flying);
+      cCtx.translate(17, 18);
+      drawHeroSprite(cCtx, ch.id, 11, !!ch.flying);
       cCtx.restore();
 
       const lbl = document.createElement("span");
       lbl.className = "mp-lobby-char-name";
       lbl.textContent = ch.name;
 
-      btn.append(c, lbl);
+      const cls = document.createElement("span");
+      cls.className = "mp-lobby-char-role";
+      cls.textContent = ch.roleClass || ch.tag;
+
+      btn.append(c, lbl, cls);
       btn.addEventListener("click", () => {
+        const vp = document.getElementById("mp-lobby-viewport");
+        if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) return;
         sfx.coin();
         net.setLobbyHero(ch.id);
       });
       wrap.appendChild(btn);
     });
+    attachHeroSlider(
+      "mp-lobby-viewport",
+      "btn-mp-lobby-prev",
+      "btn-mp-lobby-next",
+      "mp-lobby-dots",
+    );
   }
 
   document
@@ -24475,10 +26567,8 @@
 
   document
     .getElementById("btn-mp-close")
-    .addEventListener("click", () => {
+    ?.addEventListener("click", () => {
       net.disconnect();
-      document.getElementById("mp-screen").classList.add("hidden");
-      document.getElementById("start-screen").classList.remove("hidden");
     });
 
   document.getElementById("btn-mp-host").addEventListener("click", () => {
@@ -24504,14 +26594,18 @@
   document
     .getElementById("btn-restart")
     .addEventListener("click", startNewRun);
+
   function buildVictoryHeroPicker() {
-    const wrap = document.getElementById("mp-victory-chars");
+    const wrap = document.getElementById("mp-victory-chars-track");
     if (!wrap) return;
     wrap.innerHTML = "";
     CHARACTERS.filter((ch) => isCharUnlocked(ch.id)).forEach((ch) => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "mp-mini-char";
       btn.dataset.id = ch.id;
+      btn.dataset.tipMode = "hero";
+      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
       c.width = 34;
@@ -24523,16 +26617,24 @@
       cCtx.restore();
 
       const info = document.createElement("div");
-      info.innerHTML = `<div style="font-weight:800;font-size:0.84rem;">${ch.name}</div><div style="font-size:0.7rem;color:#c8b6a6;">${ch.tag}</div>`;
+      info.innerHTML = `<div style="font-weight:800;font-size:0.82rem;">${ch.name}</div><div style="font-size:0.68rem;color:#c8b6a6;">${ch.roleClass || ch.tag}</div>`;
 
       btn.append(c, info);
       btn.addEventListener("click", () => {
+        const vp = document.getElementById("mp-victory-viewport");
+        if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) return;
         sfx.coin();
         net.setVictoryHero(ch.id);
-        wrap.classList.add("hidden");
+        document.getElementById("mp-victory-chars")?.classList.add("hidden");
       });
       wrap.appendChild(btn);
     });
+    attachHeroSlider(
+      "mp-victory-viewport",
+      "btn-mp-victory-prev",
+      "btn-mp-victory-next",
+      "mp-victory-dots",
+    );
   }
 
   document.getElementById("btn-mp-mode-new")?.addEventListener("click", () => {
@@ -24555,10 +26657,12 @@
     .getElementById("btn-mp-victory-change-hero")
     ?.addEventListener("click", () => {
       const wrap = document.getElementById("mp-victory-chars");
+      const track = document.getElementById("mp-victory-chars-track");
       if (!wrap) return;
-      if (!wrap.children.length) buildVictoryHeroPicker();
+      if (track && !track.children.length) buildVictoryHeroPicker();
       wrap.classList.toggle("hidden");
       net.renderVictoryUI();
+      requestAnimationFrame(() => heroSliderRegistry.get("mp-victory-viewport")?.refresh());
     });
 
   const btnVoiceEl = document.getElementById("btn-voice");
@@ -24632,7 +26736,21 @@
     closeItemsModal();
   });
 
-  // Вкладки настроек («Настройки» / «Управление») и параметры FPS / звука
+  // Пагинация инвентаря в окне паузы
+  document.getElementById("btn-pause-inv-prev")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    hideUiTooltip();
+    pauseInvPage = Math.max(0, pauseInvPage - 1);
+    renderPauseInventory();
+  });
+  document.getElementById("btn-pause-inv-next")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    hideUiTooltip();
+    pauseInvPage++;
+    renderPauseInventory();
+  });
+
+  // Вкладки настроек («Настройки» / «Управление») и параметры FPS / звука / музыки
   document.getElementById("tab-btn-general")?.addEventListener("click", () => {
     switchSettingsTab("general");
   });
@@ -24660,6 +26778,18 @@
   document.getElementById("opt-sfx-enabled")?.addEventListener("change", (ev) => {
     const shouldMute = !ev.target.checked;
     if (muted !== shouldMute) toggleMute();
+  });
+  document.getElementById("opt-music-volume")?.addEventListener("input", (ev) => {
+    gameSettings.musicVolume = clamp(Math.round(Number(ev.target.value) || 0), 0, 100);
+    saveGameSettings();
+    syncAudioSettingsUI();
+    music.unlock();
+  });
+  document.getElementById("opt-music-enabled")?.addEventListener("change", (ev) => {
+    gameSettings.musicEnabled = !!ev.target.checked;
+    saveGameSettings();
+    syncAudioSettingsUI();
+    if (gameSettings.musicEnabled) music.unlock();
   });
   document.getElementById("items-modal")?.addEventListener("click", (ev) => {
     if (ev.target && ev.target.id === "items-modal") {
@@ -24690,10 +26820,18 @@
   });
   document.getElementById("btn-pause").addEventListener("click", () => {
     if (gameState === STATE.PLAYING) {
-      if (window.game && window.game.netRole === "client") return;
-      setGamePaused(true, "Хост");
+      if (window.game && window.game.netRole === "client") {
+        toggleClientLocalPause();
+      } else {
+        setGamePaused(true, "Хост");
+      }
     }
   });
+  document
+    .getElementById("btn-client-pause-items")
+    ?.addEventListener("click", () => {
+      openItemsModal();
+    });
   document
     .getElementById("btn-client-pause-controls")
     ?.addEventListener("click", () => {
@@ -24703,9 +26841,6 @@
   document
     .getElementById("btn-client-pause-menu")
     ?.addEventListener("click", openMainMenu);
-  document
-    .getElementById("btn-menu-open")
-    .addEventListener("click", openMainMenu);
   document
     .getElementById("btn-pause-menu")
     .addEventListener("click", openMainMenu);
@@ -24718,6 +26853,9 @@
   document
     .getElementById("btn-mute")
     .addEventListener("click", toggleMute);
+  document
+    .getElementById("btn-menu-mute")
+    ?.addEventListener("click", toggleMute);
 
   function toggleTouchMap(ev) {
     if (ev) {
@@ -24726,16 +26864,23 @@
     }
     if (gameState !== STATE.PLAYING) return;
     touchMapOpen = !touchMapOpen;
-    const mapBtn = document.getElementById("btn-map");
-    if (mapBtn) mapBtn.classList.toggle("active-map", touchMapOpen);
+    miniCanvas?.classList.toggle("active-map", touchMapOpen);
   }
 
-  document.getElementById("btn-map")?.addEventListener("click", toggleTouchMap);
+  // Открытие карты этажа по клику/тапу прямо по мини-карте (а также удержанием Tab)
+  if (miniCanvas) {
+    miniCanvas.addEventListener("click", (ev) => {
+      hideUiTooltip();
+      toggleTouchMap(ev);
+    });
+    miniCanvas.addEventListener("keydown", (ev) => {
+      if (ev.code === "Enter" || ev.code === "Space") {
+        toggleTouchMap(ev);
+      }
+    });
+  }
 
-  // Кнопки настройки управления
-  document
-    .getElementById("btn-open-controls")
-    .addEventListener("click", () => openControlsModal(STATE.MENU));
+  // Кнопки настройки управления (из паузы)
   document
     .getElementById("btn-pause-controls")
     .addEventListener("click", () => openControlsModal(STATE.PAUSED));
@@ -24831,6 +26976,7 @@
   let fpsFrameCount = 0;
   let fpsLastReport = 0;
   let lastRenderedState = "";
+  let lastMenuRenderTs = 0;
   let lastFadeActive = false;
   let lastPauseSec = -1;
   const cachedHudRects = { hudBottom: 42, hudRight: 0, fpsBottom: 0 };
@@ -24916,8 +27062,25 @@
         window.game.update(dt);
         window.game.render();
         lastRenderedState = STATE.PLAYING;
+      } else if (gameState === STATE.MENU && window.renderer3d && !portraitHold) {
+        // Живая 3D-сцена подземелья с выбранным героем на фоне меню (30 FPS на телефонах)
+        const minMenuGap = isMobileLayout() ? 33 : 16;
+        if (timestamp - lastMenuRenderTs >= minMenuGap) {
+          lastMenuRenderTs = timestamp;
+          window.renderer3d.renderMenuBackdrop(selectedCharId, activeMenuTab);
+        }
+        lastRenderedState = STATE.MENU;
+      } else if (
+        (gameState === STATE.DEAD || gameState === STATE.VICTORY) &&
+        (window.game.endAnimTimer || 0) > 0 &&
+        !portraitHold
+      ) {
+        // Плавно доигрываем 3D-анимацию смерти/победы, после чего замираем без нагрузки на GPU
+        window.game.updateEndAnimation(dt);
+        window.game.render();
+        lastRenderedState = gameState;
       } else if (gameState !== STATE.MENU && lastRenderedState !== gameState) {
-        // В паузе/смерти/победе рендерим кадр один раз и не грузим GPU впустую
+        // В паузе/после окончания финальной анимации рендерим кадр один раз и не грузим GPU впустую
         window.game.render();
         lastRenderedState = gameState;
       }
@@ -25062,10 +27225,10 @@
         <div class="ui-tip-grid">
           <span class="ui-tip-kbd">Левый стик</span><span class="ui-tip-desc">Движение</span>
           <span class="ui-tip-kbd">Правый стик</span><span class="ui-tip-desc">Стрельба (4 стороны)</span>
-          <span class="ui-tip-kbd">Кнопки у стиков</span><span class="ui-tip-desc">Навыки, перекат, бомба, эстус</span>
-          <span class="ui-tip-kbd">Кнопка +</span><span class="ui-tip-desc">Прокачка навыка на уровне</span>
+          <span class="ui-tip-kbd">Мини-карта</span><span class="ui-tip-desc">Открыть карту этажа</span>
+          <span class="ui-tip-kbd">Пауза</span><span class="ui-tip-desc">Инвентарь, настройки, выход</span>
         </div>
-        <div class="ui-tip-note">Нажмите на концовку, героя или ресурс в HUD, чтобы посмотреть подсказку.</div>
+        <div class="ui-tip-note">Свайпайте слайдер героев влево и вправо, чтобы выбрать персонажа.</div>
       `;
     }
     const mv = `${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}`;
@@ -25079,8 +27242,8 @@
         <span class="ui-tip-kbd">${formatKeyCode(keybinds.roll)}</span><span class="ui-tip-desc">Перекат (неуязвимость)</span>
         <span class="ui-tip-kbd">${formatKeyCode(keybinds.estus)} / ${formatKeyCode(keybinds.bomb)} / ${formatKeyCode(keybinds.usable)}</span><span class="ui-tip-desc">Эстус / Бомба / Карман</span>
         <span class="ui-tip-kbd">${abs}</span><span class="ui-tip-desc">Навыки и прокачка</span>
-        <span class="ui-tip-kbd">${formatKeyCode(keybinds.reroll)} / ${formatKeyCode(keybinds.map)}</span><span class="ui-tip-desc">Реролл в магазине / Карта</span>
-        <span class="ui-tip-kbd">${formatKeyCode(keybinds.restart)} (удерж.)</span><span class="ui-tip-desc">Быстрый рестарт забега</span>
+        <span class="ui-tip-kbd">${formatKeyCode(keybinds.map)} / Клик мини-карты</span><span class="ui-tip-desc">Карта этажа</span>
+        <span class="ui-tip-kbd">Esc</span><span class="ui-tip-desc">Пауза, инвентарь и меню</span>
       </div>
       <div class="ui-tip-note">На новом уровне нажмите <b>+</b> или <b>${abs}</b> для прокачки навыка.</div>
     `;
@@ -25141,8 +27304,14 @@
       uiTipTarget.classList.remove("tip-active");
     }
 
+    tip.classList.remove("ui-tooltip-wide");
     if (targetEl.dataset.tipMode === "controls") {
       tip.innerHTML = buildControlsTooltipHtml();
+    } else if (targetEl.dataset.tipMode === "hero") {
+      const ch = CHARACTERS.find((c) => c.id === targetEl.dataset.heroId);
+      if (!ch) return;
+      tip.classList.add("ui-tooltip-wide");
+      tip.innerHTML = buildHeroDetailHtml(ch);
     } else if (targetEl.dataset.tipMode === "pacts") {
       const activeSet =
         window.game && window.game.activePacts
@@ -25186,13 +27355,12 @@
     uiTipTarget = null;
     uiTipPinned = false;
     if (tip) {
-      tip.classList.remove("visible");
+      tip.classList.remove("visible", "ui-tooltip-wide");
       tip.classList.add("hidden");
     }
   }
 
   function initTooltips() {
-    // Преобразуем оставшиеся статические HTML-атрибуты title в data-tip (чтобы не было двойной нативной подсказки)
     document.querySelectorAll("[title]").forEach((el) => {
       const t = el.getAttribute("title");
       if (t) {
@@ -25201,7 +27369,6 @@
       }
     });
 
-    // На ПК: мгновенная подсказка при наведении мышью
     document.addEventListener("pointerover", (ev) => {
       if (ev.pointerType === "touch") return;
       const el = getTooltipTrigger(ev.target);
@@ -25225,7 +27392,6 @@
       }
     });
 
-    // На телефонах (и при клике по элементам с data-tip-tap): открытие/закрытие по нажатию
     document.addEventListener("click", (ev) => {
       const tapEl = ev.target && ev.target.closest ? ev.target.closest("[data-tip-tap='1']") : null;
       if (tapEl) {
@@ -25238,7 +27404,6 @@
         return;
       }
 
-      // На телефоне клик по .char-card обрабатывается отдельно (выбирает героя и показывает его карточку-подсказку)
       if (isMobileLayout() && ev.target && ev.target.closest && ev.target.closest(".char-card")) {
         return;
       }
@@ -25250,10 +27415,8 @@
   }
 
   // ====================================================================
-  // ЗАЛ ИСПЫТАНИЙ: ПЕЧАТИ ТЬМЫ И ПОДВИГИ (БЕЗ КАЗУАЛЬНЫХ БАФФОВ)
+  // ЗАЛ ИСПЫТАНИЙ (ПЕЧАТИ ТЬМЫ) И ОТДЕЛЬНЫЙ ЭКРАН ДОСТИЖЕНИЙ + КОНЦОВОК
   // ====================================================================
-  let activeTrialsTab = "pacts";
-
   function syncTrialsMenuBadge() {
     const heat = getHeatLevel();
     const pill = document.getElementById("menu-heat-pill");
@@ -25267,9 +27430,19 @@
     if (badgeEl) badgeEl.classList.toggle("active", heat > 0);
   }
 
+  function syncAchievementsMenuBadge() {
+    const doneCount = trialsProfile.feats ? trialsProfile.feats.length : 0;
+    const totalCount = FEATS_DB.length;
+    const pill = document.getElementById("menu-ach-pill");
+    if (pill) pill.textContent = `${doneCount}/${totalCount}`;
+    const val = document.getElementById("ach-progress-val");
+    if (val) val.textContent = `${doneCount} / ${totalCount}`;
+    const endsCount = document.getElementById("ach-endings-count");
+    if (endsCount) endsCount.textContent = `${getUnlockedEndings().length}/4`;
+  }
+
   function renderTrialsModal() {
     syncTrialsMenuBadge();
-
     const pactsGrid = document.getElementById("trials-pacts-grid");
     if (pactsGrid) {
       pactsGrid.innerHTML = "";
@@ -25293,17 +27466,40 @@
         pactsGrid.appendChild(btn);
       });
     }
+    const clearBtn = document.getElementById("btn-trials-clear-pacts");
+    if (clearBtn) {
+      clearBtn.disabled = getHeatLevel() === 0;
+    }
+  }
+
+  function openTrialsModal() {
+    switchMenuTab("trials");
+  }
+
+  function closeTrialsModal() {
+    switchMenuTab("play");
+  }
+
+  let activeAchTab = "feats";
+
+  function renderAchievementsModal() {
+    syncAchievementsMenuBadge();
+    const unlockedEnds = getUnlockedEndings();
 
     const recEl = document.getElementById("trials-records-strip");
     if (recEl) {
-      const itemsFound = trialsProfile.discoveredItems.length;
-      const synsFound = trialsProfile.discoveredSynergies.length;
-      const endsFound = getUnlockedEndings().length;
+      const validSynSet = new Set(SYNERGIES_DB.map((s) => s.id));
+      const itemsFound = trialsProfile.discoveredItems.filter((id) =>
+        ITEMS_BY_ID.has(id),
+      ).length;
+      const synsFound = trialsProfile.discoveredSynergies.filter((id) =>
+        validSynSet.has(id),
+      ).length;
       const recs = [
         [`${trialsProfile.bestFloor || 1} / ${FLOOR_THEMES.length}`, "Лучший этаж"],
         [`${itemsFound} / ${ITEMS_DB.length}`, "Предметы"],
         [`${synsFound} / ${SYNERGIES_DB.length}`, "Синергии"],
-        [`${endsFound} / 4`, "Концовки"],
+        [`${unlockedEnds.length} / 4`, "Концовки"],
         [`${trialsProfile.bestHeatWin || 0}`, "Макс. Печать"],
       ];
       recEl.innerHTML = recs
@@ -25334,59 +27530,65 @@
       });
     }
 
-    const clearBtn = document.getElementById("btn-trials-clear-pacts");
-    if (clearBtn) {
-      clearBtn.classList.toggle("hidden", activeTrialsTab !== "pacts");
-      clearBtn.disabled = getHeatLevel() === 0;
+    const endsGrid = document.getElementById("ach-endings-grid");
+    if (endsGrid) {
+      endsGrid.innerHTML = "";
+      Object.entries(ENDINGS).forEach(([key, info]) => {
+        const ok = unlockedEnds.includes(key);
+        const card = document.createElement("div");
+        card.className = "ending-ach-card" + (ok ? " unlocked" : "");
+        card.style.setProperty("--end-col", info.portalColor || "#f5c451");
+        card.innerHTML =
+          `<div class="ending-ach-head">` +
+            `<span class="ending-ach-badge">${escapeTipText(info.badge)}</span>` +
+            `<span class="ending-ach-status">${ok ? "Открыта" : "Закрыта"}</span>` +
+          `</div>` +
+          `<div class="ending-ach-title">${escapeTipText(ok ? info.title : info.bossName)}</div>` +
+          `<div class="ending-ach-boss">Босс: ${escapeTipText(info.bossName)}</div>` +
+          `<div class="ending-ach-desc">${escapeTipText(
+            ok
+              ? info.desc
+              : `Пройдите 8-й этаж и войдите в портал к боссу «${info.bossName}».`,
+          )}</div>`;
+        endsGrid.appendChild(card);
+      });
     }
   }
 
-  function switchTrialsTab(tab) {
-    activeTrialsTab = tab === "feats" ? "feats" : "pacts";
-    const isFeats = activeTrialsTab === "feats";
+  function switchAchievementsTab(tab) {
+    activeAchTab = tab === "endings" ? "endings" : "feats";
+    const isEnd = activeAchTab === "endings";
     hideUiTooltip();
     document
-      .getElementById("trials-tab-pacts")
-      ?.classList.toggle("active", !isFeats);
+      .getElementById("ach-tab-feats")
+      ?.classList.toggle("active", !isEnd);
     document
-      .getElementById("trials-tab-feats")
-      ?.classList.toggle("active", isFeats);
+      .getElementById("ach-tab-endings")
+      ?.classList.toggle("active", isEnd);
     document
-      .getElementById("trials-panel-pacts")
-      ?.classList.toggle("hidden", isFeats);
+      .getElementById("ach-tab-feats")
+      ?.setAttribute("aria-selected", String(!isEnd));
     document
-      .getElementById("trials-panel-feats")
-      ?.classList.toggle("hidden", !isFeats);
-    renderTrialsModal();
+      .getElementById("ach-tab-endings")
+      ?.setAttribute("aria-selected", String(isEnd));
+    document
+      .getElementById("ach-panel-feats")
+      ?.classList.toggle("hidden", isEnd);
+    document
+      .getElementById("ach-panel-endings")
+      ?.classList.toggle("hidden", !isEnd);
+    renderAchievementsModal();
   }
 
-  function openTrialsModal() {
-    hideUiTooltip();
-    document.getElementById("start-screen")?.classList.add("hidden");
-    document.getElementById("trials-screen")?.classList.remove("hidden");
-    switchTrialsTab("pacts");
+  function openAchievementsModal(tab = "feats") {
+    switchMenuTab("achievements");
+    switchAchievementsTab(tab);
   }
 
-  function closeTrialsModal() {
-    hideUiTooltip();
-    document.getElementById("trials-screen")?.classList.add("hidden");
-    buildCharacterSelector();
-    syncTrialsMenuBadge();
-    document.getElementById("start-screen")?.classList.remove("hidden");
+  function closeAchievementsModal() {
+    switchMenuTab("play");
   }
 
-  document
-    .getElementById("btn-open-trials")
-    ?.addEventListener("click", () => {
-      sfx.coin();
-      openTrialsModal();
-    });
-  document
-    .getElementById("trials-tab-pacts")
-    ?.addEventListener("click", () => switchTrialsTab("pacts"));
-  document
-    .getElementById("trials-tab-feats")
-    ?.addEventListener("click", () => switchTrialsTab("feats"));
   document
     .getElementById("btn-trials-clear-pacts")
     ?.addEventListener("click", () => {
@@ -25396,18 +27598,25 @@
       renderTrialsModal();
     });
   document
-    .getElementById("btn-trials-close")
-    ?.addEventListener("click", closeTrialsModal);
+    .getElementById("ach-tab-feats")
+    ?.addEventListener("click", () => switchAchievementsTab("feats"));
+  document
+    .getElementById("ach-tab-endings")
+    ?.addEventListener("click", () => switchAchievementsTab("endings"));
 
   function handleViewportChange() {
     hideUiTooltip();
     syncMobileLayout();
     syncFpsPosition();
+    refreshAllHeroSliders();
     if (isMobileLayout() && activeSettingsTab === "controls") {
       switchSettingsTab("general");
     }
     if (touchItemsOpen) {
       renderItemsModalPage();
+    }
+    if (gameState === STATE.PAUSED || clientLocalPauseOpen) {
+      renderPauseInventory();
     }
     if (window.renderer3d) {
       window.renderer3d.resize();
@@ -25424,12 +27633,18 @@
     updateAbilityKeyLabels();
     syncGameSettingsUI();
     voice.syncSettingsUI();
-    renderMenuEndings();
     syncTrialsMenuBadge();
+    syncAchievementsMenuBadge();
+    renderAchievementsModal();
     initTooltips();
     syncMobileLayout();
     syncFpsPosition();
+    music.play("menu");
     window.game = new Game(selectedCharId);
+    const startEl = document.getElementById("start-screen");
+    if (startEl) startEl.dataset.activeTab = "play";
+    syncMenuBodyClass();
+    syncMenuHeroCaption(selectedCharId);
     lastTime = performance.now();
     requestAnimationFrame(gameLoop);
   };

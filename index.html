@@ -156,7 +156,7 @@
             <div id="hud-floor-name">Подвал I</div>
             <div id="hud-buffs"></div>
           </div>
-          <canvas id="minimap" width="102" height="68"></canvas>
+          <canvas id="minimap" width="102" height="68" role="button" tabindex="0" aria-label="Карта этажа" data-tip="Карта этажа — нажмите на мини-карту или удерживайте Tab"></canvas>
         </div>
       </div>
 
@@ -327,7 +327,6 @@
         </div>
 
         <div class="controls-mini">
-          <button class="mini-btn" id="btn-menu-open" title="Главное меню">Меню</button>
           <button
             class="mini-btn icon-btn hidden"
             id="btn-voice"
@@ -354,23 +353,12 @@
           <button
             class="mini-btn icon-btn"
             id="btn-pause"
-            title="Пауза"
+            title="Пауза и инвентарь (Esc)"
             aria-label="Пауза"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <rect x="6" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6"/>
               <rect x="14" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6"/>
-            </svg>
-          </button>
-          <button
-            class="mini-btn icon-btn"
-            id="btn-map"
-            title="Карта этажа (Tab)"
-            aria-label="Карта этажа"
-          >
-            <svg class="svg-icon" viewBox="0 0 24 24">
-              <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" fill="none" stroke="#ffd166" stroke-width="1.8" stroke-linejoin="round"/>
-              <path d="M9 4v14M15 6v14" stroke="#f3e7d6" stroke-width="1.4"/>
             </svg>
           </button>
           <button
@@ -401,161 +389,451 @@
       </div>
     </div>
 
-    <!-- Главное меню и выбор персонажа -->
-    <div id="start-screen" class="overlay">
-      <div class="parchment menu-wide">
-        <button
-          type="button"
-          id="btn-menu-help"
-          class="menu-help-btn"
-          aria-label="Подсказка по управлению"
-          data-tip-mode="controls"
-          data-tip-tap="1"
-        >
-          ?
-        </button>
-        <h1>Подземелье Слёз</h1>
-        <div class="subtitle">Выберите героя</div>
+    <!-- Главное меню: единая чистая страница без попапов и лишних украшательств -->
+    <div id="start-screen" class="overlay menu-page">
+      <div class="menu-stage">
+        <header class="menu-header">
+          <div class="menu-brand">
+            <h1>Подземелье Слёз</h1>
+          </div>
 
-        <div class="char-grid" id="char-grid"></div>
+          <nav class="menu-nav" aria-label="Разделы меню">
+            <button type="button" class="menu-nav-btn active" id="nav-tab-play" data-menu-tab="play">
+              Игра
+            </button>
+            <button type="button" class="menu-nav-btn" id="nav-tab-mp" data-menu-tab="mp">
+              Сетевая
+            </button>
+            <button type="button" class="menu-nav-btn" id="nav-tab-trials" data-menu-tab="trials">
+              Испытания <span id="menu-heat-pill" class="heat-pill hidden">0</span>
+            </button>
+            <button type="button" class="menu-nav-btn" id="nav-tab-achievements" data-menu-tab="achievements">
+              Достижения <span id="menu-ach-pill" class="ach-pill">0/10</span>
+            </button>
+            <button type="button" class="menu-nav-btn" id="nav-tab-settings" data-menu-tab="settings">
+              Настройки
+            </button>
+          </nav>
 
-        <div class="menu-endings-bar">
-          <div class="menu-endings-head">
-            <span class="menu-endings-label">Концовки</span>
+          <div class="menu-top-actions">
             <button
               type="button"
-              id="btn-endings-help"
-              class="hint-dot-btn"
-              aria-label="Как открыть концовки"
-              data-tip-title="Концовки"
-              data-tip="После 8-го этажа открываются порталы к финальным боссам. Победите любого, чтобы открыть концовку."
+              id="btn-menu-mute"
+              class="menu-top-icon-btn"
+              aria-label="Переключить звук"
+              data-tip="Звук и музыка (M)"
+            >
+              <svg class="svg-icon" viewBox="0 0 24 24">
+                <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6"/>
+                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="btn-menu-help"
+              class="menu-help-btn"
+              aria-label="Подсказка по управлению"
+              data-tip-mode="controls"
               data-tip-tap="1"
             >
               ?
             </button>
           </div>
-          <div class="endings-chips" id="menu-endings-chips"></div>
-        </div>
+        </header>
 
-        <button id="btn-start" class="btn">Начать забег</button>
-        <button
-          id="btn-open-trials"
-          class="btn btn-secondary btn-meta-entry"
-          data-tip-title="Зал Испытаний"
-          data-tip="Печати Тьмы (повышенная сложность), рекорды и подвиги для открытия новых героев."
-        >
-          Испытания <span id="menu-heat-pill" class="heat-pill hidden">0</span>
-        </button>
-        <button id="btn-open-mp" class="btn btn-secondary">
-          Сетевая игра
-        </button>
-        <button id="btn-open-controls" class="btn btn-secondary">
-          Настройки
-        </button>
+        <main class="menu-body">
+          <!-- Вкладка 1: Выбор героя и старт -->
+          <section class="menu-view" id="menu-view-play">
+            <div class="menu-hero-stage" aria-hidden="true">
+              <div class="menu-hero-caption" id="menu-hero-caption">
+                <div class="menu-hero-caption-row">
+                  <span class="menu-hero-caption-name" id="menu-caption-name">Сольвер</span>
+                  <span class="menu-hero-caption-role" id="menu-caption-role">Универсал</span>
+                </div>
+                <div class="menu-hero-caption-desc" id="menu-caption-desc"></div>
+              </div>
+            </div>
+
+            <div class="menu-play-wrap">
+              <div class="menu-section-head">
+                <span class="menu-section-title">Выберите героя</span>
+                <span class="menu-section-hint" id="menu-hero-count">8 из 8</span>
+              </div>
+
+              <div class="hero-slider-wrap" id="menu-hero-slider">
+                <button
+                  type="button"
+                  class="hero-slider-arrow prev"
+                  id="btn-hero-prev"
+                  aria-label="Предыдущие герои"
+                >
+                  ‹
+                </button>
+                <div class="hero-slider-viewport" id="char-slider-viewport">
+                  <div class="char-grid hero-slider-track" id="char-grid"></div>
+                </div>
+                <button
+                  type="button"
+                  class="hero-slider-arrow next"
+                  id="btn-hero-next"
+                  aria-label="Следующие герои"
+                >
+                  ›
+                </button>
+              </div>
+              <div class="hero-slider-dots" id="hero-slider-dots"></div>
+
+              <div class="menu-play-footer">
+                <button id="btn-start" class="btn btn-start-primary">
+                  Начать забег
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Вкладка 2: Сетевая игра (внутри меню) -->
+          <section class="menu-view hidden" id="menu-view-mp">
+            <div class="menu-panel-inner mp-inline-wrap" id="mp-screen">
+              <div class="menu-subhead-row">
+                <div>
+                  <h2 class="menu-view-title">Сетевая игра</h2>
+                  <div class="subtitle" id="mp-subtitle">Кооператив до 4 игроков</div>
+                </div>
+                <button id="btn-mp-close" class="btn btn-secondary btn-inline-sm hidden">
+                  Покинуть комнату
+                </button>
+              </div>
+
+              <div class="mp-inline-cols">
+                <div id="mp-host-box" class="mp-box">
+                  <div class="mp-box-title" id="mp-host-title">Новая комната</div>
+                  <div id="mp-code-row" class="mp-code-row hidden">
+                    <div id="mp-room-code" class="mp-code"></div>
+                    <button id="btn-mp-copy" class="btn btn-secondary mp-copy-btn hidden">
+                      Копировать
+                    </button>
+                  </div>
+                  <button id="btn-mp-host" class="btn">Создать комнату</button>
+                </div>
+
+                <div id="mp-join-box" class="mp-box">
+                  <div class="mp-box-title">Подключиться к комнате</div>
+                  <input
+                    id="mp-room-input"
+                    class="mp-input"
+                    placeholder="Код комнаты (TEARS-4821)"
+                    maxlength="24"
+                  />
+                  <button id="btn-mp-join" class="btn btn-secondary">
+                    Подключиться
+                  </button>
+                </div>
+              </div>
+
+              <div id="mp-lobby-wrap" class="mp-box hidden">
+                <div class="mp-lobby-head">
+                  <span class="mp-box-title">
+                    Игроки (<span id="mp-lobby-count">1</span>/4)
+                  </span>
+                  <span id="mp-lobby-room-tag" class="mp-lobby-room-tag"></span>
+                </div>
+                <div id="mp-lobby-list" class="mp-lobby-list"></div>
+
+                <div class="mp-lobby-hero-section">
+                  <div class="mp-lobby-hero-head">Персонаж</div>
+                  <div class="hero-slider-wrap compact" id="mp-lobby-slider">
+                    <button type="button" class="hero-slider-arrow prev" id="btn-mp-lobby-prev" aria-label="Назад">‹</button>
+                    <div class="hero-slider-viewport" id="mp-lobby-viewport">
+                      <div id="mp-lobby-chars" class="mp-lobby-chars hero-slider-track"></div>
+                    </div>
+                    <button type="button" class="hero-slider-arrow next" id="btn-mp-lobby-next" aria-label="Вперёд">›</button>
+                  </div>
+                  <div class="hero-slider-dots compact" id="mp-lobby-dots"></div>
+                </div>
+
+                <div class="mp-voice-row-compact">
+                  <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
+                    Микрофон: выкл.
+                  </button>
+                  <div class="mp-voice-bar">
+                    <label class="voice-vol-inline" for="mp-voice-volume">
+                      <span>Громкость:</span>
+                      <input
+                        type="range"
+                        id="mp-voice-volume"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="100"
+                      />
+                      <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
+                    </label>
+                    <label class="voice-ptt-inline" for="mp-voice-ptt">
+                      <input type="checkbox" id="mp-voice-ptt" />
+                      <span id="mp-voice-ptt-label">PTT [V]</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="mp-lobby-actions">
+                  <button id="btn-mp-lobby-ready" class="btn btn-ready">
+                    Готов
+                  </button>
+                </div>
+              </div>
+
+              <div id="mp-status"></div>
+            </div>
+          </section>
+
+          <!-- Вкладка 3: Испытания / Печати Тьмы (внутри меню) -->
+          <section class="menu-view hidden" id="menu-view-trials">
+            <div class="menu-panel-inner" id="trials-screen">
+              <div class="menu-subhead-row">
+                <div>
+                  <h2 class="menu-view-title">Печати Тьмы</h2>
+                  <div class="subtitle">Усложняют забег ради рекордов и подвигов</div>
+                </div>
+                <div class="trials-head-right">
+                  <span id="trials-heat-badge" class="trials-heat-badge">
+                    Уровень: <b id="trials-heat-val">0</b>
+                  </span>
+                  <button id="btn-trials-clear-pacts" class="btn btn-secondary btn-inline-sm">
+                    Снять все
+                  </button>
+                </div>
+              </div>
+
+              <div class="trials-pacts-grid" id="trials-pacts-grid"></div>
+            </div>
+          </section>
+
+          <!-- Вкладка 4: Достижения и Концовки (внутри меню) -->
+          <section class="menu-view hidden" id="menu-view-achievements">
+            <div class="menu-panel-inner" id="achievements-screen">
+              <div class="menu-subhead-row">
+                <div class="ach-head-left">
+                  <h2 class="menu-view-title">Достижения</h2>
+                  <span id="ach-progress-badge" class="trials-heat-badge ach-badge">
+                    <b id="ach-progress-val">0 / 10</b>
+                  </span>
+                </div>
+
+                <div class="settings-tabs ach-subtabs" role="tablist">
+                  <button
+                    class="settings-tab-btn active"
+                    id="ach-tab-feats"
+                    data-ach-tab="feats"
+                    role="tab"
+                    aria-selected="true"
+                  >
+                    Подвиги
+                  </button>
+                  <button
+                    class="settings-tab-btn"
+                    id="ach-tab-endings"
+                    data-ach-tab="endings"
+                    role="tab"
+                    aria-selected="false"
+                  >
+                    Концовки (<span id="ach-endings-count">0/4</span>)
+                  </button>
+                </div>
+              </div>
+
+              <div id="ach-panel-feats" class="trials-tab-panel">
+                <div class="trials-records-strip" id="trials-records-strip"></div>
+                <div class="trials-feats-grid" id="trials-feats-grid"></div>
+              </div>
+
+              <div id="ach-panel-endings" class="trials-tab-panel hidden">
+                <div class="endings-grid" id="ach-endings-grid"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Вкладка 5: Настройки (внутри меню; во время паузы переносится в модал паузы) -->
+          <section class="menu-view hidden" id="menu-view-settings">
+            <div class="menu-panel-inner" id="menu-settings-mount">
+              <div id="settings-body" class="settings-body-wrap">
+                <div class="menu-subhead-row">
+                  <h2 class="menu-view-title">Настройки</h2>
+                  <div class="settings-tabs settings-inline-tabs" role="tablist">
+                    <button
+                      class="settings-tab-btn active"
+                      id="tab-btn-general"
+                      data-tab="general"
+                      role="tab"
+                      aria-selected="true"
+                    >
+                      Основные
+                    </button>
+                    <button
+                      class="settings-tab-btn"
+                      id="tab-btn-controls"
+                      data-tab="controls"
+                      role="tab"
+                      aria-selected="false"
+                    >
+                      Управление
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Вкладка 1: Основные -->
+                <div id="tab-panel-general" class="settings-tab-panel">
+                  <div class="settings-section-box">
+                    <div class="voice-settings-title">Производительность</div>
+                    <div class="fps-settings-row">
+                      <div class="fps-selector-wrap">
+                        <span class="settings-lbl">Ограничение FPS</span>
+                        <div class="fps-btn-group" id="fps-btn-group">
+                          <button class="fps-opt-btn" data-fps="30">30</button>
+                          <button class="fps-opt-btn" data-fps="60">60</button>
+                          <button class="fps-opt-btn" data-fps="120">120</button>
+                          <button class="fps-opt-btn active" data-fps="0">Макс</button>
+                        </div>
+                      </div>
+                      <label class="voice-ptt-toggle" for="opt-show-fps">
+                        <input type="checkbox" id="opt-show-fps" />
+                        <span>Показывать счётчик FPS</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="settings-section-box">
+                    <div class="voice-settings-title">Звук и Музыка</div>
+                    <div class="voice-settings-row">
+                      <label class="voice-slider-wrap" for="opt-sfx-volume">
+                        <span>Громкость эффектов</span>
+                        <div class="voice-slider-ctrl">
+                          <input
+                            type="range"
+                            id="opt-sfx-volume"
+                            min="0"
+                            max="100"
+                            step="1"
+                            value="75"
+                          />
+                          <span id="opt-sfx-volume-val" class="voice-vol-val">75%</span>
+                        </div>
+                      </label>
+                      <label class="voice-ptt-toggle" for="opt-sfx-enabled">
+                        <input type="checkbox" id="opt-sfx-enabled" checked />
+                        <span>Звуковые эффекты</span>
+                      </label>
+                    </div>
+                    <div class="voice-settings-row audio-music-row">
+                      <label class="voice-slider-wrap" for="opt-music-volume">
+                        <span>Громкость музыки</span>
+                        <div class="voice-slider-ctrl">
+                          <input
+                            type="range"
+                            id="opt-music-volume"
+                            min="0"
+                            max="100"
+                            step="1"
+                            value="55"
+                          />
+                          <span id="opt-music-volume-val" class="voice-vol-val">55%</span>
+                        </div>
+                      </label>
+                      <label class="voice-ptt-toggle" for="opt-music-enabled">
+                        <input type="checkbox" id="opt-music-enabled" checked />
+                        <span>Музыка меню и этажей</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="voice-settings-box">
+                    <div class="voice-settings-title">Голосовой чат</div>
+                    <div class="voice-settings-row">
+                      <label class="voice-slider-wrap" for="opt-voice-volume">
+                        <span>Громкость собеседников</span>
+                        <div class="voice-slider-ctrl">
+                          <input
+                            type="range"
+                            id="opt-voice-volume"
+                            min="0"
+                            max="100"
+                            step="1"
+                            value="100"
+                          />
+                          <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
+                        </div>
+                      </label>
+                      <label class="voice-ptt-toggle" for="opt-voice-ptt">
+                        <input type="checkbox" id="opt-voice-ptt" />
+                        <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Вкладка 2: Управление -->
+                <div id="tab-panel-controls" class="settings-tab-panel hidden">
+                  <div class="subtitle settings-ctrl-sub">
+                    Нажмите на действие, затем новую клавишу
+                  </div>
+                  <div class="controls-grid" id="controls-grid"></div>
+                </div>
+
+                <div class="settings-footer-btns">
+                  <button id="btn-controls-reset" class="btn btn-secondary">
+                    Сбросить по умолчанию
+                  </button>
+                  <button id="btn-controls-close" class="btn hidden">Готово</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
       </div>
     </div>
 
-    <!-- Экран сетевой игры (до 4 игроков) -->
-    <div id="mp-screen" class="overlay hidden">
-      <div class="parchment mp-parchment">
-        <h2>Сетевая игра</h2>
-        <div class="subtitle" id="mp-subtitle">До 4 игроков</div>
-
-        <div id="mp-host-box" class="mp-box">
-          <div class="mp-box-title" id="mp-host-title">Новая комната</div>
-          <div id="mp-code-row" class="mp-code-row hidden">
-            <div id="mp-room-code" class="mp-code"></div>
-            <button id="btn-mp-copy" class="btn btn-secondary mp-copy-btn hidden">
-              Копировать
-            </button>
-          </div>
-          <button id="btn-mp-host" class="btn">Создать комнату</button>
-        </div>
-
-        <div id="mp-lobby-wrap" class="mp-box hidden">
-          <div class="mp-lobby-head">
-            <span class="mp-box-title">
-              Игроки (<span id="mp-lobby-count">1</span>/4)
-            </span>
-            <span id="mp-lobby-room-tag" class="mp-lobby-room-tag"></span>
-          </div>
-          <div id="mp-lobby-list" class="mp-lobby-list"></div>
-
-          <div class="mp-lobby-hero-section">
-            <div class="mp-lobby-hero-head">Персонаж</div>
-            <div id="mp-lobby-chars" class="mp-lobby-chars"></div>
-          </div>
-
-          <div class="mp-voice-row-compact">
-            <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
-              Микрофон: выкл.
-            </button>
-            <div class="mp-voice-bar">
-              <label class="voice-vol-inline" for="mp-voice-volume">
-                <span>Громкость:</span>
-                <input
-                  type="range"
-                  id="mp-voice-volume"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="100"
-                />
-                <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
-              </label>
-              <label class="voice-ptt-inline" for="mp-voice-ptt">
-                <input type="checkbox" id="mp-voice-ptt" />
-                <span id="mp-voice-ptt-label">PTT [V]</span>
-              </label>
+    <!-- Экран паузы с полным инвентарём забега -->
+    <div id="pause-screen" class="overlay hidden">
+      <div class="parchment pause-parchment">
+        <div class="pause-layout">
+          <div class="pause-actions-col">
+            <h2>Пауза</h2>
+            <div class="subtitle" id="pause-subtitle">Игра на паузе</div>
+            <div class="pause-hero-card" id="pause-inv-hero"></div>
+            <div class="pause-btn-stack">
+              <button id="btn-resume" class="btn" data-tip="Продолжить игру (Esc)">Продолжить</button>
+              <button id="btn-pause-controls" class="btn btn-secondary">
+                Настройки
+              </button>
+              <button id="btn-pause-restart" class="btn btn-secondary" data-tip="Также можно удерживать R во время игры">
+                Начать заново
+              </button>
+              <button id="btn-pause-menu" class="btn btn-secondary">
+                В главное меню
+              </button>
             </div>
           </div>
 
-          <div class="mp-lobby-actions">
-            <button id="btn-mp-lobby-ready" class="btn btn-ready">
-              Готов
-            </button>
+          <div class="pause-inv-col">
+            <div class="pause-inv-top">
+              <div class="pause-inv-stats" id="pause-inv-stats"></div>
+              <div class="pause-inv-loadout" id="pause-inv-skills"></div>
+            </div>
+            <div class="pause-inv-synergies" id="pause-inv-synergies"></div>
+            <div class="pause-inv-items-head">
+              <span class="pause-inv-items-title" id="pause-inv-items-title">Инвентарь (0)</span>
+              <div class="pause-inv-pager">
+                <button type="button" id="btn-pause-inv-prev" class="items-nav-btn hidden" aria-label="Предыдущая страница">◀</button>
+                <span id="pause-inv-page" class="items-page-info hidden">1 / 1</span>
+                <button type="button" id="btn-pause-inv-next" class="items-nav-btn hidden" aria-label="Следующая страница">▶</button>
+              </div>
+            </div>
+            <div class="pause-inv-grid" id="pause-inv-grid"></div>
           </div>
         </div>
-
-        <div id="mp-join-box" class="mp-box">
-          <div class="mp-box-title">Подключиться к комнате</div>
-          <input
-            id="mp-room-input"
-            class="mp-input"
-            placeholder="Код комнаты (TEARS-4821)"
-            maxlength="24"
-          />
-          <button id="btn-mp-join" class="btn btn-secondary">
-            Подключиться
-          </button>
-        </div>
-
-        <div id="mp-status"></div>
-        <button id="btn-mp-close" class="btn btn-secondary">
-          Назад в меню
-        </button>
       </div>
     </div>
 
-    <!-- Экран паузы (Хост / Соло) -->
-    <div id="pause-screen" class="overlay hidden">
-      <div class="parchment">
-        <h2>Пауза</h2>
-        <div class="subtitle" id="pause-subtitle">Игра на паузе</div>
-        <button id="btn-resume" class="btn" data-tip="Продолжить игру (Esc)">Продолжить</button>
-        <button id="btn-pause-controls" class="btn btn-secondary">
-          Настройки
-        </button>
-        <button id="btn-pause-restart" class="btn btn-secondary" data-tip="Также можно удерживать R во время игры">
-          Начать заново
-        </button>
-        <button id="btn-pause-menu" class="btn btn-secondary">
-          В главное меню
-        </button>
-      </div>
-    </div>
-
-    <!-- Экран паузы для гостей (стиль Dota 2) -->
+    <!-- Экран паузы для гостей (когда хост поставил паузу) -->
     <div id="client-pause-screen" class="overlay hidden">
       <div class="dota-pause-card">
         <div class="dota-pause-icon">
@@ -571,6 +849,9 @@
           Ожидание хоста
         </div>
         <div class="dota-pause-actions">
+          <button id="btn-client-pause-items" class="btn btn-secondary">
+            Инвентарь
+          </button>
           <button id="btn-client-pause-controls" class="btn btn-secondary">
             Настройки
           </button>
@@ -606,171 +887,9 @@
       </div>
     </div>
 
-    <!-- Экран настроек с вкладками: Настройки / Управление -->
+    <!-- Модальный контейнер настроек (используется только из внутриигровой паузы) -->
     <div id="controls-screen" class="overlay hidden">
-      <div class="parchment menu-wide settings-parchment">
-        <h2>Настройки</h2>
-        <div class="settings-tabs" role="tablist">
-          <button
-            class="settings-tab-btn active"
-            id="tab-btn-general"
-            data-tab="general"
-            role="tab"
-            aria-selected="true"
-          >
-            Основные
-          </button>
-          <button
-            class="settings-tab-btn"
-            id="tab-btn-controls"
-            data-tab="controls"
-            role="tab"
-            aria-selected="false"
-          >
-            Управление
-          </button>
-        </div>
-
-        <!-- Вкладка 1: Настройки (FPS, Звук, Голосовой чат) -->
-        <div id="tab-panel-general" class="settings-tab-panel">
-          <div class="settings-section-box">
-            <div class="voice-settings-title">Производительность</div>
-            <div class="fps-settings-row">
-              <div class="fps-selector-wrap">
-                <span class="settings-lbl">Ограничение FPS</span>
-                <div class="fps-btn-group" id="fps-btn-group">
-                  <button class="fps-opt-btn" data-fps="30">30</button>
-                  <button class="fps-opt-btn" data-fps="60">60</button>
-                  <button class="fps-opt-btn" data-fps="120">120</button>
-                  <button class="fps-opt-btn active" data-fps="0">Макс</button>
-                </div>
-              </div>
-              <label class="voice-ptt-toggle" for="opt-show-fps">
-                <input type="checkbox" id="opt-show-fps" />
-                <span>Показывать счётчик FPS</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="settings-section-box">
-            <div class="voice-settings-title">Звук</div>
-            <div class="voice-settings-row">
-              <label class="voice-slider-wrap" for="opt-sfx-volume">
-                <span>Громкость эффектов</span>
-                <div class="voice-slider-ctrl">
-                  <input
-                    type="range"
-                    id="opt-sfx-volume"
-                    min="0"
-                    max="100"
-                    step="1"
-                    value="100"
-                  />
-                  <span id="opt-sfx-volume-val" class="voice-vol-val">100%</span>
-                </div>
-              </label>
-              <label class="voice-ptt-toggle" for="opt-sfx-enabled">
-                <input type="checkbox" id="opt-sfx-enabled" checked />
-                <span>Звуковые эффекты включены</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="voice-settings-box">
-            <div class="voice-settings-title">Голосовой чат</div>
-            <div class="voice-settings-row">
-              <label class="voice-slider-wrap" for="opt-voice-volume">
-                <span>Громкость собеседников</span>
-                <div class="voice-slider-ctrl">
-                  <input
-                    type="range"
-                    id="opt-voice-volume"
-                    min="0"
-                    max="100"
-                    step="1"
-                    value="100"
-                  />
-                  <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
-                </div>
-              </label>
-              <label class="voice-ptt-toggle" for="opt-voice-ptt">
-                <input type="checkbox" id="opt-voice-ptt" />
-                <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- Вкладка 2: Управление -->
-        <div id="tab-panel-controls" class="settings-tab-panel hidden">
-          <div class="subtitle settings-ctrl-sub">
-            Нажмите на действие, затем новую клавишу
-          </div>
-          <div class="controls-grid" id="controls-grid"></div>
-        </div>
-
-        <div class="settings-footer-btns">
-          <button id="btn-controls-reset" class="btn btn-secondary">
-            Сбросить по умолчанию
-          </button>
-          <button id="btn-controls-close" class="btn">Готово</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Зал Испытаний: Печати Тьмы (сложность) и Подвиги / Коллекция -->
-    <div id="trials-screen" class="overlay hidden">
-      <div class="parchment menu-wide trials-parchment">
-        <div class="trials-top-bar">
-          <h2>Зал Испытаний</h2>
-          <span
-            id="trials-heat-badge"
-            class="trials-heat-badge"
-            data-tip-title="Печати Тьмы"
-            data-tip="Усложняют забег ради рекордов и подвигов. Не дают пассивных баффов."
-            data-tip-tap="1"
-          >
-            Печати: <b id="trials-heat-val">0</b>
-          </span>
-        </div>
-
-        <div class="settings-tabs trials-tabs" role="tablist">
-          <button
-            class="settings-tab-btn active"
-            id="trials-tab-pacts"
-            data-trials-tab="pacts"
-            role="tab"
-            aria-selected="true"
-          >
-            Печати Тьмы
-          </button>
-          <button
-            class="settings-tab-btn"
-            id="trials-tab-feats"
-            data-trials-tab="feats"
-            role="tab"
-            aria-selected="false"
-          >
-            Подвиги и Рекорды
-          </button>
-        </div>
-
-        <div id="trials-panel-pacts" class="trials-tab-panel">
-          <div class="trials-pacts-grid" id="trials-pacts-grid"></div>
-        </div>
-
-        <div id="trials-panel-feats" class="trials-tab-panel hidden">
-          <div class="trials-records-strip" id="trials-records-strip"></div>
-          <div class="trials-feats-grid" id="trials-feats-grid"></div>
-        </div>
-
-        <div class="settings-footer-btns trials-footer-btns">
-          <button id="btn-trials-clear-pacts" class="btn btn-secondary">
-            Снять все печати
-          </button>
-          <button id="btn-trials-close" class="btn">Готово</button>
-        </div>
-      </div>
+      <div class="parchment menu-wide settings-parchment" id="pause-settings-mount"></div>
     </div>
 
     <!-- Экран смерти -->
@@ -800,7 +919,16 @@
           <button id="btn-mp-change-hero" class="btn btn-secondary">
             Сменить героя
           </button>
-          <div id="mp-death-chars" class="mp-death-chars hidden"></div>
+          <div id="mp-death-chars" class="mp-death-chars-slider hidden">
+            <div class="hero-slider-wrap compact">
+              <button type="button" class="hero-slider-arrow prev" id="btn-mp-death-prev" aria-label="Назад">‹</button>
+              <div class="hero-slider-viewport" id="mp-death-viewport">
+                <div id="mp-death-chars-track" class="mp-death-chars hero-slider-track"></div>
+              </div>
+              <button type="button" class="hero-slider-arrow next" id="btn-mp-death-next" aria-label="Вперёд">›</button>
+            </div>
+            <div class="hero-slider-dots compact" id="mp-death-dots"></div>
+          </div>
         </div>
 
         <button id="btn-restart" class="btn" data-tip="Также можно удерживать R">
@@ -845,7 +973,16 @@
           <button id="btn-mp-victory-change-hero" class="btn btn-secondary hidden">
             Сменить героя
           </button>
-          <div id="mp-victory-chars" class="mp-death-chars hidden"></div>
+          <div id="mp-victory-chars" class="mp-death-chars-slider hidden">
+            <div class="hero-slider-wrap compact">
+              <button type="button" class="hero-slider-arrow prev" id="btn-mp-victory-prev" aria-label="Назад">‹</button>
+              <div class="hero-slider-viewport" id="mp-victory-viewport">
+                <div id="mp-victory-chars-track" class="mp-death-chars hero-slider-track"></div>
+              </div>
+              <button type="button" class="hero-slider-arrow next" id="btn-mp-victory-next" aria-label="Вперёд">›</button>
+            </div>
+            <div class="hero-slider-dots compact" id="mp-victory-dots"></div>
+          </div>
         </div>
 
         <button id="btn-victory-restart" class="btn">Новый забег</button>

@@ -6397,7 +6397,8 @@ body {
 #death-screen .hidden,
 #victory-screen .hidden,
 #pause-screen .hidden,
-#trials-screen .hidden {
+#trials-screen .hidden,
+#achievements-screen .hidden {
   display: none !important;
 }
 
@@ -6557,5 +6558,1732 @@ body {
 @media (max-width: 760px), (max-height: 460px) {
   .hud-pacts-pill {
     padding: 1.5px 6px 1.5px 4.5px !important;
+  }
+}
+
+
+/* ====================================================================
+   ЧИСТОЕ ПОЛНОЭКРАННОЕ МЕНЮ С ЖИВЫМ 3D-ФОНОМ + ПОЛНЫЙ АДАПТИВ
+   ==================================================================== */
+
+/* Скрываем игровой HUD, пока открыто главное меню, чтобы был чистый 3D-фон */
+body.in-menu #hud-top,
+body.in-menu #hud-bottom,
+body.in-menu #touch-controls,
+body.in-menu #boss-bar-wrap,
+body.in-menu #banner,
+body.in-menu #skill-points-pill {
+  display: none !important;
+}
+
+/* Фикс наложения «Воронка» и «Ур.1» / точек на кнопках способностей */
+.ability-lvl {
+  display: none !important;
+}
+
+.ability-btn {
+  min-width: 78px;
+  height: 52px;
+  padding: 5px 8px 11px;
+  gap: 1px;
+}
+
+.ability-btn .ability-name {
+  margin-top: 1px;
+  line-height: 1.1;
+}
+
+.ability-pips {
+  bottom: 4px !important;
+  gap: 3.5px;
+}
+
+.ability-pips span {
+  width: 7px;
+  height: 3.5px;
+}
+
+#minimap {
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+#minimap:hover {
+  border-color: rgba(245, 196, 81, 0.72) !important;
+  transform: scale(1.02);
+}
+
+#minimap.active-map {
+  border-color: #f5c451 !important;
+}
+
+.audio-music-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* --- 1. Полноэкранная страница меню поверх живого 3D-подземелья --- */
+#start-screen.menu-page {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: flex !important;
+  align-items: stretch !important;
+  justify-content: center !important;
+  background: linear-gradient(
+    180deg,
+    rgba(11, 12, 16, 0.78) 0%,
+    rgba(11, 12, 16, 0.22) 34%,
+    rgba(11, 12, 16, 0.56) 64%,
+    rgba(11, 12, 16, 0.94) 100%
+  ) !important;
+  overflow: hidden !important;
+  z-index: 40;
+}
+
+#start-screen.menu-page:not([data-active-tab="play"]) {
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(13, 14, 19, 0.66) 0%,
+    rgba(10, 11, 15, 0.88) 100%
+  ) !important;
+}
+
+#start-screen.menu-page.hidden {
+  display: none !important;
+}
+
+.menu-stage {
+  width: 100%;
+  max-width: 1260px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(16px, 2.8vh, 28px) clamp(20px, 3.6vw, 46px);
+  gap: clamp(12px, 2vh, 20px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* Верхняя панель навигации */
+.menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+
+.menu-brand h1 {
+  margin: 0 !important;
+  font-size: clamp(1.38rem, 2.4vw, 1.8rem) !important;
+  font-weight: 800 !important;
+  color: #f4efe6 !important;
+  letter-spacing: 0.25px;
+  white-space: nowrap;
+}
+
+.menu-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(16, 18, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  padding: 5px;
+  border-radius: 12px;
+}
+
+.menu-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a8b0bd;
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.menu-nav-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.menu-nav-btn.active {
+  background: #252936;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.menu-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.menu-top-icon-btn,
+#start-screen.menu-page .menu-help-btn {
+  position: static !important;
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 10px !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(16, 18, 24, 0.78) !important;
+  color: #d8dee9 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1rem;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.menu-top-icon-btn:hover,
+#start-screen.menu-page .menu-help-btn:hover {
+  background: rgba(36, 40, 52, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+
+.menu-top-icon-btn .svg-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.ach-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #9ca3af;
+}
+
+.menu-nav-btn.active .ach-pill {
+  color: #e0b156;
+}
+
+/* Основная область содержимого меню */
+.menu-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.menu-view {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+
+.menu-view.hidden {
+  display: none !important;
+}
+
+/* --- 2. Вкладка «Игра»: живой 3D-герой в зале сверху + крупный слайдер и старт снизу --- */
+#menu-view-play {
+  justify-content: space-between;
+  padding-bottom: clamp(4px, 1.4vh, 16px);
+}
+
+.menu-hero-stage {
+  flex: 1 1 auto;
+  min-height: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: clamp(10px, 2vh, 22px);
+  pointer-events: none;
+}
+
+.menu-hero-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  max-width: 560px;
+}
+
+.menu-hero-caption-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-hero-caption-name {
+  font-size: clamp(1.35rem, 2.3vw, 1.75rem);
+  font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75);
+}
+
+.menu-hero-caption-role {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 7px;
+  background: rgba(217, 168, 78, 0.2);
+  border: 1px solid rgba(217, 168, 78, 0.4);
+  color: #f3d080;
+}
+
+.menu-hero-caption-desc {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #cfd6e2;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+.menu-play-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 2vh, 18px);
+  flex-shrink: 0;
+}
+
+.menu-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+
+.menu-section-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+
+.menu-section-hint {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.menu-play-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.btn-start-primary {
+  width: auto !important;
+  min-width: 280px !important;
+  max-width: 100%;
+  margin: 0 !important;
+  padding: 15px 44px !important;
+  font-size: 1.08rem !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  background: #bf3333 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
+  transition: background 0.14s ease, transform 0.08s ease !important;
+}
+
+.btn-start-primary:hover {
+  background: #d43e3e !important;
+}
+
+/* --- 3. Слайдер персонажей (крупнее и солиднее на ПК; на телефонах — свайп) --- */
+.hero-slider-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.hero-slider-wrap.compact {
+  gap: 6px;
+}
+
+.hero-slider-arrow {
+  width: 40px;
+  height: 70px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(20, 22, 29, 0.86);
+  color: #d8dee9;
+  font-size: 1.6rem;
+  line-height: 1;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.hero-slider-wrap.compact .hero-slider-arrow {
+  width: 28px;
+  height: 46px;
+  font-size: 1.2rem;
+  border-radius: 8px;
+}
+
+.hero-slider-arrow:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: #262a36;
+  color: #ffffff;
+}
+
+.hero-slider-arrow:disabled,
+.hero-slider-arrow.at-edge {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.hero-slider-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  cursor: grab;
+  padding: 2px;
+}
+
+.hero-slider-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.hero-slider-viewport.is-dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+  user-select: none;
+}
+
+#start-screen .char-grid.hero-slider-track {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  gap: 14px !important;
+  width: max-content !important;
+  min-width: 100%;
+  margin: 0 !important;
+  padding: 2px !important;
+}
+
+#start-screen .char-card {
+  flex: 0 0 206px !important;
+  width: 206px !important;
+  scroll-snap-align: start;
+  padding: 20px 14px 18px !important;
+  border-radius: 14px !important;
+  background: rgba(20, 22, 29, 0.86) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  position: relative;
+  transition: border-color 0.14s ease, background 0.14s ease !important;
+}
+
+#start-screen .char-card:hover {
+  transform: none !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  background: rgba(30, 33, 44, 0.92) !important;
+}
+
+#start-screen .char-card.selected {
+  border-color: #d9a84e !important;
+  background: rgba(38, 34, 28, 0.94) !important;
+  box-shadow: none !important;
+}
+
+#start-screen .char-card.locked {
+  opacity: 0.55;
+  filter: grayscale(0.5);
+}
+
+#start-screen .char-portrait {
+  width: 68px !important;
+  height: 68px !important;
+  border-radius: 50%;
+  background: #0f1116 !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: none !important;
+}
+
+#start-screen .char-card.selected .char-portrait {
+  border-color: #d9a84e !important;
+  box-shadow: none !important;
+}
+
+#start-screen .char-name {
+  font-size: 1.04rem !important;
+  font-weight: 700 !important;
+  color: #f4f6f9 !important;
+  margin: 2px 0 0 !important;
+}
+
+#start-screen .char-tag {
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  padding: 3px 10px !important;
+  border-radius: 7px !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  border: none !important;
+  color: #9ca3af !important;
+}
+
+#start-screen .char-card.selected .char-tag {
+  background: rgba(217, 168, 78, 0.2) !important;
+  color: #f3d080 !important;
+}
+
+.hero-slider-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 9px;
+}
+
+.hero-slider-dots.compact {
+  margin-top: 4px;
+  gap: 5px;
+}
+
+.hero-slider-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: width 0.16s ease, background 0.16s ease;
+}
+
+.hero-slider-dot.active {
+  width: 24px;
+  background: #d9a84e;
+}
+
+/* Слайдеры героев в сетевой игре, реванше и победе */
+#mp-screen .mp-lobby-chars.hero-slider-track {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  width: max-content !important;
+  grid-template-columns: none !important;
+}
+
+#mp-screen .mp-lobby-char-btn {
+  flex: 0 0 100px !important;
+  width: 100px !important;
+  scroll-snap-align: start;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 3px !important;
+  padding: 7px 6px !important;
+}
+
+.mp-lobby-char-role {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #9ca3af;
+  line-height: 1.1;
+}
+
+.mp-death-chars-slider {
+  width: 100%;
+  margin: 6px 0;
+}
+
+.mp-death-chars.hero-slider-track {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  width: max-content !important;
+  grid-template-columns: none !important;
+}
+
+.mp-death-chars.hero-slider-track .mp-mini-char {
+  flex: 0 0 136px !important;
+  width: 136px !important;
+  scroll-snap-align: start;
+}
+
+/* --- 4. Компактная подсказка героя (только ключевые характеристики) --- */
+.ui-tooltip.ui-tooltip-wide {
+  max-width: 290px !important;
+  padding: 11px 13px !important;
+}
+
+.hero-tip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.hero-tip-head .ui-tip-title {
+  margin-bottom: 0 !important;
+  font-size: 0.94rem !important;
+  color: #f4efe6 !important;
+}
+
+.hero-tip-sub-inline {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.hero-tip-lock {
+  font-size: 0.72rem;
+  color: #fca5a5;
+  margin-bottom: 6px;
+}
+
+.hero-tip-stats-plain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 7px;
+}
+
+.hero-stat-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #eef0f4;
+}
+
+.hero-stat-inline b {
+  font-weight: 700;
+}
+
+.st-ic {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.hero-traits-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+}
+
+.hero-trait {
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.hero-trait.pos {
+  color: #4ade80;
+}
+
+.hero-trait.neg {
+  color: #f87171;
+}
+
+.hero-tip-kit {
+  font-size: 0.74rem;
+  color: #9ca3af;
+}
+
+/* --- 5. Встроенные вкладки меню (крупнее и воздушнее на ПК) --- */
+.menu-panel-inner {
+  width: 100%;
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 24px 28px;
+  border-radius: 16px;
+  background: rgba(17, 19, 25, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+}
+
+.menu-subhead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.menu-view-title {
+  margin: 0 !important;
+  font-size: 1.45rem !important;
+  font-weight: 700 !important;
+  color: #f4efe6 !important;
+  text-align: left !important;
+}
+
+.menu-subhead-row .subtitle {
+  margin: 3px 0 0 !important;
+  text-align: left !important;
+  font-size: 0.88rem !important;
+}
+
+.btn-inline-sm {
+  width: auto !important;
+  margin: 0 !important;
+  padding: 8px 16px !important;
+  font-size: 0.84rem !important;
+}
+
+/* Сетевая игра внутри меню — аккуратный 1 столбец на ПК */
+.mp-inline-wrap {
+  max-width: 560px;
+}
+
+.mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+  max-width: 780px;
+}
+
+.mp-inline-cols {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.mp-inline-wrap .mp-box {
+  margin: 0 !important;
+  padding: 18px 20px !important;
+}
+
+.mp-inline-wrap .mp-box-title {
+  font-size: 0.94rem;
+  margin-bottom: 10px;
+}
+
+.mp-inline-wrap .mp-input {
+  padding: 12px 14px;
+  font-size: 1rem;
+  margin-bottom: 10px;
+}
+
+.mp-inline-wrap .btn {
+  padding: 12px 18px;
+  font-size: 0.94rem;
+  margin-top: 0;
+}
+
+.mp-inline-wrap #mp-status {
+  text-align: left;
+  margin-top: 0;
+  font-size: 0.86rem;
+}
+
+/* Испытания внутри меню */
+.trials-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#menu-view-trials .trials-pacts-grid {
+  gap: 12px;
+}
+
+#menu-view-trials .pact-card {
+  padding: 14px 16px;
+}
+
+#menu-view-trials .pact-name {
+  font-size: 0.96rem;
+  margin-bottom: 4px;
+}
+
+#menu-view-trials .pact-desc {
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+#menu-view-trials .pact-cost {
+  font-size: 0.8rem;
+  padding: 4px 10px;
+}
+
+/* Достижения и Концовки внутри меню */
+.ach-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ach-subtabs,
+.settings-inline-tabs {
+  width: auto !important;
+  min-width: 280px;
+}
+
+.ach-badge {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #d8dee9 !important;
+  font-size: 0.84rem;
+  padding: 5px 12px;
+}
+
+#menu-view-achievements .trials-records-strip {
+  gap: 10px;
+}
+
+#menu-view-achievements .record-cell {
+  padding: 11px 10px;
+}
+
+#menu-view-achievements .record-val {
+  font-size: 1.12rem;
+}
+
+#menu-view-achievements .record-lbl {
+  font-size: 0.74rem;
+  margin-top: 3px;
+}
+
+#menu-view-achievements .trials-feats-grid {
+  gap: 10px;
+}
+
+#menu-view-achievements .feat-card {
+  padding: 11px 14px;
+}
+
+#menu-view-achievements .feat-title {
+  font-size: 0.88rem;
+}
+
+#menu-view-achievements .feat-sub {
+  font-size: 0.74rem;
+  margin-top: 2px;
+}
+
+.endings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ending-ach-card {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  opacity: 0.72;
+}
+
+.ending-ach-card.unlocked {
+  opacity: 1;
+  border-color: var(--end-col, #d9a84e);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.ending-ach-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ending-ach-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: var(--end-col, #d9a84e);
+}
+
+.ending-ach-status {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #9ca3af;
+}
+
+.ending-ach-card.unlocked .ending-ach-status {
+  background: rgba(74, 222, 128, 0.14);
+  color: #4ade80;
+}
+
+.ending-ach-title {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.ending-ach-boss {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.ending-ach-desc {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+
+/* Настройки внутри меню и внутри паузы */
+.settings-body-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#menu-view-settings .settings-section-box,
+#menu-view-settings .voice-settings-box {
+  padding: 14px 16px !important;
+  margin: 0 !important;
+}
+
+#menu-view-settings .voice-settings-title {
+  font-size: 0.92rem;
+  margin-bottom: 10px;
+}
+
+#menu-view-settings .settings-lbl,
+#menu-view-settings .voice-slider-wrap,
+#menu-view-settings .voice-ptt-toggle {
+  font-size: 0.86rem;
+}
+
+#menu-view-settings .fps-opt-btn {
+  padding: 8px 6px;
+  font-size: 0.84rem;
+}
+
+.settings-body-wrap .settings-footer-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.settings-body-wrap .settings-footer-btns .btn {
+  width: auto !important;
+  min-width: 170px;
+  padding: 10px 18px !important;
+  font-size: 0.88rem !important;
+}
+
+/* --- 6. Пауза с полным инвентарём забега (жёсткий фикс адаптива на всех экранах!) --- */
+#pause-screen .parchment.pause-parchment {
+  display: flex !important;
+  flex-direction: column !important;
+  grid-template-columns: none !important;
+  width: min(940px, 94vw) !important;
+  max-width: 940px !important;
+  max-height: calc(100dvh - 20px) !important;
+  padding: 20px 24px !important;
+  text-align: left !important;
+  overflow: hidden !important;
+}
+
+.pause-layout {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+.pause-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  padding-right: 20px;
+}
+
+.pause-actions-col h2 {
+  margin: 0 !important;
+  text-align: left !important;
+}
+
+.pause-actions-col .subtitle {
+  margin: 0 !important;
+  text-align: left !important;
+  font-size: 0.8rem !important;
+}
+
+.pause-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.pause-hero-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pause-hero-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f3f4f6;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pause-hero-cls {
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(217, 168, 78, 0.16);
+  color: #f2cf7e;
+  white-space: nowrap;
+}
+
+.pause-hero-sub {
+  font-size: 0.74rem;
+  color: #9ca3af;
+}
+
+.pause-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.pause-btn-stack .btn {
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 10px 14px !important;
+  font-size: 0.88rem !important;
+}
+
+.pause-inv-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pause-inv-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pause-inv-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.pause-inv-stats .hero-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: #e5e7eb;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.pause-inv-loadout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pause-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.pause-skill-chip.locked {
+  opacity: 0.42;
+}
+
+.pause-skill-chip.pocket {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.pause-skill-lvl {
+  font-size: 0.66rem;
+  color: #d9a84e;
+}
+
+.pause-inv-synergies {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.pause-inv-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pause-inv-items-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #d9a84e;
+}
+
+.pause-inv-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pause-inv-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+  overflow: hidden;
+}
+
+.pause-item-card {
+  padding: 7px 10px !important;
+  gap: 8px !important;
+}
+
+.pause-inv-empty {
+  grid-column: 1 / -1;
+  padding: 28px 12px !important;
+  font-size: 0.84rem !important;
+}
+
+/* --- 7. Адаптив для небольших ноутбуков (height <= 740px) --- */
+@media (max-height: 740px) and (min-width: 921px) {
+  .menu-stage {
+    padding: 12px 28px;
+    gap: 10px;
+  }
+
+  .menu-hero-stage {
+    padding-bottom: 8px;
+  }
+
+  #start-screen .char-card {
+    flex: 0 0 184px !important;
+    width: 184px !important;
+    padding: 14px 10px 12px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 56px !important;
+    height: 56px !important;
+  }
+
+  .btn-start-primary {
+    padding: 11px 36px !important;
+    font-size: 0.98rem !important;
+  }
+
+  .menu-panel-inner {
+    padding: 16px 20px;
+    gap: 10px;
+  }
+
+  #pause-screen .parchment.pause-parchment {
+    padding: 14px 18px !important;
+  }
+
+  .pause-btn-stack .btn {
+    padding: 8px 12px !important;
+    font-size: 0.82rem !important;
+  }
+}
+
+/* --- 8. Адаптив для телефонов и планшетов (слайдер свайпом, 0 скроллбаров, 0 обрезок) --- */
+@media (max-width: 920px), (pointer: coarse) {
+  .hero-slider-arrow {
+    display: none !important;
+  }
+
+  .hero-slider-wrap {
+    gap: 0 !important;
+  }
+
+  /* В меню на телефонах вкладка "Управление" скрыта */
+  #menu-view-settings .settings-inline-tabs,
+  #menu-view-settings #tab-btn-controls,
+  #menu-view-settings #tab-panel-controls {
+    display: none !important;
+  }
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .menu-stage {
+    padding: 8px 14px !important;
+    gap: 6px !important;
+  }
+
+  .menu-header {
+    padding-bottom: 6px;
+    gap: 8px;
+  }
+
+  .menu-brand h1 {
+    font-size: 1rem !important;
+  }
+
+  .menu-nav {
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .menu-nav-btn {
+    padding: 4px 8px;
+    font-size: 0.68rem;
+    gap: 4px;
+  }
+
+  .menu-top-icon-btn,
+  #start-screen.menu-page .menu-help-btn {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 0.78rem !important;
+  }
+
+  .menu-hero-stage {
+    min-height: 24px;
+    padding-bottom: 4px;
+  }
+
+  .menu-hero-caption-name {
+    font-size: 1rem;
+  }
+
+  .menu-hero-caption-role {
+    font-size: 0.62rem;
+    padding: 1.5px 7px;
+  }
+
+  .menu-hero-caption-desc {
+    display: none;
+  }
+
+  .menu-section-head {
+    display: none;
+  }
+
+  .menu-play-wrap {
+    gap: 8px;
+  }
+
+  #start-screen .char-grid.hero-slider-track {
+    gap: 8px !important;
+  }
+
+  #start-screen .char-card {
+    flex: 0 0 124px !important;
+    width: 124px !important;
+    padding: 10px 6px 9px !important;
+    border-radius: 11px !important;
+    gap: 4px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.8rem !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.6rem !important;
+    padding: 1.5px 6px !important;
+  }
+
+  .btn-start-primary {
+    min-width: 175px !important;
+    padding: 8px 24px !important;
+    font-size: 0.82rem !important;
+  }
+
+  .menu-panel-inner {
+    padding: 10px 14px;
+    gap: 7px;
+    border-radius: 12px;
+  }
+
+  .menu-view-title {
+    font-size: 0.96rem !important;
+  }
+
+  .menu-subhead-row .subtitle {
+    font-size: 0.66rem !important;
+  }
+
+  .btn-inline-sm {
+    padding: 5px 10px !important;
+    font-size: 0.68rem !important;
+  }
+
+  .ach-subtabs,
+  .settings-inline-tabs {
+    min-width: 170px;
+  }
+
+  /* На низких мобильных экранах Хост/Подключение в 2 колонки, чтобы не обрезалось по высоте */
+  .mp-inline-wrap {
+    max-width: 680px;
+  }
+
+  .mp-inline-cols {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .mp-inline-cols:has(#mp-join-box.hidden),
+  .mp-inline-cols:has(#mp-host-box.hidden) {
+    grid-template-columns: 1fr;
+  }
+
+  .mp-inline-wrap .mp-box {
+    padding: 8px 10px !important;
+  }
+
+  .mp-inline-wrap .mp-box-title {
+    font-size: 0.74rem;
+    margin-bottom: 5px;
+  }
+
+  .mp-inline-wrap .mp-input {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    margin-bottom: 6px;
+  }
+
+  .mp-inline-wrap .btn {
+    padding: 7px 10px;
+    font-size: 0.74rem;
+  }
+
+  #menu-view-trials .trials-pacts-grid {
+    gap: 6px;
+  }
+
+  #menu-view-trials .pact-card {
+    padding: 6px 9px;
+  }
+
+  #menu-view-trials .pact-name {
+    font-size: 0.7rem;
+    margin-bottom: 2px;
+  }
+
+  #menu-view-trials .pact-desc {
+    font-size: 0.58rem;
+    line-height: 1.18;
+  }
+
+  #menu-view-achievements .trials-records-strip {
+    gap: 5px;
+  }
+
+  #menu-view-achievements .record-cell {
+    padding: 5px 4px;
+  }
+
+  #menu-view-achievements .record-val {
+    font-size: 0.76rem;
+  }
+
+  #menu-view-achievements .record-lbl {
+    font-size: 0.54rem;
+  }
+
+  #menu-view-achievements .trials-feats-grid {
+    gap: 5px;
+  }
+
+  #menu-view-achievements .feat-card {
+    padding: 5px 8px;
+  }
+
+  #menu-view-achievements .feat-title {
+    font-size: 0.64rem;
+  }
+
+  #menu-view-achievements .feat-sub {
+    font-size: 0.55rem;
+  }
+
+  .settings-body-wrap {
+    gap: 6px;
+  }
+
+  #menu-view-settings .settings-section-box,
+  #menu-view-settings .voice-settings-box {
+    padding: 6px 8px !important;
+  }
+
+  .settings-body-wrap #tab-panel-general:not(.hidden) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .settings-body-wrap #tab-panel-general > .settings-section-box:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .settings-body-wrap .voice-settings-title {
+    font-size: 0.68rem !important;
+    margin-bottom: 4px !important;
+  }
+
+  .settings-body-wrap .voice-settings-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .settings-body-wrap .audio-music-row {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  .settings-body-wrap .settings-footer-btns .btn {
+    min-width: 120px;
+    padding: 6px 12px !important;
+    font-size: 0.7rem !important;
+  }
+
+  /* Полностью исправленная компактная пауза-инвентарь (ни одна кнопка не обрезается!) */
+  #pause-screen .parchment.pause-parchment {
+    width: min(96vw, 800px) !important;
+    max-width: 800px !important;
+    max-height: calc(100dvh - 12px) !important;
+    padding: 10px 14px !important;
+  }
+
+  .pause-layout {
+    grid-template-columns: 196px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .pause-actions-col {
+    padding-right: 12px;
+    gap: 6px;
+  }
+
+  .pause-actions-col h2 {
+    font-size: 0.98rem !important;
+  }
+
+  .pause-actions-col .subtitle {
+    display: none !important;
+  }
+
+  .pause-hero-card {
+    padding: 5px 7px;
+    gap: 7px;
+  }
+
+  .pause-hero-card canvas {
+    width: 30px;
+    height: 30px;
+  }
+
+  .pause-hero-name {
+    font-size: 0.74rem;
+  }
+
+  .pause-hero-sub {
+    font-size: 0.6rem;
+  }
+
+  .pause-btn-stack {
+    gap: 5px;
+  }
+
+  .pause-btn-stack .btn {
+    padding: 6px 8px !important;
+    font-size: 0.7rem !important;
+  }
+
+  .pause-inv-col {
+    gap: 6px;
+  }
+
+  .pause-inv-stats {
+    gap: 4px 10px;
+  }
+
+  .pause-inv-stats .hero-stat-chip {
+    font-size: 0.68rem;
+  }
+
+  .pause-skill-chip {
+    padding: 3px 6px;
+    font-size: 0.62rem;
+  }
+
+  .pause-inv-synergies {
+    padding: 4px 7px;
+  }
+
+  .pause-inv-items-title {
+    font-size: 0.7rem;
+  }
+
+  .pause-inv-grid {
+    gap: 5px;
+  }
+
+  .pause-item-card {
+    padding: 4px 6px !important;
+  }
+
+  .pause-item-card canvas {
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  .pause-inv-empty {
+    padding: 18px 8px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .endings-grid {
+    gap: 6px;
+  }
+
+  .ending-ach-card {
+    padding: 8px 10px;
+  }
+
+  .ending-ach-title {
+    font-size: 0.78rem;
+  }
+
+  .ending-ach-boss,
+  .ending-ach-desc {
+    font-size: 0.64rem;
+  }
+}
+
+/* Ультракомпактный горизонтальный режим телефонов (height <= 430px): кнопки паузы в сетку 2x2 */
+@media (max-height: 430px) {
+  .pause-layout {
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .pause-btn-stack {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+
+  .pause-btn-stack .btn {
+    padding: 6px 5px !important;
+    font-size: 0.66rem !important;
+    white-space: nowrap;
+  }
+
+  .menu-hero-stage {
+    min-height: 10px;
+    padding-bottom: 2px;
+  }
+
+  .menu-hero-caption-row {
+    gap: 6px;
+  }
+
+  .menu-hero-caption-name {
+    font-size: 0.88rem;
+  }
+}
+
+/* === АНИМАЦИИ ЭКРАНОВ СМЕРТИ, ПОБЕДЫ И ПАУЗЫ (ТОЛЬКО TRANSFORM/OPACITY) === */
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes deathTitleReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+    letter-spacing: 0.5px;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    letter-spacing: 3px;
+  }
+}
+
+@keyframes victoryCardPop {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.93);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes victoryBadgeGlow {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+#death-screen:not(.hidden) {
+  animation: overlayFadeIn 0.42s ease-out both;
+}
+
+#death-screen:not(.hidden) .parchment {
+  animation: modalCardRise 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.38s both;
+}
+
+#death-screen:not(.hidden) .ds-died-title {
+  animation: deathTitleReveal 0.72s cubic-bezier(0.22, 1, 0.36, 1) 0.46s both;
+}
+
+#victory-screen:not(.hidden) {
+  animation: overlayFadeIn 0.4s ease-out both;
+}
+
+#victory-screen:not(.hidden) .parchment {
+  animation: victoryCardPop 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.42s both;
+}
+
+#victory-screen:not(.hidden) .ending-badge {
+  animation: victoryBadgeGlow 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.55s both;
+}
+
+#pause-screen:not(.hidden),
+#client-pause-screen:not(.hidden),
+#controls-screen:not(.hidden) {
+  animation: overlayFadeIn 0.18s ease-out both;
+}
+
+#pause-screen:not(.hidden) .parchment,
+#client-pause-screen:not(.hidden) .parchment,
+#controls-screen:not(.hidden) .parchment {
+  animation: modalCardRise 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #death-screen,
+  #victory-screen,
+  #pause-screen,
+  #client-pause-screen,
+  #controls-screen,
+  #death-screen *,
+  #victory-screen *,
+  #pause-screen *,
+  #client-pause-screen *,
+  #controls-screen * {
+    animation: none !important;
   }
 }
