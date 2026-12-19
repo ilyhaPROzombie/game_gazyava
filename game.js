@@ -24,6 +24,7 @@
 
   let gameState = STATE.MENU;
   let selectedCharId = "alchemist";
+  let menuPreviewCharId = "alchemist";
 
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
@@ -654,17 +655,87 @@
           _addWarmNote(d, sr, st, f * 0.5, dur * 0.85, 0.14, "marimba", rnd);
         }
       }),
+
+      // --- ГАРМОНИЧНЫЕ ЗВУКИ СУЩЕСТВ (В ЕДИНОЙ МЯГКОЙ ПАЛИТРЕ ИГРЫ) ---
+      m_buzz: _bakeBuf(ac, 0.16, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.14, 340, 1250, 0.24, 0.014, rnd);
+        _addWarmNote(d, sr, 0.01, 293.66, 0.12, 0.16, "marimba", rnd);
+      }),
+      m_shuffle: _bakeBuf(ac, 0.16, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.13, 128, 52, 0.34);
+        _addSoftNoise(d, sr, 0.01, 0.12, 110, 520, 0.22, 0.012, rnd);
+      }),
+      m_spit: _bakeBuf(ac, 0.14, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.09, 310, 135, 0.26);
+        _addSoftNoise(d, sr, 0.015, 0.1, 520, 1600, 0.24, 0.004, rnd);
+      }),
+      m_hop: _bakeBuf(ac, 0.13, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.08, 165, 320, 0.24);
+        _addWarmNote(d, sr, 0.008, 392.0, 0.08, 0.15, "marimba", rnd);
+      }),
+      m_fuse: _bakeBuf(ac, 0.2, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.14, 145, 58, 0.3);
+        _addSoftNoise(d, sr, 0.01, 0.17, 720, 2100, 0.22, 0.008, rnd);
+      }),
+      m_bow: _bakeBuf(ac, 0.17, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 440.0, 0.11, 0.22, "marimba", rnd);
+        _addSoftNoise(d, sr, 0.02, 0.12, 680, 1950, 0.24, 0.004, rnd);
+      }),
+      m_wraith: _bakeBuf(ac, 0.28, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 523.25, 0.24, 0.2, "glass", rnd);
+        _addWarmNote(d, sr, 0.04, 622.25, 0.22, 0.16, "glass", rnd);
+        _addSoftNoise(d, sr, 0.0, 0.2, 260, 920, 0.14, 0.03, rnd);
+      }),
+      m_tick: _bakeBuf(ac, 0.11, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 880.0, 0.055, 0.22, "celesta", rnd);
+        _addWarmNote(d, sr, 0.045, 659.25, 0.055, 0.18, "marimba", rnd);
+      }),
+      m_frost: _bakeBuf(ac, 0.24, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 987.77, 0.18, 0.2, "celesta", rnd);
+        _addWarmNote(d, sr, 0.03, 1318.51, 0.19, 0.16, "glass", rnd);
+      }),
+      m_ember: _bakeBuf(ac, 0.22, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.15, 135, 52, 0.3);
+        _addSoftNoise(d, sr, 0.0, 0.19, 220, 1250, 0.28, 0.012, rnd);
+      }),
+      m_bell: _bakeBuf(ac, 0.34, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 392.0, 0.3, 0.24, "glass", rnd);
+        _addWarmNote(d, sr, 0.012, 587.33, 0.24, 0.16, "celesta", rnd);
+      }),
+      m_void: _bakeBuf(ac, 0.28, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.2, 118, 44, 0.32);
+        _addWarmNote(d, sr, 0.015, 246.94, 0.24, 0.2, "glass", rnd);
+        _addWarmNote(d, sr, 0.05, 369.99, 0.2, 0.14, "celesta", rnd);
+      }),
+      m_die_soft: _bakeBuf(ac, 0.18, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.14, 195, 62, 0.3);
+        _addSoftNoise(d, sr, 0.01, 0.14, 180, 960, 0.22, 0.005, rnd);
+      }),
+      m_die_stone: _bakeBuf(ac, 0.22, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.16, 138, 46, 0.34);
+        _addWarmNote(d, sr, 0.01, 329.63, 0.15, 0.16, "marimba", rnd);
+        _addSoftNoise(d, sr, 0.01, 0.16, 240, 1150, 0.2, 0.004, rnd);
+      }),
     };
   }
 
-  function _playSample(name, gainVal = 0.65, rateJitter = 0.05, delaySend = 0, minGapMs = 0) {
+  function _playSample(
+    name,
+    gainVal = 0.65,
+    rateJitter = 0.05,
+    delaySend = 0,
+    minGapMs = 0,
+    basePitch = 1.0,
+    throttleKey = null,
+  ) {
     const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
     if (vol <= 0.001) return;
+    const tKey = throttleKey || name;
     if (minGapMs > 0) {
       const nowMs = performance.now();
-      const last = audioLastPlay.get(name) || 0;
+      const last = audioLastPlay.get(tKey) || 0;
       if (nowMs - last < minGapMs) return;
-      audioLastPlay.set(name, nowMs);
+      audioLastPlay.set(tKey, nowMs);
     }
     const ac = ensureAudio();
     if (!ac) return;
@@ -674,9 +745,9 @@
       if (!buf) return;
       const src = ac.createBufferSource();
       src.buffer = buf;
-      if (rateJitter > 0) {
-        src.playbackRate.value = 1 + (Math.random() * 2 - 1) * rateJitter;
-      }
+      src.playbackRate.value =
+        basePitch *
+        (rateJitter > 0 ? 1 + (Math.random() * 2 - 1) * rateJitter : 1);
       const gDry = ac.createGain();
       gDry.gain.value = gainVal * vol;
       src.connect(gDry);
@@ -740,6 +811,84 @@
     doorOpen: () => _playSample("doorOpen", 0.3, 0.04, 0.1, 85),
     death: () => _playSample("death", 0.4, 0.01, 0.26, 250),
     victory: () => _playSample("victory", 0.38, 0.01, 0.28, 250),
+    enemy(kind, ev = "attack") {
+      const prof = ENEMY_SOUND_PROFILE[kind] || ENEMY_SOUND_PROFILE.gaper;
+      if (ev === "death") {
+        _playSample(
+          prof.die,
+          0.2,
+          0.07,
+          0.06,
+          75,
+          prof.pitch * 0.94,
+          `ed_${kind}`,
+        );
+      } else if (ev === "move") {
+        _playSample(
+          prof.move || prof.atk,
+          0.14,
+          0.09,
+          0.04,
+          150,
+          prof.pitch * 1.05,
+          `em_${kind}`,
+        );
+      } else {
+        _playSample(
+          prof.atk,
+          0.19,
+          0.07,
+          0.08,
+          110,
+          prof.pitch,
+          `ea_${kind}`,
+        );
+      }
+    },
+  };
+
+  // Уникальный гармоничный звуковой профиль для каждого из 32 видов существ
+  const ENEMY_SOUND_PROFILE = {
+    // Этаж 1 — Подвал
+    fly: { atk: "m_buzz", move: "m_buzz", die: "m_die_soft", pitch: 1.24 },
+    gaper: { atk: "m_shuffle", move: "m_shuffle", die: "m_die_soft", pitch: 0.96 },
+    hopper: { atk: "m_hop", move: "m_hop", die: "m_die_soft", pitch: 1.15 },
+    spitter: { atk: "m_spit", move: "m_spit", die: "m_die_soft", pitch: 1.04 },
+    // Этаж 2 — Пещеры
+    clotty: { atk: "m_spit", move: "m_shuffle", die: "m_die_soft", pitch: 0.84 },
+    cave_bat: { atk: "m_buzz", move: "m_buzz", die: "m_die_soft", pitch: 1.42 },
+    stone_beetle: { atk: "m_hop", move: "m_shuffle", die: "m_die_stone", pitch: 0.78 },
+    spore_shroom: { atk: "m_spit", move: "m_hop", die: "m_die_soft", pitch: 0.92 },
+    // Этаж 3 — Катакомбы
+    hollow: { atk: "m_shuffle", move: "m_shuffle", die: "m_die_stone", pitch: 0.88 },
+    bomber: { atk: "m_fuse", move: "m_fuse", die: "m_fuse", pitch: 1.02 },
+    bone_archer: { atk: "m_bow", move: "m_shuffle", die: "m_die_stone", pitch: 1.08 },
+    crypt_wraith: { atk: "m_wraith", move: "m_wraith", die: "m_wraith", pitch: 1.0 },
+    // Этаж 4 — Глубины
+    cultist: { atk: "m_void", move: "m_wraith", die: "m_die_soft", pitch: 1.12 },
+    turret: { atk: "m_void", move: "m_void", die: "m_die_stone", pitch: 1.04 },
+    chrono_tick: { atk: "m_tick", move: "m_tick", die: "m_die_stone", pitch: 1.06 },
+    deep_leech: { atk: "m_spit", move: "m_shuffle", die: "m_die_soft", pitch: 0.74 },
+    // Этаж 5 — Ледяной Чертог
+    frost_wisp: { atk: "m_frost", move: "m_frost", die: "m_frost", pitch: 1.16 },
+    ice_golem: { atk: "m_shuffle", move: "m_shuffle", die: "m_die_stone", pitch: 0.68 },
+    glacier_turret: { atk: "m_frost", move: "m_frost", die: "m_die_stone", pitch: 0.92 },
+    snow_stalker: { atk: "m_hop", move: "m_hop", die: "m_die_soft", pitch: 1.28 },
+    // Этаж 6 — Багровое Горнило
+    cinder_imp: { atk: "m_ember", move: "m_hop", die: "m_die_soft", pitch: 1.32 },
+    slag_brute: { atk: "m_ember", move: "m_shuffle", die: "m_die_stone", pitch: 0.72 },
+    magma_slime: { atk: "m_fuse", move: "m_spit", die: "m_ember", pitch: 0.86 },
+    forge_brazier: { atk: "m_ember", move: "m_ember", die: "m_die_stone", pitch: 0.96 },
+    // Этаж 7 — Собор Теней
+    shadow_acolyte: { atk: "m_wraith", move: "m_wraith", die: "m_wraith", pitch: 0.88 },
+    bell_gargoyle: { atk: "m_bell", move: "m_buzz", die: "m_die_stone", pitch: 0.94 },
+    censer_monk: { atk: "m_bell", move: "m_shuffle", die: "m_die_soft", pitch: 1.16 },
+    stained_idol: { atk: "m_bell", move: "m_bell", die: "m_die_stone", pitch: 1.28 },
+    // Этаж 8 — Бездна
+    void_eye: { atk: "m_void", move: "m_wraith", die: "m_void", pitch: 1.26 },
+    rift_hound: { atk: "m_void", move: "m_hop", die: "m_die_soft", pitch: 0.94 },
+    abyss_weaver: { atk: "m_wraith", move: "m_void", die: "m_void", pitch: 0.82 },
+    void_obelisk: { atk: "m_void", move: "m_void", die: "m_die_stone", pitch: 0.78 },
   };
 
   // Мягкий процедурный саундтрек: отдельная тема для меню, всех 8 этажей и финальной арены
@@ -1476,7 +1625,671 @@
             ? "14 самонаводящихся звёзд и ускорение на 3.5с."
             : "18 пробивающих звёзд, снос снарядов и +25 маны!",
     },
+    // --- 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) ---
+    glacier_lance: {
+      id: "glacier_lance",
+      name: "Копьё",
+      fullName: "Ледяное копьё",
+      mana: 28,
+      cd: 5.8,
+      color: "#72efdd",
+      svg: '<path d="M5 19L19 5m-6 0h6v6" fill="none" stroke="#72efdd" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><polygon points="16,8 19,5 18,10" fill="#caf0f8"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Запускает пробивающее ледяное копьё, которое замедляет врагов и раскалывается на осколки."
+          : lvl === 2
+            ? "Веер из 3 ледяных копий с +45% урона и глубоким замедлением."
+            : "5 пробивающих ледяных копий с гарантированным критом и расколом!",
+    },
+    blizzard_ward: {
+      id: "blizzard_ward",
+      name: "Вьюга",
+      fullName: "Вьюжный щит",
+      mana: 34,
+      cd: 10.5,
+      color: "#4cc9f0",
+      svg: '<path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" fill="#0077b6" stroke="#90e0ef" stroke-width="1.8"/><path d="M12 7v10M8 10l8 4M16 10l-8 4" stroke="#e0fbfc" stroke-width="1.4" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Морозный вихрь вокруг героя: стирает снаряды, ранит и замедляет врагов рядом."
+          : lvl === 2
+            ? "Шире радиус, сильнее урон и даёт щит Святой мантии на 1 удар."
+            : "Даёт щит мантии, сносит снаряды и замораживает всю комнату на 2.2с!",
+    },
+    permafrost_fall: {
+      id: "permafrost_fall",
+      name: "Мерзлота",
+      fullName: "Вечная мерзлота",
+      mana: 38,
+      cd: 9.5,
+      color: "#90e0ef",
+      svg: '<polygon points="12,3 17,12 12,21 7,12" fill="#4cc9f0" stroke="#caf0f8" stroke-width="1.6"/><path d="M5 18h14" stroke="#72efdd" stroke-width="2" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Обрушивает ледяную глыбу на ближайшего врага: урон по области, замедление и раскол брони."
+          : lvl === 2
+            ? "Радиус +40%, урон +50% и обвал 2 глыб по разным целям."
+            : "3 сокрушительных ледяных обвала с критом и стазисом врагов!",
+    },
+
+    // --- 10. САНГВИН (ЖНЕЦ КРОВИ) ---
+    crimson_scythe: {
+      id: "crimson_scythe",
+      name: "Коса",
+      fullName: "Алая коса",
+      mana: 28,
+      cd: 5.5,
+      color: "#ff2a5f",
+      svg: '<path d="M6 19L16 6" stroke="#c9b086" stroke-width="2.2" stroke-linecap="round"/><path d="M16 6C11 4 6 6 5 11c4-2 8-2 11-1z" fill="#ff2a5f" stroke="#ffccd5" stroke-width="1.3"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Бросает 3 широких пробивающих серпа крови веером."
+          : lvl === 2
+            ? "5 алых серпов с +45% урона и пробитием брони."
+            : "7 пробивающих серпов-бумерангов, возвращающихся назад с двойным ударом!",
+    },
+    sanguine_call: {
+      id: "sanguine_call",
+      name: "Зов",
+      fullName: "Кровавый зов",
+      mana: 36,
+      cd: 11.5,
+      color: "#e63946",
+      svg: '<path d="M12 3s6.5 6.8 6.5 11a6.5 6.5 0 1 1-13 0c0-4.2 6.5-11 6.5-11z" fill="#c1121f" stroke="#ff758f" stroke-width="1.6"/><circle cx="10" cy="14" r="1.6" fill="#ffccd5"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Вытягивает кровь из врагов вокруг: урон по области и +0.5♥ (или душа) при 2+ целях."
+          : lvl === 2
+            ? "Стягивает врагов, урон +50%, сносит снаряды рядом и лечит сильнее."
+            : "Огромный радиус, +95% урона, разрушение брони и +1♥ (или душа) за 2+ цели!",
+    },
+    bat_swarm: {
+      id: "bat_swarm",
+      name: "Стая",
+      fullName: "Стая нетопырей",
+      mana: 32,
+      cd: 7.5,
+      color: "#ff4d6d",
+      svg: '<path d="M3 12c3-5 6-2 9 1 3-3 6-6 9-1-3 2-5 5-9 3-4 2-6-1-9-3z" fill="#ff4d6d" stroke="#ffd166" stroke-width="1.2"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Рывок вперёд с неуязвимостью и выпуском 5 самонаводящихся нетопырей."
+          : lvl === 2
+            ? "Дальше рывок, 7 пробивающих нетопырей и снос снарядов на финише."
+            : "10 самонаводящихся нетопырей, 0.7с неуязвимости и заряд Контратаки!",
+    },
+
+    // --- 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) ---
+    seismic_slam: {
+      id: "seismic_slam",
+      name: "Разлом",
+      fullName: "Сейсмический удар",
+      mana: 30,
+      cd: 7.0,
+      color: "#f4a261",
+      svg: '<polygon points="12,3 20,9 17,20 7,20 4,9" fill="#6c757d" stroke="#f4a261" stroke-width="1.8"/><path d="M9 12l3-4 2 5 2-2" fill="none" stroke="#ffd166" stroke-width="1.8" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Сокрушительный удар о пол: волна с сильным отбросом и разлёт 6 каменных глыб."
+          : lvl === 2
+            ? "Шире радиус, +50% урона, разрушение брони и 8 рикошетящих глыб."
+            : "12 тяжёлых каменных глыб, снос снарядов и критический сейсмический взрыв!",
+    },
+    rune_bastion: {
+      id: "rune_bastion",
+      name: "Руна",
+      fullName: "Рунный бастион",
+      mana: 32,
+      cd: 7.5,
+      color: "#ffd166",
+      svg: '<rect x="5" y="4" width="14" height="16" rx="3" fill="#3a3d45" stroke="#ffd166" stroke-width="1.8"/><path d="M12 7v10M9 10l3-3 3 3M9 14l3 3 3-3" fill="none" stroke="#ffd166" stroke-width="1.6" stroke-linecap="round"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Стирает снаряды вокруг и выпускает 4 рикошетящих рунных осколка вперёд."
+          : lvl === 2
+            ? "6 пробивающих осколков с двойным рикошетом и замедлением."
+            : "8 мощных рунных осколков, снос снарядов и +25% выносливости!",
+    },
+    titan_shell: {
+      id: "titan_shell",
+      name: "Титан",
+      fullName: "Панцирь Титана",
+      mana: 40,
+      cd: 13.0,
+      color: "#e9c46a",
+      svg: '<circle cx="12" cy="12" r="8.5" fill="rgba(233,196,106,0.2)" stroke="#e9c46a" stroke-width="2.2"/><polygon points="12,6 17,12 12,18 7,12" fill="#ffd166"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Каменный купол на 4.2с: отражает снаряды, ускоряет шаг и заряжает Контратаку."
+          : lvl === 2
+            ? "Купол на 5.4с, +30% скорости и мощная отбрасывающая волна."
+            : "Купол на 6.6с, снос всех снарядов на арене и двойной урон на 4с!",
+    },
+
+    // --- 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) ---
+    void_rift: {
+      id: "void_rift",
+      name: "Разлом",
+      fullName: "Разлом Бездны",
+      mana: 34,
+      cd: 8.5,
+      color: "#9d4edd",
+      svg: '<circle cx="12" cy="12" r="7.5" fill="#10002b" stroke="#c77dff" stroke-width="2"/><path d="M7 12c2-3 8-3 10 0-2 3-8 3-10 0z" fill="#9d4edd"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Открывает разлом у ближайшего врага: стяжка, урон по области и раскол брони."
+          : lvl === 2
+            ? "Радиус +45%, урон +50% и уничтожение снарядов в зоне разлома."
+            : "Огромный разлом с критом, стазисом и взрывом 6 пустотных искр!",
+    },
+    null_step: {
+      id: "null_step",
+      name: "Шаг",
+      fullName: "Шаг в Пустоту",
+      mana: 26,
+      cd: 6.0,
+      color: "#e0aaff",
+      svg: '<path d="M5 12h14m-5-5l5 5-5 5" fill="none" stroke="#e0aaff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="12" r="3" fill="#7b2cbf"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Дальний телепорт вперёд сквозь преграды с кольцом из 6 пустотных искр."
+          : lvl === 2
+            ? "Стирает снаряды на старте и финише, 8 искр и 0.5с неуязвимости."
+            : "12 самонаводящихся пустотных искр, 0.75с неуязвимости и заряд Контратаки!",
+    },
+    oblivion_ray: {
+      id: "oblivion_ray",
+      name: "Небытие",
+      fullName: "Луч Небытия",
+      mana: 38,
+      cd: 8.0,
+      color: "#c77dff",
+      svg: '<path d="M3 12h18" stroke="#c77dff" stroke-width="4" stroke-linecap="round"/><path d="M3 12h18" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="#ff4d6d" stroke-width="1.6"/>',
+      desc: (lvl) =>
+        lvl === 1
+          ? "Пронзающий луч Бездны через всю комнату в сторону прицела."
+          : lvl === 2
+            ? "Широкий луч с разрушением брони и стиранием снарядов рядом."
+            : "Тройной веер лучей Небытия, разрезающий всю арену!",
+    },
   };
+
+  // Единый справочник всех баффов, дебаффов и эффектов чемпионов с понятными векторными иконками
+  const STATUS_EFFECTS_DB = {
+    // --- Отрицательные эффекты (дебаффы) ---
+    burn: {
+      id: "burn",
+      name: "Ожог",
+      short: "Ожог",
+      kind: "debuff",
+      color: "#ff8c1a",
+      desc: "Врагам: урон со временем. Герою: выжигает выносливость (−14/с) и −15% скоростр. (тушится перекатом или Нектаром).",
+      svg: '<path d="M12 2c3 3.6 6 6.5 6 11a6 6 0 1 1-12 0c0-2.6 1.2-4.8 2.8-6.6 0 1.8.8 2.9 2.1 3.4-.4-2.4-.1-5 1.1-7.8z" fill="#ff8c1a"/><path d="M12 10.5c1.5 1.8 2.6 3.2 2.6 5.1a2.6 2.6 0 1 1-5.2 0c0-1.9 1.1-3.3 2.6-5.1z" fill="#ffe066"/>',
+    },
+    poison: {
+      id: "poison",
+      name: "Яд",
+      short: "Яд",
+      kind: "debuff",
+      color: "#80ed40",
+      desc: "Врагам: урон со временем. Герою: −20% урона и вдвое слабее реген маны/выносл. (снимается Нектаром).",
+      svg: '<path d="M12 2.5C12 2.5 5.5 9.8 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 9.8 12 2.5 12 2.5z" fill="#70e000"/><circle cx="10" cy="14.5" r="1.6" fill="#e9ffdb"/><circle cx="14" cy="16.5" r="1.1" fill="#e9ffdb"/>',
+    },
+    slow: {
+      id: "slow",
+      name: "Замедление",
+      short: "Замедл.",
+      kind: "debuff",
+      color: "#4cc9f0",
+      desc: "Скорость передвижения снижена (у врагов на 45%, у героев на 24%).",
+      svg: '<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1" stroke="#4cc9f0" stroke-width="2.1" stroke-linecap="round"/><circle cx="12" cy="12" r="2.6" fill="#caf0f8"/>',
+    },
+    freeze: {
+      id: "freeze",
+      name: "Стазис",
+      short: "Стазис",
+      kind: "debuff",
+      color: "#72efdd",
+      desc: "Время полностью остановлено: цель не может двигаться и атаковать.",
+      svg: '<path d="M6 3h12v3l-4.5 6L18 18v3H6v-3l4.5-6L6 6V3z" fill="none" stroke="#72efdd" stroke-width="2" stroke-linejoin="round"/><polygon points="9,6 15,6 12,10.5" fill="#caf0f8"/><polygon points="9,18 15,18 12,13.5" fill="#72efdd"/>',
+    },
+    armor: {
+      id: "armor",
+      name: "Пробитая броня",
+      short: "Броня −30%",
+      kind: "debuff",
+      color: "#f59e0b",
+      desc: "Защита расколота: цель получает на 30% больше урона от любых атак.",
+      svg: '<path d="M12 2.5L4.5 6v6c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 2.5z" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="1.9"/><path d="M13 4.5l-3.2 5.2 3.4 2.2-2.8 6.4" fill="none" stroke="#fef08a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+    },
+    curse_fragile: {
+      id: "curse_fragile",
+      name: "Хрупкость ×2",
+      short: "Урон ×2",
+      kind: "curse",
+      color: "#fb7185",
+      desc: "Проклятие Хрустальной Короны: получаемый героем урон удвоен.",
+      svg: '<path d="M12 20.5S4 15.2 4 9.5a4.8 4.8 0 0 1 8-3.5 4.8 4.8 0 0 1 8 3.5c0 5.7-8 11-8 11z" fill="rgba(244,63,94,0.28)" stroke="#fb7185" stroke-width="1.8"/><path d="M12.5 6.5l-2.2 4.5 2.8 2-2.2 4.8" fill="none" stroke="#ffe4e6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    },
+    curse_dud: {
+      id: "curse_dud",
+      name: "Пустышки 18%",
+      short: "Пустышки",
+      kind: "curse",
+      color: "#f43f5e",
+      desc: "Шулерская Кость: 18% выстрелов срываются и наносят половину урона.",
+      svg: '<rect x="4" y="4" width="16" height="16" rx="3.5" fill="rgba(244,63,94,0.2)" stroke="#f43f5e" stroke-width="1.8"/><circle cx="9" cy="9" r="1.4" fill="#fda4af"/><circle cx="15" cy="15" r="1.4" fill="#fda4af"/><path d="M6 18L18 6" stroke="#fda4af" stroke-width="1.8" stroke-linecap="round"/>',
+    },
+    curse_coin: {
+      id: "curse_coin",
+      name: "Утечка −3$",
+      short: "−3$ при ударе",
+      kind: "curse",
+      color: "#f59e0b",
+      desc: "Весы Менялы: каждое получение урона сжигает 3 монеты.",
+      svg: '<circle cx="12" cy="12" r="8" fill="rgba(245,158,11,0.2)" stroke="#f59e0b" stroke-width="1.9"/><path d="M12 7v10M9.5 10c0-1.2 1.1-2 2.5-2s2.5.8 2.5 2-1.1 1.7-2.5 2-2.5.9-2.5 2 1.1 2 2.5 2 2.5-.8 2.5-2" fill="none" stroke="#fde68a" stroke-width="1.5" stroke-linecap="round"/><path d="M5 19L19 5" stroke="#f43f5e" stroke-width="2" stroke-linecap="round"/>',
+    },
+
+    // --- Положительные эффекты (баффы героев и гостей) ---
+    bkb: {
+      id: "bkb",
+      name: "Защитный купол",
+      short: "Купол",
+      kind: "buff",
+      color: "#ffd166",
+      desc: "Неуязвимость к вражеским снарядам и шипам, сносит пули при касании.",
+      svg: '<path d="M12 2.5L4.5 6v6c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 2.5z" fill="rgba(255,209,102,0.28)" stroke="#ffd166" stroke-width="2"/><path d="M12 7v10M8.5 11.5h7" stroke="#fff3b0" stroke-width="2" stroke-linecap="round"/>',
+    },
+    dd: {
+      id: "dd",
+      name: "Двойной урон ×2",
+      short: "Урон ×2",
+      kind: "buff",
+      color: "#ff4d6d",
+      desc: "Все атаки и способности наносят двойной урон.",
+      svg: '<path d="M5 19L18 6M14 5h5v5M19 19L6 6M10 5H5v5" fill="none" stroke="#ff4d6d" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+    },
+    haste: {
+      id: "haste",
+      name: "Ускорение",
+      short: "Скорость+",
+      kind: "buff",
+      color: "#38bdf8",
+      desc: "Скорость передвижения повышена на +45%.",
+      svg: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    },
+    regen: {
+      id: "regen",
+      name: "Регенерация",
+      short: "Реген",
+      kind: "buff",
+      color: "#4ade80",
+      desc: "Постепенно восстанавливает здоровье, ману и выносливость.",
+      svg: '<path d="M12 20.5S4 15.2 4 9.5a4.8 4.8 0 0 1 8-3.5 4.8 4.8 0 0 1 8 3.5c0 5.7-8 11-8 11z" fill="rgba(74,222,128,0.25)" stroke="#4ade80" stroke-width="1.8"/><path d="M12 9v6M9 12h6" stroke="#dcfce7" stroke-width="2" stroke-linecap="round"/>',
+    },
+    refract: {
+      id: "refract",
+      name: "Преломление",
+      short: "Уклон. +40%",
+      kind: "buff",
+      color: "#6ee7b7",
+      desc: "Повышает шанс уклонения от любых ударов на +40%.",
+      svg: '<polygon points="12,3 20,12 12,21 4,12" fill="rgba(110,231,183,0.25)" stroke="#6ee7b7" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="#ffffff"/>',
+    },
+    counter: {
+      id: "counter",
+      name: "Контратака",
+      short: "Крит ×2.5",
+      kind: "buff",
+      color: "#f5c451",
+      desc: "Следующий выстрел после идеального переката наносит гарантированный суперкрит!",
+      svg: '<polygon points="12,2 14.8,9.2 22,12 14.8,14.8 12,22 9.2,14.8 2,12 9.2,9.2" fill="#f5c451" stroke="#fff3b0" stroke-width="1.2"/>',
+    },
+    mantle: {
+      id: "mantle",
+      name: "Эфирный щит",
+      short: "Щит (1 удар)",
+      kind: "buff",
+      color: "#90e0ef",
+      desc: "Полностью поглощает следующий полученный удар в комнате.",
+      svg: '<circle cx="12" cy="12" r="8.5" fill="rgba(144,224,239,0.2)" stroke="#90e0ef" stroke-width="2"/><path d="M12 7.5l4.2 2v3c0 2.6-1.7 4.4-4.2 5.3-2.5-.9-4.2-2.7-4.2-5.3v-3l4.2-2z" fill="#e0fbfc"/>',
+    },
+    aegis: {
+      id: "aegis",
+      name: "Печать Феникса",
+      short: "Феникс",
+      kind: "buff",
+      color: "#fde047",
+      desc: "Один раз за забег воскрешает героя после смертельного удара.",
+      svg: '<path d="M12 3l7.5 3.5V12c0 4.5-3.2 7.8-7.5 9.2C7.7 19.8 4.5 16.5 4.5 12V6.5L12 3z" fill="rgba(253,224,71,0.22)" stroke="#fde047" stroke-width="1.8"/><circle cx="12" cy="11.5" r="3" fill="#fef08a"/>',
+    },
+    combo: {
+      id: "combo",
+      name: "Комбо-поток",
+      short: "Комбо",
+      kind: "buff",
+      color: "#fb923c",
+      desc: "Серия убийств без урона ускоряет шаг и усиливает атаки.",
+      svg: '<path d="M13 2L4.5 13.5H11L10 22l9.5-11.5H13L13 2z" fill="#fb923c" stroke="#fed7aa" stroke-width="1.1"/>',
+    },
+
+    // --- Эффекты чемпионов и врагов ---
+    champ_shield: {
+      id: "champ_shield",
+      name: "Броня чемпиона",
+      short: "Щит",
+      kind: "champ",
+      color: "#cbd5e1",
+      desc: "Чемпион [Броня] поднял энергощит и снижает входящий урон — разбейте серией попаданий.",
+      svg: '<polygon points="12,2.5 20,7 20,17 12,21.5 4,17 4,7" fill="rgba(203,213,225,0.22)" stroke="#cbd5e1" stroke-width="2"/><polygon points="12,7 16,9.5 16,14.5 12,17 8,14.5 8,9.5" fill="#e2e8f0"/>',
+    },
+    champ_rage: {
+      id: "champ_rage",
+      name: "Ярость чемпиона",
+      short: "Ярость",
+      kind: "champ",
+      color: "#ff2a5f",
+      desc: "Алый чемпион впал в ярость при низком HP: движется и атакует быстрее.",
+      svg: '<path d="M5 17c1.5-5 4-9 7-13 3 4 5.5 8 7 13-2.4-1.6-4.5-2.2-7-2.2S7.4 15.4 5 17z" fill="#ff2a5f"/><circle cx="12" cy="12" r="2.2" fill="#ffe4e6"/>',
+    },
+    rally: {
+      id: "rally",
+      name: "Боевой клич",
+      short: "Клич",
+      kind: "champ",
+      color: "#fb923c",
+      desc: "Соседний чемпион воодушевил этого врага (+18% к скорости).",
+      svg: '<path d="M6 15l6-6 6 6M6 19l6-6 6 6" fill="none" stroke="#fb923c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    },
+  };
+
+  // Чёткая векторная отрисовка иконки эффекта на 2D-холсте (над головами врагов/героев и на учебном стенде)
+  function drawStatusGlyph(c, id, cx, cy, r, color) {
+    c.save();
+    c.translate(cx, cy);
+    c.strokeStyle = color;
+    c.fillStyle = color;
+    c.lineCap = "round";
+    c.lineJoin = "round";
+
+    if (id === "armor") {
+      // Расколотый щит (сразу понятно: броня пробита!)
+      c.lineWidth = 1.35;
+      c.beginPath();
+      c.moveTo(0, -r * 0.92);
+      c.lineTo(r * 0.82, -r * 0.45);
+      c.lineTo(r * 0.72, r * 0.25);
+      c.lineTo(0, r * 0.95);
+      c.lineTo(-r * 0.72, r * 0.25);
+      c.lineTo(-r * 0.82, -r * 0.45);
+      c.closePath();
+      c.stroke();
+      c.strokeStyle = "#fef08a";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(r * 0.16, -r * 0.65);
+      c.lineTo(-r * 0.22, -r * 0.04);
+      c.lineTo(r * 0.22, r * 0.16);
+      c.lineTo(-r * 0.14, r * 0.72);
+      c.stroke();
+    } else if (id === "burn") {
+      c.beginPath();
+      c.moveTo(0, -r * 0.95);
+      c.quadraticCurveTo(r * 0.88, -r * 0.1, r * 0.56, r * 0.68);
+      c.quadraticCurveTo(0, r * 1.02, -r * 0.56, r * 0.68);
+      c.quadraticCurveTo(-r * 0.88, -r * 0.1, 0, -r * 0.95);
+      c.fill();
+      c.fillStyle = "#ffe066";
+      c.beginPath();
+      c.arc(0, r * 0.34, r * 0.34, 0, Math.PI * 2);
+      c.fill();
+    } else if (id === "poison") {
+      c.beginPath();
+      c.moveTo(0, -r * 0.95);
+      c.quadraticCurveTo(r * 0.85, r * 0.1, r * 0.55, r * 0.7);
+      c.quadraticCurveTo(0, r * 1.0, -r * 0.55, r * 0.7);
+      c.quadraticCurveTo(-r * 0.85, r * 0.1, 0, -r * 0.95);
+      c.fill();
+      c.fillStyle = "#ecfccb";
+      c.beginPath();
+      c.arc(-r * 0.22, r * 0.32, r * 0.22, 0, Math.PI * 2);
+      c.fill();
+    } else if (id === "slow") {
+      c.lineWidth = 1.45;
+      for (let k = 0; k < 3; k++) {
+        const a = (k * Math.PI) / 3;
+        c.beginPath();
+        c.moveTo(-Math.cos(a) * r * 0.85, -Math.sin(a) * r * 0.85);
+        c.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+        c.stroke();
+      }
+      c.fillStyle = "#e0f2fe";
+      c.beginPath();
+      c.arc(0, 0, r * 0.24, 0, Math.PI * 2);
+      c.fill();
+    } else if (id === "freeze") {
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(-r * 0.68, -r * 0.85);
+      c.lineTo(r * 0.68, -r * 0.85);
+      c.lineTo(0, 0);
+      c.lineTo(r * 0.68, r * 0.85);
+      c.lineTo(-r * 0.68, r * 0.85);
+      c.lineTo(0, 0);
+      c.closePath();
+      c.stroke();
+    } else if (id === "bkb" || id === "mantle" || id === "champ_shield") {
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(0, -r * 0.9);
+      c.lineTo(r * 0.8, -r * 0.42);
+      c.lineTo(r * 0.68, r * 0.28);
+      c.lineTo(0, r * 0.92);
+      c.lineTo(-r * 0.68, r * 0.28);
+      c.lineTo(-r * 0.8, -r * 0.42);
+      c.closePath();
+      c.fillStyle = color + "44";
+      c.fill();
+      c.stroke();
+    } else if (id === "dd") {
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(-r * 0.72, r * 0.72);
+      c.lineTo(r * 0.72, -r * 0.72);
+      c.moveTo(r * 0.72, r * 0.72);
+      c.lineTo(-r * 0.72, -r * 0.72);
+      c.stroke();
+    } else if (id === "haste" || id === "rally") {
+      c.lineWidth = 1.65;
+      if (id === "rally") {
+        c.beginPath();
+        c.moveTo(-r * 0.65, r * 0.22);
+        c.lineTo(0, -r * 0.48);
+        c.lineTo(r * 0.65, r * 0.22);
+        c.moveTo(-r * 0.65, r * 0.75);
+        c.lineTo(0, r * 0.05);
+        c.lineTo(r * 0.65, r * 0.75);
+        c.stroke();
+      } else {
+        c.beginPath();
+        c.moveTo(-r * 0.55, -r * 0.62);
+        c.lineTo(r * 0.08, 0);
+        c.lineTo(-r * 0.55, r * 0.62);
+        c.moveTo(r * 0.05, -r * 0.62);
+        c.lineTo(r * 0.68, 0);
+        c.lineTo(r * 0.05, r * 0.62);
+        c.stroke();
+      }
+    } else if (id === "refract" || id === "counter") {
+      c.beginPath();
+      c.moveTo(0, -r * 0.92);
+      c.lineTo(r * 0.3, -r * 0.3);
+      c.lineTo(r * 0.92, 0);
+      c.lineTo(r * 0.3, r * 0.3);
+      c.lineTo(0, r * 0.92);
+      c.lineTo(-r * 0.3, r * 0.3);
+      c.lineTo(-r * 0.92, 0);
+      c.lineTo(-r * 0.3, -r * 0.3);
+      c.closePath();
+      c.fill();
+    } else if (id === "champ_rage") {
+      c.beginPath();
+      c.moveTo(-r * 0.72, r * 0.78);
+      c.lineTo(0, -r * 0.92);
+      c.lineTo(r * 0.72, r * 0.78);
+      c.lineTo(0, r * 0.32);
+      c.closePath();
+      c.fill();
+    } else {
+      c.beginPath();
+      c.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  }
+
+  function renderStatusPillHtml(id, timerSec = null, customLabel = null, extraTip = null) {
+    const def = STATUS_EFFECTS_DB[id];
+    if (!def) return "";
+    const txt = customLabel || def.short;
+    const tm =
+      timerSec !== null && timerSec !== undefined && timerSec > 0
+        ? ` <span class="se-time">${timerSec < 10 ? timerSec.toFixed(1) : Math.ceil(timerSec)}с</span>`
+        : "";
+    const tipText = extraTip || def.desc;
+    const kindCls =
+      def.kind === "buff"
+        ? "se-buff"
+        : def.kind === "curse"
+          ? "se-curse"
+          : def.kind === "champ"
+            ? "se-champ"
+            : "se-debuff";
+    return (
+      `<span class="status-pill ${kindCls}" style="--se-col:${def.color}" data-tip-title="${escapeTipText(def.name)}" data-tip="${escapeTipText(tipText)}" data-tip-tap="1">` +
+      `<svg class="se-ic" viewBox="0 0 24 24">${def.svg}</svg>` +
+      `<span class="se-lbl">${escapeTipText(txt)}</span>${tm}` +
+      `</span>`
+    );
+  }
+
+  function getActorStatusList(pl, isLocal = false, gameRef = null) {
+    if (!pl) return [];
+    const list = [];
+    // Положительные эффекты
+    if (isLocal && gameRef && (gameRef.combo || 0) >= 3) {
+      const cTag = gameRef.combo >= 10 ? "Шторм" : gameRef.combo >= 6 ? "Пламя" : "Поток";
+      list.push({ id: "combo", label: `${cTag} ×${gameRef.combo}`, timer: null });
+    }
+    if ((pl.bkbTimer || 0) > 0.05) list.push({ id: "bkb", timer: pl.bkbTimer });
+    if ((pl.ddTimer || 0) > 0.05) list.push({ id: "dd", timer: pl.ddTimer });
+    if ((pl.hasteTimer || 0) > 0.05) list.push({ id: "haste", timer: pl.hasteTimer });
+    if ((pl.regenTimer || 0) > 0.05) list.push({ id: "regen", timer: pl.regenTimer });
+    if ((pl.refractTimer || 0) > 0.05) list.push({ id: "refract", timer: pl.refractTimer });
+    if ((pl.counterTimer || 0) > 0.05) list.push({ id: "counter", timer: pl.counterTimer });
+    if (pl.mantleActive) list.push({ id: "mantle", timer: null });
+    if (pl.aegis && isLocal) list.push({ id: "aegis", timer: null });
+
+    // Отрицательные эффекты
+    if ((pl.slowTimer || 0) > 0.05) list.push({ id: "slow", timer: pl.slowTimer });
+    if ((pl.burnTimer || 0) > 0.05) list.push({ id: "burn", timer: pl.burnTimer });
+    if ((pl.poisonTimer || 0) > 0.05) list.push({ id: "poison", timer: pl.poisonTimer });
+    if (pl.doubleDmgTaken && !(pl.synergies && pl.synergies.has("unbreakable_bastion"))) {
+      list.push({ id: "curse_fragile", timer: null });
+    }
+    if ((pl.dudChance || 0) > 0 && !(pl.synergies && pl.synergies.has("fate_dice"))) {
+      list.push({ id: "curse_dud", timer: null });
+    }
+    if (pl.coinDamage && !(pl.synergies && pl.synergies.has("golden_fever"))) {
+      list.push({ id: "curse_coin", timer: null });
+    }
+    return list;
+  }
+
+  // Спецификация радиусов способностей для 3D-индикатора на земле (как в Dota 2)
+  function getAbilityRangeSpec(abId, level = 1) {
+    const lvl = clamp(Number(level) || 1, 1, 3);
+    const def = ABILITIES_DB[abId];
+    const color = (def && def.color) || "#ffd166";
+    switch (abId) {
+      case "acid_flask":
+        return { kind: "aoe_cast", castRange: 340, radius: 92 + (lvl - 1) * 32, color };
+      case "mercury_dash":
+        return { kind: "dash", range: 155 + (lvl - 1) * 42, radius: 75 + (lvl - 1) * 20, color };
+      case "philosopher_transmute":
+        return { kind: "circle", radius: 190 + (lvl - 1) * 55, color };
+      case "bell_aegis":
+        return { kind: "circle", radius: lvl >= 3 ? 170 : 62, color };
+      case "iron_toll":
+        return { kind: "circle", radius: 195 + (lvl - 1) * 65, color };
+      case "bastion_oath":
+        return { kind: "cone", range: 300, spread: lvl === 1 ? 0.36 : lvl === 2 ? 0.56 : 0.72, color };
+      case "time_snare":
+        return { kind: "circle", radius: 370, color };
+      case "pendulum_ray":
+        return { kind: "line", range: 520, width: lvl >= 2 ? 32 : 22, spread: lvl >= 3 ? 0.24 : 0, color };
+      case "clock_rewind":
+        return { kind: "circle", radius: 115 + (lvl - 1) * 28, color };
+      case "molten_lance":
+        return { kind: "cone", range: 360, spread: lvl === 1 ? 0.1 : lvl === 2 ? 0.28 : 0.44, color };
+      case "cinder_ring":
+        return { kind: "circle", radius: 190 + (lvl - 1) * 35, color };
+      case "kiln_overdrive":
+        return { kind: "circle", radius: 145 + (lvl - 1) * 35, color };
+      case "briar_volley":
+        return { kind: "cone", range: 320, spread: 0.44 + (lvl - 1) * 0.12, color };
+      case "spore_bloom":
+        return { kind: "aoe_cast", castRange: 360, radius: 92 + (lvl - 1) * 24, color };
+      case "root_carapace":
+        return { kind: "circle", radius: lvl >= 2 ? 175 : 58, color };
+      case "prism_blink":
+        return { kind: "dash", range: 170 + (lvl - 1) * 40, radius: 95, color };
+      case "shard_fan":
+        return { kind: "cone", range: 330, spread: 0.55 + (lvl - 1) * 0.12, color };
+      case "refraction":
+        return { kind: "circle", radius: 155 + (lvl - 1) * 35, color };
+      case "arc_pylon":
+        return { kind: "circle", radius: 295 + (lvl - 1) * 45, color };
+      case "magnetic_pulse":
+        return { kind: "circle", radius: 230 + (lvl - 1) * 55, color };
+      case "overcharge_coil":
+        return { kind: "circle", radius: 235 + (lvl - 1) * 30, color };
+      case "gravity_well":
+        return { kind: "aoe_cast", castRange: 350, radius: 145 + (lvl - 1) * 50, color };
+      case "comet_rain":
+        return { kind: "circle", radius: 340, color };
+      case "eclipse_nova":
+        return { kind: "circle", radius: 245 + (lvl - 1) * 35, color };
+      case "glacier_lance":
+        return { kind: "cone", range: 380, spread: lvl === 1 ? 0.1 : lvl === 2 ? 0.28 : 0.46, color };
+      case "blizzard_ward":
+        return { kind: "circle", radius: 185 + (lvl - 1) * 45, color };
+      case "permafrost_fall":
+        return { kind: "aoe_cast", castRange: 360, radius: 105 + (lvl - 1) * 35, color };
+      case "crimson_scythe":
+        return { kind: "cone", range: 320, spread: 0.42 + (lvl - 1) * 0.14, color };
+      case "sanguine_call":
+        return { kind: "circle", radius: 195 + (lvl - 1) * 55, color };
+      case "bat_swarm":
+        return { kind: "dash", range: 165 + (lvl - 1) * 38, radius: 90, color };
+      case "seismic_slam":
+        return { kind: "circle", radius: 190 + (lvl - 1) * 50, color };
+      case "rune_bastion":
+        return { kind: "cone", range: 320, spread: 0.36 + (lvl - 1) * 0.12, color };
+      case "titan_shell":
+        return { kind: "circle", radius: lvl >= 2 ? 195 : 80, color };
+      case "void_rift":
+        return { kind: "aoe_cast", castRange: 360, radius: 140 + (lvl - 1) * 50, color };
+      case "null_step":
+        return { kind: "dash", range: 210 + (lvl - 1) * 40, radius: 110, color };
+      case "oblivion_ray":
+        return { kind: "line", range: 540, width: lvl >= 2 ? 34 : 24, spread: lvl >= 3 ? 0.24 : 0, color };
+      default:
+        return { kind: "circle", radius: 180, color };
+    }
+  }
+
+  let hoveredAbilityPreview = null;
 
   const USABLE_ITEMS_DB = [
     {
@@ -1791,6 +2604,131 @@
       kit: ["gravity_well", "comet_rain", "eclipse_nova"],
       coinBonus: 0,
     },
+    {
+      id: "frost_knight",
+      name: "Вьюга",
+      roleClass: "Контроль / Танк",
+      tag: "Ледяной Рыцарь",
+      desc: "Замораживает врагов каждым выстрелом и прикрывается щитом метели.",
+      unlockHint: "Доберитесь до 8-го этажа (Бездна VIII) или откройте 5 секретных комнат.",
+      tags: [
+        ["+Ледяные атаки", "p"],
+        ["+3♥ и 1 душа", "p"],
+        ["−Медленный шаг", "n"],
+      ],
+      hp: 6,
+      maxHp: 6,
+      soulHearts: 2,
+      damage: 3.7,
+      fireRate: 3.05,
+      speed: 222,
+      stamina: 115,
+      mana: 120,
+      estus: 3,
+      bombs: 2,
+      coins: 3,
+      skadi: true,
+      flying: false,
+      startItem: null,
+      startAbility: "glacier_lance",
+      kit: ["glacier_lance", "blizzard_ward", "permafrost_fall"],
+      coinBonus: 0,
+    },
+    {
+      id: "blood_reaper",
+      name: "Сангвин",
+      roleClass: "Дуэлянт",
+      tag: "Жнец Крови",
+      desc: "Агрессивный воин с пробивающими ударами и вампиризмом, но малым запасом HP.",
+      unlockHint: "Откройте 2 разные концовки или победите 2 боссов без урона.",
+      tags: [
+        ["+Вампиризм", "p"],
+        ["+Пробивание", "p"],
+        ["+4.3 урон", "p"],
+        ["−2♥ и 1 фляга", "n"],
+      ],
+      hp: 4,
+      maxHp: 4,
+      soulHearts: 0,
+      damage: 4.35,
+      fireRate: 3.25,
+      speed: 252,
+      stamina: 125,
+      mana: 110,
+      estus: 1,
+      bombs: 2,
+      coins: 2,
+      vampire: true,
+      piercing: true,
+      flying: false,
+      startItem: null,
+      startAbility: "crimson_scythe",
+      kit: ["crimson_scythe", "sanguine_call", "bat_swarm"],
+      coinBonus: 0,
+    },
+    {
+      id: "rune_golem",
+      name: "Монолит",
+      roleClass: "Джаггернаут",
+      tag: "Рунный Голем",
+      desc: "Тяжёлый каменный страж с рикошетящими глыбами, огромным уроном и бронёй душ.",
+      unlockHint: "Победите финального босса с уровнем Печатей Тьмы 3+.",
+      tags: [
+        ["+5 душ (10)", "p"],
+        ["+Рикошет и отброс", "p"],
+        ["+4.5 урон", "p"],
+        ["−Низкая скорость", "n"],
+      ],
+      hp: 0,
+      maxHp: 0,
+      soulHearts: 10,
+      damage: 4.5,
+      fireRate: 2.65,
+      speed: 206,
+      stamina: 135,
+      mana: 105,
+      estus: 2,
+      bombs: 3,
+      coins: 2,
+      bouncing: true,
+      heavyKnockback: true,
+      flying: false,
+      startItem: null,
+      startAbility: "seismic_slam",
+      kit: ["seismic_slam", "rune_bastion", "titan_shell"],
+      coinBonus: 0,
+    },
+    {
+      id: "void_harbinger",
+      name: "Нуль",
+      roleClass: "Маг Бездны",
+      tag: "Вестник Бездны",
+      desc: "Парит над преградами, стреляет сквозь камни и стирает врагов лучами Небытия.",
+      unlockHint: "Откройте все 4 концовки или победите финального босса с Печатями 5+.",
+      tags: [
+        ["+Полёт и сквозь камни", "p"],
+        ["+160 маны · −22% КД", "p"],
+        ["−Всего 3 души", "n"],
+      ],
+      hp: 0,
+      maxHp: 0,
+      soulHearts: 6,
+      damage: 3.9,
+      fireRate: 3.15,
+      speed: 244,
+      stamina: 110,
+      mana: 160,
+      estus: 2,
+      bombs: 1,
+      coins: 3,
+      flying: true,
+      spectral: true,
+      cdMult: 0.78,
+      startItem: null,
+      startAbility: "void_rift",
+      kit: ["void_rift", "null_step", "oblivion_ray"],
+      coinBonus: 0,
+    },
   ];
 
   const FLOOR_THEMES = [
@@ -1975,8 +2913,8 @@
     {
       id: "floor_8",
       title: "Покоритель Бездны",
-      desc: "Доберитесь до 8-го этажа (Бездна VIII)",
-      unlocks: null,
+      desc: "Доберитесь до 8-го этажа (Бездна VIII) — открывает героя «Вьюга»",
+      unlocks: "Герой: Вьюга",
     },
     {
       id: "flawless_boss",
@@ -1999,8 +2937,8 @@
     {
       id: "secrets_5",
       title: "Следопыт",
-      desc: "Откройте 5 секретных комнат за все забеги",
-      unlocks: null,
+      desc: "Откройте 5 секретных комнат за все забеги — открывает героя «Вьюга»",
+      unlocks: "Герой: Вьюга",
     },
     {
       id: "crypt_1",
@@ -2017,8 +2955,20 @@
     {
       id: "heat_3_win",
       title: "Носитель Печатей",
-      desc: "Победите финального босса с уровнем Печатей 3+",
-      unlocks: null,
+      desc: "Победите финального босса с уровнем Печатей 3+ — открывает героя «Монолит»",
+      unlocks: "Герой: Монолит",
+    },
+    {
+      id: "endings_2",
+      title: "Два исхода",
+      desc: "Откройте 2 разные концовки — открывает героя «Сангвин»",
+      unlocks: "Герой: Сангвин",
+    },
+    {
+      id: "heat_5_win",
+      title: "Владыка Печатей",
+      desc: "Победите финального босса с уровнем Печатей 5+ — открывает героя «Нуль»",
+      unlocks: "Герой: Нуль",
     },
   ];
 
@@ -2112,6 +3062,34 @@
           trialsProfile.discoveredSynergies.length > 0)
       );
     }
+    if (charId === "frost_knight") {
+      return (
+        trialsProfile.feats.includes("floor_8") ||
+        trialsProfile.feats.includes("secrets_5") ||
+        (trialsProfile.bestFloor || 1) >= 8 ||
+        (trialsProfile.totalSecrets || 0) >= 5
+      );
+    }
+    if (charId === "blood_reaper") {
+      return (
+        trialsProfile.feats.includes("endings_2") ||
+        getUnlockedEndings().length >= 2 ||
+        (trialsProfile.flawlessBosses || 0) >= 2
+      );
+    }
+    if (charId === "rune_golem") {
+      return (
+        trialsProfile.feats.includes("heat_3_win") ||
+        (trialsProfile.bestHeatWin || 0) >= 3
+      );
+    }
+    if (charId === "void_harbinger") {
+      return (
+        trialsProfile.feats.includes("heat_5_win") ||
+        getUnlockedEndings().length >= 4 ||
+        (trialsProfile.bestHeatWin || 0) >= 5
+      );
+    }
     return true;
   }
 
@@ -2141,6 +3119,100 @@
       }
     }
     if (changed) saveTrialsProfile();
+  }
+
+  // ====================================================================
+  // СИСТЕМА СОХРАНЕНИЙ ЗАБЕГОВ (КЛАССИЧЕСКИЙ ROGUELIKE: СОЛО + ОНЛАЙН КООП)
+  // ====================================================================
+  const TUTORIAL_SAVE_KEY = "tears_dungeon_tutorial_v1";
+
+  function loadTutorialState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(TUTORIAL_SAVE_KEY) || "{}");
+      return {
+        seen: !!raw.seen,
+        completed: !!raw.completed,
+      };
+    } catch (e) {
+      return { seen: false, completed: false };
+    }
+  }
+
+  let tutorialProfile = loadTutorialState();
+
+  function saveTutorialState() {
+    try {
+      localStorage.setItem(TUTORIAL_SAVE_KEY, JSON.stringify(tutorialProfile));
+    } catch (e) {}
+  }
+
+  const RUN_SAVE_KEYS = {
+    solo: "tears_dungeon_run_save_solo_v1",
+    coop: "tears_dungeon_run_save_coop_v1",
+  };
+
+  function loadRunSave(mode = "solo") {
+    const key = RUN_SAVE_KEYS[mode === "coop" ? "coop" : "solo"];
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (
+        !data ||
+        data.v !== 1 ||
+        !data.player ||
+        !Array.isArray(data.rooms) ||
+        data.rooms.length === 0 ||
+        !data.currentRoomKey
+      ) {
+        return null;
+      }
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function clearRunSave(mode = "solo") {
+    const key = RUN_SAVE_KEYS[mode === "coop" ? "coop" : "solo"];
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {}
+    if (typeof syncRunSaveUI === "function") syncRunSaveUI();
+  }
+
+  function saveRunSnapshot(game, reason = "auto") {
+    if (!game || game.netRole === "client" || game.isTutorial) return false;
+    if (gameState !== STATE.PLAYING && gameState !== STATE.PAUSED) return false;
+    if (!game.rooms || game.rooms.size === 0 || !game.currentRoom) return false;
+    if (game.getLivingPlayers().length === 0) return false;
+
+    const mode = game.netRole === "host" ? "coop" : "solo";
+    const key = RUN_SAVE_KEYS[mode];
+    try {
+      const snap = game.serializeRunSave(mode);
+      if (!snap) return false;
+      localStorage.setItem(key, JSON.stringify(snap));
+      game._lastSaveTs = performance.now();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function formatSaveSummary(save) {
+    if (!save) return "";
+    const floor = save.floorTitle || `Этаж ${(save.floorIndex || 0) + 1}`;
+    const lvl = save.player?.level || 1;
+    const items = save.itemsCount ?? (save.player?.ownedItems?.length || 0);
+    if (save.mode === "coop") {
+      const pCount = 1 + (save.remotePlayers ? save.remotePlayers.length : 0);
+      const pWord = pCount === 1 ? "игрок" : pCount < 5 ? "игрока" : "игроков";
+      return `${floor} · ${pCount} ${pWord} · Ур. ${lvl} · ${items} предм.`;
+    }
+    const ch = CHARACTERS.find((c) => c.id === save.charId);
+    const hero = ch ? ch.name : "Герой";
+    return `${hero} · ${floor} · Ур. ${lvl} · ${items} предм.`;
   }
 
   const ENDINGS = {
@@ -3487,12 +4559,19 @@
       return;
     }
 
-    // Не блокировать ввод текста в поле ID комнаты
-    if (
-      e.target &&
-      (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
-    ) {
-      return;
+    // Не блокировать ввод текста в текстовые поля, но НЕ игнорировать клавиши из-за фокуса на чекбоксах/ползунках!
+    if (e.target) {
+      const tag = e.target.tagName;
+      const inpType = (e.target.type || "").toLowerCase();
+      if (
+        tag === "TEXTAREA" ||
+        (tag === "INPUT" &&
+          ["text", "search", "password", "email", "url", "number"].includes(
+            inpType,
+          ))
+      ) {
+        return;
+      }
     }
 
     if (
@@ -3519,6 +4598,7 @@
     }
 
     if (e.code === "KeyM") toggleMute();
+
     if (e.code === keybinds.ptt && !e.repeat && typeof voice !== "undefined") {
       voice.setPttHeld(true);
     }
@@ -3610,6 +4690,9 @@
   }
 
   function handleAppSuspend() {
+    if (typeof voice !== "undefined" && voice._micPromptOpen) {
+      return;
+    }
     clearAllActiveInputs();
     appAudioSuspended = true;
     if (audioCtx && audioCtx.state === "running") {
@@ -3619,6 +4702,13 @@
       voice.setAppMuted(true);
     }
     if (typeof music !== "undefined" && music) music.syncVolume();
+    if (
+      (gameState === STATE.PLAYING || gameState === STATE.PAUSED) &&
+      window.game &&
+      window.game.netRole !== "client"
+    ) {
+      saveRunSnapshot(window.game, "suspend");
+    }
     if (
       gameState === STATE.PLAYING &&
       window.game &&
@@ -3846,8 +4936,32 @@
       const py = y1 + (y2 - y1) * t;
       for (const o of room.obstacles) {
         if (
-          (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
+          (o.kind === "rock" ||
+            o.kind === "pit" ||
+            o.kind === "barrel" ||
+            o.kind === "spikes") &&
           circleRectCollide(px, py, 14, o.x, o.y, o.w, o.h)
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Линия огня для стрелков: проверяет только твёрдые препятствия (камни и бочки), которые реально блокируют снаряды
+  function hasShotLineOfSight(room, x1, y1, x2, y2, pad = 8) {
+    if (!room || !room.obstacles || room.obstacles.length === 0) return true;
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.max(4, Math.ceil(dist / 16));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const px = x1 + (x2 - x1) * t;
+      const py = y1 + (y2 - y1) * t;
+      for (const o of room.obstacles) {
+        if (
+          (o.kind === "rock" || o.kind === "barrel") &&
+          circleRectCollide(px, py, pad, o.x, o.y, o.w, o.h)
         ) {
           return false;
         }
@@ -3860,16 +4974,22 @@
     const blocked = Array.from({ length: GRID_ROWS }, () =>
       Array(GRID_COLS).fill(false),
     );
+    const start = worldToTile(targetX, targetY);
     for (const o of room.obstacles) {
-      if (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") {
+      if (
+        o.kind === "rock" ||
+        o.kind === "pit" ||
+        o.kind === "barrel" ||
+        o.kind === "spikes"
+      ) {
         const t = worldToTile(o.x + o.w / 2, o.y + o.h / 2);
+        if (o.kind === "spikes" && t.c === start.c && t.r === start.r) continue;
         blocked[t.r][t.c] = true;
       }
     }
     const dist = Array.from({ length: GRID_ROWS }, () =>
       Array(GRID_COLS).fill(999),
     );
-    const start = worldToTile(targetX, targetY);
     const queue = [[start.c, start.r]];
     dist[start.r][start.c] = 0;
 
@@ -3945,8 +5065,23 @@
   }
 
   // ====================================================================
-  // 6. СОЗДАНИЕ ВРАГОВ, БОССОВ, 14 ПЛАНИРОВОК И ГЕНЕРАТОР ЭТАЖА
+  // 6. СОЗДАНИЕ ВРАГОВ (УНИКАЛЬНЫЙ БЕСТИАРИЙ НА КАЖДЫЙ ЭТАЖ), БОССОВ И КОМНАТ
   // ====================================================================
+  const FLOOR_ENEMY_POOLS = [
+    ["fly", "gaper", "hopper", "spitter"], // 1. Подвал I
+    ["clotty", "cave_bat", "stone_beetle", "spore_shroom"], // 2. Пещеры II
+    ["hollow", "bomber", "bone_archer", "crypt_wraith"], // 3. Катакомбы III
+    ["cultist", "turret", "chrono_tick", "deep_leech"], // 4. Глубины IV
+    ["frost_wisp", "ice_golem", "glacier_turret", "snow_stalker"], // 5. Ледяной Чертог V
+    ["cinder_imp", "slag_brute", "magma_slime", "forge_brazier"], // 6. Багровое Горнило VI
+    ["shadow_acolyte", "bell_gargoyle", "censer_monk", "stained_idol"], // 7. Собор Теней VII
+    ["void_eye", "rift_hound", "abyss_weaver", "void_obelisk"], // 8. Бездна VIII
+  ];
+
+  function getFloorEnemyPool(floorIndex = 0) {
+    return FLOOR_ENEMY_POOLS[Math.abs(floorIndex || 0) % FLOOR_ENEMY_POOLS.length];
+  }
+
   function createEnemy(
     kind,
     x,
@@ -4046,7 +5181,7 @@
       base.name = "Паук-прыгун";
       base.r = 14;
       base.hp = base.maxHp = Math.round(14 * hpMult);
-      base.speed = 205 * spdMult;
+      base.speed = 240 * spdMult;
       base.souls = Math.round(6 * soulMult);
     } else if (kind === "clotty") {
       base.name = "Сгусток";
@@ -4081,6 +5216,183 @@
       base.hp = base.maxHp = Math.round(15 * hpMult);
       base.speed = 126 * spdMult;
       base.souls = Math.round(8 * soulMult);
+    // --- ЭТАЖ 2: ПЕЩЕРЫ II ---
+    } else if (kind === "cave_bat") {
+      base.name = "Пещерная мышь";
+      base.r = 14;
+      base.hp = base.maxHp = Math.round(13 * hpMult);
+      base.speed = 144 * spdMult;
+      base.flying = true;
+      base.shootTimer = randRange(1.2, 1.9);
+      base.souls = Math.round(6 * soulMult);
+    } else if (kind === "stone_beetle") {
+      base.name = "Каменный жук";
+      base.r = 19;
+      base.hp = base.maxHp = Math.round(25 * hpMult);
+      base.speed = 92 * spdMult;
+      base.shootTimer = randRange(1.3, 2.0);
+      base.souls = Math.round(8 * soulMult);
+    } else if (kind === "spore_shroom") {
+      base.name = "Споровик";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(18 * hpMult);
+      base.speed = 76 * spdMult;
+      base.shootTimer = randRange(1.1, 1.8);
+      base.souls = Math.round(7 * soulMult);
+    // --- ЭТАЖ 3: КАТАКОМБЫ III ---
+    } else if (kind === "bone_archer") {
+      base.name = "Костяной лучник";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(17 * hpMult);
+      base.speed = 96 * spdMult;
+      base.shootTimer = randRange(1.0, 1.7);
+      base.souls = Math.round(8 * soulMult);
+    } else if (kind === "crypt_wraith") {
+      base.name = "Призрак склепа";
+      base.r = 16;
+      base.hp = base.maxHp = Math.round(18 * hpMult);
+      base.speed = 114 * spdMult;
+      base.flying = true;
+      base.shootTimer = randRange(1.2, 1.9);
+      base.souls = Math.round(9 * soulMult);
+    // --- ЭТАЖ 4: ГЛУБИНЫ IV ---
+    } else if (kind === "chrono_tick") {
+      base.name = "Часовой клещ";
+      base.r = 15;
+      base.hp = base.maxHp = Math.round(16 * hpMult);
+      base.speed = 136 * spdMult;
+      base.shootTimer = randRange(1.1, 1.8);
+      base.souls = Math.round(8 * soulMult);
+    } else if (kind === "deep_leech") {
+      base.name = "Глубинная пиявка";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(22 * hpMult);
+      base.speed = 116 * spdMult;
+      base.shootTimer = randRange(1.2, 1.8);
+      base.souls = Math.round(8 * soulMult);
+    // --- ЭТАЖ 5: ЛЕДЯНОЙ ЧЕРТОГ V ---
+    } else if (kind === "frost_wisp") {
+      base.name = "Ледяной огонёк";
+      base.r = 15;
+      base.hp = base.maxHp = Math.round(17 * hpMult);
+      base.speed = 122 * spdMult;
+      base.flying = true;
+      base.shootTimer = randRange(1.1, 1.75);
+      base.souls = Math.round(9 * soulMult);
+    } else if (kind === "ice_golem") {
+      base.name = "Ледяной голем";
+      base.r = 22;
+      base.hp = base.maxHp = Math.round(31 * hpMult);
+      base.speed = 74 * spdMult;
+      base.shootTimer = randRange(1.3, 2.0);
+      base.souls = Math.round(11 * soulMult);
+    } else if (kind === "glacier_turret") {
+      base.name = "Ледяной шпиль";
+      base.r = 21;
+      base.hp = base.maxHp = Math.round(27 * hpMult);
+      base.speed = 0;
+      base.immobile = true;
+      base.shootTimer = randRange(0.9, 1.45);
+      base.souls = Math.round(9 * soulMult);
+    } else if (kind === "snow_stalker") {
+      base.name = "Снежный хищник";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(20 * hpMult);
+      base.speed = 132 * spdMult;
+      base.shootTimer = randRange(1.1, 1.7);
+      base.souls = Math.round(9 * soulMult);
+    // --- ЭТАЖ 6: БАГРОВОЕ ГОРНИЛО VI ---
+    } else if (kind === "cinder_imp") {
+      base.name = "Угольный бес";
+      base.r = 15;
+      base.hp = base.maxHp = Math.round(16 * hpMult);
+      base.speed = 138 * spdMult;
+      base.shootTimer = randRange(0.95, 1.6);
+      base.souls = Math.round(8 * soulMult);
+    } else if (kind === "slag_brute") {
+      base.name = "Шлаковый громила";
+      base.r = 22;
+      base.hp = base.maxHp = Math.round(32 * hpMult);
+      base.speed = 82 * spdMult;
+      base.shootTimer = randRange(1.3, 2.0);
+      base.souls = Math.round(11 * soulMult);
+    } else if (kind === "magma_slime") {
+      base.name = "Магмовый слизень";
+      base.r = 19;
+      base.hp = base.maxHp = Math.round(23 * hpMult);
+      base.speed = 88 * spdMult;
+      base.shootTimer = randRange(1.2, 1.8);
+      base.souls = Math.round(9 * soulMult);
+    } else if (kind === "forge_brazier") {
+      base.name = "Жаровня горна";
+      base.r = 21;
+      base.hp = base.maxHp = Math.round(28 * hpMult);
+      base.speed = 0;
+      base.immobile = true;
+      base.shootTimer = randRange(0.9, 1.4);
+      base.souls = Math.round(9 * soulMult);
+    // --- ЭТАЖ 7: СОБОР ТЕНЕЙ VII ---
+    } else if (kind === "shadow_acolyte") {
+      base.name = "Адепт теней";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(20 * hpMult);
+      base.speed = 104 * spdMult;
+      base.shootTimer = randRange(1.0, 1.65);
+      base.souls = Math.round(10 * soulMult);
+    } else if (kind === "bell_gargoyle") {
+      base.name = "Соборная горгулья";
+      base.r = 19;
+      base.hp = base.maxHp = Math.round(24 * hpMult);
+      base.speed = 122 * spdMult;
+      base.flying = true;
+      base.shootTimer = randRange(1.2, 1.85);
+      base.souls = Math.round(10 * soulMult);
+    } else if (kind === "censer_monk") {
+      base.name = "Монах с кадилом";
+      base.r = 18;
+      base.hp = base.maxHp = Math.round(23 * hpMult);
+      base.speed = 92 * spdMult;
+      base.shootTimer = randRange(1.2, 1.85);
+      base.souls = Math.round(10 * soulMult);
+    } else if (kind === "stained_idol") {
+      base.name = "Витражный идол";
+      base.r = 21;
+      base.hp = base.maxHp = Math.round(29 * hpMult);
+      base.speed = 0;
+      base.immobile = true;
+      base.shootTimer = randRange(0.95, 1.45);
+      base.souls = Math.round(10 * soulMult);
+    // --- ЭТАЖ 8: БЕЗДНА VIII ---
+    } else if (kind === "void_eye") {
+      base.name = "Око пустоты";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(21 * hpMult);
+      base.speed = 118 * spdMult;
+      base.flying = true;
+      base.shootTimer = randRange(1.0, 1.65);
+      base.souls = Math.round(11 * soulMult);
+    } else if (kind === "rift_hound") {
+      base.name = "Гончая разлома";
+      base.r = 17;
+      base.hp = base.maxHp = Math.round(22 * hpMult);
+      base.speed = 140 * spdMult;
+      base.shootTimer = randRange(1.1, 1.7);
+      base.souls = Math.round(10 * soulMult);
+    } else if (kind === "abyss_weaver") {
+      base.name = "Ткач бездны";
+      base.r = 18;
+      base.hp = base.maxHp = Math.round(24 * hpMult);
+      base.speed = 98 * spdMult;
+      base.shootTimer = randRange(1.25, 1.85);
+      base.souls = Math.round(11 * soulMult);
+    } else if (kind === "void_obelisk") {
+      base.name = "Монолит бездны";
+      base.r = 21;
+      base.hp = base.maxHp = Math.round(30 * hpMult);
+      base.speed = 0;
+      base.immobile = true;
+      base.shootTimer = randRange(0.95, 1.45);
+      base.souls = Math.round(11 * soulMult);
     }
 
     if (allowChampion && !base.isBoss) {
@@ -4119,7 +5431,7 @@
     const titanMult = pacts && pacts.has("titan") ? 1.65 : 1;
     const titanSpd = pacts && pacts.has("titan") ? 1.15 : 1;
     const hpMult =
-      Math.pow(1.42, floorIndex) * (1 + itemCount * 0.08) * coopMult * titanMult;
+      Math.pow(1.42, floorIndex) * (1 + itemCount * 0.11) * coopMult * titanMult;
     const spdMult =
       (1 + Math.min(0.48, floorIndex * 0.055)) *
       (pacts && pacts.has("fury") ? 1.18 : 1) *
@@ -4279,9 +5591,11 @@
     const baseWeights =
       source === "chest"
         ? { common: 68, rare: 24, epic: 7, legendary: 1 }
-        : source === "boss" || source === "crypt" || source === "altar" || source === "secret"
-          ? { common: 36, rare: 38, epic: 18, legendary: 8 }
-          : { common: 56, rare: 28, epic: 12, legendary: 4 };
+        : source === "boss"
+          ? { common: 46, rare: 35, epic: 14, legendary: 5 }
+          : source === "crypt" || source === "altar" || source === "secret"
+            ? { common: 36, rare: 38, epic: 18, legendary: 8 }
+            : { common: 56, rare: 28, epic: 12, legendary: 4 };
 
     const epicBoost = Math.min(7, floorIdx * 1.1);
     const legBoost = Math.min(4, floorIdx * 0.55);
@@ -4339,7 +5653,7 @@
       const it = pickRandomItem(gameInstance, "shop");
       const rarDef = ITEM_RARITIES[it.rarity] || ITEM_RARITIES.common;
       room.pedestals.push({
-        x: CANVAS_W / 2 - 175,
+        x: CANVAS_W / 2 - 215,
         y: CANVAS_H / 2 + 12,
         item: it,
         price: pVal(rarDef.price),
@@ -4349,26 +5663,26 @@
     room.pickups.push({
       kind: "shop_usable",
       usable: u1,
-      x: CANVAS_W / 2 - 65,
+      x: CANVAS_W / 2 - 100,
       y: CANVAS_H / 2 + 14,
       price: pVal(u1.price),
     });
     room.pickups.push({
       kind: "shop_usable",
       usable: u2,
-      x: CANVAS_W / 2 + 30,
+      x: CANVAS_W / 2 + 15,
       y: CANVAS_H / 2 + 14,
       price: pVal(u2.price),
     });
     room.pickups.push({
       kind: "shop_heart",
-      x: CANVAS_W / 2 + 120,
+      x: CANVAS_W / 2 + 125,
       y: CANVAS_H / 2 + 14,
       price: pVal(5),
     });
     room.pickups.push({
       kind: "shop_bomb",
-      x: CANVAS_W / 2 + 195,
+      x: CANVAS_W / 2 + 220,
       y: CANVAS_H / 2 + 14,
       price: pVal(6),
     });
@@ -4514,6 +5828,185 @@
       { c: 6, r: 1, k: "spikes" },
       { c: 6, r: 5, k: "spikes" },
     ],
+    // 15. Мост над пропастью (горизонтальный перешеек)
+    [
+      { c: 5, r: 1, k: "pit" },
+      { c: 5, r: 2, k: "pit" },
+      { c: 7, r: 1, k: "pit" },
+      { c: 7, r: 2, k: "pit" },
+      { c: 5, r: 4, k: "pit" },
+      { c: 5, r: 5, k: "pit" },
+      { c: 7, r: 4, k: "pit" },
+      { c: 7, r: 5, k: "pit" },
+      { c: 2, r: 2, k: "rock" },
+      { c: 10, r: 4, k: "rock" },
+    ],
+    // 16. Колизей-ромб из шипов и укрытий
+    [
+      { c: 6, r: 2, k: "spikes" },
+      { c: 5, r: 3, k: "spikes" },
+      { c: 7, r: 3, k: "spikes" },
+      { c: 6, r: 4, k: "spikes" },
+      { c: 2, r: 1, k: "rock" },
+      { c: 10, r: 1, k: "rock" },
+      { c: 2, r: 5, k: "rock" },
+      { c: 10, r: 5, k: "rock" },
+    ],
+    // 17. Две крепости с бойницами
+    [
+      { c: 2, r: 1, k: "rock" },
+      { c: 3, r: 1, k: "rock" },
+      { c: 2, r: 2, k: "rock" },
+      { c: 2, r: 4, k: "rock" },
+      { c: 2, r: 5, k: "rock" },
+      { c: 3, r: 5, k: "rock" },
+      { c: 9, r: 1, k: "rock" },
+      { c: 10, r: 1, k: "rock" },
+      { c: 10, r: 2, k: "rock" },
+      { c: 10, r: 4, k: "rock" },
+      { c: 10, r: 5, k: "rock" },
+      { c: 9, r: 5, k: "rock" },
+      { c: 6, r: 3, k: "rock" },
+    ],
+    // 18. Шахматные колонны
+    [
+      { c: 2, r: 1, k: "rock" },
+      { c: 4, r: 2, k: "rock" },
+      { c: 2, r: 5, k: "rock" },
+      { c: 4, r: 4, k: "rock" },
+      { c: 8, r: 2, k: "rock" },
+      { c: 10, r: 1, k: "rock" },
+      { c: 8, r: 4, k: "rock" },
+      { c: 10, r: 5, k: "rock" },
+      { c: 6, r: 3, k: "spikes" },
+    ],
+    // 19. Змеиный лабиринт
+    [
+      { c: 3, r: 1, k: "rock" },
+      { c: 3, r: 2, k: "rock" },
+      { c: 3, r: 3, k: "rock" },
+      { c: 6, r: 3, k: "rock" },
+      { c: 6, r: 4, k: "rock" },
+      { c: 6, r: 5, k: "rock" },
+      { c: 9, r: 1, k: "rock" },
+      { c: 9, r: 2, k: "rock" },
+      { c: 9, r: 3, k: "rock" },
+      { c: 4, r: 5, k: "spikes" },
+      { c: 8, r: 5, k: "spikes" },
+    ],
+    // 20. Ямы по флангам и центральный коридор
+    [
+      { c: 1, r: 1, k: "pit" },
+      { c: 2, r: 1, k: "pit" },
+      { c: 3, r: 1, k: "pit" },
+      { c: 9, r: 1, k: "pit" },
+      { c: 10, r: 1, k: "pit" },
+      { c: 11, r: 1, k: "pit" },
+      { c: 1, r: 5, k: "pit" },
+      { c: 2, r: 5, k: "pit" },
+      { c: 3, r: 5, k: "pit" },
+      { c: 9, r: 5, k: "pit" },
+      { c: 10, r: 5, k: "pit" },
+      { c: 11, r: 5, k: "pit" },
+      { c: 5, r: 3, k: "rock" },
+      { c: 7, r: 3, k: "rock" },
+    ],
+    // 21. Каменный крест в центре
+    [
+      { c: 6, r: 2, k: "rock" },
+      { c: 6, r: 3, k: "rock" },
+      { c: 6, r: 4, k: "rock" },
+      { c: 5, r: 3, k: "rock" },
+      { c: 7, r: 3, k: "rock" },
+      { c: 3, r: 2, k: "spikes" },
+      { c: 9, r: 2, k: "spikes" },
+      { c: 3, r: 4, k: "spikes" },
+      { c: 9, r: 4, k: "spikes" },
+    ],
+    // 22. Двойной ров с шипастыми мостами
+    [
+      { c: 4, r: 1, k: "pit" },
+      { c: 4, r: 2, k: "rock" },
+      { c: 4, r: 3, k: "spikes" },
+      { c: 4, r: 4, k: "rock" },
+      { c: 4, r: 5, k: "pit" },
+      { c: 8, r: 1, k: "pit" },
+      { c: 8, r: 2, k: "rock" },
+      { c: 8, r: 3, k: "spikes" },
+      { c: 8, r: 4, k: "rock" },
+      { c: 8, r: 5, k: "pit" },
+    ],
+    // 23. Снайперские ниши
+    [
+      { c: 3, r: 2, k: "rock" },
+      { c: 4, r: 2, k: "rock" },
+      { c: 3, r: 3, k: "pit" },
+      { c: 8, r: 4, k: "rock" },
+      { c: 9, r: 4, k: "rock" },
+      { c: 9, r: 3, k: "pit" },
+      { c: 5, r: 5, k: "rock" },
+      { c: 7, r: 1, k: "rock" },
+    ],
+    // 24. Открытая арена с 4 угловыми шипами и 2 укрытиями
+    [
+      { c: 2, r: 1, k: "spikes" },
+      { c: 10, r: 1, k: "spikes" },
+      { c: 2, r: 5, k: "spikes" },
+      { c: 10, r: 5, k: "spikes" },
+      { c: 4, r: 3, k: "rock" },
+      { c: 8, r: 3, k: "rock" },
+    ],
+    // 25. Катакомбные саркофаги
+    [
+      { c: 2, r: 2, k: "rock" },
+      { c: 3, r: 2, k: "rock" },
+      { c: 2, r: 4, k: "rock" },
+      { c: 3, r: 4, k: "rock" },
+      { c: 9, r: 2, k: "rock" },
+      { c: 10, r: 2, k: "rock" },
+      { c: 9, r: 4, k: "rock" },
+      { c: 10, r: 4, k: "rock" },
+      { c: 6, r: 2, k: "pit" },
+      { c: 6, r: 4, k: "pit" },
+    ],
+    // 26. Диагональный разлом
+    [
+      { c: 2, r: 1, k: "pit" },
+      { c: 3, r: 2, k: "pit" },
+      { c: 4, r: 2, k: "rock" },
+      { c: 8, r: 4, k: "rock" },
+      { c: 9, r: 4, k: "pit" },
+      { c: 10, r: 5, k: "pit" },
+      { c: 9, r: 1, k: "spikes" },
+      { c: 3, r: 5, k: "spikes" },
+    ],
+    // 27. Песочные часы из ям
+    [
+      { c: 3, r: 1, k: "pit" },
+      { c: 4, r: 2, k: "pit" },
+      { c: 3, r: 5, k: "pit" },
+      { c: 4, r: 4, k: "pit" },
+      { c: 9, r: 1, k: "pit" },
+      { c: 8, r: 2, k: "pit" },
+      { c: 9, r: 5, k: "pit" },
+      { c: 8, r: 4, k: "pit" },
+      { c: 6, r: 3, k: "spikes" },
+    ],
+    // 28. Каменное кольцо-цитадель
+    [
+      { c: 4, r: 1, k: "rock" },
+      { c: 5, r: 1, k: "rock" },
+      { c: 7, r: 1, k: "rock" },
+      { c: 8, r: 1, k: "rock" },
+      { c: 4, r: 5, k: "rock" },
+      { c: 5, r: 5, k: "rock" },
+      { c: 7, r: 5, k: "rock" },
+      { c: 8, r: 5, k: "rock" },
+      { c: 2, r: 2, k: "pit" },
+      { c: 2, r: 4, k: "pit" },
+      { c: 10, r: 2, k: "pit" },
+      { c: 10, r: 4, k: "pit" },
+    ],
   ];
 
   const FORGE_BLESSINGS = [
@@ -4656,20 +6149,7 @@
         ? gameInstance.getAllPlayers().length
         : 1;
       const coopMult = 1 + (playerCount - 1) * 0.45;
-      const pool =
-        floorIndex === 0
-          ? ["fly", "gaper", "spitter", "hopper", "bomber"]
-          : [
-              "fly",
-              "gaper",
-              "spitter",
-              "hopper",
-              "clotty",
-              "hollow",
-              "cultist",
-              "turret",
-              "bomber",
-            ];
+      const pool = getFloorEnemyPool(floorIndex);
       const furyExtra =
         gameInstance && gameInstance.activePacts && gameInstance.activePacts.has("fury")
           ? 1
@@ -4800,7 +6280,7 @@
         room.altar = { kind: "blood", state: "ready" };
         room.pedestals.push(
           {
-            x: CANVAS_W / 2 - 118,
+            x: CANVAS_W / 2 - 138,
             y: CANVAS_H / 2 + 12,
             item: it1,
             price: 0,
@@ -4809,7 +6289,7 @@
             taken: false,
           },
           {
-            x: CANVAS_W / 2 + 118,
+            x: CANVAS_W / 2 + 138,
             y: CANVAS_H / 2 + 12,
             item: it2,
             price: 0,
@@ -4867,7 +6347,7 @@
           h: TILE_H * 0.84,
         });
       }
-      const cPool = ["hollow", "cultist", "spitter", "clotty", "bomber", "turret"];
+      const cPool = getFloorEnemyPool(floorIndex);
       const spots = [
         [CANVAS_W / 2 - 140, CANVAS_H / 2 - 75],
         [CANVAS_W / 2 + 140, CANVAS_H / 2 - 75],
@@ -5642,6 +7122,165 @@
       c.arc(0, -11.4, 5.2, 0, Math.PI * 2);
       c.stroke();
       drawDiamond(0, -11.4, 2.5, 3.4, "#faf0ff", "#c77dff", 0.9);
+    } else if (charId === "frost_knight") {
+      // Вьюга — ледяная корона с шипами, синий стальной шлем-забрало и морозный воротник
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#1e3a5f";
+        c.strokeStyle = "#0a1728";
+        c.lineWidth = 1.4;
+        c.beginPath();
+        c.ellipse(s * 13, 12.8, 5.2, 4.0, s * 0.28, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        drawDiamond(s * 14.5, 8.2, 2.4, 4.0, "#72efdd", "#0077b6", 0.9);
+      }
+      for (const [cx, cy, h] of [[-7.2, -13.5, 7.5], [0, -16.5, 9.8], [7.2, -13.5, 7.5]]) {
+        c.fillStyle = "#90e0ef";
+        c.strokeStyle = "#023e8a";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(cx - 3.0, cy + 5.5);
+        c.lineTo(cx, cy - h * 0.55);
+        c.lineTo(cx + 3.0, cy + 5.5);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+      c.fillStyle = "#3a6d8c";
+      c.strokeStyle = "#0d1f33";
+      c.lineWidth = 1.9;
+      c.beginPath();
+      c.moveTo(0, -13.8);
+      c.lineTo(13.6, -4.2);
+      c.lineTo(12.2, 11.4);
+      c.lineTo(0, 15.2);
+      c.lineTo(-12.2, 11.4);
+      c.lineTo(-13.6, -4.2);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#0c1829";
+      drawRoundRect(c, -10.2, -2.0, 20.4, 5.8, 2.2);
+      c.fill();
+      drawSlantEye(-4.8, 0.9, 3.4, 1.6, 0.22, "#4cc9f0", "#ffffff");
+      drawSlantEye(4.8, 0.9, 3.4, 1.6, -0.22, "#4cc9f0", "#ffffff");
+      drawDiamond(0, 13.6, 2.8, 3.6, "#72efdd", "#023e8a", 0.9);
+    } else if (charId === "blood_reaper") {
+      // Сангвин — алый высокий воротник, багровый капюшон, бледная костяная полумаска и клыки
+      c.fillStyle = "#590d22";
+      c.strokeStyle = "#1a050b";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(-15.5, 2.5);
+      c.lineTo(-11.0, 17.0);
+      c.lineTo(11.0, 17.0);
+      c.lineTo(15.5, 2.5);
+      c.lineTo(9.0, 10.5);
+      c.lineTo(-9.0, 10.5);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#2b0a14";
+      c.strokeStyle = "#ff2a5f";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(0, -16.8);
+      c.quadraticCurveTo(15.2, -6.5, 13.2, 10.8);
+      c.quadraticCurveTo(0, 15.2, -13.2, 10.8);
+      c.quadraticCurveTo(-15.2, -6.5, 0, -16.8);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#0f0408";
+      c.beginPath();
+      c.ellipse(0, 1.0, 9.8, 10.2, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "#eadfd5";
+      c.strokeStyle = "#3a121c";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(-8.6, 2.0);
+      c.lineTo(8.6, 2.0);
+      c.lineTo(5.6, 11.4);
+      c.lineTo(0, 13.4);
+      c.lineTo(-5.6, 11.4);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      drawSlantEye(-4.6, -1.6, 3.5, 1.6, 0.3, "#ff2a5f", "#ffd6e0");
+      drawSlantEye(4.6, -1.6, 3.5, 1.6, -0.3, "#ff2a5f", "#ffd6e0");
+      drawDiamond(0, 14.8, 2.8, 3.8, "#ff2a5f", "#ffd166", 1.0);
+    } else if (charId === "rune_golem") {
+      // Монолит — массивный каменный лик с золотыми руническими швами и парящими осколками
+      for (const s of [-1, 1]) {
+        drawDiamond(s * 17.2, -5.5, 3.4, 5.2, "#5c636e", "#22262e", 1.2);
+        drawDiamond(s * 17.2, -5.5, 1.4, 2.2, "#ffd166");
+      }
+      c.fillStyle = "#4b525c";
+      c.strokeStyle = "#1d2026";
+      c.lineWidth = 2.0;
+      c.beginPath();
+      c.moveTo(-10.5, -14.2);
+      c.lineTo(10.5, -14.2);
+      c.lineTo(14.6, -2.5);
+      c.lineTo(11.8, 13.0);
+      c.lineTo(0, 16.0);
+      c.lineTo(-11.8, 13.0);
+      c.lineTo(-14.6, -2.5);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.strokeStyle = "#f4a261";
+      c.lineWidth = 1.9;
+      c.beginPath();
+      c.moveTo(0, -13.0);
+      c.lineTo(0, -3.5);
+      c.moveTo(-4.8, -8.5);
+      c.lineTo(0, -12.0);
+      c.lineTo(4.8, -8.5);
+      c.stroke();
+      drawSlantEye(-5.4, 1.2, 3.4, 2.0, 0.14, "#ffd166", "#ffffff");
+      drawSlantEye(5.4, 1.2, 3.4, 2.0, -0.14, "#ffd166", "#ffffff");
+      c.fillStyle = "#262a33";
+      drawRoundRect(c, -6.5, 7.6, 13.0, 3.4, 1.4);
+      c.fill();
+    } else if (charId === "void_harbinger") {
+      // Нуль — ореол расколотого затмения, обсидиановая корона и сияющий третий глаз Бездны
+      c.strokeStyle = "#c77dff";
+      c.lineWidth = 2.2;
+      c.beginPath();
+      c.arc(0, -2.0, 18.6, 0, Math.PI * 2);
+      c.stroke();
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#160824";
+        c.strokeStyle = "#9d4edd";
+        c.lineWidth = 1.3;
+        c.beginPath();
+        c.moveTo(s * 9.0, -10.5);
+        c.lineTo(s * 17.8, -17.0);
+        c.lineTo(s * 13.2, -3.0);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+      c.fillStyle = "#140924";
+      c.strokeStyle = "#c77dff";
+      c.lineWidth = 1.9;
+      c.beginPath();
+      c.moveTo(0, -16.2);
+      c.quadraticCurveTo(14.5, -7.2, 12.6, 10.8);
+      c.quadraticCurveTo(0, 15.6, -12.6, 10.8);
+      c.quadraticCurveTo(-14.5, -7.2, 0, -16.2);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#05020a";
+      c.beginPath();
+      c.ellipse(0, 1.2, 9.6, 10.2, 0, 0, Math.PI * 2);
+      c.fill();
+      drawDiamond(0, -4.6, 2.6, 4.4, "#ff4d6d", "#e0aaff", 0.9);
+      drawSlantEye(-4.8, 2.6, 3.2, 1.5, 0.24, "#c77dff", "#ffffff");
+      drawSlantEye(4.8, 2.6, 3.2, 1.5, -0.24, "#c77dff", "#ffffff");
     } else {
       // Сольвер (alchemist) — алембик за спиной, капюшон, респиратор с фильтрами и 3D-латунные очки
       c.fillStyle = "#80ed99";
@@ -7352,6 +8991,9 @@
       this._saveSettings();
       this._applyLocalTrackState();
       this._updateUI();
+      if (this.pttMode && this.topic && !this.localStream) {
+        this.ensureLocalStream(false);
+      }
     }
 
     resetSettings() {
@@ -7380,9 +9022,13 @@
         optVol.value = String(this.volume);
       }
       if (optVolVal) optVolVal.textContent = `${this.volume}%`;
+      const compactMob =
+        typeof isMobileLayout === "function" && isMobileLayout();
       if (optPtt) optPtt.checked = this.pttMode;
       if (optPttLbl) {
-        optPttLbl.textContent = `Режим Push-to-Talk (удерживать [${pttKey}])`;
+        optPttLbl.textContent = compactMob
+          ? "Режим Push-to-Talk (удерж. кнопку микрофона)"
+          : `Режим Push-to-Talk (удерживать [${pttKey}])`;
       }
 
       if (mpVol && Number(mpVol.value) !== this.volume) {
@@ -7390,7 +9036,7 @@
       }
       if (mpVolVal) mpVolVal.textContent = `${this.volume}%`;
       if (mpPtt) mpPtt.checked = this.pttMode;
-      if (mpPttLbl) mpPttLbl.textContent = `PTT [${pttKey}]`;
+      if (mpPttLbl) mpPttLbl.textContent = compactMob ? "PTT" : `PTT [${pttKey}]`;
     }
 
     joinRoom(mqtt, roomId, clientId) {
@@ -7561,6 +9207,7 @@
       }
 
       this._requestingMic = true;
+      this._micPromptOpen = true;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -7575,7 +9222,11 @@
           return false;
         }
         this.localStream = stream;
+        this.appMuted = false;
         this.micEnabled = !this.pttMode && !!enableImmediately;
+        if (this.pttMode && keys[keybinds.ptt]) {
+          this.pttHeld = true;
+        }
         this._applyLocalTrackState();
         this._startSpeakingMeter();
         this._updateUI();
@@ -7628,6 +9279,7 @@
         return false;
       } finally {
         this._requestingMic = false;
+        this._micPromptOpen = false;
       }
     }
 
@@ -7967,6 +9619,8 @@
       this.connectTimeout = null;
       this.lobbyPlayers = [];
       this.lobbyHostReady = false;
+      this.lobbyUseSave = false;
+      this.lobbySaveInfo = null;
       this.rematchPlayers = [];
       this.rematch = { hostReady: false, hostCharId: "alchemist" };
       this.victoryMode = "ngplus";
@@ -7975,6 +9629,9 @@
       this.pausedBy = "";
 
       window.addEventListener("beforeunload", () => {
+        if (window.game && window.game.netRole !== "client") {
+          saveRunSnapshot(window.game, "unload");
+        }
         if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
           this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
         } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
@@ -8279,6 +9936,8 @@
       this.pingSamples = [];
       this.lobbyPlayers = [];
       this.lobbyHostReady = false;
+      this.lobbyUseSave = false;
+      this.lobbySaveInfo = null;
       this.rematchPlayers = [];
       this.victoryPlayers = [];
       this.victoryMode = "ngplus";
@@ -8308,10 +9967,14 @@
       if (codeEl) codeEl.textContent = "";
       const stEl = document.getElementById("mp-status");
       if (stEl) stEl.textContent = "";
+      if (typeof syncRunSaveUI === "function") syncRunSaveUI();
+      if (typeof syncLobbyFloatingBadge === "function") syncLobbyFloatingBadge();
     }
 
-    async hostRoom() {
+    async hostRoom(useSavedCoop = false) {
       this.disconnect();
+      const coopSave = loadRunSave("coop");
+      this.lobbyUseSave = !!(useSavedCoop && coopSave);
       const myGen = this.sessionGen;
       this.role = "host";
       this.mySlot = 0;
@@ -9146,31 +10809,68 @@
     }
 
     getLobbyRoster() {
+      const coopSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      if (this.lobbyUseSave && !coopSave) this.lobbyUseSave = false;
+      const hostChar = coopSave ? coopSave.charId : selectedCharId;
       const list = [
         {
           slot: 0,
-          charId: selectedCharId,
+          charId: hostChar,
           isHost: true,
           ready: !!this.lobbyHostReady,
+          lockedBySave: !!coopSave,
         },
       ];
       const slots = Array.from(this.conns.keys()).sort((a, b) => a - b);
       for (const s of slots) {
         const entry = this.conns.get(s);
+        const savedSlot = coopSave
+          ? (coopSave.remotePlayers || []).find((rp) => rp.slot === s)
+          : null;
+        const slotChar = savedSlot ? savedSlot.charId : entry.charId;
         list.push({
           slot: s,
-          charId: entry.charId,
+          charId: slotChar,
           isHost: false,
           ready: !!entry.ready,
+          lockedBySave: !!savedSlot,
         });
       }
       return list;
     }
 
+    setLobbyUseSave(useSave) {
+      if (this.role !== "host") return;
+      const coopSave = loadRunSave("coop");
+      this.lobbyUseSave = !!(useSave && coopSave);
+      this.lobbyHostReady = false;
+      for (const entry of this.conns.values()) entry.ready = false;
+      this.syncLobby();
+    }
+
     syncLobby() {
       if (this.role !== "host") return;
+      const coopSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      if (this.lobbyUseSave && !coopSave) this.lobbyUseSave = false;
+      this.lobbySaveInfo = coopSave
+        ? {
+            summary: formatSaveSummary(coopSave),
+            floorTitle: coopSave.floorTitle || "",
+            slots: [
+              { slot: 0, charId: coopSave.charId },
+              ...(coopSave.remotePlayers || []).map((rp) => ({
+                slot: rp.slot,
+                charId: rp.charId,
+              })),
+            ],
+          }
+        : null;
       this.lobbyPlayers = this.getLobbyRoster();
-      this.broadcast({ type: "lobby_sync", players: this.lobbyPlayers });
+      this.broadcast({
+        type: "lobby_sync",
+        players: this.lobbyPlayers,
+        saveInfo: this.lobbySaveInfo,
+      });
       this.renderLobbyUI();
     }
 
@@ -9200,6 +10900,10 @@
 
     setLobbyHero(charId) {
       if (!CHARACTERS.some((c) => c.id === charId)) return;
+      const meLocked = (this.lobbyPlayers || []).find(
+        (x) => x.slot === this.mySlot && x.lockedBySave,
+      );
+      if (meLocked) return;
       selectedCharId = charId;
       document
         .querySelectorAll(".char-card")
@@ -9290,24 +10994,37 @@
       const me = players.find((x) => x.slot === this.mySlot);
       const myReady = !!(me && me.ready);
       const myCharId = me ? me.charId : selectedCharId;
+      const myHeroLocked = !!(me && me.lockedBySave);
       if (charsWrap) {
+        charsWrap.classList.toggle("save-locked", myHeroLocked);
         charsWrap.querySelectorAll(".mp-lobby-char-btn").forEach((btn) => {
           btn.classList.toggle("selected", btn.dataset.id === myCharId);
+          btn.disabled = myHeroLocked;
         });
       }
+      if (typeof renderLobbySaveBanner === "function") renderLobbySaveBanner();
+      if (typeof syncLobbyFloatingBadge === "function") syncLobbyFloatingBadge();
 
       if (readyBtn) {
         readyBtn.classList.toggle("active", myReady);
         const readyCount = players.filter((x) => x.ready).length;
+        const compactMob = typeof isMobileLayout === "function" && isMobileLayout();
         if (players.length < 2) {
           readyBtn.textContent = myReady
-            ? "Отменить готовность (ждём игроков)"
+            ? compactMob
+              ? "Отменить (ждём…)"
+              : "Отменить готовность (ждём игроков)"
             : "Готов";
         } else {
           readyBtn.textContent = myReady
-            ? `Отменить готовность (${readyCount}/${players.length})`
+            ? compactMob
+              ? `Отменить (${readyCount}/${players.length})`
+              : `Отменить готовность (${readyCount}/${players.length})`
             : `Готов (${readyCount}/${players.length})`;
         }
+      }
+      if (typeof refreshAllHeroSliders === "function") {
+        requestAnimationFrame(refreshAllHeroSliders);
       }
     }
 
@@ -9320,17 +11037,26 @@
       this.hostStartGame();
     }
 
-    hostStartGame() {
+    hostStartGame(forceFresh = false) {
       if (this.role !== "host" || this.conns.size === 0) return;
+      const coopSave = !forceFresh && this.lobbyUseSave ? loadRunSave("coop") : null;
       const roster = this.getLobbyRoster();
       this.lobbyHostReady = false;
+      this.lobbyUseSave = false;
+      this.lobbySaveInfo = null;
       for (const entry of this.conns.values()) {
         entry.lastStaticSig = "";
         entry.lastInputSeq = 0;
         entry.ready = false;
       }
-      this.broadcast({ type: "start", roster });
-      startOnlineGame("host", roster, 0);
+      if (!coopSave) clearRunSave("coop");
+      startOnlineGame("host", roster, 0, coopSave);
+      const initState = coopSave && window.game ? window.game.serializeNetState(true) : null;
+      this.broadcast({ type: "start", roster, state: initState });
+      if (initState) {
+        const curSig = window.game.getNetStaticSig();
+        for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
+      }
     }
 
     onHostData(slot, msg) {
@@ -9437,12 +11163,13 @@
       } else if (msg.type === "lobby_sync") {
         this.clientJoined = true;
         this.lobbyPlayers = msg.players || [];
+        this.lobbySaveInfo = msg.saveInfo || null;
         this.renderLobbyUI();
       } else if (msg.type === "start") {
         this.clientJoined = true;
         this.inputSeq = 0;
         this.lastInputSent = null;
-        startOnlineGame("client", msg.roster || [], this.mySlot);
+        startOnlineGame("client", msg.roster || [], this.mySlot, null, msg.state || null);
       } else if (msg.type === "ng_plus" && window.game) {
         this.clientJoined = true;
         hideAllOverlays();
@@ -10007,8 +11734,8 @@
           entry.lastStaticSig = "";
         }
         hideAllOverlays();
-        window.game.loadFloor(window.game.floorIndex + 1);
         gameState = STATE.PLAYING;
+        window.game.loadFloor(window.game.floorIndex + 1);
         this.broadcast({
           type: "ng_plus",
           floorIndex: window.game.floorIndex,
@@ -10234,6 +11961,16 @@
       );
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.localClippingEnabled = true;
+      const arenaHalfW3 = ((CANVAS_W - WALL_X * 2) * this.scale) / 2 - 0.03;
+      const arenaHalfH3 = ((CANVAS_H - WALL_Y * 2) * this.scale) / 2 - 0.03;
+      this.arenaClipPlanes = [
+        new THREE.Plane(new THREE.Vector3(1, 0, 0), arenaHalfW3),
+        new THREE.Plane(new THREE.Vector3(-1, 0, 0), arenaHalfW3),
+        new THREE.Plane(new THREE.Vector3(0, 0, 1), arenaHalfH3),
+        new THREE.Plane(new THREE.Vector3(0, 0, -1), arenaHalfH3),
+      ];
+      this._clipArenaActive = false;
       this.renderer.domElement.style.width = "100%";
       this.renderer.domElement.style.height = "100%";
       this.renderer.domElement.style.display = "block";
@@ -12117,8 +13854,10 @@
           ? 1
           : Math.round(clamp(opts.opacity, 0.1, 1) * 10) / 10;
       const side = opts.side || THREE.FrontSide;
+      const clip = !!(opts.clipArena || this._clipArenaActive);
+      const clipPlanes = clip ? this.arenaClipPlanes : null;
       if (opts.unlit) {
-        const key = `u_${color}_${op}_${side}`;
+        const key = `u_${color}_${op}_${side}_${clip ? 1 : 0}`;
         let mat = this.matCache.get(key);
         if (!mat) {
           mat = new THREE.MeshBasicMaterial({
@@ -12126,6 +13865,7 @@
             transparent: op < 1,
             opacity: op,
             side,
+            ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
           });
           this.matCache.set(key, mat);
         }
@@ -12218,7 +13958,7 @@
       const useGrain = !opts.flat && op >= 0.95 && emInt < 1.15;
       if (metal <= 0.18) {
         const rough = Math.round(clamp(opts.rough ?? 0.88, 0.62, 0.98) * 10) / 10;
-        const key = `m_${color}_${em}_${emInt}_${op}_${rough}_${side}_${useGrain ? 1 : 0}`;
+        const key = `m_${color}_${em}_${emInt}_${op}_${rough}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}`;
         let mat = this.matCache.get(key);
         if (!mat) {
           mat = useGrain
@@ -12234,6 +13974,7 @@
                 transparent: op < 1,
                 opacity: op,
                 side,
+                ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
               })
             : new THREE.MeshLambertMaterial({
                 color,
@@ -12242,13 +13983,14 @@
                 transparent: op < 1,
                 opacity: op,
                 side,
+                ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
               });
           this.matCache.set(key, mat);
         }
         return mat;
       }
       const rough = Math.round(clamp(opts.rough ?? 0.48, 0.24, 0.82) * 10) / 10;
-      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}_${useGrain ? 1 : 0}`;
+      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}`;
       let mat = this.matCache.get(key);
       if (!mat) {
         mat = new THREE.MeshStandardMaterial({
@@ -12263,6 +14005,7 @@
           transparent: op < 1,
           opacity: op,
           side,
+          ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
         });
         this.matCache.set(key, mat);
       }
@@ -12687,14 +14430,14 @@
         g.rotation.z = Math.sin(drinkProg * Math.PI * 2) * 0.04;
         g.scale.set(1 + tip * 0.03, 1 + tip * 0.05, 1 + tip * 0.03);
       } else if (isCasting) {
-        // Уникальная 3D-хореография корпуса при применении каждой из 24 способностей
-        if (castId === "acid_flask" || castId === "briar_volley") {
+        // Уникальная 3D-хореография корпуса при применении каждой из 36 способностей
+        if (castId === "acid_flask" || castId === "briar_volley" || castId === "crimson_scythe") {
           const swing = castProg < 0.35 ? -(castProg / 0.35) * 0.42 : -0.42 + ((castProg - 0.35) / 0.65) * 0.85;
           g.rotation.x = swing * 0.68;
           g.rotation.y += (castProg < 0.35 ? -0.35 : 0.42) * castBell;
           g.position.y += castBell * 0.12;
           g.scale.set(1 - castBell * 0.05, 1 + castBell * 0.09, 1 + castBell * 0.06);
-        } else if (castId === "mercury_dash" || castId === "prism_blink") {
+        } else if (castId === "mercury_dash" || castId === "prism_blink" || castId === "bat_swarm" || castId === "null_step") {
           g.rotation.x = castBell * 0.56;
           g.rotation.y += (1 - castProg) * Math.PI * 2;
           g.position.y += castBell * 0.16;
@@ -12704,13 +14447,27 @@
           g.rotation.x = -castBell * 0.24;
           g.position.y += castBell * 0.24;
           g.scale.set(1 - castBell * 0.1, 1 + castBell * 0.14, 1 - castBell * 0.1);
-        } else if (castId === "iron_toll" || castId === "bell_aegis" || castId === "root_carapace") {
+        } else if (
+          castId === "iron_toll" ||
+          castId === "bell_aegis" ||
+          castId === "root_carapace" ||
+          castId === "seismic_slam" ||
+          castId === "titan_shell" ||
+          castId === "blizzard_ward"
+        ) {
           const hop = castProg < 0.45 ? Math.sin((castProg / 0.45) * Math.PI) * 0.32 : -Math.sin(((castProg - 0.45) / 0.55) * Math.PI) * 0.12;
           g.position.y += hop;
           g.rotation.x = castProg < 0.45 ? -0.22 * (castProg / 0.45) : 0.26 * Math.sin(((castProg - 0.45) / 0.55) * Math.PI);
           const sq = castProg >= 0.45 ? Math.sin(((castProg - 0.45) / 0.55) * Math.PI) : 0;
           g.scale.set(1 + sq * 0.16, 1 - sq * 0.16, 1 + sq * 0.16);
-        } else if (castId === "bastion_oath" || castId === "molten_lance" || castId === "pendulum_ray") {
+        } else if (
+          castId === "bastion_oath" ||
+          castId === "molten_lance" ||
+          castId === "pendulum_ray" ||
+          castId === "glacier_lance" ||
+          castId === "rune_bastion" ||
+          castId === "oblivion_ray"
+        ) {
           const recoil = Math.sin(castProg * Math.PI);
           g.rotation.x = -recoil * 0.34;
           g.position.y += recoil * 0.06;
@@ -12726,7 +14483,10 @@
           castId === "kiln_overdrive" ||
           castId === "gravity_well" ||
           castId === "comet_rain" ||
-          castId === "eclipse_nova"
+          castId === "eclipse_nova" ||
+          castId === "permafrost_fall" ||
+          castId === "sanguine_call" ||
+          castId === "void_rift"
         ) {
           g.position.y += castBell * 0.34;
           g.rotation.x = -castBell * 0.28;
@@ -13365,6 +15125,144 @@
         sRing.rotation.y = t * 1.6;
         const sGem = this.addPart(g, this.geo.octa, starWhite, 0.095, 0.14, 0.095, 0.52, scepY + 0.58, 0.18, false);
         sGem.rotation.y = -t * 3.0;
+      } else if (charId === "frost_knight") {
+        // Вьюга (frost_knight) — ледяной рыцарь в стальной синей кирасе с короной кристаллов и ледяным копьём
+        const steel = hMat("#3a6d8c", { metal: 0.72, rough: 0.3 });
+        const darkBlue = hMat("#1a2f4a", { metal: 0.58, rough: 0.44 });
+        const cloak = hMat("#142238", { rough: 0.9 });
+        const ice = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.35, smooth: true });
+        const crystal = hMat("#caf0f8", { emissive: "#90e0ef", emissiveInt: 1.1, metal: 0.35, rough: 0.2 });
+        const visor = hMat("#0a1424", { smooth: true, rough: 0.35 });
+
+        this.addPart(g, this.geo.cone, cloak, 0.92, 0.9, 0.88, 0, -0.18, -0.05);
+        this.addPart(g, this.geo.cyl, steel, 0.38, 0.56, 0.34, 0, -0.05, 0);
+        this.addPart(g, this.geo.octa, ice, 0.13, 0.19, 0.1, 0, -0.02, 0.34, false);
+        this.addPart(g, this.geo.cyl, darkBlue, 0.4, 0.1, 0.38, 0, -0.24, 0);
+
+        this.addPart(g, this.geo.sphere, steel, 0.4, 0.43, 0.4, 0, 0.42, 0);
+        this.addPart(g, this.geo.box, visor, 0.46, 0.11, 0.12, 0, 0.43, 0.35, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, ice, 0.11, 0.055, 0.05, s * 0.12, 0.43, 0.42, false);
+          const sp = this.addPart(g, this.geo.cone, crystal, 0.14, 0.34, 0.14, s * 0.22, 0.86, 0.04, false);
+          sp.rotation.z = -s * 0.28;
+          this.addPart(g, this.geo.octa, steel, 0.24, 0.22, 0.24, s * 0.46, 0.08, 0);
+          const shSp = this.addPart(g, this.geo.cone, crystal, 0.13, 0.36, 0.13, s * 0.52, 0.24, 0, false);
+          shSp.rotation.z = -s * 0.52;
+          const armZ = isMenu ? Math.sin(t * 2 + s) * 0.04 : -walk * s;
+          this.addPart(g, this.geo.cyl, darkBlue, 0.1, 0.3, 0.1, s * 0.42, -0.14, armZ);
+          this.addPart(g, this.geo.cyl, darkBlue, 0.12, 0.26, 0.12, s * 0.16, -0.45, walk * s);
+          this.addPart(g, this.geo.box, steel, 0.16, 0.1, 0.24, s * 0.16, -0.55, 0.04 + walk * s);
+        }
+        this.addPart(g, this.geo.cone, crystal, 0.16, 0.44, 0.16, 0, 0.94, 0.06, false);
+
+        const shield = this.addPart(g, this.geo.octa, crystal, 0.12, 0.42, 0.34, -0.54, -0.06, 0.18, false);
+        shield.rotation.y = 0.25;
+        const lanceY = isWin ? 0.18 : 0.02 + Math.sin(t * 2.1) * 0.03;
+        const lance = this.addPart(g, this.geo.cyl, darkBlue, 0.04, 1.05, 0.04, 0.52, lanceY, 0.2);
+        lance.rotation.x = 0.22;
+        const tip = this.addPart(g, this.geo.cone, ice, 0.18, 0.46, 0.18, 0.52, lanceY + 0.64, 0.32, false);
+        tip.rotation.x = 0.22;
+
+        const halo = this.addPart(g, this.geo.torusThin, ice, 0.56, 0.56, 0.56, 0, 0.36, -0.34, false);
+        halo.rotation.z = t * 1.4;
+      } else if (charId === "blood_reaper") {
+        // Сангвин (blood_reaper) — жнец крови в багровом плаще с костяной полумаской и длинной алой косой
+        const cloak = hMat("#2b0a14", { rough: 0.92 });
+        const crimson = hMat("#7a1026", { rough: 0.85 });
+        const bone = hMat("#eadfd5", { rough: 0.78 });
+        const iron = hMat("#1f1b24", { metal: 0.64, rough: 0.38 });
+        const bloodGlow = hMat("#ff2a5f", { emissive: "#e63946", emissiveInt: 1.55, smooth: true });
+        const shadow = hMat("#0d0408", { smooth: true, rough: 0.4 });
+
+        this.addPart(g, this.geo.cone, cloak, 0.9, 0.92, 0.86, 0, -0.18, -0.04);
+        this.addPart(g, this.geo.cyl, crimson, 0.36, 0.52, 0.32, 0, -0.08, 0);
+        const colL = this.addPart(g, this.geo.box, crimson, 0.08, 0.36, 0.36, -0.36, 0.26, -0.06);
+        colL.rotation.z = 0.34;
+        const colR = this.addPart(g, this.geo.box, crimson, 0.08, 0.36, 0.36, 0.36, 0.26, -0.06);
+        colR.rotation.z = -0.34;
+
+        this.addPart(g, this.geo.sphere, shadow, 0.38, 0.4, 0.38, 0, 0.42, 0.01);
+        const hood = this.addPart(g, this.geo.cone, cloak, 0.92, 0.68, 0.92, 0, 0.58, -0.08);
+        hood.rotation.x = -0.32;
+        this.addPart(g, this.geo.octa, bone, 0.28, 0.24, 0.22, 0, 0.31, 0.29);
+        this.addPart(g, this.geo.octa, bloodGlow, 0.1, 0.14, 0.08, 0, 0.06, 0.34, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, bloodGlow, 0.11, 0.05, 0.05, s * 0.13, 0.46, 0.38, false);
+          const armZ = isMenu ? Math.sin(t * 2.4 + s) * 0.05 : -walk * s;
+          this.addPart(g, this.geo.cyl, cloak, 0.095, 0.28, 0.095, s * 0.4, -0.14, armZ);
+          this.addPart(g, this.geo.cyl, iron, 0.11, 0.26, 0.11, s * 0.15, -0.45, walk * s);
+        }
+
+        const scY = isWin ? 0.16 : 0.06 + Math.sin(t * 2.2) * 0.035;
+        const shaft = this.addPart(g, this.geo.cyl, iron, 0.04, 1.38, 0.04, 0.5, scY, 0.14);
+        shaft.rotation.z = -0.14;
+        const blade = this.addPart(g, this.geo.box, bloodGlow, 0.68, 0.13, 0.05, 0.26, scY + 0.64, 0.18, false);
+        blade.rotation.z = 0.28;
+        const tip = this.addPart(g, this.geo.cone, bloodGlow, 0.14, 0.32, 0.05, -0.06, scY + 0.52, 0.18, false);
+        tip.rotation.z = 1.95;
+
+        for (let k = 0; k < 2; k++) {
+          const a = t * 2.4 + k * Math.PI;
+          this.addPart(g, this.geo.octa, bloodGlow, 0.1, 0.06, 0.14, Math.cos(a) * 0.56, 0.52 + Math.sin(t * 4 + k) * 0.08, -0.26 + Math.sin(a) * 0.2, false);
+        }
+      } else if (charId === "rune_golem") {
+        // Монолит (rune_golem) — массивный рунный голем с парящими каменными наплечниками и ядром-руной
+        const stone = hMat("#505863", { rough: 0.88, metal: 0.26 });
+        const darkStone = hMat("#2c313a", { rough: 0.92, metal: 0.22 });
+        const runeGlow = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.5, smooth: true });
+        const hov = Math.sin(t * 2.4) * 0.045;
+
+        this.addPart(g, this.geo.box, stone, 0.86, 0.72, 0.62, 0, -0.04, 0);
+        this.addPart(g, this.geo.octa, runeGlow, 0.22, 0.28, 0.18, 0, 0.0, 0.3, false);
+        this.addPart(g, this.geo.box, darkStone, 0.72, 0.18, 0.52, 0, -0.36, 0);
+
+        this.addPart(g, this.geo.box, stone, 0.56, 0.48, 0.52, 0, 0.52, 0);
+        this.addPart(g, this.geo.box, runeGlow, 0.07, 0.24, 0.06, 0, 0.6, 0.26, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, runeGlow, 0.12, 0.07, 0.06, s * 0.14, 0.48, 0.26, false);
+          const pauldron = this.addPart(g, this.geo.octa, stone, 0.28, 0.32, 0.28, s * 0.64, 0.24 + hov * s, 0);
+          pauldron.rotation.y = t * 1.1 * s;
+          this.addPart(g, this.geo.octa, runeGlow, 0.12, 0.12, 0.12, s * 0.64, 0.24 + hov * s, 0.2, false);
+          const armZ = isMenu ? Math.sin(t * 1.8 + s) * 0.04 : -walk * s;
+          this.addPart(g, this.geo.box, darkStone, 0.24, 0.44, 0.24, s * 0.56, -0.14, armZ);
+          this.addPart(g, this.geo.box, stone, 0.28, 0.24, 0.28, s * 0.56, -0.36, armZ + 0.05);
+          this.addPart(g, this.geo.box, darkStone, 0.24, 0.34, 0.26, s * 0.22, -0.48, walk * s);
+        }
+        const rHalo = this.addPart(g, this.geo.torusThin, runeGlow, 0.66, 0.66, 0.66, 0, 0.28, -0.38, false);
+        rHalo.rotation.z = -t * 0.9;
+      } else if (charId === "void_harbinger") {
+        // Нуль (void_harbinger) — парящий вестник Бездны с обсидиановой короной, третьим глазом и порталом за спиной
+        const voidRobe = hMat("#140924", { rough: 0.88 });
+        const violet = hMat("#3c096c", { rough: 0.78, emissive: "#5a189a", emissiveInt: 0.3 });
+        const glow = hMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.65, smooth: true });
+        const crimson = hMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.75, smooth: true });
+        const pitch = hMat("#05020a", { smooth: true, rough: 0.25 });
+
+        this.addPart(g, this.geo.cone, voidRobe, 0.88, 0.98, 0.88, 0, -0.18, 0);
+        this.addPart(g, this.geo.cyl, violet, 0.36, 0.48, 0.34, 0, -0.05, 0);
+        this.addPart(g, this.geo.sphere, pitch, 0.39, 0.42, 0.39, 0, 0.44, 0);
+        const hood = this.addPart(g, this.geo.cone, voidRobe, 0.9, 0.66, 0.9, 0, 0.6, -0.08);
+        hood.rotation.x = -0.3;
+
+        this.addPart(g, this.geo.octa, crimson, 0.08, 0.13, 0.06, 0, 0.56, 0.39, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, glow, 0.11, 0.05, 0.05, s * 0.13, 0.4, 0.38, false);
+          const horn = this.addPart(g, this.geo.cone, violet, 0.12, 0.44, 0.12, s * 0.32, 0.82, -0.04);
+          horn.rotation.z = -s * 0.44;
+          const handY = -0.04 + Math.sin(t * 2.8 + s) * 0.06;
+          this.addPart(g, this.geo.octa, glow, 0.13, 0.16, 0.13, s * 0.54, handY, 0.22, false);
+        }
+
+        const portalCore = this.addPart(g, this.geo.sphere, pitch, 0.42, 0.42, 0.08, 0, 0.36, -0.38, false);
+        portalCore.rotation.z = t;
+        const pRing = this.addPart(g, this.geo.torus, glow, 0.62, 0.62, 0.62, 0, 0.36, -0.38, false);
+        pRing.rotation.z = t * 1.6;
+        const pRing2 = this.addPart(g, this.geo.torusThin, crimson, 0.78, 0.78, 0.78, 0, 0.36, -0.4, false);
+        pRing2.rotation.z = -t * 1.1;
+        pRing2.rotation.y = Math.sin(t * 1.8) * 0.32;
+        const levRing = this.addPart(g, this.geo.torusThin, glow, 0.48, 0.48, 0.48, 0, -0.62, 0, false);
+        levRing.rotation.x = Math.PI / 2;
+        levRing.rotation.z = -t * 2.2;
       } else {
         // Сольвер (alchemist) — мастер алхимии с респиратором, 3D-очками, портупеей зелий и алембиком за спиной
         const coat = hMat("#243329", { rough: 0.91 });
@@ -13450,7 +15348,7 @@
         }
       }
 
-      if (p.flying && charId !== "pyro_glass") {
+      if (p.flying && charId !== "pyro_glass" && charId !== "void_harbinger") {
         const wMat = hMat("#e8f4fa", {
           rough: 0.55,
           emissive: "#a8dadc",
@@ -13529,7 +15427,13 @@
                       ? "#6ee7b7"
                       : charId === "alchemist"
                         ? "#80ed99"
-                        : "#90e0ef";
+                        : charId === "blood_reaper"
+                          ? "#ff2a5f"
+                          : charId === "rune_golem"
+                            ? "#f4a261"
+                            : charId === "void_harbinger"
+                              ? "#c77dff"
+                              : "#90e0ef";
         const flScale = shootFrac * 0.28;
         const muzzle = this.addPart(
           g,
@@ -13713,6 +15617,69 @@
           this.addPart(g, this.geo.sphere, hMat("#140826", { rough: 0.25 }), 0.42 * cPulse + 0.15, 0.42 * cPulse + 0.15, 0.12, 0, 0.82, -0.45, false);
           const cor = this.addPart(g, this.geo.torus, hMat("#f5c451", { emissive: "#e0aaff", emissiveInt: 1.8, opacity: cFade }), 0.58 * cPulse + 0.22, 0.58 * cPulse + 0.22, 0.58, 0, 0.82, -0.45, false);
           cor.rotation.z = t * 7;
+        } else if (castId === "glacier_lance") {
+          const iMat = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.8, opacity: cFade, smooth: true });
+          const sp = this.addPart(g, this.geo.cone, iMat, 0.22, 1.35, 0.22, 0.34, 0.28, 0.58 + castProg * 0.45, false);
+          sp.rotation.x = Math.PI / 2;
+        } else if (castId === "blizzard_ward") {
+          const bMat = hMat("#90e0ef", { emissive: "#4cc9f0", emissiveInt: 1.5, opacity: 0.36 * cFade, smooth: true });
+          this.addPart(g, this.geo.sphere, bMat, 1.15, 1.15, 1.15, 0, 0.22, 0, false);
+          const swirl = this.addPart(g, this.geo.torusThin, hMat("#72efdd", { unlit: true, opacity: cFade }), 1.25, 1.25, 1.25, 0, 0.1 + castProg * 0.6, 0, false);
+          swirl.rotation.x = Math.PI / 2;
+          swirl.rotation.z = t * 12;
+        } else if (castId === "permafrost_fall") {
+          const ic = hMat("#caf0f8", { emissive: "#4cc9f0", emissiveInt: 1.7, opacity: cFade });
+          for (let k = 0; k < 3; k++) {
+            const a = (Math.PI * 2 * k) / 3 + t * 5;
+            this.addPart(g, this.geo.octa, ic, 0.18, 0.34, 0.18, Math.cos(a) * 0.62, 1.18 + cPulse * 0.25, Math.sin(a) * 0.62, false);
+          }
+        } else if (castId === "crimson_scythe") {
+          const sMat = hMat("#ff2a5f", { emissive: "#e63946", emissiveInt: 1.9, opacity: cFade });
+          const arc = this.addPart(g, this.geo.torus, sMat, 0.95, 0.95, 0.32, 0, 0.16, 0.28, false);
+          arc.rotation.x = Math.PI / 2;
+          arc.rotation.z = -1.2 + castProg * 3.2;
+        } else if (castId === "sanguine_call") {
+          const rMat = hMat("#e63946", { emissive: "#ff2a5f", emissiveInt: 1.6, opacity: cFade, smooth: true });
+          for (let ri = 0; ri < 2; ri++) {
+            const rSz = 1.4 - castProg * 0.72 + ri * 0.25;
+            const ring = this.addPart(g, this.geo.torusThin, rMat, rSz, rSz, rSz, 0, 0.15 + ri * 0.36, 0, false);
+            ring.rotation.x = Math.PI / 2;
+          }
+        } else if (castId === "bat_swarm") {
+          const bMat = hMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.7, opacity: cFade });
+          for (let k = 0; k < 5; k++) {
+            const a = (Math.PI * 2 * k) / 5 + castProg * 6;
+            this.addPart(g, this.geo.octa, bMat, 0.18, 0.08, 0.22, Math.cos(a) * (0.45 + castProg * 0.7), 0.35 + Math.sin(a * 2) * 0.2, Math.sin(a) * (0.45 + castProg * 0.7), false);
+          }
+        } else if (castId === "seismic_slam") {
+          const gMat = hMat("#f4a261", { emissive: "#ffd166", emissiveInt: 1.6, opacity: cFade });
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI * 2 * k) / 6;
+            const r = 0.55 + castProg * 0.85;
+            this.addPart(g, this.geo.box, gMat, 0.18, 0.28 * cPulse + 0.08, 0.18, Math.cos(a) * r, -0.32, Math.sin(a) * r, false);
+          }
+        } else if (castId === "rune_bastion") {
+          const rMat = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.5, opacity: 0.8 * cFade });
+          const sh = this.addPart(g, this.geo.box, rMat, 0.96, 1.05, 0.1, 0, 0.18, 0.72 + castProg * 0.24, false);
+          sh.rotation.z = Math.sin(castProg * Math.PI) * 0.12;
+        } else if (castId === "titan_shell") {
+          const tMat = hMat("#e9c46a", { emissive: "#ffd166", emissiveInt: 1.2, opacity: 0.34 * cFade, smooth: true });
+          this.addPart(g, this.geo.octa, tMat, 1.28, 1.38, 1.28, 0, 0.2, 0, false);
+        } else if (castId === "void_rift") {
+          this.addPart(g, this.geo.sphere, hMat("#090214", { rough: 0.15 }), 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0, 1.28, 0, false);
+          const vr = this.addPart(g, this.geo.torus, hMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.9, opacity: cFade }), 0.58 * cPulse + 0.22, 0.58 * cPulse + 0.22, 0.58, 0, 1.28, 0, false);
+          vr.rotation.x = Math.PI / 2 + 0.35;
+          vr.rotation.z = t * 11;
+        } else if (castId === "null_step") {
+          const nMat = hMat("#e0aaff", { emissive: "#9d4edd", emissiveInt: 1.7, opacity: cFade, smooth: true });
+          for (let ri = 0; ri < 2; ri++) {
+            const nr = this.addPart(g, this.geo.torusThin, nMat, 0.7 + ri * 0.26, 0.7 + ri * 0.26, 0.7, 0, -0.05 + ri * 0.45, 0, false);
+            nr.rotation.x = Math.PI / 2 + (ri ? 0.4 : -0.4);
+            nr.rotation.z = t * 14 * (ri ? -1 : 1);
+          }
+        } else if (castId === "oblivion_ray") {
+          const oMat = hMat("#c77dff", { emissive: "#ff4d6d", emissiveInt: 1.9, opacity: cFade, smooth: true });
+          this.addPart(g, this.geo.sphere, oMat, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0, 0.26, 0.72, false);
         }
 
         // Общее мягкое руническое кольцо каста у ног героя
@@ -13899,22 +15866,26 @@
       const col = (base) =>
         flash ? "#ffffff" : iced ? "#72efdd" : poisoned ? "#80ed99" : base;
       const moveSpdSq = (e.vx || 0) * (e.vx || 0) + (e.vy || 0) * (e.vy || 0);
+      const rangedKinds =
+        e.kind === "spitter" ||
+        e.kind === "cultist" ||
+        e.kind === "bone_archer" ||
+        e.kind === "frost_wisp" ||
+        e.kind === "cinder_imp" ||
+        e.kind === "shadow_acolyte" ||
+        e.kind === "void_eye" ||
+        e.kind === "abyss_weaver";
       const aimAtPlayer =
         e.isBoss ||
         e.immobile ||
         (e.dashWindup || 0) > 0 ||
         (e.shootAnim || 0) > 0 ||
-        ((e.kind === "spitter" || e.kind === "cultist") && (e.shootTimer || 9) < 0.52);
+        (rangedKinds && (e.shootTimer || 9) < 0.52);
       const followMoveDir =
         !aimAtPlayer &&
         moveSpdSq > 320 &&
-        (e.kind === "clotty" ||
-          e.kind === "fly" ||
-          e.kind === "hopper" ||
-          e.kind === "hollow" ||
-          e.kind === "bomber" ||
-          e.kind === "spitter" ||
-          e.kind === "cultist");
+        e.kind !== "gaper" &&
+        e.kind !== "void_eye";
       const faceA = followMoveDir
         ? Math.atan2(e.vx, e.vy)
         : Math.atan2(p.x - e.x, p.y - e.y);
@@ -14367,6 +16338,310 @@
           this.addPart(g, this.geo.box, iron, 0.18, 0.14, 0.26, s * 0.22, 0.08, 0.05);
           this.addPart(g, this.geo.sphere, eyeGlow("#ff7b00"), 0.13, 0.13, 0.09, s * 0.22, rad * 1.06, rad * 0.88, false);
         }
+      } else if (e.kind === "cave_bat") {
+        // Пещерная мышь: кожистые крылья с частыми взмахами, острые уши и ультразвуковая пасть
+        const flap = Math.sin(t * 20 + (e.animOffset || 0)) * 0.65;
+        const hov = 1.05 + Math.sin(t * 5.5 + (e.animOffset || 0)) * 0.14;
+        const fur = this.getMat(col("#3a2f42"), { rough: 0.88 });
+        const wingM = this.getMat(col("#5c4469"), { rough: 0.82 });
+        this.addPart(g, this.geo.sphere, fur, rad * 0.72, rad * 0.62, rad * 0.86, 0, hov, 0);
+        for (const s of [-1, 1]) {
+          const ear = this.addPart(g, this.geo.cone, fur, 0.14, 0.34, 0.12, s * 0.18, hov + 0.34, 0.08);
+          ear.rotation.z = -s * 0.25;
+          const w = this.addPart(g, this.geo.box, wingM, rad * 1.55, 0.05, rad * 0.82, s * rad * 0.98, hov + flap * 0.24, -0.05, false);
+          w.rotation.z = s * (0.28 + flap);
+          this.addPart(g, this.geo.sphere, eyeGlow("#c77dff"), 0.09, 0.09, 0.07, s * 0.14, hov + 0.05, rad * 0.74, false);
+        }
+        this.addPart(g, this.geo.cone, whiteMat, 0.06, 0.14, 0.06, -0.08, hov - 0.12, rad * 0.78, false);
+        this.addPart(g, this.geo.cone, whiteMat, 0.06, 0.14, 0.06, 0.08, hov - 0.12, rad * 0.78, false);
+      } else if (e.kind === "stone_beetle") {
+        // Каменный жук: массивный гранёный панцирь, рог-таран и светящиеся швы при разгоне
+        const wind = (e.dashWindup || 0) > 0 ? 1 : 0;
+        const dash = (e.dashTimer || 0) > 0 ? 1 : 0;
+        const rockM = this.getMat(col("#4d565e"), { rough: 0.9, metal: 0.25 });
+        const crestM = this.getMat(col("#788691"), { rough: 0.78, metal: 0.35 });
+        const seamM = this.getMat("#f5c451", { emissive: "#ff9f1c", emissiveInt: 0.4 + (wind + dash) * 1.2 });
+        const wig = Math.sin(t * (dash ? 22 : 10)) * 0.08;
+        this.addPart(g, this.geo.sphere, rockM, rad * 1.05, rad * 0.78, rad * 1.18, 0, rad * 0.74, 0);
+        this.addPart(g, this.geo.box, crestM, rad * 0.74, 0.18, rad * 1.05, 0, rad * 1.28, -0.06);
+        this.addPart(g, this.geo.box, seamM, 0.08, 0.16, rad * 1.12, 0, rad * 1.32, -0.04, false);
+        const horn = this.addPart(g, this.geo.cone, crestM, 0.22, 0.62, 0.22, 0, rad * 0.78, rad * 1.25);
+        horn.rotation.x = Math.PI * 0.42;
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff9f1c"), 0.1, 0.08, 0.08, s * 0.22, rad * 0.76, rad * 0.98, false);
+          for (let l = -1; l <= 1; l++) {
+            this.addPart(g, this.geo.box, rockM, 0.36, 0.1, 0.12, s * rad * 0.96, 0.14 + wig * l, l * 0.32);
+          }
+        }
+      } else if (e.kind === "spore_shroom") {
+        // Споровик: мясистая ножка и широкая пятнистая шляпка, приседающая перед облаком спор
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const sq = 1 - wind * 0.26;
+        const stemM = this.getMat(col("#c9bc9c"), { rough: 0.9 });
+        const capM = this.getMat(col("#4d6e35"), { rough: 0.85, emissive: wind > 0.1 ? "#70e000" : null, emissiveInt: wind * 0.7 });
+        const spotM = this.getMat("#d9ed92", { emissive: "#9ef01a", emissiveInt: 0.6 + wind * 0.9 });
+        this.addPart(g, this.geo.cyl, stemM, rad * 0.56, 0.72 * sq, rad * 0.56, 0, 0.36 * sq, 0);
+        this.addPart(g, this.geo.sphere, capM, rad * (1.28 + wind * 0.16), rad * 0.68 * sq, rad * (1.28 + wind * 0.16), 0, 0.86 * sq, 0);
+        for (const [sx, sy, sz] of [[-0.36, 0.22, 0.2], [0.34, 0.24, -0.18], [0, 0.36, -0.26], [0.1, 0.3, 0.32]]) {
+          this.addPart(g, this.geo.sphere, spotM, 0.14, 0.08, 0.14, sx, 0.86 * sq + sy, sz, false);
+        }
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#9ef01a"), 0.09, 0.09, 0.06, s * 0.15, 0.44 * sq, rad * 0.54, false);
+        }
+      } else if (e.kind === "bone_archer") {
+        // Костяной лучник: скелет в капюшоне склепа с натянутым луком и костяной стрелой
+        const wind = e.shootTimer < 0.5 ? clamp((0.5 - e.shootTimer) / 0.5, 0, 1) : 0;
+        const bone = this.getMat(col("#dfd6c7"), { rough: 0.82 });
+        const cloak = this.getMat(col("#2c332d"), { rough: 0.92 });
+        const bowM = this.getMat("#8a5a32", { rough: 0.8 });
+        this.addPart(g, this.geo.cone, cloak, 0.78, 0.92, 0.78, 0, 0.46, 0);
+        this.addPart(g, this.geo.sphere, bone, 0.35, 0.38, 0.35, 0, 1.06, 0.02);
+        this.addPart(g, this.geo.cone, cloak, 0.58, 0.46, 0.58, 0, 1.28, -0.06);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#72efdd"), 0.08, 0.08, 0.06, s * 0.12, 1.08, 0.33, false);
+        }
+        const bow = this.addPart(g, this.geo.torusThin, bowM, 0.46, 0.46, 0.46, 0.34, 0.78, 0.36);
+        bow.rotation.y = Math.PI / 2;
+        const arr = this.addPart(g, this.geo.box, eyeGlow("#e0fbfc"), 0.06, 0.06, 0.85, 0.34, 0.78, 0.45 - wind * 0.24, false);
+        arr.rotation.y = 0;
+      } else if (e.kind === "crypt_wraith") {
+        // Призрак склепа: парящий полупрозрачный саван, цепи и бледно-бирюзовое ядро
+        const hov = 0.85 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.16;
+        const phase = e.aiMode === "phase";
+        const op = phase ? 0.45 : 0.84;
+        const shroud = this.getMat(col("#3a5a6e"), { opacity: op, emissive: "#4cc9f0", emissiveInt: phase ? 0.85 : 0.35 });
+        const core = this.getMat("#caf0f8", { emissive: "#72efdd", emissiveInt: 1.2, opacity: op });
+        this.addPart(g, this.geo.cone, shroud, rad * 1.1, 1.28, rad * 1.1, 0, hov, 0, false);
+        this.addPart(g, this.geo.sphere, core, 0.32, 0.36, 0.32, 0, hov + 0.52, 0.04, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffffff"), 0.09, 0.09, 0.07, s * 0.13, hov + 0.54, 0.33, false);
+          const arm = this.addPart(g, this.geo.cone, shroud, 0.16, 0.62, 0.16, s * 0.44, hov + 0.15, 0.22, false);
+          arm.rotation.x = 0.85;
+        }
+      } else if (e.kind === "chrono_tick") {
+        // Часовой клещ: латунный корпус-циферблат с вращающейся шестернёй на спине и 4 лапами
+        const brass = this.getMat(col("#c9973e"), { metal: 0.72, rough: 0.32 });
+        const darkM = this.getMat("#26222e", { metal: 0.55, rough: 0.45 });
+        const wig = Math.sin(t * 15) * 0.12;
+        this.addPart(g, this.geo.cyl, brass, rad * 0.92, 0.34, rad * 0.92, 0, 0.42, 0);
+        const gear = this.addPart(g, this.geo.torus, eyeGlow("#72efdd"), rad * 0.75, rad * 0.75, rad * 0.75, 0, 0.68, 0, false);
+        gear.rotation.x = Math.PI / 2;
+        gear.rotation.z = t * 5.5;
+        this.addPart(g, this.geo.octa, eyeGlow("#ffd166"), 0.2, 0.24, 0.2, 0, 0.72, 0, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#72efdd"), 0.09, 0.09, 0.07, s * 0.18, 0.44, rad * 0.88, false);
+          for (const lz of [-0.26, 0.24]) {
+            const leg = this.addPart(g, this.geo.box, darkM, 0.46, 0.07, 0.08, s * rad * 0.98, 0.22 + wig * s, lz);
+            leg.rotation.z = -s * 0.55;
+          }
+        }
+      } else if (e.kind === "deep_leech") {
+        // Глубинная пиявка: сегментированное извивающееся тело с зубастой присоской
+        const bodyM = this.getMat(col("#4a2545"), { rough: 0.68 });
+        const ringM = this.getMat(col("#80b918"), { emissive: "#70e000", emissiveInt: 0.45 });
+        for (let seg = 0; seg < 4; seg++) {
+          const sx = Math.sin(t * 10 - seg * 1.1) * 0.14 * seg;
+          const sc = 1 - seg * 0.16;
+          this.addPart(g, this.geo.sphere, seg % 2 ? ringM : bodyM, rad * 0.76 * sc, rad * 0.62 * sc, rad * 0.78 * sc, sx, rad * 0.54 * sc, -seg * 0.34);
+        }
+        this.addPart(g, this.geo.torusThin, ringM, rad * 0.42, rad * 0.42, rad * 0.42, 0, rad * 0.54, rad * 0.66, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ccff33"), 0.08, 0.08, 0.06, s * 0.2, rad * 0.72, rad * 0.58, false);
+        }
+      } else if (e.kind === "frost_wisp") {
+        // Ледяной огонёк: парящий хрустальный кристалл в ледяном ореоле
+        const hov = 0.95 + Math.sin(t * 4.5 + (e.animOffset || 0)) * 0.16;
+        const iceM = this.getMat(col("#48cae4"), { emissive: "#00b4d8", emissiveInt: 0.95, metal: 0.3, rough: 0.18 });
+        const core = this.addPart(g, this.geo.octa, iceM, rad * 0.74, rad * 1.18, rad * 0.74, 0, hov, 0);
+        core.rotation.y = t * 2.6;
+        const ring = this.addPart(g, this.geo.torusThin, eyeGlow("#caf0f8"), rad * 1.05, rad * 1.05, rad * 1.05, 0, hov, 0, false);
+        ring.rotation.x = Math.PI / 2 + Math.sin(t * 3) * 0.35;
+        ring.rotation.y = t * 3.2;
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffffff"), 0.09, 0.09, 0.07, s * 0.14, hov + 0.06, rad * 0.56, false);
+        }
+      } else if (e.kind === "ice_golem") {
+        // Ледяной голем: массивные кристаллические плечи, ледяная корона и светящаяся грудь
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const iceBody = this.getMat(col("#3a6d8c"), { metal: 0.32, rough: 0.38 });
+        const frostTrim = this.getMat("#90e0ef", { emissive: "#48cae4", emissiveInt: 0.75 + wind * 0.9 });
+        this.addPart(g, this.geo.box, iceBody, rad * 1.15, 1.05, rad * 0.85, 0, 0.62, 0);
+        this.addPart(g, this.geo.octa, frostTrim, 0.26, 0.32, 0.18, 0, 0.76, rad * 0.42, false);
+        this.addPart(g, this.geo.box, iceBody, rad * 0.62, 0.44, rad * 0.58, 0, 1.32, 0);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.octa, frostTrim, 0.32, 0.44, 0.32, s * rad * 0.85, 1.06 + wind * 0.22, 0);
+          this.addPart(g, this.geo.box, iceBody, 0.28, 0.72, 0.28, s * rad * 0.88, 0.56 + wind * 0.26, 0.14);
+          this.addPart(g, this.geo.sphere, eyeGlow("#caf0f8"), 0.09, 0.07, 0.06, s * 0.16, 1.34, rad * 0.3, false);
+        }
+      } else if (e.kind === "glacier_turret") {
+        // Ледяной шпиль (вышка): гранёная сосулька-обелиск с вращающимся кристаллом сверху
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const baseM = this.getMat(col("#224963"), { metal: 0.35, rough: 0.4 });
+        const crysM = this.getMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.1 + wind * 0.9 });
+        this.addPart(g, this.geo.cyl, baseM, rad * 0.92, 0.28, rad * 0.92, 0, 0.14, 0);
+        this.addPart(g, this.geo.cone, baseM, rad * 1.1, 1.48, rad * 1.1, 0, 0.94, 0);
+        const top = this.addPart(g, this.geo.octa, crysM, 0.34, 0.56, 0.34, 0, 1.92 + wind * 0.25 + Math.sin(t * 3.5) * 0.08, 0, false);
+        top.rotation.y = t * (2.5 + wind * 6);
+        const r1 = this.addPart(g, this.geo.torusThin, crysM, 0.56 + wind * 0.2, 0.56 + wind * 0.2, 0.56 + wind * 0.2, 0, 1.88, 0, false);
+        r1.rotation.x = Math.PI / 2;
+        r1.rotation.z = t * 3;
+      } else if (e.kind === "snow_stalker") {
+        // Снежный хищник: приземистый белый зверь с ледяным гребнем на спине
+        const fur = this.getMat(col("#d8ecf5"), { rough: 0.8 });
+        const ice = this.getMat("#48cae4", { emissive: "#00b4d8", emissiveInt: 0.65 });
+        const wig = Math.sin(t * 13) * 0.12;
+        this.addPart(g, this.geo.box, fur, rad * 0.82, 0.46, rad * 1.38, 0, 0.44, 0);
+        this.addPart(g, this.geo.sphere, fur, 0.34, 0.3, 0.4, 0, 0.64, rad * 0.72);
+        for (let k = -1; k <= 1; k++) {
+          const sp = this.addPart(g, this.geo.cone, ice, 0.14, 0.34, 0.16, 0, 0.76, k * 0.3, false);
+          sp.rotation.x = -0.35;
+        }
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, fur, 0.13, 0.34, 0.14, s * 0.28, 0.17, 0.38 + wig * s);
+          this.addPart(g, this.geo.box, fur, 0.13, 0.34, 0.14, s * 0.28, 0.17, -0.38 - wig * s);
+          this.addPart(g, this.geo.sphere, eyeGlow("#38bdf8"), 0.08, 0.07, 0.06, s * 0.14, 0.68, rad * 1.05, false);
+        }
+      } else if (e.kind === "cinder_imp") {
+        // Угольный бес: шустрый рогатый огненный чертёнок с пылающим хвостом
+        const bodyM = this.getMat(col("#7a1f16"), { rough: 0.75, emissive: "#ff595e", emissiveInt: 0.35 });
+        const fireM = eyeGlow("#ff9f1c");
+        const hop = Math.abs(Math.sin(t * 9 + (e.animOffset || 0))) * 0.2;
+        this.addPart(g, this.geo.sphere, bodyM, rad * 0.78, rad * 0.82, rad * 0.78, 0, 0.56 + hop, 0);
+        this.addPart(g, this.geo.sphere, bodyM, rad * 0.64, rad * 0.6, rad * 0.64, 0, 1.04 + hop, 0.04);
+        for (const s of [-1, 1]) {
+          const horn = this.addPart(g, this.geo.cone, this.getMat("#241414"), 0.11, 0.34, 0.11, s * 0.22, 1.38 + hop, 0);
+          horn.rotation.z = -s * 0.42;
+          this.addPart(g, this.geo.sphere, fireM, 0.09, 0.08, 0.07, s * 0.14, 1.06 + hop, rad * 0.56, false);
+        }
+        this.addPart(g, this.geo.cone, fireM, 0.2, 0.42, 0.2, 0, 0.54 + hop, -rad * 0.92, false);
+      } else if (e.kind === "slag_brute") {
+        // Шлаковый громила: закованный в обсидиан великан с раскалённым молотом-наковальней
+        const wind = e.shootTimer < 0.48 ? clamp((0.48 - e.shootTimer) / 0.48, 0, 1) : 0;
+        const slag = this.getMat(col("#36201c"), { rough: 0.85, metal: 0.45 });
+        const lava = this.getMat("#ff6b00", { emissive: "#ff7b00", emissiveInt: 1.0 + wind * 0.9 });
+        this.addPart(g, this.geo.box, slag, rad * 1.18, 1.06, rad * 0.88, 0, 0.62, 0);
+        this.addPart(g, this.geo.box, lava, rad * 0.5, 0.42, rad * 0.92, 0, 0.66, 0, false);
+        this.addPart(g, this.geo.sphere, slag, rad * 0.48, rad * 0.44, rad * 0.48, 0, 1.32, 0.04);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffe066"), 0.1, 0.07, 0.07, s * 0.16, 1.34, rad * 0.44, false);
+        }
+        const ham = this.addPart(g, this.geo.box, lava, 0.42, 0.34, 0.68, rad * 0.92, 0.95 + wind * 0.48, 0.28);
+        ham.rotation.x = -wind * 0.9;
+      } else if (e.kind === "magma_slime") {
+        // Магмовый слизень: булькающий купол лавы в треснувшей корке базальта
+        const pulse = 1 + Math.sin(t * 7 + (e.animOffset || 0)) * 0.1;
+        const crust = this.getMat(col("#382320"), { rough: 0.92 });
+        const magma = this.getMat("#ff6b00", { emissive: "#ff4500", emissiveInt: 1.15 });
+        this.addPart(g, this.geo.sphere, magma, rad * 1.02 * pulse, rad * 0.72 / pulse, rad * 1.02 * pulse, 0, rad * 0.62, 0);
+        this.addPart(g, this.geo.sphere, crust, rad * 0.86, rad * 0.56, rad * 0.86, 0, rad * 0.82, -0.05);
+        this.addPart(g, this.geo.sphere, eyeGlow("#ffe066"), 0.16, 0.16, 0.16, -0.24, rad * 1.14 + Math.sin(t * 9) * 0.08, 0.12, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#fff3b0"), 0.1, 0.1, 0.07, s * 0.22, rad * 0.68, rad * 0.92, false);
+        }
+      } else if (e.kind === "forge_brazier") {
+        // Жаровня горна (вышка): чугунная чаша на треноге с высоким столбом пламени
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const iron = this.getMat(col("#2d272b"), { metal: 0.72, rough: 0.42 });
+        const fire = this.getMat("#ff7b00", { emissive: "#ff9f1c", emissiveInt: 1.3 + wind * 0.9 });
+        this.addPart(g, this.geo.cyl, iron, rad * 0.88, 0.28, rad * 0.88, 0, 0.14, 0);
+        this.addPart(g, this.geo.cyl, iron, rad * 0.52, 0.95, rad * 0.52, 0, 0.72, 0);
+        this.addPart(g, this.geo.cyl, iron, rad * 1.05, 0.34, rad * 1.05, 0, 1.34, 0);
+        const flame = this.addPart(g, this.geo.cone, fire, rad * (0.85 + wind * 0.25), 0.95 + Math.sin(t * 9) * 0.14 + wind * 0.35, rad * (0.85 + wind * 0.25), 0, 1.92, 0, false);
+        flame.rotation.y = t * 4;
+      } else if (e.kind === "shadow_acolyte") {
+        // Адепт теней: узкий тёмно-фиолетовый балахон, золотая маска и два теневых клинка
+        const robe = this.getMat(col("#1f1633"), { rough: 0.9 });
+        const gold = this.getMat("#e6b84c", { metal: 0.72, rough: 0.28 });
+        const blade = eyeGlow("#c77dff");
+        this.addPart(g, this.geo.cone, robe, 0.88, 1.15, 0.88, 0, 0.58, 0);
+        this.addPart(g, this.geo.sphere, robe, 0.34, 0.38, 0.34, 0, 1.22, 0);
+        this.addPart(g, this.geo.box, gold, 0.28, 0.34, 0.08, 0, 1.2, 0.31);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, blade, 0.08, 0.06, 0.06, s * 0.1, 1.24, 0.36, false);
+          const dgr = this.addPart(g, this.geo.cone, blade, 0.12, 0.62, 0.08, s * 0.46, 0.74, 0.32, false);
+          dgr.rotation.x = Math.PI * 0.45;
+        }
+      } else if (e.kind === "bell_gargoyle") {
+        // Соборная горгулья: каменные крылья, рога и бронзовый колокол на груди
+        const flap = Math.sin(t * 12 + (e.animOffset || 0)) * 0.48;
+        const hov = 0.92 + Math.sin(t * 4.2 + (e.animOffset || 0)) * 0.14;
+        const stone = this.getMat(col("#524e63"), { rough: 0.86, metal: 0.22 });
+        const bronze = this.getMat("#d9a84e", { metal: 0.72, rough: 0.32 });
+        this.addPart(g, this.geo.box, stone, rad * 0.88, 0.84, rad * 0.72, 0, hov, 0);
+        this.addPart(g, this.geo.sphere, stone, 0.36, 0.36, 0.36, 0, hov + 0.54, 0.08);
+        this.addPart(g, this.geo.cone, bronze, 0.3, 0.36, 0.3, 0, hov + 0.04, rad * 0.44);
+        for (const s of [-1, 1]) {
+          const w = this.addPart(g, this.geo.box, stone, rad * 1.45, 0.07, 0.62, s * rad * 0.96, hov + 0.24 + flap * 0.2, -0.14);
+          w.rotation.z = s * (0.3 + flap);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.09, 0.08, 0.07, s * 0.14, hov + 0.58, 0.4, false);
+        }
+      } else if (e.kind === "censer_monk") {
+        // Монах с кадилом: ряса инквизитора и раскачивающееся золотое дымящееся кадило
+        const robe = this.getMat(col("#36264a"), { rough: 0.92 });
+        const gold = this.getMat("#f5c451", { metal: 0.74, rough: 0.26 });
+        const swing = Math.sin(t * 6.5 + (e.animOffset || 0)) * 0.42;
+        this.addPart(g, this.geo.cone, robe, 0.92, 1.05, 0.92, 0, 0.52, 0);
+        this.addPart(g, this.geo.sphere, robe, 0.38, 0.38, 0.38, 0, 1.18, 0);
+        this.addPart(g, this.geo.torusThin, gold, 0.44, 0.44, 0.44, 0, 1.46, -0.04, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.08, 0.08, 0.06, s * 0.13, 1.18, 0.35, false);
+        }
+        this.addPart(g, this.geo.sphere, eyeGlow("#ff9f1c"), 0.2, 0.22, 0.2, 0.48 + swing * 0.35, 0.68, 0.42 + Math.abs(swing) * 0.2, false);
+      } else if (e.kind === "stained_idol") {
+        // Витражный идол (вышка): готическая каменная арка с сияющим цветным стеклом
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const stone = this.getMat(col("#39314d"), { rough: 0.85, metal: 0.24 });
+        const glass = this.getMat("#e0aaff", { emissive: "#ffd166", emissiveInt: 1.05 + wind * 0.9 });
+        this.addPart(g, this.geo.box, stone, rad * 1.12, 0.26, rad * 0.96, 0, 0.13, 0);
+        this.addPart(g, this.geo.box, stone, rad * 0.96, 1.45, rad * 0.44, 0, 0.96, 0);
+        this.addPart(g, this.geo.octa, glass, rad * 0.52, 0.72, 0.28, 0, 1.12, 0.18, false);
+        const halo = this.addPart(g, this.geo.torus, eyeGlow("#f5c451"), 0.52 + wind * 0.2, 0.52 + wind * 0.2, 0.52 + wind * 0.2, 0, 1.92, 0, false);
+        halo.rotation.y = t * 2.5;
+      } else if (e.kind === "void_eye") {
+        // Око пустоты: крупное парящее глазное яблоко Бездны в тёмном кольце рун
+        const hov = 1.02 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.16;
+        const orbM = this.getMat(col("#221233"), { rough: 0.35, metal: 0.35, emissive: "#7b2cbf", emissiveInt: 0.55 });
+        this.addPart(g, this.geo.sphere, orbM, rad * 0.96, rad * 0.96, rad * 0.96, 0, hov, 0);
+        this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), rad * 0.52, rad * 0.52, 0.2, 0, hov, rad * 0.82, false);
+        this.addPart(g, this.geo.sphere, eyeDark, rad * 0.24, rad * 0.42, 0.14, 0, hov, rad * 0.96, false);
+        const r1 = this.addPart(g, this.geo.torusThin, eyeGlow("#c77dff"), rad * 1.38, rad * 1.38, rad * 1.38, 0, hov, 0, false);
+        r1.rotation.x = Math.PI / 2 + Math.sin(t * 2.5) * 0.4;
+        r1.rotation.y = t * 2.8;
+      } else if (e.kind === "rift_hound") {
+        // Гончая разлома: хищный пустотный зверь с раздвоенным хвостом и фиолетовой гривой
+        const hide = this.getMat(col("#1d1229"), { rough: 0.72, emissive: "#5a189a", emissiveInt: 0.45 });
+        const glow = eyeGlow("#e0aaff");
+        const wig = Math.sin(t * 16) * 0.14;
+        this.addPart(g, this.geo.box, hide, rad * 0.78, 0.48, rad * 1.38, 0, 0.48, 0);
+        this.addPart(g, this.geo.octa, hide, 0.36, 0.32, 0.44, 0, 0.72, rad * 0.74);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, glow, 0.09, 0.07, 0.06, s * 0.14, 0.76, rad * 1.06, false);
+          this.addPart(g, this.geo.box, hide, 0.12, 0.38, 0.12, s * 0.28, 0.19, 0.38 + wig * s);
+          this.addPart(g, this.geo.box, hide, 0.12, 0.38, 0.12, s * 0.28, 0.19, -0.38 - wig * s);
+          const tail = this.addPart(g, this.geo.cone, glow, 0.1, 0.56, 0.1, s * 0.16, 0.72, -rad * 0.92, false);
+          tail.rotation.x = -0.8;
+        }
+      } else if (e.kind === "abyss_weaver") {
+        // Ткач бездны: парящий многорукий жрец с тремя вращающимися сферами пустоты
+        const hov = 0.72 + Math.sin(t * 3.2 + (e.animOffset || 0)) * 0.12;
+        const robe = this.getMat(col("#1a0c26"), { rough: 0.85, emissive: "#7b2cbf", emissiveInt: 0.35 });
+        const orb = eyeGlow("#c77dff");
+        this.addPart(g, this.geo.cone, robe, rad * 1.05, 1.25, rad * 1.05, 0, hov, 0);
+        this.addPart(g, this.geo.octa, orb, 0.32, 0.42, 0.32, 0, hov + 0.68, 0, false);
+        for (let k = 0; k < 3; k++) {
+          const a = t * 3.2 + (k * Math.PI * 2) / 3;
+          this.addPart(g, this.geo.sphere, orb, 0.14, 0.14, 0.14, Math.cos(a) * 0.72, hov + 0.24, Math.sin(a) * 0.72, false);
+        }
+      } else if (e.kind === "void_obelisk") {
+        // Монолит бездны (вышка): расколотый парящий чёрный обелиск с фиолетовым разломом
+        const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
+        const obs = this.getMat(col("#140d1c"), { metal: 0.65, rough: 0.28 });
+        const rift = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.4 + wind * 0.9 });
+        this.addPart(g, this.geo.box, obs, rad * 0.92, 0.68, rad * 0.92, 0, 0.34, 0);
+        const top = this.addPart(g, this.geo.cone, obs, rad * 0.96, 1.05, rad * 0.96, 0, 1.62 + Math.sin(t * 3.5) * 0.1 + wind * 0.22, 0);
+        top.rotation.y = t * 1.4;
+        const core = this.addPart(g, this.geo.octa, rift, 0.32 + wind * 0.12, 0.42 + wind * 0.12, 0.32 + wind * 0.12, 0, 1.02, 0, false);
+        core.rotation.y = -t * 4;
       } else {
         // Бродяга: обтрёпанный плащ, сгорбленная поза, впалые глаза и пепельные трещины
         const skin = this.getMat(col("#c78184"), { rough: 0.92 });
@@ -14770,8 +17045,8 @@
           0,
         );
         gem.rotation.y = t * 1.8;
-        const lbl = this.getLabelSprite(u.name, "#f3d5ff", 2.2);
-        lbl.position.set(0, 1.48, 0);
+        const lbl = this.getLabelSprite(u.name, "#f3d5ff", 2.1);
+        lbl.position.set(0, 1.62, 0);
         g.add(lbl);
       } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
         const isGold = pk.kind === "chest_gold";
@@ -14829,8 +17104,9 @@
       }
 
       if (pk.price) {
-        const pr = this.getLabelSprite(`${pk.price}$`, "#ffd166", 1.7);
-        pr.position.set(0, 1.12, 0.2);
+        const isShopUsable = pk.kind === "shop_usable";
+        const pr = this.getLabelSprite(`${pk.price}$`, "#ffd166", 1.65);
+        pr.position.set(0, isShopUsable ? 0.96 : 1.12, isShopUsable ? 0.48 : 0.2);
         g.add(pr);
       }
       return g;
@@ -16720,6 +18996,153 @@
         this.dynamicGroup.add(dm);
       }
 
+      // 2.8. Индикатор радиуса способности на полу при наведении/удержании (жёстко обрезается по стенам арены!)
+      if (gameState === STATE.PLAYING && hoveredAbilityPreview && !game.endAnimKind) {
+        this._clipArenaActive = true;
+        const meLoc = game.getLocalPlayer ? game.getLocalPlayer() : p;
+        if (meLoc && !meLoc.isGhost) {
+          const spec = getAbilityRangeSpec(
+            hoveredAbilityPreview.abId,
+            hoveredAbilityPreview.level || 1,
+          );
+          const mp = this.to3D(meLoc.x, meLoc.y, 0);
+          const col = spec.color || "#ffd166";
+          const pulse = 0.985 + Math.sin(t * 7) * 0.015;
+          const isMoveDash =
+            hoveredAbilityPreview.abId === "mercury_dash" ||
+            hoveredAbilityPreview.abId === "prism_blink" ||
+            hoveredAbilityPreview.abId === "bat_swarm" ||
+            hoveredAbilityPreview.abId === "null_step";
+          let aimX = Number.isFinite(meLoc.faceX) ? meLoc.faceX : 0;
+          let aimY = Number.isFinite(meLoc.faceY) ? meLoc.faceY : 1;
+          const mv = getMoveInput();
+          const sh = getShootInput();
+          if (isMoveDash && (mv.mx !== 0 || mv.my !== 0)) {
+            aimX = mv.mx;
+            aimY = mv.my;
+          } else if (!isMoveDash && (sh.sx !== 0 || sh.sy !== 0)) {
+            aimX = sh.sx;
+            aimY = sh.sy;
+          } else if (isMoveDash && (sh.sx !== 0 || sh.sy !== 0)) {
+            aimX = sh.sx;
+            aimY = sh.sy;
+          }
+          const aimLen = Math.hypot(aimX, aimY);
+          const dirX = aimLen > 0.01 ? aimX / aimLen : 0;
+          const dirY = aimLen > 0.01 ? aimY / aimLen : 1;
+
+          const drawGroundRing = (wx, wz, rPx, opFill = 0.12, opRing = 0.78) => {
+            const r3 = rPx * this.scale * pulse;
+            const fillDisk = this.addPart(
+              this.dynamicGroup,
+              this.geo.cylSmooth,
+              this.getMat(col, { unlit: true, opacity: opFill }),
+              r3,
+              0.012,
+              r3,
+              wx,
+              0.075,
+              wz,
+              false,
+            );
+            fillDisk.renderOrder = 3;
+            const outerRing = this.addPart(
+              this.dynamicGroup,
+              this.geo.ringSmooth,
+              this.getMat(col, { unlit: true, opacity: opRing }),
+              r3,
+              r3,
+              1,
+              wx,
+              0.095,
+              wz,
+              false,
+            );
+            outerRing.rotation.x = -Math.PI / 2;
+            outerRing.renderOrder = 4;
+          };
+
+          if (spec.kind === "circle") {
+            drawGroundRing(mp.x, mp.z, spec.radius, 0.11, 0.8);
+          } else if (spec.kind === "aoe_cast") {
+            drawGroundRing(mp.x, mp.z, spec.castRange, 0.05, 0.52);
+            let nearE = null;
+            let nearD = Infinity;
+            for (const en of room.enemies || []) {
+              if (!en || en.hp <= 0) continue;
+              const d = Math.hypot(en.x - meLoc.x, en.y - meLoc.y);
+              if (d < nearD) {
+                nearD = d;
+                nearE = en;
+              }
+            }
+            if (nearE) {
+              const ep = this.to3D(nearE.x, nearE.y, 0);
+              drawGroundRing(ep.x, ep.z, spec.radius, 0.18, 0.88);
+            } else {
+              const tx = clamp(meLoc.x + dirX * Math.min(200, spec.castRange), WALL_X + 24, CANVAS_W - WALL_X - 24);
+              const ty = clamp(meLoc.y + dirY * Math.min(200, spec.castRange), WALL_Y + 24, CANVAS_H - WALL_Y - 24);
+              const tp = this.to3D(tx, ty, 0);
+              drawGroundRing(tp.x, tp.z, spec.radius, 0.14, 0.72);
+            }
+          } else if (spec.kind === "dash") {
+            drawGroundRing(mp.x, mp.z, spec.range, 0.06, 0.45);
+            const tx = clamp(meLoc.x + dirX * spec.range, WALL_X + 20, CANVAS_W - WALL_X - 20);
+            const ty = clamp(meLoc.y + dirY * spec.range, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
+            const tp = this.to3D(tx, ty, 0);
+            const dx3 = tp.x - mp.x;
+            const dz3 = tp.z - mp.z;
+            const len3 = Math.hypot(dx3, dz3);
+            if (len3 > 0.1) {
+              const seg = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: 0.48 }),
+                len3,
+                0.02,
+                0.24,
+                (mp.x + tp.x) / 2,
+                0.09,
+                (mp.z + tp.z) / 2,
+                false,
+              );
+              seg.rotation.y = -Math.atan2(dz3, dx3);
+            }
+            drawGroundRing(tp.x, tp.z, spec.radius || 70, 0.16, 0.85);
+          } else if (spec.kind === "line" || spec.kind === "cone") {
+            const baseA = Math.atan2(dirY, dirX);
+            const angles =
+              spec.kind === "line"
+                ? spec.spread > 0
+                  ? [-spec.spread, 0, spec.spread]
+                  : [0]
+                : [-spec.spread, 0, spec.spread];
+            const len3 = (spec.range || 320) * this.scale;
+            const width3 = spec.width ? spec.width * this.scale : 0.22;
+            for (const off of angles) {
+              const a = baseA + off;
+              const cx = mp.x + Math.cos(a) * (len3 / 2);
+              const cz = mp.z + Math.sin(a) * (len3 / 2);
+              const bar = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: off === 0 ? 0.44 : 0.28 }),
+                len3,
+                0.02,
+                width3,
+                cx,
+                0.09,
+                cz,
+                false,
+              );
+              bar.rotation.y = -a;
+            }
+            drawGroundRing(mp.x, mp.z, spec.range || 320, 0.04, 0.38);
+          }
+        }
+        this._clipArenaActive = false;
+      }
+
       // 3. Автомат реролла в магазине
       if (room.type === "shop" && room.rerollMachine) {
         const rm = this.to3D(
@@ -16765,8 +19188,11 @@
         );
         die.rotation.y = t * 1.1;
         die.rotation.x = 0.25;
+        const rerollLabel = isMobileLayout()
+          ? `Тап: Реролл ${room.rerollMachine.cost}$`
+          : `[G] Реролл ${room.rerollMachine.cost}$`;
         const lbl = this.getLabelSprite(
-          `[G] Реролл ${room.rerollMachine.cost}$`,
+          rerollLabel,
           "#ffd166",
           2.8,
         );
@@ -16982,8 +19408,8 @@
               );
               pRing.rotation.x = -Math.PI / 2;
             }
-            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ", "#ffd166", 2.8, 17);
-            cLbl.position.set(ap.x, 3.2, ap.z);
+            const cLbl = this.getLabelSprite("АЛТАРЬ ИСПЫТАНИЯ", "#ffd166", 2.55, 16);
+            cLbl.position.set(ap.x, 2.65, ap.z);
             this.dynamicGroup.add(cLbl);
           }
         } else if (alt.kind === "forge") {
@@ -17423,7 +19849,7 @@
           rad * (s.shape === "box" ? 0.85 : 1),
           rad * (s.shape === "octa" ? 1.45 : s.shape === "box" ? 1.45 : 1),
           sp.x,
-          0.82,
+          s.overRocks ? 1.58 : 0.82,
           sp.z,
           false,
         );
@@ -17465,6 +19891,7 @@
         );
       }
 
+      this._clipArenaActive = true;
       for (const b of game.beams) {
         const pts = b.points;
         if (!pts || pts.length < 2) continue;
@@ -17481,6 +19908,10 @@
           outerCol = "#8c6626";
           midCol = "#f5c451";
           coreCol = "#dff9ff";
+        } else if (b.style === "void") {
+          outerCol = "#240046";
+          midCol = "#9d4edd";
+          coreCol = "#ffd6ff";
         } else if (bOwner.homing) {
           outerCol = "#3c096c";
           midCol = "#9d4edd";
@@ -17635,8 +20066,10 @@
       if (game.abilityVfx && game.abilityVfx.length > 0) {
         this.renderAbilityVfx(game.abilityVfx, t, false);
       }
+      this._clipArenaActive = false;
 
       // 7.2. Телеграфируемые зоны, лазеры и гравитационные воронки боссов
+      this._clipArenaActive = true;
       for (const hz of game.hazards || []) {
         if (hz.kind === "zone") {
           const hp = this.to3D(hz.x, hz.y, 0);
@@ -17878,6 +20311,7 @@
       }
 
       // 8. 3D-частицы с высотой, дугой полёта и отскоком от пола
+      this._clipArenaActive = false;
       for (const pt of game.particles) {
         const pp = this.to3D(pt.x, pt.y, 0);
         const lifeFrac = clamp(pt.life / Math.max(0.05, pt.maxLife), 0, 1);
@@ -18125,6 +20559,13 @@
         kiln_overdrive: 1.1,
         eclipse_nova: 1.1,
         refraction: 1.15,
+        blizzard_ward: 1.1,
+        permafrost_fall: 1.15,
+        sanguine_call: 1.1,
+        seismic_slam: 1.05,
+        titan_shell: 1.1,
+        void_rift: 1.2,
+        oblivion_ray: 1.05,
       };
       const maxT = durMap[abId] || 0.95;
       this.menuAbilityPreview = {
@@ -18481,6 +20922,80 @@
               st.rotation.y = t * 9;
             }
           }
+        } else if (v.kind === "glacier_lance" || v.kind === "crimson_scythe" || v.kind === "rune_bastion") {
+          const a = v.angle || 0;
+          const dist = 0.65 + prog * 3.0;
+          const colV = v.color || "#72efdd";
+          for (const off of [-0.28, 0, 0.28]) {
+            const bx = p1.x + Math.cos(a + off) * dist;
+            const bz = p1.z + Math.sin(a + off) * dist;
+            const part = this.addPart(
+              this.dynamicGroup,
+              v.kind === "rune_bastion" ? this.geo.box : this.geo.octa,
+              this.getMat(colV, { unlit: true, opacity: fade }),
+              0.24,
+              0.16,
+              0.58,
+              bx,
+              yBase + 0.78,
+              bz,
+              false,
+            );
+            part.rotation.y = -(a + off) + Math.PI / 2;
+          }
+        } else if (v.kind === "blizzard_ward" || v.kind === "titan_shell" || v.kind === "seismic_slam") {
+          const colV = v.color || "#72efdd";
+          const wR = 0.6 + prog * rad;
+          const ring = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: 0.9 * fade }), wR, wR, wR, p1.x, yBase + 0.18, p1.z, false);
+          ring.rotation.x = Math.PI / 2;
+          const domeR = 0.85 + Math.sin(prog * Math.PI) * 0.45;
+          this.addPart(this.dynamicGroup, v.kind === "titan_shell" ? this.geo.octa : this.geo.sphere, this.getMat(colV, { unlit: true, opacity: 0.22 * fade }), domeR, domeR, domeR, p1.x, yBase + 0.72, p1.z, false);
+        } else if (v.kind === "permafrost_fall") {
+          const hitCut = 0.4;
+          if (prog < hitCut) {
+            const k = prog / hitCut;
+            this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#90e0ef", { unlit: true }), 0.6, 1.15, 0.6, p1.x, yBase + 6.5 * (1 - k) + 0.55, p1.z, false);
+          } else {
+            const k = (prog - hitCut) / (1 - hitCut);
+            const bR = rad * (0.28 + k * 0.78);
+            const imp = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#72efdd", { unlit: true, opacity: (1 - k) * 0.95 }), bR, bR, bR, p1.x, yBase + 0.16, p1.z, false);
+            imp.rotation.x = Math.PI / 2;
+            for (let si = 0; si < 5; si++) {
+              const a = (Math.PI * 2 * si) / 5;
+              this.addPart(this.dynamicGroup, this.geo.cone, this.getMat("#caf0f8", { unlit: true, opacity: (1 - k) }), 0.24, 0.85 * (1 - k) + 0.12, 0.24, p1.x + Math.cos(a) * bR * 0.55, yBase + 0.42, p1.z + Math.sin(a) * bR * 0.55, false);
+            }
+          }
+        } else if (v.kind === "sanguine_call" || v.kind === "void_rift") {
+          const colV = v.kind === "void_rift" ? "#c77dff" : "#ff2a5f";
+          for (let ri = 0; ri < 3; ri++) {
+            const rp = (prog * 1.4 + ri * 0.33) % 1;
+            const pullR = rad * (1 - rp * 0.82);
+            const gr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: (1 - rp) * 0.9 * fade }), pullR, pullR, pullR, p1.x, yBase + 0.16 + rp * 0.55, p1.z, false);
+            gr.rotation.x = Math.PI / 2;
+          }
+          this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat(v.kind === "void_rift" ? "#10002b" : "#590d22", { rough: 0.2 }), 0.52 * fade + 0.15, 0.52 * fade + 0.15, 0.52 * fade + 0.15, p1.x, yBase + 0.8, p1.z, false);
+        } else if (v.kind === "bat_swarm" || v.kind === "null_step") {
+          const p0 = pos3(v.sx ?? v.x, v.sy ?? v.y);
+          const colV = v.kind === "null_step" ? "#e0aaff" : "#ff4d6d";
+          for (let k = 0; k < 5; k++) {
+            const f = k / 4;
+            const lx = p0.x + (p1.x - p0.x) * f;
+            const lz = p0.z + (p1.z - p0.z) * f;
+            this.addPart(this.dynamicGroup, this.geo.octa, this.getMat(colV, { unlit: true, opacity: fade * (0.4 + f * 0.6) }), 0.22, 0.14, 0.22, lx, yBase + 0.72 + Math.sin(t * 10 + k) * 0.18, lz, false);
+          }
+          const fin = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: fade * 0.9 }), 0.55 + prog * 1.65, 0.55 + prog * 1.65, 0.55, p1.x, yBase + 0.18, p1.z, false);
+          fin.rotation.x = Math.PI / 2;
+        } else if (v.kind === "oblivion_ray") {
+          const a = v.angle || 0;
+          const len3 = isMenuSpace ? 4.4 : 18.0;
+          const cx = p1.x + Math.cos(a) * (len3 / 2);
+          const cz = p1.z + Math.sin(a) * (len3 / 2);
+          const seg = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#9d4edd", { unlit: true, opacity: 0.85 * fade }), 0.26 * fade + 0.06, len3, 0.26 * fade + 0.06, cx, yBase + 0.82, cz, false);
+          seg.rotation.z = Math.PI / 2;
+          seg.rotation.y = -a;
+          const core = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#ffd6ff", { unlit: true, opacity: fade }), 0.1 * fade + 0.03, len3, 0.1 * fade + 0.03, cx, yBase + 0.82, cz, false);
+          core.rotation.z = Math.PI / 2;
+          core.rotation.y = -a;
         }
       }
     }
@@ -18543,8 +21058,20 @@
       if (activePrev && tab === "play") {
         const abDef = ABILITIES_DB[activePrev.abId];
         const previewAngle = Math.PI / 2 - yaw;
-        const isDash = activePrev.abId === "mercury_dash" || activePrev.abId === "prism_blink" || activePrev.abId === "clock_rewind";
-        const isFwd = activePrev.abId === "acid_flask" || activePrev.abId === "spore_bloom" || activePrev.abId === "gravity_well" || activePrev.abId === "comet_rain" || activePrev.abId === "magnetic_pulse";
+        const isDash =
+          activePrev.abId === "mercury_dash" ||
+          activePrev.abId === "prism_blink" ||
+          activePrev.abId === "clock_rewind" ||
+          activePrev.abId === "bat_swarm" ||
+          activePrev.abId === "null_step";
+        const isFwd =
+          activePrev.abId === "acid_flask" ||
+          activePrev.abId === "spore_bloom" ||
+          activePrev.abId === "gravity_well" ||
+          activePrev.abId === "comet_rain" ||
+          activePrev.abId === "magnetic_pulse" ||
+          activePrev.abId === "permafrost_fall" ||
+          activePrev.abId === "void_rift";
         const demoVfx = {
           kind: activePrev.abId,
           x: isFwd ? Math.cos(previewAngle) * 1.45 : 0,
@@ -18635,7 +21162,9 @@
   // ====================================================================
   class Game {
     constructor(charId, opts = {}) {
-      this.netRole = opts.netRole || "none";
+      this.isTutorial = !!opts.isTutorial;
+      this.tutorial = null;
+      this.netRole = this.isTutorial ? "none" : opts.netRole || "none";
       this.mySlot = opts.mySlot || 0;
       this.remotePlayers = [];
       this.charConfig =
@@ -18644,8 +21173,9 @@
       this.itemStacks = {};
       this.floorIndex = 0;
       this.floorModId = null;
-      this.activePacts =
-        opts.activePacts instanceof Set
+      this.activePacts = this.isTutorial
+        ? new Set()
+        : opts.activePacts instanceof Set
           ? new Set(opts.activePacts)
           : new Set(opts.activePacts || getActivePactSet());
       this.runUnlocks = [];
@@ -18702,7 +21232,555 @@
           }
         }
       }
-      this.loadFloor(0);
+      if (this.isTutorial) {
+        this.loadTutorialFloor(opts.tutorialStep || 0);
+      } else if (opts.restoreSave) {
+        this.restoreFromRunSave(opts.restoreSave, opts.roster || []);
+      } else {
+        this.loadFloor(0);
+      }
+    }
+
+    serializeActorSave(actor, ownedSet, stacksObj) {
+      if (!actor) return null;
+      return {
+        slot: actor.slot || 0,
+        charId: actor.charId || this.charConfig.id,
+        name: actor.name || this.charConfig.name,
+        alive: actor.alive !== false,
+        isGhost: !!actor.isGhost,
+        x: Math.round(actor.x || CANVAS_W / 2),
+        y: Math.round(actor.y || CANVAS_H / 2),
+        r: actor.r || 16,
+        hp: actor.hp || 0,
+        maxHp: actor.maxHp || 0,
+        soulHearts: actor.soulHearts || 0,
+        damage: actor.damage,
+        fireRate: actor.fireRate,
+        speed: actor.speed,
+        tearSpeed: actor.tearSpeed || 430,
+        tearSize: actor.tearSize || 7,
+        multiShot: actor.multiShot || 1,
+        bouncing: !!actor.bouncing,
+        glueRicochet: !!actor.glueRicochet,
+        beamBurst: !!actor.beamBurst,
+        chargeMult: actor.chargeMult || 1,
+        doubleDmgTaken: !!actor.doubleDmgTaken,
+        coinDamage: !!actor.coinDamage,
+        shortRange: !!actor.shortRange,
+        critBonusMult: actor.critBonusMult || 0,
+        dudChance: actor.dudChance || 0,
+        anchorStance: !!actor.anchorStance,
+        shrinkDmgPenalty: !!actor.shrinkDmgPenalty,
+        heavyKnockback: !!actor.heavyKnockback,
+        manaOvercharge: !!actor.manaOvercharge,
+        manaCostMult: actor.manaCostMult || 1,
+        leechEnhanced: !!actor.leechEnhanced,
+        boomerang: !!actor.boomerang,
+        executeThresh: actor.executeThresh || 0,
+        flywheel: !!actor.flywheel,
+        thornBurstOnHit: !!actor.thornBurstOnHit,
+        dynamoBoots: actor.dynamoBoots || 0,
+        dynamoCharge: actor.dynamoCharge || 0,
+        homing: !!actor.homing,
+        piercing: !!actor.piercing,
+        flying: !!actor.flying,
+        spectral: !!actor.spectral,
+        brimstone: actor.brimstone || null,
+        critChance: actor.critChance || 0.05,
+        lightning: !!actor.lightning,
+        desolator: !!actor.desolator,
+        skadi: !!actor.skadi,
+        aegis: !!actor.aegis,
+        evasion: actor.evasion || 0,
+        vampire: !!actor.vampire,
+        pyro: !!actor.pyro,
+        tarrasque: !!actor.tarrasque,
+        soyMilk: !!actor.soyMilk,
+        splitShot: !!actor.splitShot,
+        explosive: !!actor.explosive,
+        poison: !!actor.poison,
+        holyMantle: !!actor.holyMantle,
+        mantleActive: !!actor.mantleActive,
+        orbitals: actor.orbitals || 0,
+        bloodOath: !!actor.bloodOath,
+        slowShots: !!actor.slowShots,
+        magnet: !!actor.magnet,
+        growingTears: !!actor.growingTears,
+        frostNovaOnHit: !!actor.frostNovaOnHit,
+        soulMult: actor.soulMult || 1,
+        coinBonus: actor.coinBonus || 0,
+        stamina: actor.stamina || 0,
+        maxStamina: actor.maxStamina || 100,
+        staminaRegen: actor.staminaRegen || 26,
+        mana: actor.mana || 0,
+        maxMana: actor.maxMana || 100,
+        manaRegen: actor.manaRegen || 9,
+        estus: actor.estus || 0,
+        maxEstus: actor.maxEstus || 2,
+        coins: actor.coins || 0,
+        bombs: actor.bombs || 0,
+        souls: actor.souls || 0,
+        level: actor.level || 1,
+        nextLevelSouls: actor.nextLevelSouls || 150,
+        cdMult: actor.cdMult || 1,
+        abilities: (actor.abilities || []).map((a) => ({
+          id: a.id,
+          level: a.level || 0,
+        })),
+        skillPoints: actor.skillPoints || 0,
+        usableId: actor.usableItem ? actor.usableItem.id : null,
+        ddTimer: Math.max(0, +(actor.ddTimer || 0).toFixed(1)),
+        hasteTimer: Math.max(0, +(actor.hasteTimer || 0).toFixed(1)),
+        regenTimer: Math.max(0, +(actor.regenTimer || 0).toFixed(1)),
+        vampCounter: actor.vampCounter || 0,
+        ownedItems: Array.from(ownedSet || []),
+        itemStacks: { ...(stacksObj || {}) },
+      };
+    }
+
+    applyActorSave(actor, data, ownedSet, stacksObj) {
+      if (!actor || !data) return;
+      const scalarKeys = [
+        "alive",
+        "isGhost",
+        "x",
+        "y",
+        "r",
+        "hp",
+        "maxHp",
+        "soulHearts",
+        "damage",
+        "fireRate",
+        "speed",
+        "tearSpeed",
+        "tearSize",
+        "multiShot",
+        "bouncing",
+        "glueRicochet",
+        "beamBurst",
+        "chargeMult",
+        "doubleDmgTaken",
+        "coinDamage",
+        "shortRange",
+        "critBonusMult",
+        "dudChance",
+        "anchorStance",
+        "shrinkDmgPenalty",
+        "heavyKnockback",
+        "manaOvercharge",
+        "manaCostMult",
+        "leechEnhanced",
+        "boomerang",
+        "executeThresh",
+        "flywheel",
+        "thornBurstOnHit",
+        "dynamoBoots",
+        "dynamoCharge",
+        "homing",
+        "piercing",
+        "flying",
+        "spectral",
+        "brimstone",
+        "critChance",
+        "lightning",
+        "desolator",
+        "skadi",
+        "aegis",
+        "evasion",
+        "vampire",
+        "pyro",
+        "tarrasque",
+        "soyMilk",
+        "splitShot",
+        "explosive",
+        "poison",
+        "holyMantle",
+        "mantleActive",
+        "orbitals",
+        "bloodOath",
+        "slowShots",
+        "magnet",
+        "growingTears",
+        "frostNovaOnHit",
+        "soulMult",
+        "coinBonus",
+        "stamina",
+        "maxStamina",
+        "staminaRegen",
+        "mana",
+        "maxMana",
+        "manaRegen",
+        "estus",
+        "maxEstus",
+        "coins",
+        "bombs",
+        "souls",
+        "level",
+        "nextLevelSouls",
+        "cdMult",
+        "skillPoints",
+        "ddTimer",
+        "hasteTimer",
+        "regenTimer",
+        "vampCounter",
+      ];
+      for (const k of scalarKeys) {
+        if (data[k] !== undefined) actor[k] = data[k];
+      }
+      if (Array.isArray(data.abilities) && data.abilities.length > 0) {
+        actor.abilities = data.abilities.map((a) => ({
+          id: a.id,
+          level: a.level || 0,
+          cd: 0,
+        }));
+      }
+      actor.usableItem = data.usableId
+        ? USABLE_ITEMS_DB.find((u) => u.id === data.usableId) || null
+        : null;
+      ownedSet.clear();
+      for (const k of Object.keys(stacksObj)) delete stacksObj[k];
+      for (const id of data.ownedItems || []) {
+        if (ITEMS_BY_ID.has(id)) ownedSet.add(id);
+      }
+      for (const [id, cnt] of Object.entries(data.itemStacks || {})) {
+        if (ITEMS_BY_ID.has(id) && Number(cnt) > 0) {
+          stacksObj[id] = Number(cnt);
+          ownedSet.add(id);
+        }
+      }
+      actor.ownedItems = ownedSet;
+      actor.itemStacks = stacksObj;
+      actor.synergies = new Set(getActiveSynergies(ownedSet).map((s) => s.id));
+      actor.vx = 0;
+      actor.vy = 0;
+      actor.rollTimer = 0;
+      actor.rollCd = 0;
+      actor.invuln = 1.0;
+      actor.hurtBlink = 0;
+      actor.drinkTimer = 0;
+      actor.drinkHealed = false;
+      actor.castAnim = 0;
+      actor.castAbilityId = null;
+      actor.animState = null;
+      actor.deathFall = 0;
+      actor.posHistory = [];
+      clampPlayerResources(actor, this.player);
+    }
+
+    serializeRunSave(mode = "solo") {
+      if (!this.rooms || this.rooms.size === 0) return null;
+      const roomsArr = [];
+      for (const [k, rm] of this.rooms.entries()) {
+        roomsArr.push([
+          k,
+          {
+            gx: rm.gx,
+            gy: rm.gy,
+            type: rm.type,
+            visited: !!rm.visited,
+            cleared: !!rm.cleared,
+            secretFound: !!rm.secretFound,
+            shopPedestalSold: !!rm.shopPedestalSold,
+            cryptWavesLeft: rm.cryptWavesLeft || 0,
+            doors: rm.doors,
+            obstacles: (rm.obstacles || []).map((o) => ({
+              kind: o.kind,
+              x: o.x,
+              y: o.y,
+              w: o.w,
+              h: o.h,
+              ...(o.hp !== undefined ? { hp: o.hp } : {}),
+            })),
+            pedestals: (rm.pedestals || []).map((ped) => ({
+              x: ped.x,
+              y: ped.y,
+              itemId: ped.item ? ped.item.id : null,
+              price: ped.price || 0,
+              bloodCost: ped.bloodCost || 0,
+              exclusiveGroup: ped.exclusiveGroup || null,
+              taken: !!ped.taken,
+            })),
+            pickups: (rm.pickups || []).map((pk) => ({
+              kind: pk.kind,
+              x: pk.x,
+              y: pk.y,
+              price: pk.price || 0,
+              usableId: pk.usable ? pk.usable.id : null,
+            })),
+            decals: (rm.decals || []).slice(-32),
+            trapdoor: rm.trapdoor
+              ? { x: rm.trapdoor.x, y: rm.trapdoor.y, readyTimer: 0.6 }
+              : null,
+            endingPortals: (rm.endingPortals || []).map((pt) => ({
+              endingId: pt.endingId,
+              x: pt.x,
+              y: pt.y,
+              readyTimer: 0.6,
+            })),
+            rerollMachine: rm.rerollMachine ? { ...rm.rerollMachine } : null,
+            altar: rm.altar
+              ? {
+                  ...rm.altar,
+                  holdTimer: 0,
+                  options: rm.altar.options
+                    ? rm.altar.options.map((o) => ({ ...o }))
+                    : undefined,
+                }
+              : null,
+            enemies: (rm.enemies || []).map((e) => ({
+              kind: e.kind,
+              x: Math.round(e.x),
+              y: Math.round(e.y),
+              hp: Math.max(1, Math.round(e.hp)),
+              maxHp: Math.max(1, Math.round(e.maxHp)),
+              champion: e.champion || null,
+              isBoss: !!e.isBoss,
+              isFinalBoss: !!e.isFinalBoss,
+              endingId: e.endingId || null,
+              bossStyle: e.bossStyle || null,
+              floorTier: e.floorTier || 0,
+              phase2: !!e.phase2,
+              armorBroken: !!e.armorBroken,
+            })),
+          },
+        ]);
+      }
+
+      const activeRemotes = (this.remotePlayers || []).filter(
+        (rp) => rp && rp.alive !== false,
+      );
+      let totalItems = getTotalItemStacks(this.itemStacks, this.ownedItems);
+      for (const rp of activeRemotes) {
+        totalItems += getTotalItemStacks(rp.itemStacks, rp.ownedItems);
+      }
+
+      return {
+        v: 1,
+        mode,
+        savedAt: Date.now(),
+        charId: this.charConfig.id,
+        floorIndex: this.floorIndex,
+        floorModId: this.floorModId || null,
+        floorTitle: this.getFloorTitle(),
+        inFinalArena: !!this.inFinalArena,
+        finalEndingId: this.finalEndingId || null,
+        activePacts: Array.from(this.activePacts || []),
+        currentRoomKey: this.currentRoomKey,
+        kills: this.kills || 0,
+        secretsFound: this.secretsFound || 0,
+        runUnlocks: (this.runUnlocks || []).slice(),
+        itemsCount: totalItems,
+        player: this.serializeActorSave(
+          this.player,
+          this.ownedItems,
+          this.itemStacks,
+        ),
+        remotePlayers: activeRemotes.map((rp) =>
+          this.serializeActorSave(rp, rp.ownedItems, rp.itemStacks),
+        ),
+        rooms: roomsArr,
+      };
+    }
+
+    restoreFromRunSave(save, roster = []) {
+      this.floorIndex = save.floorIndex || 0;
+      this.floorModId = save.floorModId || null;
+      this.inFinalArena = !!save.inFinalArena;
+      this.finalEndingId = save.finalEndingId || null;
+      this.activePacts = new Set(save.activePacts || []);
+      this.kills = save.kills || 0;
+      this.secretsFound = save.secretsFound || 0;
+      this.runUnlocks = Array.isArray(save.runUnlocks)
+        ? save.runUnlocks.slice()
+        : [];
+
+      this.applyActorSave(
+        this.player,
+        save.player,
+        this.ownedItems,
+        this.itemStacks,
+      );
+
+      // Восстанавливаем удалённых игроков в коопе по слотам
+      if (this.netRole === "host") {
+        const savedRemotes = save.remotePlayers || [];
+        const rebuilt = [];
+        for (const r of roster || []) {
+          if (r.slot <= 0) continue;
+          const savedRp = savedRemotes.find((sr) => sr.slot === r.slot);
+          const charId = savedRp ? savedRp.charId : r.charId;
+          const rp = this.createRemotePlayer(r.slot, charId);
+          if (savedRp) {
+            this.applyActorSave(rp, savedRp, rp.ownedItems, rp.itemStacks);
+          } else {
+            // Новый участник, присоединившийся к сохранённому коопу: подтягиваем уровень отряда
+            const lvlDiff = Math.max(0, (this.player.level || 1) - 1);
+            rp.skillPoints = Math.min(6, lvlDiff);
+            rp.x = clamp(this.player.x + (r.slot % 2 ? 36 : -36), WALL_X + 26, CANVAS_W - WALL_X - 26);
+            rp.y = clamp(this.player.y, WALL_Y + 26, CANVAS_H - WALL_Y - 26);
+          }
+          rp.alive = true;
+          rebuilt.push(rp);
+        }
+        this.remotePlayers = rebuilt;
+      }
+
+      // Восстанавливаем карту этажа и все комнаты
+      this.rooms = new Map();
+      const playerCount = this.getAllPlayers().length;
+      const coopMult = 1 + (playerCount - 1) * 0.45;
+      const eOpts = { pacts: this.activePacts, modId: this.floorModId };
+      let totalItems = this.ownedItems.size;
+      for (const rp of this.remotePlayers) {
+        totalItems += rp.ownedItems ? rp.ownedItems.size : 0;
+      }
+
+      for (const [k, rmData] of save.rooms || []) {
+        const room = {
+          gx: rmData.gx,
+          gy: rmData.gy,
+          type: rmData.type,
+          visited: !!rmData.visited,
+          cleared: !!rmData.cleared,
+          secretFound: rmData.secretFound !== false,
+          shopPedestalSold: !!rmData.shopPedestalSold,
+          cryptWavesLeft: rmData.cryptWavesLeft || 0,
+          doors: rmData.doors || { N: null, S: null, E: null, W: null },
+          obstacles: (rmData.obstacles || []).map((o) => ({ ...o })),
+          pedestals: (rmData.pedestals || [])
+            .map((ped) => {
+              const item = ped.itemId ? ITEMS_BY_ID.get(ped.itemId) : null;
+              if (!item && !ped.taken) return null;
+              return {
+                x: ped.x,
+                y: ped.y,
+                item: item || ITEMS_DB[0],
+                price: ped.price || 0,
+                bloodCost: ped.bloodCost || 0,
+                exclusiveGroup: ped.exclusiveGroup || null,
+                taken: !!ped.taken,
+              };
+            })
+            .filter(Boolean),
+          pickups: (rmData.pickups || []).map((pk) => ({
+            kind: pk.kind,
+            x: pk.x,
+            y: pk.y,
+            price: pk.price || 0,
+            ...(pk.usableId
+              ? { usable: USABLE_ITEMS_DB.find((u) => u.id === pk.usableId) || null }
+              : {}),
+          })),
+          decals: (rmData.decals || []).map((d) => ({ ...d })),
+          trapdoor: rmData.trapdoor ? { ...rmData.trapdoor, readyTimer: 0.7 } : null,
+          endingPortals: (rmData.endingPortals || []).map((pt) => ({
+            ...pt,
+            readyTimer: 0.7,
+          })),
+          rerollMachine: rmData.rerollMachine ? { ...rmData.rerollMachine } : null,
+          altar: rmData.altar
+            ? {
+                ...rmData.altar,
+                holdTimer: 0,
+                options: rmData.altar.options
+                  ? rmData.altar.options.map((o) => ({ ...o }))
+                  : undefined,
+              }
+            : null,
+          enemies: [],
+        };
+
+        for (const se of rmData.enemies || []) {
+          let ent;
+          if (se.isFinalBoss) {
+            ent = createFinalBoss(
+              se.endingId || this.finalEndingId || "mother",
+              this.floorIndex,
+              totalItems,
+              coopMult,
+              this.activePacts,
+            );
+          } else if (se.isBoss) {
+            ent = createBoss(this.floorIndex, totalItems, coopMult, this.activePacts);
+          } else {
+            ent = createEnemy(
+              se.kind || "gaper",
+              se.x,
+              se.y,
+              this.floorIndex,
+              coopMult,
+              false,
+              eOpts,
+            );
+            if (se.champion) {
+              ent.champion = se.champion;
+              if (se.champion === "crimson") {
+                ent.r = Math.round(ent.r * 1.15);
+                ent.souls = Math.round(ent.souls * 1.6);
+                ent.name = `${ent.name} [Алый]`;
+              } else if (se.champion === "swift") {
+                ent.speed *= 1.32;
+                ent.cdRate = (ent.cdRate || 1) * 1.35;
+                ent.souls = Math.round(ent.souls * 1.5);
+                ent.name = `${ent.name} [Быстрый]`;
+              } else if (se.champion === "armored") {
+                ent.souls = Math.round(ent.souls * 1.7);
+                ent.name = `${ent.name} [Броня]`;
+              }
+            }
+          }
+          ent.x = se.x;
+          ent.y = se.y;
+          ent.maxHp = se.maxHp || ent.maxHp;
+          ent.hp = clamp(se.hp || ent.maxHp, 1, ent.maxHp);
+          ent.phase2 = !!se.phase2;
+          ent.armorBroken = !!se.armorBroken;
+          room.enemies.push(ent);
+        }
+        this.rooms.set(k, room);
+      }
+
+      this.currentRoomKey = this.rooms.has(save.currentRoomKey)
+        ? save.currentRoomKey
+        : Array.from(this.rooms.keys())[0];
+
+      const curRoom = this.currentRoom;
+      if (curRoom) {
+        for (const pl of this.getAllPlayers()) {
+          if (!pl) continue;
+          pl.x = clamp(pl.x, WALL_X + pl.r + 4, CANVAS_W - WALL_X - pl.r - 4);
+          pl.y = clamp(pl.y, WALL_Y + pl.r + 4, CANVAS_H - WALL_Y - pl.r - 4);
+          if (!pl.flying) pushOutOfObstacles(pl, curRoom);
+        }
+      }
+
+      this.tears = [];
+      this.beams = [];
+      this.enemyShots = [];
+      this.bombs = [];
+      this.shockwaves = [];
+      this.abilityVfx = [];
+      this.hazards = [];
+      this.dyingEnemies = [];
+      this.roomTransition = 0.25;
+      this.roomGraceTimer = curRoom && curRoom.enemies.length > 0 ? 0.85 : 0;
+      this.timeFreezeTimer = 0;
+      this.roomDamageTaken = false;
+
+      if (typeof music !== "undefined" && music && gameState !== STATE.MENU) {
+        music.play(
+          this.inFinalArena
+            ? "final"
+            : `floor_${this.floorIndex % FLOOR_THEMES.length}`,
+        );
+      }
+      this.showBanner(
+        "ЗАБЕГ ПРОДОЛЖЕН",
+        `${this.getFloorTitle()} • Ур. ${this.player.level}`,
+        "#80ed99",
+      );
+      this.updateHUD();
     }
 
     initPlayer() {
@@ -18732,7 +21810,7 @@
         tearSpeed: 430,
         tearSize: 7,
         multiShot: 1,
-        bouncing: false,
+        bouncing: !!c.bouncing,
         glueRicochet: false,
         beamBurst: false,
         chargeMult: 1,
@@ -18743,7 +21821,7 @@
         dudChance: 0,
         anchorStance: false,
         shrinkDmgPenalty: false,
-        heavyKnockback: false,
+        heavyKnockback: !!c.heavyKnockback,
         manaOvercharge: false,
         manaCostMult: 1,
         leechEnhanced: false,
@@ -18755,7 +21833,7 @@
         dynamoBoots: false,
         dynamoCharge: 0,
         homing: !!c.homing,
-        piercing: false,
+        piercing: !!c.piercing,
         isGhost: false,
         flying: c.flying,
         spectral: !!c.spectral,
@@ -18767,10 +21845,10 @@
         critChance: c.critChance ?? 0.05,
         lightning: false,
         desolator: false,
-        skadi: false,
+        skadi: !!c.skadi,
         aegis: false,
         evasion: 0,
-        vampire: false,
+        vampire: !!c.vampire,
         pyro: false,
         tarrasque: false,
         soyMilk: false,
@@ -18826,6 +21904,9 @@
         ddTimer: 0,
         hasteTimer: 0,
         regenTimer: 0,
+        slowTimer: 0,
+        burnTimer: 0,
+        poisonTimer: 0,
         faceX: 0,
         faceY: 1,
         vampCounter: 0,
@@ -18887,7 +21968,7 @@
         tearSpeed: 430,
         tearSize: 7,
         multiShot: 1,
-        bouncing: false,
+        bouncing: !!c.bouncing,
         glueRicochet: false,
         beamBurst: false,
         chargeMult: 1,
@@ -18898,7 +21979,7 @@
         dudChance: 0,
         anchorStance: false,
         shrinkDmgPenalty: false,
-        heavyKnockback: false,
+        heavyKnockback: !!c.heavyKnockback,
         manaOvercharge: false,
         manaCostMult: 1,
         leechEnhanced: false,
@@ -18910,11 +21991,12 @@
         dynamoBoots: false,
         dynamoCharge: 0,
         homing: !!c.homing,
-        piercing: false,
+        piercing: !!c.piercing,
         critChance: c.critChance ?? 0.05,
         lightning: false,
         desolator: false,
-        skadi: false,
+        skadi: !!c.skadi,
+        vampire: !!c.vampire,
         pyro: false,
         tarrasque: false,
         soyMilk: false,
@@ -18974,6 +22056,9 @@
         ddTimer: 0,
         hasteTimer: 0,
         regenTimer: 0,
+        slowTimer: 0,
+        burnTimer: 0,
+        poisonTimer: 0,
         aegis: false,
         faceX: 0,
         faceY: 1,
@@ -19081,7 +22166,10 @@
       if (flying || !room || !room.obstacles) return false;
       for (const o of room.obstacles) {
         if (
-          (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
+          (o.kind === "rock" ||
+            o.kind === "pit" ||
+            o.kind === "barrel" ||
+            o.kind === "spikes") &&
           circleRectCollide(x, y, r + 3, o.x, o.y, o.w, o.h)
         ) {
           return true;
@@ -19184,16 +22272,27 @@
         }
         if (rp.ddTimer > 0) rp.ddTimer -= dt;
         if (rp.hasteTimer > 0) rp.hasteTimer -= dt;
+        if ((rp.slowTimer || 0) > 0) rp.slowTimer = Math.max(0, rp.slowTimer - dt);
+        if ((rp.burnTimer || 0) > 0) {
+          rp.burnTimer = Math.max(0, rp.burnTimer - dt);
+          if (rp.bkbTimer <= 0) rp.stamina = Math.max(0, rp.stamina - 14 * dt);
+          if (Math.random() < dt * 8) this.spawnParticles(rp.x, rp.y, "#ff7b00", 1, 45);
+        }
+        if ((rp.poisonTimer || 0) > 0) {
+          rp.poisonTimer = Math.max(0, rp.poisonTimer - dt);
+          if (Math.random() < dt * 7) this.spawnParticles(rp.x, rp.y, "#70e000", 1, 40);
+        }
         if (rp.regenTimer > 0) {
           rp.regenTimer -= dt;
           rp.mana = Math.min(rp.maxMana, rp.mana + 20 * dt);
           rp.stamina = Math.min(rp.maxStamina, rp.stamina + 30 * dt);
         }
+        const rpRegenMult = (rp.poisonTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.5 : 1;
         rp.stamina = Math.min(
           rp.maxStamina,
-          rp.stamina + rp.staminaRegen * dt,
+          rp.stamina + rp.staminaRegen * rpRegenMult * dt,
         );
-        rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * dt);
+        rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * rpRegenMult * dt);
 
         const rpDrinking = this.tickDrinkFor(rp, dt);
         const wantRoll = inp.roll;
@@ -19221,6 +22320,10 @@
           rp.rollCd = 0.48;
           rp.invuln = Math.max(rp.invuln, 0.38);
           rp.stamina -= 28;
+          if ((rp.burnTimer || 0) > 0) {
+            rp.burnTimer = 0;
+            this.addFloatText(rp.x, rp.y - 26, "ОГОНЬ ПОТУШЕН!", "#90e0ef");
+          }
           sfx.roll();
           this.spawnParticles(rp.x, rp.y, "#d8c3a5", 8, 90);
         }
@@ -19241,6 +22344,7 @@
           const haste =
             (rp.hasteTimer > 0 ? 1.45 : 1) *
             (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1) *
+            ((rp.slowTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.76 : 1) *
             comboSpdR;
           if (mlen > 0) {
             rp.vx +=
@@ -19356,7 +22460,8 @@
           const comboFrR = cTierRf === 3 ? 1.26 : cTierRf === 2 ? 1.18 : cTierRf === 1 ? 1.1 : 1;
           const anchorFrR = rp.anchorStance && Math.hypot(rp.vx, rp.vy) < 18 ? 1.35 : 1;
           const flyFrR = rp.flywheel ? 1 + (rp.flywheelSpin || 0) * 0.65 : 1;
-          rp.shootCd = 1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR);
+          const burnFrR = (rp.burnTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.85 : 1;
+          rp.shootCd = 1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR * burnFrR);
           const baseA = Math.atan2(dy, dx);
           const angles = getShotAngles(rp.multiShot);
           const sizeMult =
@@ -19574,6 +22679,7 @@
           if (e.burrowed > 0) eo.burrowed = r1(e.burrowed);
           if (e.armorBroken) eo.armorBroken = true;
           if (e.poisonTimer > 0) eo.poisonTimer = r1(e.poisonTimer);
+          if (e.burnTimer > 0) eo.burnTimer = r1(e.burnTimer);
           if (e.champion) {
             eo.champion = e.champion;
             if ((e.champWindup || 0) > 0) eo.champWindup = r2(e.champWindup);
@@ -19666,6 +22772,9 @@
           ddTimer: r1(p.ddTimer),
           hasteTimer: r1(p.hasteTimer),
           regenTimer: r1(p.regenTimer),
+          slowTimer: r1(p.slowTimer || 0),
+          burnTimer: r1(p.burnTimer || 0),
+          poisonTimer: r1(p.poisonTimer || 0),
           skillPoints: p.skillPoints || 0,
           manaCostMult: p.manaCostMult || 1,
           usableItemId: p.usableItem ? p.usableItem.id : null,
@@ -19702,6 +22811,9 @@
             ddTimer: r1(rp.ddTimer),
             hasteTimer: r1(rp.hasteTimer),
             regenTimer: r1(rp.regenTimer),
+            slowTimer: r1(rp.slowTimer || 0),
+            burnTimer: r1(rp.burnTimer || 0),
+            poisonTimer: r1(rp.poisonTimer || 0),
             abilities: (rp.abilities || [null, null, null]).map((ab) =>
               ab ? { id: ab.id, level: ab.level, cd: r1(ab.cd) } : null,
             ),
@@ -19766,6 +22878,7 @@
           r: s.r,
           color: s.color,
           shape: s.shape || null,
+          ...(s.overRocks ? { overRocks: true } : {}),
         }));
       }
       if (this.bombs.length > 0) {
@@ -20022,6 +23135,9 @@
           jumpHeight: 0,
           hitFlash: 0,
           slowTimer: 0,
+          burnTimer: 0,
+          poisonTimer: 0,
+          armorBroken: false,
           shootTimer: 1,
           dashTimer: 0,
           slamWindup: 0,
@@ -20165,7 +23281,8 @@
           if (rp.rollTimer <= 0 && (rp.drinkTimer || 0) <= 0) {
             const haste =
               (rp.hasteTimer > 0 ? 1.45 : 1) *
-              (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1);
+              (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1) *
+              ((rp.slowTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.76 : 1);
             if (mlen > 0) {
               rp.vx +=
                 ((mx / mlen) * rp.speed * haste - rp.vx) *
@@ -20234,6 +23351,538 @@
       for (const av of this.abilityVfx) av.life = Math.max(0, av.life - dt);
       for (const arc of this.lightningArcs)
         arc.life = Math.max(0, arc.life - dt);
+    }
+
+    loadTutorialFloor(startStep = 0) {
+      this.floorIndex = 0;
+      this.floorModId = null;
+      this.inFinalArena = false;
+      this.finalEndingId = null;
+      this.bannerTimer = 0;
+      document.getElementById("banner")?.classList.remove("show");
+
+      const mainRoom = {
+        gx: 0,
+        gy: 0,
+        type: "start",
+        visited: true,
+        cleared: true,
+        secretFound: true,
+        doors: {
+          N: null,
+          S: null,
+          E: { targetKey: "1,0", targetType: "secret", secret: true, opened: false },
+          W: null,
+        },
+        obstacles: [],
+        enemies: [],
+        pickups: [],
+        pedestals: [],
+        decals: [],
+        trapdoor: null,
+        endingPortals: [],
+        rerollMachine: null,
+        altar: null,
+      };
+
+      const secretRoom = {
+        gx: 1,
+        gy: 0,
+        type: "secret",
+        visited: false,
+        cleared: true,
+        secretFound: false,
+        doors: {
+          N: null,
+          S: null,
+          E: null,
+          W: { targetKey: "0,0", targetType: "start", secret: true, opened: false },
+        },
+        obstacles: [],
+        enemies: [],
+        pickups: [
+          { kind: "coin", x: CANVAS_W / 2 - 42, y: CANVAS_H / 2 + 12 },
+          { kind: "coin", x: CANVAS_W / 2 + 42, y: CANVAS_H / 2 + 12 },
+        ],
+        pedestals: [
+          {
+            x: CANVAS_W / 2 - 115,
+            y: CANVAS_H / 2 - 22,
+            item: ITEMS_BY_ID.get("ember_hearth") || ITEMS_DB[0],
+            price: 0,
+            taken: false,
+          },
+          {
+            x: CANVAS_W / 2 + 115,
+            y: CANVAS_H / 2 - 22,
+            item: ITEMS_BY_ID.get("glacier_eye") || ITEMS_DB[1],
+            price: 0,
+            taken: false,
+          },
+        ],
+        decals: [],
+        trapdoor: { x: CANVAS_W / 2, y: CANVAS_H / 2 + 102, readyTimer: 0.4 },
+        endingPortals: [],
+        rerollMachine: null,
+        altar: null,
+      };
+
+      this.rooms = new Map([
+        ["0,0", mainRoom],
+        ["1,0", secretRoom],
+      ]);
+      this.currentRoomKey = "0,0";
+      this.tears = [];
+      this.beams = [];
+      this.enemyShots = [];
+      this.bombs = [];
+      this.particles = [];
+      this.dyingEnemies = [];
+      this.lightningArcs = [];
+      this.shockwaves = [];
+      this.abilityVfx = [];
+      this.hazards = [];
+      this.floatingTexts = [];
+      this.roomTransition = 0.25;
+
+      const p = this.player;
+      p.x = WALL_X + 135;
+      p.y = CANVAS_H / 2;
+      p.vx = 0;
+      p.vy = 0;
+      p.faceX = 1;
+      p.faceY = 0;
+
+      this.tutorial = {
+        step: 0,
+        totalSteps: 7,
+        movedDist: 0,
+        lastX: p.x,
+        lastY: p.y,
+        perfectRolls: 0,
+        castCount: 0,
+        upgradedSkill: false,
+        drankEstus: false,
+        secretOpened: false,
+        itemsPicked: 0,
+        stepDoneDelay: 0,
+        hintTimer: 0,
+        hudSig: "",
+      };
+
+      this.setupTutorialStep(clamp(startStep || 0, 0, 6));
+    }
+
+    setupTutorialStep(stepIdx) {
+      if (!this.isTutorial || !this.tutorial) return;
+      const tut = this.tutorial;
+      const p = this.player;
+      tut.step = stepIdx;
+      tut.stepDoneDelay = 0;
+      tut.hintTimer = 0;
+      tut.hudSig = "";
+
+      this.tears = [];
+      this.beams = [];
+      this.enemyShots = [];
+      this.bombs = [];
+      this.hazards = [];
+      this.abilityVfx = [];
+
+      const mainRoom = this.rooms.get("0,0");
+      const secretRoom = this.rooms.get("1,0");
+      const addRock = (room, c, r) => {
+        const wp = tileToWorld(c, r);
+        room.obstacles.push({
+          kind: "rock",
+          x: wp.x - TILE_W * 0.44,
+          y: wp.y - TILE_H * 0.44,
+          w: TILE_W * 0.88,
+          h: TILE_H * 0.88,
+        });
+      };
+
+      if (stepIdx < 6) {
+        this.currentRoomKey = "0,0";
+        mainRoom.enemies = [];
+        mainRoom.obstacles = [];
+        mainRoom.pickups = [];
+        mainRoom.pedestals = [];
+        mainRoom.cleared = true;
+      }
+
+      p.pyro = !!this.charConfig.pyro;
+      p.skadi = !!this.charConfig.skadi;
+      p.desolator = false;
+      p.mana = p.maxMana;
+      p.stamina = p.maxStamina;
+      for (const ab of p.abilities || []) {
+        if (!ab) continue;
+        if (stepIdx >= 3) ab.level = Math.max(1, ab.level || 0);
+        ab.cd = 0;
+      }
+
+      if (stepIdx === 0) {
+        tut.movedDist = 0;
+        p.x = WALL_X + 135;
+        p.y = CANVAS_H / 2;
+        tut.lastX = p.x;
+        tut.lastY = p.y;
+        const g1 = createEnemy("gaper", CANVAS_W - WALL_X - 150, CANVAS_H / 2 - 85, 0, 1, false);
+        const g2 = createEnemy("gaper", CANVAS_W - WALL_X - 150, CANVAS_H / 2 + 85, 0, 1, false);
+        g1.hp = g1.maxHp = 11;
+        g2.hp = g2.maxHp = 11;
+        g1.speed = 56;
+        g2.speed = 56;
+        mainRoom.enemies.push(g1, g2);
+        mainRoom.cleared = false;
+      } else if (stepIdx === 1) {
+        tut.perfectRolls = 0;
+        p.x = WALL_X + 155;
+        p.y = CANVAS_H / 2;
+        const tur = createEnemy("turret", CANVAS_W - WALL_X - 125, CANVAS_H / 2, 0, 1, false);
+        tur.name = "Учебный Обелиск";
+        tur.hp = tur.maxHp = 999;
+        tur.isTutTurret = true;
+        tur.shootTimer = 0.65;
+        mainRoom.enemies.push(tur);
+        mainRoom.cleared = false;
+      } else if (stepIdx === 2) {
+        p.x = WALL_X + 110;
+        p.y = CANVAS_H / 2;
+        addRock(mainRoom, 6, 2);
+        addRock(mainRoom, 6, 3);
+        addRock(mainRoom, 6, 4);
+        const sp = createEnemy("spitter", CANVAS_W - WALL_X - 135, CANVAS_H / 2 - 90, 0, 1, false);
+        const bat = createEnemy("cave_bat", CANVAS_W - WALL_X - 135, CANVAS_H / 2 + 95, 0, 1, false);
+        sp.hp = sp.maxHp = 14;
+        bat.hp = bat.maxHp = 12;
+        mainRoom.enemies.push(sp, bat);
+        mainRoom.cleared = false;
+      } else if (stepIdx === 3) {
+        tut.castCount = 0;
+        p.x = WALL_X + 145;
+        p.y = CANVAS_H / 2;
+        p.pyro = true;
+        p.skadi = true;
+        p.desolator = true;
+        p.hasteTimer = 4.5;
+        p.slowTimer = 2.6;
+        const e1 = createEnemy("gaper", CANVAS_W - WALL_X - 165, CANVAS_H / 2 - 70, 0, 1, false);
+        const e2 = createEnemy("gaper", CANVAS_W - WALL_X - 165, CANVAS_H / 2 + 70, 0, 1, false);
+        e1.hp = e1.maxHp = 26;
+        e2.hp = e2.maxHp = 26;
+        e1.speed = 46;
+        e2.speed = 46;
+        e1.armorBroken = true;
+        e1.burnTimer = 4.5;
+        e2.poisonTimer = 4.5;
+        e2.slowTimer = 4.5;
+        mainRoom.enemies.push(e1, e2);
+        mainRoom.cleared = false;
+      } else if (stepIdx === 4) {
+        tut.upgradedSkill = false;
+        tut.drankEstus = false;
+        p.x = CANVAS_W / 2;
+        p.y = CANVAS_H / 2;
+        p.skillPoints = Math.max(1, p.skillPoints || 0);
+        if (p.maxHp > 0) {
+          p.hp = Math.max(2, p.maxHp - 2);
+        } else {
+          p.soulHearts = Math.max(2, (p.soulHearts || 6) - 2);
+        }
+        p.estus = Math.max(2, p.estus || 0);
+      } else if (stepIdx === 5) {
+        tut.secretOpened = !!(mainRoom.doors.E && mainRoom.doors.E.opened);
+        p.x = CANVAS_W / 2;
+        p.y = CANVAS_H / 2;
+        p.bombs = Math.max(3, p.bombs || 0);
+      } else if (stepIdx === 6) {
+        if (mainRoom.doors.E) mainRoom.doors.E.opened = true;
+        if (secretRoom.doors.W) secretRoom.doors.W.opened = true;
+        secretRoom.secretFound = true;
+        secretRoom.visited = true;
+        this.currentRoomKey = "1,0";
+        p.x = WALL_X + 100;
+        p.y = CANVAS_H / 2;
+      }
+      this.updateHUD();
+      this.syncTutorialHud();
+    }
+
+    getTutorialStepInfo() {
+      const tut = this.tutorial;
+      if (!tut) return null;
+      const mob = isMobileLayout();
+      const kMove = mob ? "левый джойстик" : `${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}`;
+      const kShoot = mob ? "правый джойстик" : "Стрелки";
+      const kRoll = mob ? "кнопку Переката" : `[${formatKeyCode(keybinds.roll)}]`;
+      const kAb0 = mob ? "кнопку 1-го навыка" : `[${formatKeyCode(keybinds.ab0)}]`;
+      const kEstus = mob ? "кнопку фляги" : `[${formatKeyCode(keybinds.estus)}]`;
+      const kBomb = mob ? "кнопку Бомбы" : `[${formatKeyCode(keybinds.bomb)}]`;
+
+      const room = this.currentRoom;
+      const enemiesLeft = room ? room.enemies.length : 0;
+
+      if (tut.step === 0) {
+        const moveOk = tut.movedDist >= 90;
+        const killOk = enemiesLeft === 0;
+        return {
+          title: "Движение и стрельба",
+          desc: `Двигайся (${kMove}) и стреляй (${kShoot}), чтобы победить учебных врагов.`,
+          tasks: [
+            { done: moveOk, text: "Пройди по комнате" },
+            { done: killOk, text: `Победи врагов (${2 - enemiesLeft}/2)` },
+          ],
+          complete: moveOk && killOk,
+        };
+      }
+      if (tut.step === 1) {
+        const ok = (tut.perfectRolls || 0) >= 1;
+        return {
+          title: "Идеальный перекат и Контратака",
+          desc: `Нажми ${kRoll} прямо СКВОЗЬ летящий снаряд обелиска — получишь синюю вспышку, ману и суперкрит ×2.5!`,
+          tasks: [{ done: ok, text: `Идеальный перекат (${Math.min(1, tut.perfectRolls || 0)}/1)` }],
+          complete: ok,
+        };
+      }
+      if (tut.step === 2) {
+        const ok = enemiesLeft === 0;
+        return {
+          title: "Укрытия и Летучие мыши",
+          desc: "Зелёный стрелок не пробивает камни и обходит их, а фиолетовая мышь стреляет НАД блоками. Победи обоих!",
+          tasks: [{ done: ok, text: `Победи стрелка и мышь (${2 - enemiesLeft}/2)` }],
+          complete: ok,
+        };
+      }
+      if (tut.step === 3) {
+        const castOk = (tut.castCount || 0) >= 1;
+        const killOk = enemiesLeft === 0;
+        const kAbAll = mob
+          ? "любую кнопку навыка"
+          : `[${formatKeyCode(keybinds.ab0)} / ${formatKeyCode(keybinds.ab1)} / ${formatKeyCode(keybinds.ab2)}]`;
+        return {
+          title: "Способности и иконки эффектов",
+          desc: `Открыты все 3 навыка! Наведи/удержи ${kAbAll} для показа 3D-радиуса и примени способность. Следи за иконками эффектов над врагами и сверху в HUD.`,
+          tasks: [
+            { done: castOk, text: "Примени любую способность" },
+            { done: killOk, text: `Добей врагов под эффектами (${2 - enemiesLeft}/2)` },
+          ],
+          complete: castOk && killOk,
+        };
+      }
+      if (tut.step === 4) {
+        const upOk = !!tut.upgradedSkill;
+        const healOk = !!tut.drankEstus;
+        return {
+          title: "Прокачка (+) и Нектар Пепла",
+          desc: `Нажми золотой «+» над способностью, чтобы прокачать её, и выпей Нектар (${kEstus}) для лечения.`,
+          tasks: [
+            { done: upOk, text: "Прокачай навык кнопкой «+»" },
+            { done: healOk, text: `Выпей Нектар Пепла ${kEstus}` },
+          ],
+          complete: upOk && healOk,
+        };
+      }
+      if (tut.step === 5) {
+        const openOk = !!tut.secretOpened;
+        const inSec = this.currentRoomKey === "1,0";
+        return {
+          title: "Бомбы и Секретная стена",
+          desc: `Подойди к треснувшей правой стене, поставь бомбу ${kBomb} и войди в открывшийся проход!`,
+          tasks: [
+            { done: openOk, text: "Взорви трещину справа" },
+            { done: inSec, text: "Войди в Секретную комнату" },
+          ],
+          complete: openOk && inSec,
+        };
+      }
+      const picked = tut.itemsPicked || 0;
+      return {
+        title: "Артефакты, Синергия и Финал",
+        desc: "Подбери оба артефакта (Огонь + Лёд = Синергия «Термошок»!), затем встань в золотой люк-портал, чтобы завершить обучение.",
+        tasks: [
+          { done: picked >= 2, text: `Собери оба артефакта (${Math.min(2, picked)}/2)` },
+          { done: false, text: "Войди в люк-портал (или нажми «Завершить»)" },
+        ],
+        complete: false,
+      };
+    }
+
+    updateTutorial(dt) {
+      const tut = this.tutorial;
+      if (!tut) return;
+      const p = this.player;
+      const room = this.currentRoom;
+
+      const stepDist = Math.hypot(p.x - tut.lastX, p.y - tut.lastY);
+      tut.movedDist += stepDist;
+      tut.lastX = p.x;
+      tut.lastY = p.y;
+
+      if (tut.step === 1) {
+        p.stamina = Math.min(p.maxStamina, p.stamina + 48 * dt);
+        for (const e of room.enemies) {
+          if (e.isTutTurret) {
+            e.hp = e.maxHp;
+            if (e.shootTimer > 1.25) e.shootTimer = 1.25;
+            if (e.shootTimer <= 0.08 && !e._tutShotLock) {
+              e._tutShotLock = true;
+              const a = Math.atan2(p.y - e.y, p.x - e.x);
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * 215,
+                vy: Math.sin(a) * 215,
+                r: 9,
+                color: "#ff4d6d",
+                overRocks: true,
+                life: 3.0,
+              });
+              e.shootTimer = 1.35;
+              sfx.enemy("turret", "attack");
+              setTimeout(() => {
+                if (e) e._tutShotLock = false;
+              }, 200);
+            }
+          }
+        }
+      } else if (tut.step === 3) {
+        if (p.mana < 45) p.mana = Math.min(p.maxMana, p.mana + 35 * dt);
+      } else if (tut.step === 4) {
+        if (!tut.upgradedSkill && (p.skillPoints || 0) <= 0) p.skillPoints = 1;
+        if (!tut.drankEstus && (p.estus || 0) <= 0) p.estus = 1;
+      } else if (tut.step === 5) {
+        if (!tut.secretOpened && (p.bombs || 0) <= 0 && this.bombs.length === 0) {
+          p.bombs = 2;
+        }
+        tut.hintTimer -= dt;
+        if (!tut.secretOpened && tut.hintTimer <= 0) {
+          tut.hintTimer = 1.85;
+          this.addFloatText(
+            CANVAS_W - WALL_X - 58,
+            CANVAS_H / 2 - 22,
+            `ТРЕЩИНА · [${formatKeyCode(keybinds.bomb)}]`,
+            "#ffd166",
+          );
+          this.spawnParticles(CANVAS_W - WALL_X - 8, CANVAS_H / 2, "#ffd166", 6, 65);
+        }
+      }
+
+      const info = this.getTutorialStepInfo();
+      if (info && info.complete) {
+        if (tut.stepDoneDelay <= 0) {
+          tut.stepDoneDelay = 1.05;
+          sfx.levelUp();
+          this.spawnParticles(p.x, p.y, "#80ed99", 24, 175);
+          this.addFloatText(p.x, p.y - 34, "ЭТАП ПРОЙДЕН!", "#80ed99");
+        } else {
+          tut.stepDoneDelay -= dt;
+          if (tut.stepDoneDelay <= 0) {
+            if (tut.step < tut.totalSteps - 1) {
+              this.setupTutorialStep(tut.step + 1);
+            } else {
+              completeTutorialRun();
+            }
+          }
+        }
+      }
+
+      this.syncTutorialHud();
+    }
+
+    syncTutorialOffsets() {
+      const el = document.getElementById("tutorial-hud");
+      const statusBar = document.getElementById("hud-status-bar");
+      const bannerEl = document.getElementById("banner");
+      const spPill = document.getElementById("skill-points-pill");
+      if (!el || el.classList.contains("hidden")) {
+        if (el) {
+          el.style.top = "";
+          el.style.bottom = "";
+        }
+        if (statusBar) statusBar.style.top = "";
+        if (bannerEl) bannerEl.style.top = "";
+        if (spPill) spPill.style.bottom = "";
+        return;
+      }
+      const mob = isMobileLayout();
+      if (mob) {
+        // На телефоне плашка обучения живёт внизу по центру — верхний HUD и описания предметов полностью свободны
+        el.style.top = "";
+        el.style.bottom = "";
+        if (statusBar) statusBar.style.top = "";
+        if (bannerEl) bannerEl.style.top = "";
+        if (typeof syncBottomHudOffsets === "function") syncBottomHudOffsets();
+        return;
+      }
+      el.style.bottom = "";
+      const hudTop = document.getElementById("hud-top");
+      const topRect = hudTop ? hudTop.getBoundingClientRect() : null;
+      if (topRect && topRect.bottom > 0) {
+        el.style.top = `${Math.round(topRect.bottom + 10)}px`;
+      }
+      const tutRect = el.getBoundingClientRect();
+      if (tutRect.bottom > 0) {
+        if (statusBar) statusBar.style.top = `${Math.round(tutRect.bottom + 6)}px`;
+        if (bannerEl) bannerEl.style.top = `${Math.round(tutRect.bottom + 38)}px`;
+      }
+      if (typeof syncBottomHudOffsets === "function") syncBottomHudOffsets();
+    }
+
+    syncTutorialHud() {
+      let el = document.getElementById("tutorial-hud");
+      if (!this.isTutorial || !this.tutorial || gameState !== STATE.PLAYING) {
+        if (el) el.classList.add("hidden");
+        this.syncTutorialOffsets();
+        return;
+      }
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "tutorial-hud";
+        el.className = "tutorial-hud";
+        document.getElementById("game-shell")?.appendChild(el);
+      }
+      const info = this.getTutorialStepInfo();
+      if (!info) return;
+      const sig = `${this.tutorial.step}|${info.tasks.map((t) => `${t.done ? 1 : 0}:${t.text}`).join("|")}|${isMobileLayout() ? 1 : 0}`;
+      if (this.tutorial.hudSig === sig && !el.classList.contains("hidden")) return;
+      this.tutorial.hudSig = sig;
+
+      const isLast = this.tutorial.step >= this.tutorial.totalSteps - 1;
+      const skipLabel = tutorialLaunchedFromPlay
+        ? "Пропустить → В игру"
+        : "Выйти в меню";
+      el.classList.remove("hidden");
+      el.innerHTML =
+        `<div class="tut-hud-top">` +
+          `<span class="tut-step-badge">ОБУЧЕНИЕ · ${this.tutorial.step + 1} / ${this.tutorial.totalSteps}</span>` +
+          `<span class="tut-step-title">${escapeTipText(info.title)}</span>` +
+          `<div class="tut-hud-btns">` +
+            `<button type="button" class="tut-mini-btn" id="btn-tut-next">${isLast ? "Завершить ✓" : "Далее →"}</button>` +
+            `<button type="button" class="tut-mini-btn skip-primary" id="btn-tut-skip">${skipLabel}</button>` +
+          `</div>` +
+        `</div>` +
+        `<div class="tut-hud-desc">${escapeTipText(info.desc)}</div>` +
+        `<div class="tut-tasks-row">` +
+          info.tasks
+            .map(
+              (tk) =>
+                `<span class="tut-task-chip ${tk.done ? "done" : ""}">${tk.done ? "✓" : "○"} ${escapeTipText(tk.text)}</span>`,
+            )
+            .join("") +
+        `</div>`;
+
+      el.querySelector("#btn-tut-next")?.addEventListener("click", () => {
+        sfx.coin();
+        if (isLast) completeTutorialRun();
+        else this.setupTutorialStep(this.tutorial.step + 1);
+      });
+      el.querySelector("#btn-tut-skip")?.addEventListener("click", () => {
+        sfx.coin();
+        skipTutorialRun();
+      });
+      requestAnimationFrame(() => this.syncTutorialOffsets());
     }
 
     loadFloor(index) {
@@ -20345,6 +23994,7 @@
         mod ? mod.color : "#ffd166",
       );
       this.updateHUD();
+      if (gameState === STATE.PLAYING) saveRunSnapshot(this, "floor");
     }
 
     enterFinalArena(endingId) {
@@ -20444,6 +24094,7 @@
         "#ff4d6d",
       );
       this.updateHUD();
+      if (gameState === STATE.PLAYING) saveRunSnapshot(this, "final_arena");
     }
 
     get currentRoom() {
@@ -20451,6 +24102,7 @@
     }
 
     getFloorTitle() {
+      if (this.isTutorial) return "Обучение · Зал подготовки";
       if (this.inFinalArena) return ENDINGS[this.finalEndingId].bossName;
       const theme = FLOOR_THEMES[this.floorIndex % FLOOR_THEMES.length];
       return (
@@ -20520,6 +24172,18 @@
         for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
           if (this.floatingTexts[i].tag === tag) {
             this.floatingTexts.splice(i, 1);
+          }
+        }
+      } else {
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+          const prev = this.floatingTexts[i];
+          if (
+            prev.text === text &&
+            prev.life > 0.8 &&
+            Math.hypot(prev.x - x, prev.y - y) < 60
+          ) {
+            prev.life = 0.95;
+            return;
           }
         }
       }
@@ -20633,6 +24297,9 @@
 
       actor.skillPoints--;
       slot.level = Math.min(3, slot.level + 1);
+      if (this.isTutorial && this.tutorial && actor.slot === 0) {
+        this.tutorial.upgradedSkill = true;
+      }
       slot.cd = 0;
       sfx.item();
       this.spawnParticles(actor.x, actor.y, def.color || "#ffd166", 16, 140);
@@ -20643,6 +24310,7 @@
         def.color || "#ffd166",
       );
       this.updateHUD();
+      saveRunSnapshot(this, "ability_upgrade");
     }
 
     tryRoll() {
@@ -20669,6 +24337,10 @@
       p.rollCd = 0.48;
       p.invuln = Math.max(p.invuln, 0.38);
       p.stamina -= 28;
+      if ((p.burnTimer || 0) > 0) {
+        p.burnTimer = 0;
+        this.addFloatText(p.x, p.y - 26, "ОГОНЬ ПОТУШЕН!", "#90e0ef");
+      }
       sfx.roll();
       this.spawnParticles(p.x, p.y, "#e8d5b7", 12, 115);
       this.shockwaves.push({
@@ -20704,6 +24376,9 @@
       // Анимация выпивания Нектара Пепла (0.68с — герой останавливается и пьёт)
       actor.drinkTimer = 0.68;
       actor.drinkHealed = false;
+      if (this.isTutorial && this.tutorial && actor.slot === 0) {
+        this.tutorial.drankEstus = true;
+      }
       actor.vx = 0;
       actor.vy = 0;
       actor.brimCharging = false;
@@ -20726,6 +24401,8 @@
           actor.estus--;
           if (actor.maxHp > 0) actor.hp = Math.min(actor.maxHp, actor.hp + 4);
           else addSoulHearts(actor, 2);
+          actor.poisonTimer = 0;
+          actor.burnTimer = 0;
           this.spawnParticles(actor.x, actor.y, "#ffb703", 20, 140);
           this.shockwaves.push({
             x: actor.x,
@@ -20789,7 +24466,11 @@
       const room = this.currentRoom;
 
       // Точное направление способности (исправлен баг faceY || 1 при горизонтальном взгляде!)
-      const isMoveDash = slot.id === "mercury_dash" || slot.id === "prism_blink";
+      const isMoveDash =
+        slot.id === "mercury_dash" ||
+        slot.id === "prism_blink" ||
+        slot.id === "bat_swarm" ||
+        slot.id === "null_step";
       let dirX = Number.isFinite(actor.faceX) ? actor.faceX : 0;
       let dirY = Number.isFinite(actor.faceY) ? actor.faceY : 1;
       if (actor.slot === 0) {
@@ -20830,7 +24511,15 @@
       let castDur = 0.52;
       const addVfx = (v) => {
         if (this.abilityVfx.length > 36) this.abilityVfx.shift();
-        this.abilityVfx.push(v);
+        const pad = 10;
+        const cl = {
+          ...v,
+          x: clamp(v.x, WALL_X + pad, CANVAS_W - WALL_X - pad),
+          y: clamp(v.y, WALL_Y + pad, CANVAS_H - WALL_Y - pad),
+        };
+        if (cl.sx !== undefined) cl.sx = clamp(cl.sx, WALL_X + pad, CANVAS_W - WALL_X - pad);
+        if (cl.sy !== undefined) cl.sy = clamp(cl.sy, WALL_Y + pad, CANVAS_H - WALL_Y - pad);
+        this.abilityVfx.push(cl);
       };
 
       const findNearestEnemy = (maxJump = 30) => {
@@ -21918,9 +25607,411 @@
         if (lvl >= 3) actor.mana = Math.min(actor.maxMana, actor.mana + 25);
         sfx.bkb();
         casted = true;
+      // ================= 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) =================
+      } else if (slot.id === "glacier_lance") {
+        const dmg = (15 + actor.damage * 2.55) * (1 + (lvl - 1) * 0.32) * ddMult;
+        const spread = lvl === 1 ? [0] : lvl === 2 ? [-0.22, 0, 0.22] : [-0.36, -0.18, 0, 0.18, 0.36];
+        for (const off of spread) {
+          const a = baseA + off;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 580,
+            vy: Math.sin(a) * 580,
+            r: 10.5,
+            life: 1.05,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: true,
+            forceCrit: lvl >= 3,
+            slow: true,
+            color: "#72efdd",
+            shape: "lance",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        addVfx({ kind: "glacier_lance", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#72efdd", life: 0.45, maxLife: 0.45 });
+        castDur = 0.46;
+        sfx.finger();
+        casted = true;
+      } else if (slot.id === "blizzard_ward") {
+        const rad = 185 + (lvl - 1) * 45;
+        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.4) * ddMult;
+        clearShotsInRadius(actor.x, actor.y, rad + 30, "#90e0ef");
+        this.shockwaves.push({ x: actor.x, y: actor.y, r: 14, maxR: rad, color: "#4cc9f0", life: 0.38, maxLife: 0.38 });
+        this.spawnParticles(actor.x, actor.y, "#90e0ef", 24, 175);
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const d = Math.hypot(e.x - actor.x, e.y - actor.y);
+          if (d < rad + e.r) {
+            e.slowTimer = Math.max(e.slowTimer || 0, 3.6 + lvl * 0.8);
+            this.damageEnemy(e, dmg, "#72efdd", lvl >= 3, actor);
+          }
+        }
+        if (lvl >= 2) actor.mantleActive = true;
+        if (lvl >= 3) this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 2.2);
+        addVfx({ kind: "blizzard_ward", x: actor.x, y: actor.y, r: rad, color: "#72efdd", life: 0.72, maxLife: 0.72 });
+        castDur = 0.56;
+        sfx.bkb();
+        this.shake(6, 0.2);
+        casted = true;
+      } else if (slot.id === "permafrost_fall") {
+        if (room.enemies.length === 0) return;
+        const hits = lvl;
+        const rad = 105 + (lvl - 1) * 35;
+        const dmg = (20 + actor.damage * 3.1) * (1 + (lvl - 1) * 0.45) * ddMult;
+        const targets = room.enemies.slice().sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y));
+        for (let k = 0; k < Math.min(hits, targets.length); k++) {
+          const tgt = targets[k];
+          if (!tgt) continue;
+          const tx = tgt.x, ty = tgt.y;
+          addVfx({ kind: "permafrost_fall", x: tx, y: ty, r: rad, color: "#90e0ef", life: 0.78, maxLife: 0.78 });
+          this.shockwaves.push({ x: tx, y: ty, r: 10, maxR: rad, color: "#72efdd", life: 0.36, maxLife: 0.36 });
+          this.spawnParticles(tx, ty, "#caf0f8", 18, 160);
+          for (let i = room.enemies.length - 1; i >= 0; i--) {
+            const e = room.enemies[i];
+            if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
+              e.slowTimer = Math.max(e.slowTimer || 0, 4.2);
+              e.armorBroken = true;
+              this.damageEnemy(e, dmg, "#90e0ef", lvl >= 3, actor);
+            }
+          }
+        }
+        if (lvl >= 3) this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 1.5);
+        castDur = 0.58;
+        this.shake(9, 0.26);
+        sfx.bombExplode();
+        casted = true;
+      // ================= 10. САНГВИН (ЖНЕЦ КРОВИ) =================
+      } else if (slot.id === "crimson_scythe") {
+        const count = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
+        const dmg = (14 + actor.damage * 2.3) * (1 + (lvl - 1) * 0.38) * ddMult;
+        const span = 0.42 + (lvl - 1) * 0.14;
+        for (let k = 0; k < count; k++) {
+          const frac = count === 1 ? 0 : k / (count - 1) - 0.5;
+          const a = baseA + frac * span * 2;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 470,
+            vy: Math.sin(a) * 470,
+            r: 10,
+            life: lvl >= 3 ? 1.05 : 0.78,
+            maxLife: lvl >= 3 ? 1.05 : 0.78,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: true,
+            boomerang: lvl >= 3,
+            color: "#ff2a5f",
+            shape: "blade",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        if (lvl >= 2) {
+          for (const e of room.enemies) {
+            if (Math.hypot(e.x - actor.x, e.y - actor.y) < 280) e.armorBroken = true;
+          }
+        }
+        addVfx({ kind: "crimson_scythe", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#ff2a5f", life: 0.44, maxLife: 0.44 });
+        castDur = 0.46;
+        sfx.roll();
+        casted = true;
+      } else if (slot.id === "sanguine_call") {
+        const rad = 195 + (lvl - 1) * 55;
+        const dmg = (17 + actor.damage * 2.75) * (1 + (lvl - 1) * 0.45) * ddMult;
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, rad * 0.85, "#ff2a5f");
+        this.shockwaves.push({ x: actor.x, y: actor.y, r: rad, maxR: 20, color: "#e63946", life: 0.36, maxLife: 0.36 });
+        let hitCount = 0;
+        let hitBoss = false;
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const d = Math.hypot(e.x - actor.x, e.y - actor.y);
+          if (d < rad + e.r) {
+            hitCount++;
+            if (e.isBoss) hitBoss = true;
+            if (lvl >= 2 && !e.isBoss && !e.immobile && d > 42) {
+              e.x += ((actor.x - e.x) / d) * 48;
+              e.y += ((actor.y - e.y) / d) * 48;
+              pushOutOfObstacles(e, room);
+            }
+            if (lvl >= 3) e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#ff2a5f", lvl >= 3, actor);
+          }
+        }
+        if (hitCount >= 2 || hitBoss) {
+          const heal = lvl >= 3 ? 2 : 1;
+          if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
+            actor.hp = Math.min(actor.maxHp, actor.hp + heal);
+          } else {
+            addSoulHearts(actor, heal);
+          }
+          this.addFloatText(actor.x, actor.y - 30, "+КРОВЬ", "#ff4d6d");
+        }
+        addVfx({ kind: "sanguine_call", x: actor.x, y: actor.y, r: rad, color: "#ff2a5f", life: 0.72, maxLife: 0.72 });
+        castDur = 0.56;
+        sfx.finger();
+        this.shake(7, 0.22);
+        casted = true;
+      } else if (slot.id === "bat_swarm") {
+        const sx = actor.x, sy = actor.y;
+        const dashDist = 165 + (lvl - 1) * 38;
+        const tx = clamp(actor.x + dirX * dashDist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
+        const ty = clamp(actor.y + dirY * dashDist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
+        actor.x = tx;
+        actor.y = ty;
+        pushOutOfObstacles(actor, room);
+        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.7 : 0.45);
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 130, "#ff4d6d");
+        if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.0);
+        const bats = lvl === 1 ? 5 : lvl === 2 ? 7 : 10;
+        const dmg = (10 + actor.damage * 1.75) * (1 + (lvl - 1) * 0.28) * ddMult;
+        for (let k = 0; k < bats; k++) {
+          const a = (Math.PI * 2 * k) / bats + baseA;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 14,
+            y: actor.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 410,
+            vy: Math.sin(a) * 410,
+            r: 7.5,
+            life: 1.2,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 2,
+            spearHoming: true,
+            color: "#ff4d6d",
+            shape: "blade",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        addVfx({ kind: "bat_swarm", sx, sy, x: actor.x, y: actor.y, r: 95, color: "#ff4d6d", life: 0.65, maxLife: 0.65 });
+        castDur = 0.46;
+        sfx.roll();
+        casted = true;
+      // ================= 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) =================
+      } else if (slot.id === "seismic_slam") {
+        const rad = 190 + (lvl - 1) * 50;
+        const dmg = (19 + actor.damage * 2.9) * (1 + (lvl - 1) * 0.42) * ddMult;
+        if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, rad + 40, "#f4a261");
+        this.shockwaves.push({ x: actor.x, y: actor.y, r: 16, maxR: rad, color: "#f4a261", life: 0.38, maxLife: 0.38 });
+        this.spawnParticles(actor.x, actor.y, "#f4a261", 26, 190);
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+          if (d < rad + e.r) {
+            if (!e.isBoss && !e.immobile) {
+              e.vx += ((e.x - actor.x) / d) * 340;
+              e.vy += ((e.y - actor.y) / d) * 340;
+            }
+            if (lvl >= 2) e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#f4a261", lvl >= 3, actor);
+          }
+        }
+        const rocks = lvl === 1 ? 6 : lvl === 2 ? 8 : 12;
+        for (let k = 0; k < rocks; k++) {
+          const a = (Math.PI * 2 * k) / rocks;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 18,
+            y: actor.y + Math.sin(a) * 18,
+            vx: Math.cos(a) * 390,
+            vy: Math.sin(a) * 390,
+            r: 9.5,
+            life: 0.95,
+            bounces: lvl >= 2 ? 2 : 1,
+            hitSet: new Set(),
+            color: "#f4a261",
+            shape: "boulder",
+            bonusDmg: dmg * 0.55,
+            useBonusDmg: true,
+          });
+        }
+        addVfx({ kind: "seismic_slam", x: actor.x, y: actor.y, r: rad, color: "#f4a261", life: 0.7, maxLife: 0.7 });
+        castDur = 0.54;
+        this.shake(10, 0.28);
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "rune_bastion") {
+        clearShotsInRadius(actor.x, actor.y, 170 + lvl * 35, "#ffd166");
+        const count = lvl === 1 ? 4 : lvl === 2 ? 6 : 8;
+        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.35) * ddMult;
+        const span = 0.36 + (lvl - 1) * 0.12;
+        for (let k = 0; k < count; k++) {
+          const frac = k / (count - 1) - 0.5;
+          const a = baseA + frac * span * 2;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 460,
+            vy: Math.sin(a) * 460,
+            r: 9,
+            life: 1.15,
+            bounces: lvl >= 2 ? 2 : 1,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 2,
+            slow: lvl >= 2,
+            color: "#ffd166",
+            shape: "boulder",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        if (lvl >= 3) actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.25);
+        addVfx({ kind: "rune_bastion", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#ffd166", life: 0.48, maxLife: 0.48 });
+        castDur = 0.48;
+        sfx.bkb();
+        casted = true;
+      } else if (slot.id === "titan_shell") {
+        actor.bkbTimer = Math.max(actor.bkbTimer || 0, 4.2 + (lvl - 1) * 1.2);
+        actor.bkbSpeedBonus = lvl >= 2 ? 1.3 : 1.15;
+        actor.counterTimer = Math.max(actor.counterTimer || 0, 4.5);
+        if (lvl >= 2) {
+          const rad = 195;
+          for (const e of room.enemies) {
+            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+            if (d < rad + e.r && !e.isBoss && !e.immobile) {
+              e.vx += ((e.x - actor.x) / d) * 310;
+              e.vy += ((e.y - actor.y) / d) * 310;
+            }
+          }
+        }
+        if (lvl >= 3) {
+          clearShotsInRadius(actor.x, actor.y, 1000, "#ffd166");
+          actor.ddTimer = Math.max(actor.ddTimer || 0, 4.0);
+        }
+        addVfx({ kind: "titan_shell", x: actor.x, y: actor.y, r: 165, color: "#e9c46a", life: 0.76, maxLife: 0.76 });
+        castDur = 0.56;
+        sfx.bkb();
+        this.shake(7, 0.22);
+        casted = true;
+      // ================= 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) =================
+      } else if (slot.id === "void_rift") {
+        const tgt = findNearestEnemy(45);
+        const cx = tgt ? tgt.x : clamp(actor.x + Math.cos(baseA) * 185, WALL_X + 36, CANVAS_W - WALL_X - 36);
+        const cy = tgt ? tgt.y : clamp(actor.y + Math.sin(baseA) * 185, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
+        const rad = 140 + (lvl - 1) * 50;
+        const dmg = (18 + actor.damage * 2.95) * (1 + (lvl - 1) * 0.45) * ddMult;
+        if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#c77dff");
+        this.shockwaves.push({ x: cx, y: cy, r: rad, maxR: 16, color: "#9d4edd", life: 0.36, maxLife: 0.36 });
+        this.spawnParticles(cx, cy, "#c77dff", 24, 170);
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const e = room.enemies[i];
+          if (!e) continue;
+          const d = Math.hypot(e.x - cx, e.y - cy);
+          if (d < rad + e.r) {
+            if (!e.isBoss && !e.immobile && d > 18) {
+              e.x += ((cx - e.x) / d) * Math.min(d * 0.65, 80);
+              e.y += ((cy - e.y) / d) * Math.min(d * 0.65, 80);
+              pushOutOfObstacles(e, room);
+            }
+            e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#c77dff", lvl >= 3, actor);
+          }
+        }
+        if (lvl >= 3) {
+          this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 1.4);
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI * 2 * k) / 6;
+            this.tears.push({
+              ownerSlot: actor.slot || 0,
+              x: cx,
+              y: cy,
+              vx: Math.cos(a) * 420,
+              vy: Math.sin(a) * 420,
+              r: 8,
+              life: 0.9,
+              bounces: 0,
+              hitSet: new Set(),
+              isSoulSpear: true,
+              spearHoming: true,
+              color: "#e0aaff",
+              shape: "star",
+              bonusDmg: dmg * 0.45,
+              useBonusDmg: true,
+            });
+          }
+        }
+        addVfx({ kind: "void_rift", x: cx, y: cy, r: rad, color: "#9d4edd", life: 0.82, maxLife: 0.82 });
+        castDur = 0.56;
+        this.shake(8, 0.24);
+        sfx.bombExplode();
+        casted = true;
+      } else if (slot.id === "null_step") {
+        const sx = actor.x, sy = actor.y;
+        const dashDist = 210 + (lvl - 1) * 40;
+        const tx = clamp(actor.x + dirX * dashDist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
+        const ty = clamp(actor.y + dirY * dashDist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
+        if (lvl >= 2) clearShotsInRadius(sx, sy, 125, "#e0aaff");
+        actor.x = tx;
+        actor.y = ty;
+        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.75 : lvl >= 2 ? 0.5 : 0.32);
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 135, "#e0aaff");
+        if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.0);
+        const sparks = lvl === 1 ? 6 : lvl === 2 ? 8 : 12;
+        const dmg = (11 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.3) * ddMult;
+        for (let k = 0; k < sparks; k++) {
+          const a = (Math.PI * 2 * k) / sparks;
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(a) * 14,
+            y: actor.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 450,
+            vy: Math.sin(a) * 450,
+            r: 8,
+            life: 1.05,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: lvl >= 2,
+            spearHoming: lvl >= 3,
+            color: "#e0aaff",
+            shape: "star",
+            bonusDmg: dmg,
+            useBonusDmg: true,
+          });
+        }
+        addVfx({ kind: "null_step", sx, sy, x: actor.x, y: actor.y, r: 110, color: "#e0aaff", life: 0.62, maxLife: 0.62 });
+        castDur = 0.44;
+        sfx.finger();
+        casted = true;
+      } else if (slot.id === "oblivion_ray") {
+        const angles = lvl >= 3 ? [-0.24, 0, 0.24] : [0];
+        for (const off of angles) {
+          this.beams.push({
+            ownerSlot: actor.slot || 0,
+            angle: baseA + off,
+            maxLen: 1150,
+            width: lvl >= 2 ? 34 : 24,
+            life: 0.52 + lvl * 0.08,
+            maxLife: 0.52 + lvl * 0.08,
+            tickTimer: 0,
+            points: null,
+            style: "void",
+          });
+        }
+        if (lvl >= 2) {
+          clearShotsInRadius(actor.x, actor.y, 170, "#c77dff");
+          for (const e of room.enemies) e.armorBroken = true;
+        }
+        addVfx({ kind: "oblivion_ray", x: actor.x, y: actor.y, r: 100, angle: baseA, color: "#c77dff", life: 0.6 + lvl * 0.06, maxLife: 0.6 + lvl * 0.06 });
+        castDur = 0.56;
+        sfx.brimstone();
+        this.shake(8, 0.22);
+        casted = true;
       }
 
       if (casted) {
+        if (this.isTutorial && this.tutorial && actor.slot === 0) {
+          this.tutorial.castCount = (this.tutorial.castCount || 0) + 1;
+        }
         actor.castAbilityId = slot.id;
         actor.castMaxAnim = castDur;
         actor.castAnim = castDur;
@@ -22198,14 +26289,25 @@
       }
       if (p.ddTimer > 0) p.ddTimer -= dt;
       if (p.hasteTimer > 0) p.hasteTimer -= dt;
+      if ((p.slowTimer || 0) > 0) p.slowTimer = Math.max(0, p.slowTimer - dt);
+      if ((p.burnTimer || 0) > 0) {
+        p.burnTimer = Math.max(0, p.burnTimer - dt);
+        if (p.bkbTimer <= 0) p.stamina = Math.max(0, p.stamina - 14 * dt);
+        if (Math.random() < dt * 8) this.spawnParticles(p.x, p.y, "#ff7b00", 1, 45);
+      }
+      if ((p.poisonTimer || 0) > 0) {
+        p.poisonTimer = Math.max(0, p.poisonTimer - dt);
+        if (Math.random() < dt * 7) this.spawnParticles(p.x, p.y, "#70e000", 1, 40);
+      }
       if (p.regenTimer > 0) {
         p.regenTimer -= dt;
         p.mana = Math.min(p.maxMana, p.mana + 20 * dt);
         p.stamina = Math.min(p.maxStamina, p.stamina + 30 * dt);
       }
 
-      p.stamina = Math.min(p.maxStamina, p.stamina + p.staminaRegen * dt);
-      p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * dt);
+      const pRegenMult = (p.poisonTimer || 0) > 0 && p.bkbTimer <= 0 ? 0.5 : 1;
+      p.stamina = Math.min(p.maxStamina, p.stamina + p.staminaRegen * pRegenMult * dt);
+      p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * pRegenMult * dt);
 
       const pDrinking = this.tickDrinkFor(p, dt);
       if (pDrinking) {
@@ -22228,6 +26330,7 @@
         const haste =
           (p.hasteTimer > 0 ? 1.45 : 1) *
           (p.bkbTimer > 0 ? p.bkbSpeedBonus || 1 : 1) *
+          ((p.slowTimer || 0) > 0 && p.bkbTimer <= 0 ? 0.76 : 1) *
           comboSpdP;
         if (mlen > 0) {
           const tx = (mx / mlen) * p.speed * haste;
@@ -22329,8 +26432,9 @@
           const comboFrP = cTierPf === 3 ? 1.26 : cTierPf === 2 ? 1.18 : cTierPf === 1 ? 1.1 : 1;
           const anchorFrP = p.anchorStance && Math.hypot(p.vx, p.vy) < 18 ? 1.35 : 1;
           const flyFrP = p.flywheel ? 1 + (p.flywheelSpin || 0) * 0.65 : 1;
+          const burnFrP = (p.burnTimer || 0) > 0 && p.bkbTimer <= 0 ? 0.85 : 1;
           p.shootCd =
-            (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP)) *
+            (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP * burnFrP)) *
             (p.hasteTimer > 0 ? 0.8 : 1);
           p.shootAnim = 0.16;
           p.shootHand = -(p.shootHand || 1);
@@ -22382,6 +26486,7 @@
       this.updateEnemies(dt, room);
       this.updatePickupsAndPortals(dt, room);
       this.checkDoors(room);
+      if (this.isTutorial) this.updateTutorial(dt);
 
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const pt = this.particles[i];
@@ -22436,14 +26541,20 @@
       this.updateHUD();
     }
 
-    moveEntityWithObstacles(ent, dt, canFly, room) {
+    moveEntityWithObstacles(ent, dt, canFly, room, avoidSpikes = false) {
       const tryMove = (nx, ny) => {
         const cx = clamp(nx, WALL_X + ent.r, CANVAS_W - WALL_X - ent.r);
         const cy = clamp(ny, WALL_Y + ent.r, CANVAS_H - WALL_Y - ent.r);
         if (!canFly) {
           for (const o of room.obstacles) {
+            const isSolid =
+              o.kind === "rock" || o.kind === "pit" || o.kind === "barrel";
+            const isSpikeBlock =
+              avoidSpikes &&
+              o.kind === "spikes" &&
+              !circleRectCollide(ent.x, ent.y, ent.r * 0.9, o.x, o.y, o.w, o.h);
             if (
-              (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
+              (isSolid || isSpikeBlock) &&
               circleRectCollide(cx, cy, ent.r, o.x, o.y, o.w, o.h)
             ) {
               return false;
@@ -22499,6 +26610,9 @@
         if (actor.synergies.has("prism_volley")) dmg *= 1.25;
       }
       if (this.floorModId === "dark_pact") dmg *= 1.2;
+      if ((actor.poisonTimer || 0) > 0 && (actor.bkbTimer || 0) <= 0) {
+        dmg *= 0.8;
+      }
       const tier = this.getComboTier();
       if (tier === 1) dmg *= 1.08;
       else if (tier === 2) dmg *= 1.18;
@@ -22562,7 +26676,14 @@
               const opp = { N: "S", S: "N", E: "W", W: "E" }[dir];
               if (target.doors[opp]) target.doors[opp].opened = true;
             }
-            this.secretsFound++; trialsProfile.totalSecrets = (trialsProfile.totalSecrets || 0) + 1; if (trialsProfile.totalSecrets >= 5) unlockFeat("secrets_5", this.runUnlocks); saveTrialsProfile();
+            this.secretsFound++;
+            if (this.isTutorial && this.tutorial) {
+              this.tutorial.secretOpened = true;
+            } else {
+              trialsProfile.totalSecrets = (trialsProfile.totalSecrets || 0) + 1;
+              if (trialsProfile.totalSecrets >= 5) unlockFeat("secrets_5", this.runUnlocks);
+              saveTrialsProfile();
+            }
             sfx.secret();
             this.showBanner("СЕКРЕТНАЯ КОМНАТА", "Бочка пробила тайный проход!", "#c77dff");
           }
@@ -22620,7 +26741,7 @@
       );
 
       const coopMult = 1 + (this.getAllPlayers().length - 1) * 0.45;
-      const pool = ["gaper", "spitter", "hopper", "hollow", "cultist", "bomber"];
+      const pool = getFloorEnemyPool(this.floorIndex);
       const corners = [
         [WALL_X + 95, WALL_Y + 85],
         [CANVAS_W - WALL_X - 95, WALL_Y + 85],
@@ -23571,6 +27692,15 @@
       }
       e.hp -= dmg;
       e.hitFlash = 0.1;
+      if (e.kind === "fly" && e.hp > 0) {
+        if ((e.aggroTimer || 0) <= 0.2) sfx.enemy("fly", "attack");
+        e.aggroTimer = 4.6;
+        e.aiMode = "aggro";
+        if (attacker && attacker.slot !== undefined) {
+          e.focusSlot = attacker.slot;
+          e.retargetTimer = 4.6;
+        }
+      }
       const execOwner = attacker || this.player;
       if (e.hp > 0 && execOwner && execOwner.executeThresh > 0) {
         const hasFate =
@@ -23669,16 +27799,29 @@
         }
       }
 
-      // Смертельный залп Подрывника и Алого чемпиона
-      if (e.kind === "bomber" || e.champion === "crimson") {
+      if (!e.isBoss) sfx.enemy(e.kind, "death");
+
+      // Смертельный залп Подрывника, Магмового слизня, Ткача бездны и Алого чемпиона
+      if (
+        e.kind === "bomber" ||
+        e.kind === "magma_slime" ||
+        e.kind === "abyss_weaver" ||
+        e.champion === "crimson"
+      ) {
         const ringCount = e.champion === "crimson" ? 8 : 6;
         const shotSpd = 215 * (1 + Math.min(0.4, this.floorIndex * 0.08));
+        const burstCol =
+          e.kind === "magma_slime"
+            ? "#ff7b00"
+            : e.kind === "abyss_weaver"
+              ? "#c77dff"
+              : "#ff4d6d";
         this.shockwaves.push({
           x: e.x,
           y: e.y,
           r: 10,
-          maxR: 90,
-          color: "#ff4d6d",
+          maxR: 92,
+          color: burstCol,
           life: 0.28,
           maxLife: 0.28,
         });
@@ -23690,7 +27833,8 @@
             vx: Math.cos(a) * shotSpd,
             vy: Math.sin(a) * shotSpd,
             r: 7,
-            color: "#ff4d6d",
+            color: burstCol,
+            burn: e.kind === "magma_slime",
             life: 2.2,
           });
         }
@@ -23773,9 +27917,11 @@
         }
       }
 
-      trialsProfile.totalKills = (trialsProfile.totalKills || 0) + 1;
-      if (trialsProfile.totalKills >= 150) {
-        unlockFeat("slayer_150", this.runUnlocks);
+      if (!this.isTutorial) {
+        trialsProfile.totalKills = (trialsProfile.totalKills || 0) + 1;
+        if (trialsProfile.totalKills >= 150) {
+          unlockFeat("slayer_150", this.runUnlocks);
+        }
       }
       const hasGoldFever = this.getLivingPlayers().some(
         (pl) => pl.synergies && pl.synergies.has("golden_fever"),
@@ -23815,7 +27961,7 @@
           pacts: this.activePacts,
           modId: this.floorModId,
         };
-        const pool2 = ["hollow", "cultist", "spitter", "hopper", "bomber"];
+        const pool2 = getFloorEnemyPool(this.floorIndex);
         const corners = [
           [WALL_X + 95, WALL_Y + 85],
           [CANVAS_W - WALL_X - 95, WALL_Y + 85],
@@ -23854,6 +28000,11 @@
       if (room.enemies.length === 0 && !room.cleared) {
         room.cleared = true;
         sfx.doorOpen();
+        setTimeout(() => {
+          if (window.game === this && gameState === STATE.PLAYING) {
+            saveRunSnapshot(this, "room_clear");
+          }
+        }, 0);
         if (room.type === "boss") {
           this.shake(10, 0.3);
           sfx.item();
@@ -23866,27 +28017,19 @@
           );
           // Очищаем оставшиеся зоны и лазеры поверженного босса
           this.hazards = [];
-          if (Math.random() < 0.25) {
-            const reward = pickRandomItem(this, "boss");
-            room.pedestals.push({
-              x: CANVAS_W / 2 - 90,
-              y: CANVAS_H / 2 + 10,
-              item: reward,
-              price: 0,
-              taken: false,
-            });
-          } else {
-            addSafePickup(room, {
-              kind: "chest_wood",
-              x: CANVAS_W / 2 - 90,
-              y: CANVAS_H / 2 + 10,
-            });
-            addSafePickup(room, {
-              kind: Math.random() < 0.55 ? "soul_heart" : "heart",
-              x: CANVAS_W / 2 - 35,
-              y: CANVAS_H / 2 + 42,
-            });
-          }
+          const reward = pickRandomItem(this, "boss");
+          room.pedestals.push({
+            x: CANVAS_W / 2 - 90,
+            y: CANVAS_H / 2 + 10,
+            item: reward,
+            price: 0,
+            taken: false,
+          });
+          addSafePickup(room, {
+            kind: Math.random() < 0.5 ? "soul_heart" : "heart",
+            x: CANVAS_W / 2 - 20,
+            y: CANVAS_H / 2 + 48,
+          });
           room.trapdoor = {
             x: CANVAS_W / 2 + 110,
             y: CANVAS_H / 2 + 10,
@@ -23980,7 +28123,7 @@
             "Алтарь одарил тебя артефактом, руной и сундуком",
             "#ffd166",
           );
-        } else {
+        } else if (!this.isTutorial) {
           const flawless = !this.roomDamageTaken;
           const cx = CANVAS_W / 2,
             cy = CANVAS_H / 2;
@@ -24165,6 +28308,36 @@
           s.y < WALL_Y ||
           s.y > CANVAS_H - WALL_Y;
 
+        // Камни и бочки блокируют вражеские снаряды (над ними стреляют только вышки-обелиски!)
+        if (!dead && !s.overRocks && room && room.obstacles) {
+          for (const o of room.obstacles) {
+            if (
+              (o.kind === "rock" || o.kind === "barrel") &&
+              circleRectCollide(s.x, s.y, s.r * 0.85, o.x, o.y, o.w, o.h)
+            ) {
+              if (s.bounces > 0) {
+                const cx = o.x + o.w / 2;
+                const cy = o.y + o.h / 2;
+                const dxo = (s.x - cx) / Math.max(1, o.w / 2);
+                const dyo = (s.y - cy) / Math.max(1, o.h / 2);
+                if (Math.abs(dxo) > Math.abs(dyo)) {
+                  s.vx = -s.vx;
+                  s.x += Math.sign(dxo || 1) * (s.r + 2);
+                } else {
+                  s.vy = -s.vy;
+                  s.y += Math.sign(dyo || 1) * (s.r + 2);
+                }
+                s.bounces--;
+                this.spawnParticles(s.x, s.y, s.color || "#ffd166", 4, 70);
+              } else {
+                this.spawnParticles(s.x, s.y, s.color || "#d8c3a5", 4, 65);
+                dead = true;
+              }
+              break;
+            }
+          }
+        }
+
         if (!dead) {
           for (const pl of living) {
             if (Math.hypot(s.x - pl.x, s.y - pl.y) < s.r + pl.r) {
@@ -24179,6 +28352,9 @@
                   pl.stamina = Math.min(pl.maxStamina, pl.stamina + 24);
                   pl.mana = Math.min(pl.maxMana, pl.mana + 22);
                   pl.counterTimer = 3.0;
+                  if (this.isTutorial && this.tutorial && pl.slot === 0) {
+                    this.tutorial.perfectRolls = (this.tutorial.perfectRolls || 0) + 1;
+                  }
                   sfx.secret();
                   this.shockwaves.push({
                     x: pl.x,
@@ -24201,6 +28377,14 @@
                 }
               } else {
                 const hitDmg = s.fromBoss ? titanDmg : 1;
+                const sCol = (s.color || "").toLowerCase();
+                if (s.slow || sCol === "#72efdd" || sCol === "#4cc9f0" || sCol === "#90e0ef" || sCol === "#7dd3fc") {
+                  pl.slowTimer = Math.max(pl.slowTimer || 0, 2.4);
+                } else if (s.poison || sCol === "#70e000" || sCol === "#80ed99" || sCol === "#9ef01a") {
+                  pl.poisonTimer = Math.max(pl.poisonTimer || 0, 3.0);
+                } else if (s.burn || sCol === "#ff7b00" || sCol === "#ff9f1c" || sCol === "#ff595e") {
+                  pl.burnTimer = Math.max(pl.burnTimer || 0, 2.6);
+                }
                 if (pl.slot === 0)
                   this.hurtPlayer(hitDmg, "Сражён вражеским снарядом");
                 else this.hurtRemotePlayer(pl, hitDmg);
@@ -24436,7 +28620,14 @@
               const opp = { N: "S", S: "N", E: "W", W: "E" }[dir];
               if (target.doors[opp]) target.doors[opp].opened = true;
             }
-            this.secretsFound++; trialsProfile.totalSecrets = (trialsProfile.totalSecrets || 0) + 1; if (trialsProfile.totalSecrets >= 5) unlockFeat("secrets_5", this.runUnlocks); saveTrialsProfile();
+            this.secretsFound++;
+            if (this.isTutorial && this.tutorial) {
+              this.tutorial.secretOpened = true;
+            } else {
+              trialsProfile.totalSecrets = (trialsProfile.totalSecrets || 0) + 1;
+              if (trialsProfile.totalSecrets >= 5) unlockFeat("secrets_5", this.runUnlocks);
+              saveTrialsProfile();
+            }
             sfx.secret();
             this.showBanner(
               "СЕКРЕТНАЯ КОМНАТА",
@@ -24572,51 +28763,64 @@
             target,
           );
         } else if (e.kind === "fly") {
-          // Муха: самостоятельное роевое кружение и петли по комнате, лишь изредка ныряет в сторону героя
-          e.aiTimer = (e.aiTimer || 0) - dt;
-          const rdx = (e.roamX ?? e.x) - e.x;
-          const rdy = (e.roamY ?? e.y) - e.y;
-          const rDist = Math.hypot(rdx, rdy) || 1;
-          if (e.aiTimer <= 0 || (e.aiMode !== "swoop" && rDist < 42)) {
-            if (e.aiMode === "swoop") {
-              // После короткого налёта уходит в свободный угол/точку комнаты
-              e.aiMode = "orbit";
-              e.aiTimer = randRange(1.7, 3.0);
-              e.strafeDir = Math.random() < 0.5 ? -1 : 1;
-              const wp = this.pickFreeRoomPoint(room, e.r, true, (px, py) => Math.hypot(px - e.x, py - e.y) > 130);
-              e.roamX = wp.x;
-              e.roamY = wp.y;
-            } else if (Math.random() < 0.36 && dist < 340) {
-              // Короткий хищный заход по дуге мимо цели
-              e.aiMode = "swoop";
-              e.aiTimer = randRange(0.95, 1.45);
-              e.strafeDir *= -1;
-            } else {
-              e.aiMode = "orbit";
-              e.aiTimer = randRange(1.4, 2.6);
-              const wp = this.pickFreeRoomPoint(room, e.r, true);
-              e.roamX = wp.x;
-              e.roamY = wp.y;
+          // Муха: мирно кружит по комнате, но при получении урона (aggroTimer) яростно бросается на атаковавшего героя!
+          if ((e.aggroTimer || 0) > 0) {
+            e.aggroTimer = Math.max(0, e.aggroTimer - dt);
+            const buzz = Math.sin(nowSec * 14 + e.animOffset) * 0.24;
+            const dirX = dx / dist - (dy / dist) * buzz;
+            const dirY = dy / dist + (dx / dist) * buzz;
+            const dLen = Math.hypot(dirX, dirY) || 1;
+            const spd = e.speed * 1.28 * slowMult;
+            e.vx += ((dirX / dLen) * spd - e.vx) * Math.min(1, dt * 9);
+            e.vy += ((dirY / dLen) * spd - e.vy) * Math.min(1, dt * 9);
+            if (Math.random() < dt * 7) {
+              this.spawnParticles(e.x, e.y, "#ff4d6d", 1, 40);
             }
-          }
-          let dirX, dirY;
-          if (e.aiMode === "swoop") {
-            const perpX = (-dy / dist) * e.strafeDir;
-            const perpY = (dx / dist) * e.strafeDir;
-            const curve = 0.55 + Math.sin(nowSec * 6.5 + e.animOffset) * 0.35;
-            dirX = dx / dist + perpX * curve;
-            dirY = dy / dist + perpY * curve;
+            if (e.aggroTimer <= 0) e.aiMode = "orbit";
           } else {
-            const perpX = (-rdy / rDist) * e.strafeDir;
-            const perpY = (rdx / rDist) * e.strafeDir;
-            const flutter = Math.sin(nowSec * 7.5 + e.animOffset) * 0.72;
-            dirX = (rdx / rDist) * 0.85 + perpX * (0.65 + flutter * 0.4);
-            dirY = (rdy / rDist) * 0.85 + perpY * (0.65 + flutter * 0.4);
+            e.aiTimer = (e.aiTimer || 0) - dt;
+            const rdx = (e.roamX ?? e.x) - e.x;
+            const rdy = (e.roamY ?? e.y) - e.y;
+            const rDist = Math.hypot(rdx, rdy) || 1;
+            if (e.aiTimer <= 0 || (e.aiMode !== "swoop" && rDist < 42)) {
+              if (e.aiMode === "swoop") {
+                e.aiMode = "orbit";
+                e.aiTimer = randRange(1.7, 3.0);
+                e.strafeDir = Math.random() < 0.5 ? -1 : 1;
+                const wp = this.pickFreeRoomPoint(room, e.r, true, (px, py) => Math.hypot(px - e.x, py - e.y) > 130);
+                e.roamX = wp.x;
+                e.roamY = wp.y;
+              } else if (Math.random() < 0.36 && dist < 340) {
+                e.aiMode = "swoop";
+                e.aiTimer = randRange(0.95, 1.45);
+                e.strafeDir *= -1;
+              } else {
+                e.aiMode = "orbit";
+                e.aiTimer = randRange(1.4, 2.6);
+                const wp = this.pickFreeRoomPoint(room, e.r, true);
+                e.roamX = wp.x;
+                e.roamY = wp.y;
+              }
+            }
+            let dirX, dirY;
+            if (e.aiMode === "swoop") {
+              const perpX = (-dy / dist) * e.strafeDir;
+              const perpY = (dx / dist) * e.strafeDir;
+              const curve = 0.55 + Math.sin(nowSec * 6.5 + e.animOffset) * 0.35;
+              dirX = dx / dist + perpX * curve;
+              dirY = dy / dist + perpY * curve;
+            } else {
+              const perpX = (-rdy / rDist) * e.strafeDir;
+              const perpY = (rdx / rDist) * e.strafeDir;
+              const flutter = Math.sin(nowSec * 7.5 + e.animOffset) * 0.72;
+              dirX = (rdx / rDist) * 0.85 + perpX * (0.65 + flutter * 0.4);
+              dirY = (rdy / rDist) * 0.85 + perpY * (0.65 + flutter * 0.4);
+            }
+            const dLen = Math.hypot(dirX, dirY) || 1;
+            const spd = e.speed * (e.aiMode === "swoop" ? 1.15 : 0.92) * slowMult;
+            e.vx += ((dirX / dLen) * spd - e.vx) * Math.min(1, dt * 6.5);
+            e.vy += ((dirY / dLen) * spd - e.vy) * Math.min(1, dt * 6.5);
           }
-          const dLen = Math.hypot(dirX, dirY) || 1;
-          const spd = e.speed * (e.aiMode === "swoop" ? 1.15 : 0.92) * slowMult;
-          e.vx += ((dirX / dLen) * spd - e.vx) * Math.min(1, dt * 6.5);
-          e.vy += ((dirY / dLen) * spd - e.vy) * Math.min(1, dt * 6.5);
         } else if (e.kind === "gaper") {
           // Бродяга: классическое упорное преследование (с небольшим ускорением вблизи и лёгким разбросом)
           const boost = dist < 165 ? 1.24 : 1.0;
@@ -24640,7 +28844,7 @@
               e.dashTimer = 0.36;
               e.dashX = dx / dist;
               e.dashY = dy / dist;
-              sfx.roll();
+              sfx.enemy("hollow", "attack");
             }
           } else if (e.dashTimer > 0) {
             e.dashTimer -= dt;
@@ -24722,7 +28926,8 @@
             }
           }
         } else if (e.kind === "spitter") {
-          // Плевака: тактические перебежки между точками на дистанции 210..360px, пауза на выстрел и отскок при сближении
+          // Плевака: сначала выходит на чистую линию огня (не стреляет в камни!), держит дистанцию и плюётся
+          const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
           e.aiTimer = (e.aiTimer || 0) - dt;
           const rdx = (e.roamX ?? e.x) - e.x;
           const rdy = (e.roamY ?? e.y) - e.y;
@@ -24733,26 +28938,36 @@
             e.aiTimer <= 0 ||
             rDist < 24 ||
             tooClose ||
+            (!canShoot && !hasShotLineOfSight(room, e.roamX ?? e.x, e.roamY ?? e.y, target.x, target.y, 8)) ||
             this.isPointBlockedForEnemy(room, e.roamX ?? e.x, e.roamY ?? e.y, e.r, false);
 
           if (needNewSpot) {
-            e.aiTimer = randRange(1.6, 2.7);
+            e.aiTimer = randRange(1.4, 2.4);
             const wp = this.pickFreeRoomPoint(room, e.r, false, (px, py) => {
               const dToTgt = Math.hypot(px - target.x, py - target.y);
               const dFromSelf = Math.hypot(px - e.x, py - e.y);
-              return dToTgt >= 200 && dToTgt <= 370 && dFromSelf >= 95;
+              return (
+                dToTgt >= 185 &&
+                dToTgt <= 370 &&
+                dFromSelf >= 75 &&
+                hasShotLineOfSight(room, px, py, target.x, target.y, 8)
+              );
             });
             e.roamX = wp.x;
             e.roamY = wp.y;
           }
 
-          if (e.shootTimer < 0.34 && dist < 420) {
+          if (canShoot && e.shootTimer < 0.34 && dist < 440) {
             // Коротко замирает, прицеливаясь перед плевком
             e.vx *= Math.pow(0.06, dt);
             e.vy *= Math.pow(0.06, dt);
           } else {
             let moveX, moveY;
-            if (tooClose) {
+            if (!canShoot) {
+              // Ищет обход препятствия, чтобы выйти на линию огня
+              moveX = smart.x * 0.85 - smart.y * e.strafeDir * 0.35;
+              moveY = smart.y * 0.85 + smart.x * e.strafeDir * 0.35;
+            } else if (tooClose) {
               const perpX = (-dy / dist) * e.strafeDir;
               const perpY = (dx / dist) * e.strafeDir;
               moveX = -dx / dist + perpX * 0.75;
@@ -24761,34 +28976,38 @@
               moveX = (e.roamX - e.x) / rDist;
               moveY = (e.roamY - e.y) / rDist;
             } else {
-              // Обходит препятствия по перпендикуляру к цели, если прямой путь к точке перекрыт
-              moveX = -smart.y * e.strafeDir * 0.7 + smart.x * 0.3;
-              moveY = smart.x * e.strafeDir * 0.7 + smart.y * 0.3;
+              moveX = smart.x * 0.65 - smart.y * e.strafeDir * 0.55;
+              moveY = smart.y * 0.65 + smart.x * e.strafeDir * 0.55;
             }
             const mLen = Math.hypot(moveX, moveY) || 1;
-            const spd = e.speed * (tooClose ? 1.18 : 1.0) * slowMult;
-            e.vx += ((moveX / mLen) * spd - e.vx) * Math.min(1, dt * 6.5);
-            e.vy += ((moveY / mLen) * spd - e.vy) * Math.min(1, dt * 6.5);
+            const spd = e.speed * (tooClose || !canShoot ? 1.18 : 1.0) * slowMult;
+            e.vx += ((moveX / mLen) * spd - e.vx) * Math.min(1, dt * 6.8);
+            e.vy += ((moveY / mLen) * spd - e.vy) * Math.min(1, dt * 6.8);
           }
 
-          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
-          if (e.shootTimer <= 0) {
-            e.shootTimer = randRange(1.55, 1.95);
-            e.shootAnim = 0.24;
-            e.strafeDir *= -1;
-            e.aiTimer = Math.min(e.aiTimer, 0.25); // После плевка сразу меняет позицию
-            const leadX = target.x + target.vx * 0.22 - e.x;
-            const leadY = target.y + target.vy * 0.22 - e.y;
-            const lLen = Math.hypot(leadX, leadY) || 1;
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: (leadX / lLen) * 265,
-              vy: (leadY / lLen) * 265,
-              r: 7,
-              color: "#90be6d",
-              life: 2.5,
-            });
+          if (canShoot) {
+            e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+            if (e.shootTimer <= 0) {
+              e.shootTimer = randRange(1.55, 1.95);
+              e.shootAnim = 0.24;
+              e.strafeDir *= -1;
+              e.aiTimer = Math.min(e.aiTimer, 0.25);
+              const leadX = target.x + target.vx * 0.22 - e.x;
+              const leadY = target.y + target.vy * 0.22 - e.y;
+              const lLen = Math.hypot(leadX, leadY) || 1;
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: (leadX / lLen) * 265,
+                vy: (leadY / lLen) * 265,
+                r: 7,
+                color: "#90be6d",
+                life: 2.5,
+              });
+              sfx.enemy("spitter", "attack");
+            }
+          } else {
+            e.shootTimer = Math.max(e.shootTimer, 0.52);
           }
         } else if (e.kind === "clotty") {
           // Сгусток: самостоятельное блуждание по комнате (не гонится за игроком!), меняет курс у стен/камней и стреляет крестом
@@ -24828,6 +29047,7 @@
           if (e.shootTimer <= 0) {
             e.shootTimer = 1.9;
             e.shootAnim = 0.24;
+            sfx.enemy("clotty", "attack");
             e.shotToggle = (e.shotToggle + 1) % 2;
             const dirs =
               e.shotToggle === 0
@@ -24856,12 +29076,12 @@
             });
           }
         } else if (e.kind === "hopper") {
-          // Паук-прыгун: короткие рваные прыжки (80..160px) по свободным точкам комнаты и на фланги героя
+          // Классическая логика Паука-прыгуна: прицельные прыжки на героя с паузой между скачками
           if (e.jumpHeight > 0 || e.jumpVel !== 0) {
             e.jumpHeight += e.jumpVel * dt;
-            e.jumpVel -= 860 * dt;
+            e.jumpVel -= 780 * dt;
             const airSpd = Math.hypot(e.vx, e.vy);
-            const maxAirSpd = 320 * slowMult;
+            const maxAirSpd = Math.min(340, e.speed * 1.25) * slowMult;
             if (airSpd > maxAirSpd) {
               const sc = maxAirSpd / airSpd;
               e.vx *= sc;
@@ -24870,8 +29090,8 @@
             if (e.jumpHeight <= 0) {
               e.jumpHeight = 0;
               e.jumpVel = 0;
-              e.vx *= 0.18;
-              e.vy *= 0.18;
+              e.vx *= 0.2;
+              e.vy *= 0.2;
               pushOutOfObstacles(e, room);
               this.spawnParticles(e.x, e.y, "#d8c3a5", 5, 65);
             }
@@ -24880,34 +29100,13 @@
             e.vy *= Math.pow(0.05, dt);
             e.hopTimer -= dt * slowMult * (e.cdRate || 1);
             if (e.hopTimer <= 0) {
-              e.hopTimer = randRange(0.55, 1.15);
-              e.jumpVel = randRange(180, 225);
-              const airTime = (2 * e.jumpVel) / 860;
-              let jumpAng;
-              let desiredDist;
-              const pounceChance = dist < 160 ? 0.55 : 0.35;
-              if (Math.random() < pounceChance) {
-                // Короткий фланговый или прямой бросок в сторону цели
-                const baseAng = Math.atan2(dy, dx);
-                jumpAng = baseAng + randRange(-0.5, 0.5);
-                desiredDist = clamp(dist * 0.88, 78, 158);
-              } else {
-                // Свободный короткий прыжок к незанятой зоне неподалёку
-                const wp = this.pickFreeRoomPoint(room, e.r, false, (px, py) => {
-                  const d = Math.hypot(px - e.x, py - e.y);
-                  return d >= 75 && d <= 165;
-                });
-                jumpAng = Math.atan2(wp.y - e.y, wp.x - e.x);
-                desiredDist = clamp(Math.hypot(wp.x - e.x, wp.y - e.y), 75, 155);
-              }
-              const maxHopSpd = Math.min(e.speed, 295) * slowMult;
-              const hopSpd = clamp(
-                (desiredDist / airTime) * randRange(0.92, 1.05),
-                125 * slowMult,
-                maxHopSpd,
-              );
-              e.vx = Math.cos(jumpAng) * hopSpd;
-              e.vy = Math.sin(jumpAng) * hopSpd;
+              e.hopTimer = randRange(0.75, 1.3);
+              e.jumpVel = 245;
+              const ang = Math.atan2(dy, dx) + randRange(-0.22, 0.22);
+              const hopSpd = Math.min(e.speed, 310) * slowMult;
+              e.vx = Math.cos(ang) * hopSpd;
+              e.vy = Math.sin(ang) * hopSpd;
+              sfx.enemy("hopper", "move");
             }
           }
         } else if (e.kind === "cultist") {
@@ -24926,6 +29125,7 @@
             e.strafeDir *= -1;
             e.shootTimer = Math.min(e.shootTimer, 0.55);
             this.spawnParticles(e.x, e.y, "#ff4d6d", 14, 140);
+            sfx.enemy("cultist", "move");
           } else {
             // Движется по широкому эллиптическому периметру комнаты (независимо от положения игрока)
             e.aiTimer = (e.aiTimer || 0) - dt;
@@ -24962,24 +29162,32 @@
             e.vx += (dirX * e.speed * slowMult - e.vx) * Math.min(1, dt * 5.5);
             e.vy += (dirY * e.speed * slowMult - e.vy) * Math.min(1, dt * 5.5);
           }
-          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
-          if (e.shootTimer <= 0) {
-            e.shootTimer = 1.8;
-            e.shootAnim = 0.26;
-            const baseA = Math.atan2(
-              target.y + target.vy * 0.2 - e.y,
-              target.x + target.vx * 0.2 - e.x,
-            );
-            for (const off of [-0.22, 0, 0.22]) {
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(baseA + off) * 265,
-                vy: Math.sin(baseA + off) * 265,
-                r: 7,
-                color: "#ff4d6d",
-                life: 2.5,
-              });
+          const cultLos = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          if (!cultLos) {
+            e.vx += (smart.x * e.speed * 1.12 * slowMult - e.vx) * Math.min(1, dt * 6);
+            e.vy += (smart.y * e.speed * 1.12 * slowMult - e.vy) * Math.min(1, dt * 6);
+            e.shootTimer = Math.max(e.shootTimer, 0.52);
+          } else {
+            e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+            if (e.shootTimer <= 0) {
+              e.shootTimer = 1.8;
+              e.shootAnim = 0.26;
+              const baseA = Math.atan2(
+                target.y + target.vy * 0.2 - e.y,
+                target.x + target.vx * 0.2 - e.x,
+              );
+              for (const off of [-0.22, 0, 0.22]) {
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(baseA + off) * 265,
+                  vy: Math.sin(baseA + off) * 265,
+                  r: 7,
+                  color: "#ff4d6d",
+                  life: 2.5,
+                });
+              }
+              sfx.enemy("cultist", "attack");
             }
           }
         } else if (e.kind === "turret") {
@@ -24989,6 +29197,7 @@
           e.shootTimer -= dt * slowMult * (e.cdRate || 1);
           if (e.shootTimer <= 0) {
             e.shootAnim = 0.26;
+            sfx.enemy("turret", "attack");
             e.shotToggle = (e.shotToggle + 1) % 3;
             if (e.shotToggle === 2) {
               e.shootTimer = 1.35;
@@ -25003,6 +29212,7 @@
                   r: 7.5,
                   color: "#f5c451",
                   life: 2.6,
+                  overRocks: true,
                 });
               }
             } else {
@@ -25019,6 +29229,7 @@
                   r: 7.5,
                   color: "#c77dff",
                   life: 2.6,
+                  overRocks: true,
                 });
               }
             }
@@ -25063,6 +29274,772 @@
             Math.min(1, dt * 8.5);
           if (Math.random() < dt * (dist < 155 ? 18 : 10))
             this.spawnParticles(e.x, e.y, "#ff7b00", 1, 45);
+        } else if (e.kind === "cave_bat") {
+          // Пещерная мышь: пикирует дугой и пускает 2 изогнутых ультразвуковых дуги
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiTimer = randRange(1.2, 2.2);
+            e.strafeDir *= -1;
+          }
+          const perpX = (-dy / dist) * e.strafeDir;
+          const perpY = (dx / dist) * e.strafeDir;
+          const pull = dist > 230 ? 0.75 : dist < 120 ? -0.55 : 0.15;
+          const mx = (dx / dist) * pull + perpX * 0.92;
+          const my = (dy / dist) * pull + perpY * 0.92;
+          const mLen = Math.hypot(mx, my) || 1;
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 7);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 7);
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.75, 2.35);
+            e.shootAnim = 0.24;
+            const baseA = Math.atan2(dy, dx);
+            for (const sgn of [-1, 1]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + sgn * 0.28) * 245,
+                vy: Math.sin(baseA + sgn * 0.28) * 245,
+                r: 6.5,
+                color: "#c77dff",
+                curve: -sgn * 0.55,
+                overRocks: true,
+                life: 2.3,
+              });
+            }
+            sfx.enemy("cave_bat", "attack");
+          }
+        } else if (e.kind === "stone_beetle") {
+          // Каменный жук: копит разгон, таранит по прямой и при остановке разбрасывает 4 каменных осколка
+          if (e.dashWindup > 0) {
+            e.dashWindup -= dt;
+            e.vx *= 0.8;
+            e.vy *= 0.8;
+            if (e.dashWindup <= 0) {
+              e.dashTimer = 0.48;
+              e.dashX = dx / dist;
+              e.dashY = dy / dist;
+              sfx.enemy("stone_beetle", "attack");
+            }
+          } else if (e.dashTimer > 0) {
+            e.dashTimer -= dt;
+            e.vx = e.dashX * e.speed * 2.85 * slowMult;
+            e.vy = e.dashY * e.speed * 2.85 * slowMult;
+            const hitAhead = this.isPointBlockedForEnemy(room, e.x + e.dashX * 22, e.y + e.dashY * 22, e.r, false);
+            if (e.dashTimer <= 0 || hitAhead) {
+              e.dashTimer = 0;
+              e.shootTimer = randRange(2.1, 2.8);
+              this.spawnParticles(e.x, e.y, "#adb5bd", 10, 120);
+              for (let k = 0; k < 4; k++) {
+                const a = Math.PI / 4 + (Math.PI * 2 * k) / 4;
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(a) * 215,
+                  vy: Math.sin(a) * 215,
+                  r: 7,
+                  color: "#d4a373",
+                  shape: "box",
+                  life: 1.9,
+                });
+              }
+            }
+          } else {
+            e.vx += (smart.x * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
+            e.vy += (smart.y * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
+            e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+            if (e.shootTimer <= 0 && dist < 320 && hasLineOfSight(room, e.x, e.y, target.x, target.y)) {
+              e.dashWindup = 0.45;
+            }
+          }
+        } else if (e.kind === "spore_shroom") {
+          // Споровик: выходит на видимость к игроку и выпускает кольцо из 6 ядовитых спор
+          const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          const away = !canShoot ? 0.95 : dist < 175 ? -1 : dist > 300 ? 0.65 : 0;
+          const mx = smart.x * away - smart.y * e.strafeDir * (canShoot ? 0.65 : 0.25);
+          const my = smart.y * away + smart.x * e.strafeDir * (canShoot ? 0.65 : 0.25);
+          const mLen = Math.hypot(mx, my) || 1;
+          e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
+          e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          if (canShoot) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.52);
+          if (canShoot && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.0, 2.6);
+            e.shootAnim = 0.25;
+            e.strafeDir *= -1;
+            const off = Math.random() * 0.6;
+            for (let k = 0; k < 6; k++) {
+              const a = off + (Math.PI * 2 * k) / 6;
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * 165,
+                vy: Math.sin(a) * 165,
+                r: 7.5,
+                color: "#70e000",
+                poison: true,
+                life: 2.6,
+              });
+            }
+            sfx.enemy("spore_shroom", "attack");
+          }
+        } else if (e.kind === "bone_archer") {
+          // Костяной лучник: выходит на чистую линию огня, держит дистанцию и стреляет быстрой стрелой
+          const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 7);
+          const wantDist = !canShoot ? 0.95 : dist < 210 ? -0.95 : dist > 350 ? 0.75 : 0.05;
+          if (canShoot && e.shootTimer < 0.44) {
+            e.vx *= Math.pow(0.05, dt);
+            e.vy *= Math.pow(0.05, dt);
+          } else {
+            const mx = smart.x * wantDist - smart.y * e.strafeDir * (canShoot ? 0.7 : 0.25);
+            const my = smart.y * wantDist + smart.x * e.strafeDir * (canShoot ? 0.7 : 0.25);
+            const mLen = Math.hypot(mx, my) || 1;
+            e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 6.5);
+            e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 6.5);
+          }
+          if (canShoot) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.55);
+          if (canShoot && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.75, 2.25);
+            e.shootAnim = 0.26;
+            e.strafeDir *= -1;
+            const aimA = Math.atan2(target.y + (target.vy || 0) * 0.16 - e.y, target.x + (target.vx || 0) * 0.16 - e.x);
+            this.enemyShots.push({
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(aimA) * 345,
+              vy: Math.sin(aimA) * 345,
+              r: 6.5,
+              color: "#e0fbfc",
+              shape: "octa",
+              bounces: 1,
+              life: 2.5,
+            });
+            sfx.enemy("bone_archer", "attack");
+          }
+        } else if (e.kind === "crypt_wraith") {
+          // Призрак склепа: летает, чередует фазу быстрого смещения и залп 2 самонаводящихся огоньков
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiMode = e.aiMode === "phase" ? "drift" : "phase";
+            e.aiTimer = e.aiMode === "phase" ? 1.15 : 2.1;
+            e.strafeDir *= -1;
+            if (e.aiMode === "phase") sfx.enemy("crypt_wraith", "move");
+          }
+          const mult = e.aiMode === "phase" ? 1.48 : 0.78;
+          const mx = (dx / dist) * (dist > 220 ? 0.6 : -0.35) - (dy / dist) * e.strafeDir * 0.9;
+          const my = (dy / dist) * (dist > 220 ? 0.6 : -0.35) + (dx / dist) * e.strafeDir * 0.9;
+          const mLen = Math.hypot(mx, my) || 1;
+          const canShootW = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          e.vx += ((mx / mLen) * e.speed * mult * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((my / mLen) * e.speed * mult * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootW) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootW && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.1, 2.7);
+            e.shootAnim = 0.25;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.45, 0.45]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 165,
+                vy: Math.sin(baseA + off) * 165,
+                r: 7,
+                color: "#72efdd",
+                homing: true,
+                life: 2.3,
+              });
+            }
+            sfx.enemy("crypt_wraith", "attack");
+          }
+        } else if (e.kind === "chrono_tick") {
+          // Часовой клещ: ритмичные перебежки-тики и залп 2 бумеранг-шестерёнок
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiMode = e.aiMode === "tick" ? "pause" : "tick";
+            e.aiTimer = e.aiMode === "tick" ? 0.62 : 0.42;
+            if (e.aiMode === "tick") {
+              e.strafeDir *= -1;
+              sfx.enemy("chrono_tick", "move");
+            }
+          }
+          if (e.aiMode === "pause") {
+            e.vx *= Math.pow(0.05, dt);
+            e.vy *= Math.pow(0.05, dt);
+          } else {
+            const mx = smart.x * 0.6 - smart.y * e.strafeDir * 0.8;
+            const my = smart.y * 0.6 + smart.x * e.strafeDir * 0.8;
+            const mLen = Math.hypot(mx, my) || 1;
+            e.vx += ((mx / mLen) * e.speed * 1.25 * slowMult - e.vx) * Math.min(1, dt * 10);
+            e.vy += ((my / mLen) * e.speed * 1.25 * slowMult - e.vy) * Math.min(1, dt * 10);
+          }
+          const canShootT = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          if (!canShootT) {
+            e.vx += (smart.x * e.speed * 1.1 * slowMult - e.vx) * Math.min(1, dt * 7);
+            e.vy += (smart.y * e.speed * 1.1 * slowMult - e.vy) * Math.min(1, dt * 7);
+            e.shootTimer = Math.max(e.shootTimer, 0.5);
+          } else {
+            e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          }
+          if (canShootT && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.85, 2.45);
+            e.shootAnim = 0.24;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.26, 0.26]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 265,
+                vy: Math.sin(baseA + off) * 265,
+                r: 7,
+                color: "#ffd166",
+                shape: "octa",
+                boomAt: 0.56,
+                life: 2.2,
+              });
+            }
+            sfx.enemy("chrono_tick", "attack");
+          }
+        } else if (e.kind === "deep_leech") {
+          // Глубинная пиявка: извилисто рвётся к герою и сбрасывает за собой кислотные капли
+          const slither = Math.sin(nowSec * 9 + e.animOffset) * 0.55;
+          const mx = smart.x - smart.y * slither;
+          const my = smart.y + smart.x * slither;
+          const mLen = Math.hypot(mx, my) || 1;
+          const spd = e.speed * (dist < 180 ? 1.25 : 1.0) * slowMult;
+          e.vx += ((mx / mLen) * spd - e.vx) * Math.min(1, dt * 8);
+          e.vy += ((my / mLen) * spd - e.vy) * Math.min(1, dt * 8);
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.45, 2.0);
+            const backA = Math.atan2(-e.vy || -dy, -e.vx || -dx);
+            for (const off of [-0.45, 0, 0.45]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(backA + off) * 115,
+                vy: Math.sin(backA + off) * 115,
+                r: 7,
+                color: "#80ed99",
+                poison: true,
+                life: 2.4,
+              });
+            }
+            sfx.enemy("deep_leech", "attack");
+          }
+        } else if (e.kind === "frost_wisp") {
+          // Ледяной огонёк: летает по орбите и выпускает раскалывающийся в полёте ледяной осколок
+          const perpX = (-dy / dist) * e.strafeDir;
+          const perpY = (dx / dist) * e.strafeDir;
+          const pull = dist > 260 ? 0.55 : dist < 150 ? -0.55 : 0;
+          const mx = (dx / dist) * pull + perpX * 0.9;
+          const my = (dy / dist) * pull + perpY * 0.9;
+          const mLen = Math.hypot(mx, my) || 1;
+          const canShootFw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootFw) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootFw && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.85, 2.4);
+            e.shootAnim = 0.24;
+            e.strafeDir *= -1;
+            const aimA = Math.atan2(dy, dx);
+            this.enemyShots.push({
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(aimA) * 235,
+              vy: Math.sin(aimA) * 235,
+              r: 8.5,
+              color: "#4cc9f0",
+              shape: "octa",
+              slow: true,
+              splitAt: 0.62,
+              splitCount: 4,
+              splitSpeed: 225,
+              splitColor: "#72efdd",
+              splitShape: "octa",
+              life: 2.2,
+            });
+            sfx.enemy("frost_wisp", "attack");
+          }
+        } else if (e.kind === "ice_golem") {
+          // Ледяной голем: медленно наступает и запускает тройную волну ледяных глыб (замедляют)
+          const canShootIg = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 9);
+          e.vx += (smart.x * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
+          e.vy += (smart.y * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          if (canShootIg) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.52);
+          if (canShootIg && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.0, 2.6);
+            e.shootAnim = 0.28;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.32, 0, 0.32]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 225,
+                vy: Math.sin(baseA + off) * 225,
+                r: 9,
+                color: "#72efdd",
+                shape: "box",
+                slow: true,
+                life: 2.4,
+              });
+            }
+            sfx.enemy("ice_golem", "attack");
+          }
+        } else if (e.kind === "glacier_turret") {
+          // Ледяной шпиль (вышка): стреляет НАД камнями ледяными копьями с упреждением и морозным крестом
+          e.vx = 0;
+          e.vy = 0;
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootAnim = 0.26;
+            e.shotToggle = (e.shotToggle + 1) % 2;
+            sfx.enemy("glacier_turret", "attack");
+            if (e.shotToggle === 0) {
+              e.shootTimer = 1.45;
+              const aimA = Math.atan2(target.y + (target.vy || 0) * 0.2 - e.y, target.x + (target.vx || 0) * 0.2 - e.x);
+              for (const off of [-0.18, 0, 0.18]) {
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(aimA + off) * 270,
+                  vy: Math.sin(aimA + off) * 270,
+                  r: 7.5,
+                  color: "#72efdd",
+                  shape: "octa",
+                  slow: true,
+                  overRocks: true,
+                  life: 2.6,
+                });
+              }
+            } else {
+              e.shootTimer = 1.55;
+              for (let k = 0; k < 4; k++) {
+                const a = Math.PI / 4 + (Math.PI * 2 * k) / 4;
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(a) * 240,
+                  vy: Math.sin(a) * 240,
+                  r: 7.5,
+                  color: "#4cc9f0",
+                  shape: "octa",
+                  slow: true,
+                  overRocks: true,
+                  life: 2.6,
+                });
+              }
+            }
+          }
+        } else if (e.kind === "snow_stalker") {
+          // Снежный хищник: флангует цель и делает быстрый ледяной выпад с парой ледяных брызг
+          if (e.dashWindup > 0) {
+            e.dashWindup -= dt;
+            e.vx *= 0.78;
+            e.vy *= 0.78;
+            if (e.dashWindup <= 0) {
+              e.dashTimer = 0.34;
+              const a = Math.atan2(dy, dx) + e.strafeDir * 0.18;
+              e.dashX = Math.cos(a);
+              e.dashY = Math.sin(a);
+              e.strafeDir *= -1;
+              sfx.enemy("snow_stalker", "attack");
+              for (const off of [-0.35, 0.35]) {
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(a + off) * 230,
+                  vy: Math.sin(a + off) * 230,
+                  r: 6.5,
+                  color: "#90e0ef",
+                  slow: true,
+                  life: 1.7,
+                });
+              }
+            }
+          } else if (e.dashTimer > 0) {
+            e.dashTimer -= dt;
+            e.vx = e.dashX * e.speed * 2.5 * slowMult;
+            e.vy = e.dashY * e.speed * 2.5 * slowMult;
+          } else {
+            const mx = smart.x * 0.75 - smart.y * e.strafeDir * 0.65;
+            const my = smart.y * 0.75 + smart.x * e.strafeDir * 0.65;
+            const mLen = Math.hypot(mx, my) || 1;
+            e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 8);
+            e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 8);
+            e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+            if (e.shootTimer <= 0 && dist < 275 && hasLineOfSight(room, e.x, e.y, target.x, target.y)) {
+              e.dashWindup = 0.32;
+              e.shootTimer = randRange(1.75, 2.3);
+            }
+          }
+        } else if (e.kind === "cinder_imp") {
+          // Угольный бес: шустро скачет вокруг и мечет дуговые огненные угли (поджигают)
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiTimer = randRange(0.75, 1.35);
+            e.strafeDir *= -1;
+          }
+          const canShootCi = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          const pull = !canShootCi ? 0.95 : dist < 160 ? -0.7 : dist > 300 ? 0.7 : 0.1;
+          const mx = smart.x * pull - smart.y * e.strafeDir * (canShootCi ? 0.9 : 0.3);
+          const my = smart.y * pull + smart.x * e.strafeDir * (canShootCi ? 0.9 : 0.3);
+          const mLen = Math.hypot(mx, my) || 1;
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 8.5);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 8.5);
+          if (canShootCi) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootCi && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.45, 1.95);
+            e.shootAnim = 0.22;
+            const baseA = Math.atan2(dy, dx);
+            this.enemyShots.push({
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(baseA) * 280,
+              vy: Math.sin(baseA) * 280,
+              r: 7,
+              color: "#ff7b00",
+              burn: true,
+              curve: e.strafeDir * 0.45,
+              life: 2.3,
+            });
+            sfx.enemy("cinder_imp", "attack");
+          }
+        } else if (e.kind === "slag_brute") {
+          // Шлаковый громила: выходит на видимость, замахивается молотом и обрушивает огненную волну + 5 искр
+          const canShootSb = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 9);
+          if (canShootSb && e.shootTimer < 0.42) {
+            e.vx *= Math.pow(0.08, dt);
+            e.vy *= Math.pow(0.08, dt);
+          } else {
+            e.vx += (smart.x * e.speed * (canShootSb ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
+            e.vy += (smart.y * e.speed * (canShootSb ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          }
+          if (canShootSb) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.55);
+          if (canShootSb && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.1, 2.75);
+            e.shootAnim = 0.28;
+            this.shockwaves.push({
+              x: e.x,
+              y: e.y,
+              r: 10,
+              maxR: 92,
+              color: "#ff7b00",
+              life: 0.3,
+              maxLife: 0.3,
+            });
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.44, -0.22, 0, 0.22, 0.44]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 235,
+                vy: Math.sin(baseA + off) * 235,
+                r: 7.5,
+                color: "#ff9f1c",
+                burn: true,
+                life: 2.1,
+              });
+            }
+            sfx.enemy("slag_brute", "attack");
+          }
+        } else if (e.kind === "magma_slime") {
+          // Магмовый слизень: ползёт к герою, плюёт вязкими углями, а при смерти взрывается кольцом огня
+          const canShootMs = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          const stride = 0.72 + Math.max(0, Math.sin(nowSec * 5.5 + e.animOffset)) * 0.52;
+          e.vx += (smart.x * e.speed * stride * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += (smart.y * e.speed * stride * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootMs) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootMs && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.75, 2.3);
+            e.shootAnim = 0.24;
+            const aimA = Math.atan2(dy, dx);
+            this.enemyShots.push({
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(aimA) * 210,
+              vy: Math.sin(aimA) * 210,
+              r: 8.5,
+              color: "#ff595e",
+              burn: true,
+              life: 2.3,
+            });
+            sfx.enemy("magma_slime", "attack");
+          }
+        } else if (e.kind === "forge_brazier") {
+          // Жаровня горна (вышка): стреляет НАД камнями вращающейся 6-лучевой огненной спиралью
+          e.vx = 0;
+          e.vy = 0;
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootTimer = 1.48;
+            e.shootAnim = 0.26;
+            e.shotToggle = (e.shotToggle + 1) % 6;
+            const baseOff = e.shotToggle * 0.34;
+            for (let k = 0; k < 6; k++) {
+              const a = baseOff + (Math.PI * 2 * k) / 6;
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * 235,
+                vy: Math.sin(a) * 235,
+                r: 7.5,
+                color: k % 2 === 0 ? "#ff7b00" : "#ff9f1c",
+                burn: true,
+                overRocks: true,
+                life: 2.6,
+              });
+            }
+            sfx.enemy("forge_brazier", "attack");
+          }
+        } else if (e.kind === "shadow_acolyte") {
+          // Адепт теней: блинкается на фланг игрока и пускает 3 изогнутых теневых клинка
+          if ((e.blinkCd || 0) > 0) e.blinkCd -= dt;
+          if (dist < 155 && (e.blinkCd || 0) <= 0) {
+            const spot = this.pickFreeRoomPoint(room, e.r, false, (px, py) => {
+              const d = Math.hypot(px - target.x, py - target.y);
+              return d >= 180 && d <= 310;
+            });
+            this.spawnParticles(e.x, e.y, "#c77dff", 10, 120);
+            e.x = spot.x;
+            e.y = spot.y;
+            e.vx = 0;
+            e.vy = 0;
+            e.blinkCd = 3.8;
+            e.shootTimer = Math.min(e.shootTimer, 0.42);
+            this.spawnParticles(e.x, e.y, "#e0aaff", 12, 130);
+            sfx.enemy("shadow_acolyte", "move");
+          } else {
+            const saLos = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+            const pullS = !saLos ? 0.92 : dist > 260 ? 0.55 : -0.3;
+            const mx = smart.x * pullS - smart.y * e.strafeDir * (saLos ? 0.85 : 0.28);
+            const my = smart.y * pullS + smart.x * e.strafeDir * (saLos ? 0.85 : 0.28);
+            const mLen = Math.hypot(mx, my) || 1;
+            e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6.5);
+            e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6.5);
+          }
+          const canShootSa = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          if (canShootSa) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootSa && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.75, 2.25);
+            e.shootAnim = 0.26;
+            e.strafeDir *= -1;
+            const baseA = Math.atan2(dy, dx);
+            for (const sgn of [-1, 0, 1]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + sgn * 0.3) * 255,
+                vy: Math.sin(baseA + sgn * 0.3) * 255,
+                r: 7,
+                color: "#c77dff",
+                shape: "octa",
+                curve: -sgn * 0.48,
+                life: 2.4,
+              });
+            }
+            sfx.enemy("shadow_acolyte", "attack");
+          }
+        } else if (e.kind === "bell_gargoyle") {
+          // Соборная горгулья: летает, пикирует и испускает звуковой крест из 4 золотых сфер
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiTimer = randRange(1.5, 2.4);
+            e.strafeDir *= -1;
+          }
+          const mx = (dx / dist) * 0.65 - (dy / dist) * e.strafeDir * 0.78;
+          const my = (dy / dist) * 0.65 + (dx / dist) * e.strafeDir * 0.78;
+          const mLen = Math.hypot(mx, my) || 1;
+          const canShootBg = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 5.5);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          if (canShootBg) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootBg && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.85, 2.4);
+            e.shootAnim = 0.25;
+            e.shotToggle = (e.shotToggle + 1) % 2;
+            const off = e.shotToggle === 0 ? 0 : Math.PI / 4;
+            for (let k = 0; k < 4; k++) {
+              const a = off + (Math.PI * 2 * k) / 4;
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * 240,
+                vy: Math.sin(a) * 240,
+                r: 7.5,
+                color: "#ffd166",
+                life: 2.4,
+              });
+            }
+            sfx.enemy("bell_gargoyle", "attack");
+          }
+        } else if (e.kind === "censer_monk") {
+          // Монах с кадилом: медленно теснит игрока и выпускает 3 искры, зависающие и перенацеливающиеся
+          const canShootCm = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          e.vx += (smart.x * e.speed * (canShootCm ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += (smart.y * e.speed * (canShootCm ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootCm) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.52);
+          if (canShootCm && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.1, 2.75);
+            e.shootAnim = 0.26;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.7, 0, 0.7]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 185,
+                vy: Math.sin(baseA + off) * 185,
+                r: 7,
+                color: "#f5c451",
+                retargetAt: 0.65,
+                retargetSpeed: 295,
+                life: 2.8,
+              });
+            }
+            sfx.enemy("censer_monk", "attack");
+          }
+        } else if (e.kind === "stained_idol") {
+          // Витражный идол (вышка): стреляет НАД камнями 5-лучевым разноцветным витражным веером
+          e.vx = 0;
+          e.vy = 0;
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootTimer = 1.65;
+            e.shootAnim = 0.26;
+            const aimA = Math.atan2(dy, dx);
+            const cols = ["#ffd166", "#c77dff", "#4cc9f0", "#ff758f", "#80ed99"];
+            [-0.4, -0.2, 0, 0.2, 0.4].forEach((off, idx) => {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(aimA + off) * 245,
+                vy: Math.sin(aimA + off) * 245,
+                r: 7,
+                color: cols[idx],
+                shape: "octa",
+                overRocks: true,
+                life: 2.6,
+              });
+            });
+            sfx.enemy("stained_idol", "attack");
+          }
+        } else if (e.kind === "void_eye") {
+          // Око пустоты: парит на дистанции и выпускает 3 ускоряющихся разряда Бездны
+          const pull = dist > 280 ? 0.6 : dist < 175 ? -0.65 : 0;
+          const mx = (dx / dist) * pull - (dy / dist) * e.strafeDir * 0.8;
+          const my = (dy / dist) * pull + (dx / dist) * e.strafeDir * 0.8;
+          const mLen = Math.hypot(mx, my) || 1;
+          const canShootVe = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootVe) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.5);
+          if (canShootVe && e.shootTimer <= 0) {
+            e.shootTimer = randRange(1.75, 2.3);
+            e.shootAnim = 0.25;
+            e.strafeDir *= -1;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.22, 0, 0.22]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 140,
+                vy: Math.sin(baseA + off) * 140,
+                r: 7.5,
+                color: "#ff4d6d",
+                accel: 1.45,
+                life: 2.4,
+              });
+            }
+            sfx.enemy("void_eye", "attack");
+          }
+        } else if (e.kind === "rift_hound") {
+          // Гончая разлома: делает короткий блинк вперёд через разлом и стремительно атакует
+          if ((e.blinkCd || 0) > 0) e.blinkCd -= dt;
+          if (dist > 140 && dist < 310 && (e.blinkCd || 0) <= 0) {
+            const step = Math.min(115, dist * 0.55);
+            const nx = clamp(e.x + (dx / dist) * step, WALL_X + e.r + 6, CANVAS_W - WALL_X - e.r - 6);
+            const ny = clamp(e.y + (dy / dist) * step, WALL_Y + e.r + 6, CANVAS_H - WALL_Y - e.r - 6);
+            if (!this.isPointBlockedForEnemy(room, nx, ny, e.r, false)) {
+              this.spawnParticles(e.x, e.y, "#c77dff", 10, 120);
+              e.x = nx;
+              e.y = ny;
+              e.blinkCd = 3.2;
+              this.spawnParticles(e.x, e.y, "#e0aaff", 12, 140);
+              sfx.enemy("rift_hound", "attack");
+            }
+          }
+          const flank = Math.sin(nowSec * 5 + e.animOffset) * 0.28;
+          const mx = smart.x - smart.y * flank;
+          const my = smart.y + smart.x * flank;
+          const mLen = Math.hypot(mx, my) || 1;
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 9);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 9);
+        } else if (e.kind === "abyss_weaver") {
+          // Ткач бездны: кружит вокруг героя, выпускает 2 самонаводящиеся сферы и взрывается кольцом при гибели
+          const canShootAw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          const pullAw = !canShootAw ? 0.92 : dist > 250 ? 0.5 : -0.35;
+          const mx = smart.x * pullAw - smart.y * e.strafeDir * (canShootAw ? 0.85 : 0.25);
+          const my = smart.y * pullAw + smart.x * e.strafeDir * (canShootAw ? 0.85 : 0.25);
+          const mLen = Math.hypot(mx, my) || 1;
+          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
+          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
+          if (canShootAw) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          else e.shootTimer = Math.max(e.shootTimer, 0.52);
+          if (canShootAw && e.shootTimer <= 0) {
+            e.shootTimer = randRange(2.0, 2.6);
+            e.shootAnim = 0.25;
+            e.strafeDir *= -1;
+            const baseA = Math.atan2(dy, dx);
+            for (const off of [-0.55, 0.55]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(baseA + off) * 170,
+                vy: Math.sin(baseA + off) * 170,
+                r: 7.5,
+                color: "#c77dff",
+                homing: true,
+                life: 2.3,
+              });
+            }
+            sfx.enemy("abyss_weaver", "attack");
+          }
+        } else if (e.kind === "void_obelisk") {
+          // Монолит бездны (вышка): стреляет НАД камнями рикошетящими фиолетовыми призмами
+          e.vx = 0;
+          e.vy = 0;
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+          if (e.shootTimer <= 0) {
+            e.shootTimer = 1.6;
+            e.shootAnim = 0.26;
+            const aimA = Math.atan2(dy, dx);
+            for (const off of [-0.36, 0, 0.36]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(aimA + off) * 255,
+                vy: Math.sin(aimA + off) * 255,
+                r: 7.5,
+                color: "#c77dff",
+                shape: "octa",
+                bounces: 1,
+                overRocks: true,
+                life: 2.8,
+              });
+            }
+            sfx.enemy("void_obelisk", "attack");
+          }
         }
 
         let moveDt = dt;
@@ -25082,6 +30059,7 @@
             moveDt,
             e.flying || (e.jumpHeight && e.jumpHeight > 5),
             room,
+            !e.isBoss,
           );
           if (!e.flying && (!e.jumpHeight || e.jumpHeight <= 0)) {
             pushOutOfObstacles(e, room);
@@ -27367,12 +32345,16 @@
         const nowSyns = getActiveSynergies(ownedSet);
         actor.synergies = new Set(nowSyns.map((syn) => syn.id));
         const unlockedSyns = nowSyns.filter((syn) => !prevSynIds.has(syn.id));
-        recordDiscovery(
-          ped.item.id,
-          nowSyns.map((syn) => syn.id),
-        );
-        if (unlockedSyns.length > 0) {
-          unlockFeat("synergy_1", this.runUnlocks);
+        if (!this.isTutorial) {
+          recordDiscovery(
+            ped.item.id,
+            nowSyns.map((syn) => syn.id),
+          );
+          if (unlockedSyns.length > 0) {
+            unlockFeat("synergy_1", this.runUnlocks);
+          }
+        } else if (this.tutorial) {
+          this.tutorial.itemsPicked = (this.tutorial.itemsPicked || 0) + 1;
         }
 
         sfx.item();
@@ -27402,6 +32384,7 @@
           );
           this.spawnParticles(ped.x, ped.y, rarInfo.color, 24, 170);
         }
+        saveRunSnapshot(this, "item");
       }
 
       for (let i = room.pickups.length - 1; i >= 0; i--) {
@@ -27584,6 +32567,7 @@
               def.desc,
               def.color,
             );
+            saveRunSnapshot(this, "forge");
             break;
           }
         }
@@ -27598,6 +32582,10 @@
               28,
           )
         ) {
+          if (this.isTutorial) {
+            completeTutorialRun();
+            return;
+          }
           this.loadFloor(this.floorIndex + 1);
           return;
         }
@@ -27683,6 +32671,7 @@
         this.roomTransition = 0.22;
         this.roomGraceTimer = nextRoom.enemies.length > 0 ? 0.5 : 0;
         this.timeFreezeTimer = 0;
+        saveRunSnapshot(this, "room_enter");
         return true;
       };
 
@@ -27815,6 +32804,14 @@
       }
       if (dmg > 0) p.hp = Math.max(0, p.hp - dmg);
 
+      if (this.isTutorial && p.hp <= 1 && p.soulHearts <= 0) {
+        p.hp = Math.max(2, Math.min(p.maxHp || 6, 4));
+        p.invuln = 1.5;
+        if ((p.estus || 0) <= 0) p.estus = 1;
+        this.addFloatText(p.x, p.y - 30, "УЧЕБНАЯ ЗАЩИТА!", "#80ed99");
+        return;
+      }
+
       if (p.hp <= 0 && p.soulHearts <= 0) {
         if (p.aegis) {
           p.aegis = false;
@@ -27922,6 +32919,9 @@
 
     showDeath(cause) {
       gameState = STATE.DEAD;
+      if (this.netRole !== "client") {
+        clearRunSave(this.netRole === "host" ? "coop" : "solo");
+      }
       if (this._hud) {
         this._hud.prev.bossShown = false;
         this._hud.prev.bossName = "";
@@ -28008,6 +33008,9 @@
 
     showVictory(end) {
       gameState = STATE.VICTORY;
+      if (this.netRole !== "client") {
+        clearRunSave(this.netRole === "host" ? "coop" : "solo");
+      }
       if (this._hud) {
         this._hud.prev.bossShown = false;
         this._hud.prev.bossName = "";
@@ -28072,7 +33075,9 @@
           trialsProfile.bestHeatWin = heat;
         }
         unlockFeat("victory_1", this.runUnlocks);
+        if (unlocked.length >= 2) unlockFeat("endings_2", this.runUnlocks);
         if (heat >= 3) unlockFeat("heat_3_win", this.runUnlocks);
+        if (heat >= 5) unlockFeat("heat_5_win", this.runUnlocks);
         saveTrialsProfile();
       }
       const vRew = document.getElementById("victory-meta-reward");
@@ -28115,50 +33120,94 @@
       const mobileView = isMobileLayout();
       const ftMaxW = Math.min(mobileView ? 210 : 320, window.innerWidth - 28);
       const ftLineH = mobileView ? 15 : 22;
-      for (const ft of this.floatingTexts) {
-        const pos = this.renderer3d
-          ? this.renderer3d.projectTo2D(ft.x, ft.y, 32)
-          : { x: ft.x, y: ft.y };
+      const ftGap = mobileView ? 4 : 6;
+      const ftFont = mobileView
+        ? "800 13px Rubik, sans-serif"
+        : "800 19px Rubik, sans-serif";
 
+      if (this.floatingTexts.length > 0) {
         ctx.save();
-        ctx.globalAlpha = clamp(ft.life * 1.4, 0, 1);
-        ctx.font = mobileView
-          ? "800 13px Rubik, sans-serif"
-          : "800 19px Rubik, sans-serif";
+        ctx.font = ftFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
         ctx.strokeStyle = "#120a0d";
         ctx.lineWidth = mobileView ? 3 : 4.2;
 
-        const txt = String(ft.text || "");
-        const lines = [];
-        if (ctx.measureText(txt).width <= ftMaxW) {
-          lines.push(txt);
-        } else {
-          let curL = "";
-          for (const w of txt.split(/\s+/)) {
-            const nxt = curL ? `${curL} ${w}` : w;
-            if (curL && ctx.measureText(nxt).width > ftMaxW) {
-              lines.push(curL);
-              curL = w;
-            } else {
-              curL = nxt;
+        const ftItems = [];
+        for (const ft of this.floatingTexts) {
+          const pos = this.renderer3d
+            ? this.renderer3d.projectTo2D(ft.x, ft.y, 32)
+            : { x: ft.x, y: ft.y };
+
+          const txt = String(ft.text || "");
+          const lines = [];
+          if (ctx.measureText(txt).width <= ftMaxW) {
+            lines.push(txt);
+          } else {
+            let curL = "";
+            for (const w of txt.split(/\s+/)) {
+              const nxt = curL ? `${curL} ${w}` : w;
+              if (curL && ctx.measureText(nxt).width > ftMaxW) {
+                lines.push(curL);
+                curL = w;
+              } else {
+                curL = nxt;
+              }
             }
+            if (curL) lines.push(curL);
           }
-          if (curL) lines.push(curL);
+
+          let maxLW = 0;
+          for (const ln of lines) maxLW = Math.max(maxLW, ctx.measureText(ln).width);
+          const drawX = clamp(
+            pos.x,
+            maxLW / 2 + 12,
+            Math.max(maxLW / 2 + 12, window.innerWidth - maxLW / 2 - 12),
+          );
+          const totalH = lines.length * ftLineH;
+          ftItems.push({
+            ft,
+            lines,
+            drawX,
+            centerY: pos.y,
+            halfW: maxLW / 2,
+            totalH,
+          });
         }
 
-        let maxLW = 0;
-        for (const ln of lines) maxLW = Math.max(maxLW, ctx.measureText(ln).width);
-        const drawX = clamp(pos.x, maxLW / 2 + 12, Math.max(maxLW / 2 + 12, window.innerWidth - maxLW / 2 - 12));
-        const startY = pos.y - ((lines.length - 1) * ftLineH) / 2;
-        ctx.fillStyle = ft.color;
-        lines.forEach((ln, idx) => {
-          const ly = startY + idx * ftLineH;
-          ctx.strokeText(ln, drawX, ly);
-          ctx.fillText(ln, drawX, ly);
-        });
+        // Разводим пересекающиеся всплывающие тексты по вертикали (старые поднимаются выше новых)
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          for (let i = ftItems.length - 1; i >= 0; i--) {
+            const newer = ftItems[i];
+            for (let j = i - 1; j >= 0; j--) {
+              const older = ftItems[j];
+              if (Math.abs(newer.drawX - older.drawX) >= newer.halfW + older.halfW + 10) {
+                continue;
+              }
+              const minDistY = (newer.totalH + older.totalH) / 2 + ftGap;
+              const dy = newer.centerY - older.centerY;
+              if (dy < minDistY && dy > -minDistY) {
+                older.centerY = newer.centerY - minDistY;
+                moved = true;
+              }
+            }
+          }
+          if (!moved) break;
+        }
+
+        for (const item of ftItems) {
+          const cy = Math.max(12 + item.totalH / 2, item.centerY);
+          const startY = cy - ((item.lines.length - 1) * ftLineH) / 2;
+          ctx.globalAlpha = clamp(item.ft.life * 1.4, 0, 1);
+          ctx.fillStyle = item.ft.color;
+          item.lines.forEach((ln, idx) => {
+            const ly = startY + idx * ftLineH;
+            ctx.strokeText(ln, item.drawX, ly);
+            ctx.fillText(ln, item.drawX, ly);
+          });
+        }
         ctx.restore();
       }
 
@@ -28358,8 +33407,8 @@
 
       const mobile = isMobileLayout();
       if (mobile) {
-        // Компактные статы в 2 столбца — никогда не наползают на кнопку Бомбы
-        const colsS = 2;
+        // В обучении статы в 1 узкий столбец, чтобы не заезжать под панель обучения
+        const colsS = this.isTutorial ? 1 : 2;
         const rowsS = Math.ceil(stats.length / colsS);
         const colW = 62;
         const rowH = 14;
@@ -28368,6 +33417,14 @@
           sy = Math.max(48, hudBotL + 6);
         const boxW = colsS * colW + 10;
         const boxH = rowsS * rowH + 8;
+        const newStatsBot = Math.round(sy + boxH);
+        if (cachedHudRects.statsBottom !== newStatsBot) {
+          cachedHudRects.statsBottom = newStatsBot;
+          const pEl = document.getElementById("hud-party-panel");
+          if (pEl && !pEl.classList.contains("hidden")) {
+            pEl.style.top = `${newStatsBot + 6}px`;
+          }
+        }
 
         ctx.fillStyle = "rgba(14, 16, 21, 0.66)";
         ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
@@ -28392,15 +33449,22 @@
         });
       } else {
         const sx = 14,
-          sy = 215,
           rowH = 26,
           boxW = 98,
           padX = 10,
           padY = 8;
+        const boxH = stats.length * rowH + padY * 1.4;
+        const minSy =
+          cachedHudRects.partyBottom > 0
+            ? Math.max(215, cachedHudRects.partyBottom + 16 + padY)
+            : 215;
+        const maxSy = Math.max(120, window.innerHeight - boxH - 86);
+        const sy = Math.min(minSy, maxSy);
+        cachedHudRects.statsBottom = Math.round(sy - padY + boxH);
         ctx.fillStyle = "rgba(14, 16, 21, 0.66)";
         ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
         ctx.lineWidth = 1;
-        drawRoundRect(ctx, sx, sy - padY, boxW, stats.length * rowH + padY * 1.4, 10);
+        drawRoundRect(ctx, sx, sy - padY, boxW, boxH, 10);
         ctx.fill();
         ctx.stroke();
 
@@ -28620,9 +33684,12 @@
         } else if (room.altar.kind === "challenge") {
           const d = Math.hypot(p.x - room.altar.x, p.y - room.altar.y);
           if (d < 145) {
+            const actHint = isMobileLayout()
+              ? "или нажми на алтарь"
+              : "или нажми G";
             preview = {
               name: "Алтарь Испытания",
-              desc: "Встань в круг (или нажми G): победи волну чемпионов и получи артефакт, руну и сундук!",
+              desc: `Встань в круг (${actHint}): победи волну чемпионов и получи артефакт, руну и сундук!`,
               color: "#ff9f1c",
               icon: null,
               price: 0,
@@ -28634,22 +33701,40 @@
 
       if (!preview) return;
 
-      // Перенос заголовка, подзаголовка, тегов и описания на строки (без обрезки)
+      // Перенос заголовка, подзаголовка, тегов и описания на строки (адаптивно без наложений)
       const mobPrev = isMobileLayout();
-      const descFont = mobPrev ? "600 10px Rubik, sans-serif" : "600 12px Rubik, sans-serif";
-      const titleFont = mobPrev ? "800 11px Rubik, sans-serif" : "800 13px Rubik, sans-serif";
-      const tagFont = mobPrev ? "700 8px Rubik, sans-serif" : "700 9.5px Rubik, sans-serif";
-      const chipFont = mobPrev ? "700 8.5px Rubik, sans-serif" : "700 10px Rubik, sans-serif";
-      const lineH = mobPrev ? 13 : 16;
-      const titleLineH = mobPrev ? 13 : 16;
-      const subLineH = mobPrev ? 11 : 13;
-      const boxW = mobPrev ? Math.min(240, window.innerWidth - 20) : 308;
-      const pad = mobPrev ? 10 : 14;
+      const ultraLowPrev = mobPrev && window.innerHeight <= 380;
+      const descFont = ultraLowPrev
+        ? "600 9px Rubik, sans-serif"
+        : mobPrev
+          ? "600 9.5px Rubik, sans-serif"
+          : "600 12px Rubik, sans-serif";
+      const titleFont = ultraLowPrev
+        ? "800 10px Rubik, sans-serif"
+        : mobPrev
+          ? "800 10.5px Rubik, sans-serif"
+          : "800 13px Rubik, sans-serif";
+      const tagFont = ultraLowPrev
+        ? "700 7.2px Rubik, sans-serif"
+        : mobPrev
+          ? "700 7.8px Rubik, sans-serif"
+          : "700 9.5px Rubik, sans-serif";
+      const chipFont = ultraLowPrev
+        ? "700 7.6px Rubik, sans-serif"
+        : mobPrev
+          ? "700 8px Rubik, sans-serif"
+          : "700 10px Rubik, sans-serif";
+      const lineH = ultraLowPrev ? 11 : mobPrev ? 12 : 16;
+      const titleLineH = ultraLowPrev ? 11 : mobPrev ? 12.5 : 16;
+      const subLineH = ultraLowPrev ? 9.5 : mobPrev ? 10.5 : 13;
+      const safeCenterW = mobPrev ? Math.max(180, window.innerWidth - 260) : 308;
+      const boxW = mobPrev ? Math.min(236, safeCenterW) : 308;
+      const pad = ultraLowPrev ? 8 : mobPrev ? 9 : 14;
       const maxW = boxW - pad * 2;
-      const textOffX = mobPrev ? 33 : 42;
+      const textOffX = ultraLowPrev ? 28 : mobPrev ? 31 : 42;
       const headMaxW = boxW - textOffX - pad;
 
-      const wrapText = (str, font, maxWidth) => {
+      const wrapText = (str, font, maxWidth, maxLines = 0) => {
         ctx.font = font;
         const out = [];
         let curL = "";
@@ -28663,7 +33748,17 @@
           }
         }
         if (curL) out.push(curL);
-        return out.length ? out : [""];
+        if (!out.length) return [""];
+        if (maxLines > 0 && out.length > maxLines) {
+          const trimmed = out.slice(0, maxLines);
+          let last = trimmed[maxLines - 1];
+          while (last.length > 1 && ctx.measureText(last + "…").width > maxWidth) {
+            last = last.slice(0, -1).trimEnd();
+          }
+          trimmed[maxLines - 1] = last + "…";
+          return trimmed;
+        }
+        return out;
       };
 
       ctx.save();
@@ -28671,13 +33766,14 @@
         preview.price > 0
           ? `${preview.tag} • ${preview.price}$`
           : preview.tag;
-      const titleLines = wrapText(preview.name, titleFont, headMaxW);
-      const subLines = wrapText(subTag, tagFont, headMaxW);
-      const lines = wrapText(preview.desc, descFont, maxW);
+      const titleLines = wrapText(preview.name, titleFont, headMaxW, mobPrev ? 2 : 0);
+      const subLines = wrapText(subTag, tagFont, headMaxW, mobPrev ? 2 : 0);
+      const maxDescLines = ultraLowPrev ? 2 : mobPrev ? 3 : 6;
+      const lines = wrapText(preview.desc, descFont, maxW, maxDescLines);
 
       // Предрасчёт многострочных тегов (+ / −)
-      const chipH = mobPrev ? 13 : 16;
-      const chipGap = 4;
+      const chipH = ultraLowPrev ? 11.5 : mobPrev ? 12.5 : 16;
+      const chipGap = ultraLowPrev ? 3 : 4;
       const chipLayout = [];
       let chipRows = 0;
       if (Array.isArray(preview.tags) && preview.tags.length > 0) {
@@ -28687,7 +33783,7 @@
         for (const [label, kind] of preview.tags) {
           const tw = Math.min(
             maxW,
-            Math.ceil(ctx.measureText(label).width) + (mobPrev ? 8 : 10),
+            Math.ceil(ctx.measureText(label).width) + (mobPrev ? 7 : 10),
           );
           if (rx > 0 && rx + tw > maxW) {
             rowIdx++;
@@ -28699,14 +33795,31 @@
         chipRows = rowIdx + 1;
       }
 
-      const headerTop = mobPrev ? 7 : 10;
+      const headerTop = ultraLowPrev ? 5 : mobPrev ? 6 : 10;
       const headerContentH =
-        headerTop + titleLines.length * titleLineH + 2 + subLines.length * subLineH + 6;
-      const headerH = Math.max(mobPrev ? 34 : 46, headerContentH);
-      const tagBlockH = chipRows > 0 ? chipRows * (chipH + 4) + 2 : 0;
-      const boxH = headerH + tagBlockH + lines.length * lineH + (mobPrev ? 8 : 10);
+        headerTop + titleLines.length * titleLineH + 2 + subLines.length * subLineH + (mobPrev ? 4 : 6);
+      const headerH = Math.max(ultraLowPrev ? 28 : mobPrev ? 32 : 46, headerContentH);
+      const tagBlockH = chipRows > 0 ? chipRows * (chipH + (ultraLowPrev ? 3 : 4)) + 2 : 0;
+      const boxH = headerH + tagBlockH + lines.length * lineH + (ultraLowPrev ? 6 : mobPrev ? 7 : 10);
+      const hudBotPrev = cachedHudRects.hudBottom || (mobPrev ? 42 : 76);
       const boxX = mobPrev ? Math.round((window.innerWidth - boxW) / 2) : 14;
-      const boxY = mobPrev ? 48 : 82;
+      let boxY = mobPrev ? Math.max(46, hudBotPrev + 6) : Math.max(82, hudBotPrev + 8);
+      if (mobPrev) {
+        const sbEl = document.getElementById("hud-status-bar");
+        if (sbEl && !sbEl.classList.contains("hidden")) {
+          const sr = sbEl.getBoundingClientRect();
+          if (sr.height > 0) boxY = Math.max(boxY, Math.round(sr.bottom + 4));
+        }
+      }
+      if (!mobPrev && this.isTutorial) {
+        const tutEl = document.getElementById("tutorial-hud");
+        if (tutEl && !tutEl.classList.contains("hidden")) {
+          const tr = tutEl.getBoundingClientRect();
+          if (tr.width > 0 && boxX + boxW > tr.left - 8) {
+            boxY = Math.max(boxY, Math.round(tr.bottom + 8));
+          }
+        }
+      }
 
       ctx.fillStyle = "rgba(18, 20, 26, 0.92)";
       ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
@@ -29270,14 +34383,45 @@
       ctx.restore();
     }
 
-    // Полоски здоровья над ранеными существами (проецируются из 3D в 2D)
+    // Полоски здоровья и понятные векторные иконки всех эффектов над врагами и героями
     renderEnemyHealthBars() {
       const room = this.currentRoom;
-      if (!room || !room.enemies.length) return;
+      if (!room) return;
+
+      const drawBadgeRow = (cx, cy, ids, sz = 16) => {
+        if (!ids.length) return;
+        const gap = 3;
+        const totalW = ids.length * sz + (ids.length - 1) * gap;
+        let sx = cx - totalW / 2;
+        for (const id of ids) {
+          const def = STATUS_EFFECTS_DB[id];
+          if (!def) continue;
+          ctx.fillStyle = "rgba(10, 12, 18, 0.9)";
+          drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, 4);
+          ctx.fill();
+          ctx.strokeStyle = def.color;
+          ctx.lineWidth = 1.35;
+          drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, 4);
+          ctx.stroke();
+          drawStatusGlyph(ctx, id, sx + sz / 2, cy, sz * 0.34, def.color);
+          sx += sz + gap;
+        }
+      };
 
       ctx.save();
-      for (const e of room.enemies) {
-        if (e.isBoss || e.hp >= e.maxHp) continue;
+      for (const e of room.enemies || []) {
+        if (e.isBoss) continue;
+        const badges = [];
+        if ((this.timeFreezeTimer || 0) > 0) badges.push("freeze");
+        if ((e.burnTimer || 0) > 0) badges.push("burn");
+        if ((e.poisonTimer || 0) > 0) badges.push("poison");
+        if ((e.slowTimer || 0) > 0) badges.push("slow");
+        if (e.armorBroken) badges.push("armor");
+        if ((e.champShieldTimer || 0) > 0) badges.push("champ_shield");
+        if (e.champEnraged) badges.push("champ_rage");
+        if ((e.rallyTimer || 0) > 0) badges.push("rally");
+
+        if (e.hp >= e.maxHp && badges.length === 0) continue;
 
         const jumpVisual = (e.jumpHeight || 0) * 1.45;
         const headH = jumpVisual + (e.flying ? 56 : e.r * 2.1 + 12);
@@ -29285,21 +34429,45 @@
           ? this.renderer3d.projectTo2D(e.x, e.y, headH)
           : { x: e.x, y: e.y - e.r - 12 };
 
-        const w = 34;
-        const h = 5;
-        const x = pos.x - w / 2;
-        const y = pos.y - h / 2;
-        const ratio = clamp(e.hp / e.maxHp, 0, 1);
+        if (e.hp < e.maxHp) {
+          const w = 36;
+          const h = 5;
+          const x = pos.x - w / 2;
+          const y = pos.y - h / 2;
+          const ratio = clamp(e.hp / e.maxHp, 0, 1);
 
-        ctx.fillStyle = "rgba(12, 14, 18, 0.72)";
-        drawRoundRect(ctx, x - 1, y - 1, w + 2, h + 2, 3);
-        ctx.fill();
-
-        if (ratio > 0) {
-          ctx.fillStyle = e.armorBroken ? "#f59e0b" : "#f43f5e";
-          drawRoundRect(ctx, x, y, Math.max(3, w * ratio), h, 2.5);
+          ctx.fillStyle = "rgba(12, 14, 18, 0.78)";
+          drawRoundRect(ctx, x - 1, y - 1, w + 2, h + 2, 3);
           ctx.fill();
+
+          if (ratio > 0) {
+            ctx.fillStyle = e.armorBroken ? "#f59e0b" : "#f43f5e";
+            drawRoundRect(ctx, x, y, Math.max(3, w * ratio), h, 2.5);
+            ctx.fill();
+          }
         }
+        if (badges.length > 0) {
+          drawBadgeRow(pos.x, pos.y - (e.hp < e.maxHp ? 14 : 6), badges, 16);
+        }
+      }
+
+      // Векторные иконки всех активных эффектов над героем и гостями
+      for (const pl of this.getAllPlayers()) {
+        if (!pl || pl.alive === false || pl.isGhost) continue;
+        const pBadges = [];
+        if ((pl.slowTimer || 0) > 0) pBadges.push("slow");
+        if ((pl.burnTimer || 0) > 0) pBadges.push("burn");
+        if ((pl.poisonTimer || 0) > 0) pBadges.push("poison");
+        if ((pl.bkbTimer || 0) > 0) pBadges.push("bkb");
+        if ((pl.ddTimer || 0) > 0) pBadges.push("dd");
+        if ((pl.hasteTimer || 0) > 0) pBadges.push("haste");
+        if ((pl.refractTimer || 0) > 0) pBadges.push("refract");
+        if ((pl.counterTimer || 0) > 0) pBadges.push("counter");
+        if (pBadges.length === 0) continue;
+        const pos = this.renderer3d
+          ? this.renderer3d.projectTo2D(pl.x, pl.y, 68)
+          : { x: pl.x, y: pl.y - 36 };
+        drawBadgeRow(pos.x, pos.y, pBadges.slice(0, 5), 16);
       }
       ctx.restore();
     }
@@ -29462,11 +34630,9 @@
         h.floorEl.textContent = floorTxt;
       }
 
-      const buffs = [];
       const curMod = this.floorModId
         ? FLOOR_MODIFIERS_BY_ID.get(this.floorModId)
         : null;
-      if (curMod) buffs.push(curMod.short);
       const runHeat = getHeatLevel(this.activePacts);
       const pactsKey = `${runHeat}|${Array.from(this.activePacts || []).sort().join(",")}`;
       if (h.pactsBadge && prev.pactsKey !== pactsKey) {
@@ -29475,20 +34641,105 @@
         h.pactsBadge.classList.toggle("heat-high", runHeat >= 4);
         if (h.pactsVal) h.pactsVal.textContent = String(runHeat);
       }
-      if ((this.combo || 0) >= 3) {
-        const cTag = this.combo >= 10 ? "ШТОРМ" : this.combo >= 6 ? "ПЛАМЯ" : "ПОТОК";
-        buffs.push(`${cTag} x${this.combo}`);
+
+      // Модификатор этажа под названием этажа
+      const modTxt = curMod ? `${curMod.name}` : "";
+      if (prev.modTxt !== modTxt) {
+        prev.modTxt = modTxt;
+        h.buffsEl.textContent = modTxt;
+        h.buffsEl.style.color = curMod ? curMod.color : "#93c5fd";
+        if (curMod) {
+          h.buffsEl.dataset.tipTitle = `Модификатор этажа: ${curMod.name}`;
+          h.buffsEl.dataset.tip = curMod.desc;
+          h.buffsEl.dataset.tipTap = "1";
+        } else {
+          delete h.buffsEl.dataset.tipTitle;
+          delete h.buffsEl.dataset.tip;
+        }
       }
-      if (me.counterTimer > 0) buffs.push(`КОНТР ${me.counterTimer.toFixed(1)}с`);
-      if (me.bkbTimer > 0) buffs.push(`НАБАТ ${me.bkbTimer.toFixed(0)}с`);
-      if (me.refractTimer > 0) buffs.push(`ПРЕЛ. ${me.refractTimer.toFixed(0)}с`);
-      if (me.ddTimer > 0) buffs.push(`DD ${me.ddTimer.toFixed(0)}с`);
-      if (me.hasteTimer > 0) buffs.push(`HASTE ${me.hasteTimer.toFixed(0)}с`);
-      if (me.regenTimer > 0) buffs.push(`REGEN ${me.regenTimer.toFixed(0)}с`);
-      const buffsTxt = buffs.join(" • ");
-      if (prev.buffsTxt !== buffsTxt) {
-        prev.buffsTxt = buffsTxt;
-        h.buffsEl.textContent = buffsTxt;
+
+      // Единая наглядная панель ВСЕХ баффов и дебаффов локального героя с векторными иконками и таймерами
+      const myEffects = getActorStatusList(me, true, this);
+      const myEffKey = myEffects
+        .map((ef) => `${ef.id}:${ef.label || ""}:${ef.timer ? ef.timer.toFixed(1) : ""}`)
+        .join("|");
+      if (prev.myEffKey !== myEffKey) {
+        prev.myEffKey = myEffKey;
+        let barEl = document.getElementById("hud-status-bar");
+        if (!barEl) {
+          barEl = document.createElement("div");
+          barEl.id = "hud-status-bar";
+          barEl.className = "hud-status-bar hidden";
+          document.getElementById("game-shell")?.appendChild(barEl);
+        }
+        if (myEffects.length === 0) {
+          barEl.classList.add("hidden");
+          barEl.innerHTML = "";
+        } else {
+          barEl.classList.remove("hidden");
+          barEl.innerHTML = myEffects
+            .map((ef) => renderStatusPillHtml(ef.id, ef.timer, ef.label))
+            .join("");
+        }
+      }
+
+      // Панель отряда в онлайн-кооперативе: ХП и ВСЕ активные эффекты союзников/гостей
+      const allPls = this.getAllPlayers();
+      const allies =
+        this.netRole !== "none"
+          ? allPls.filter((pl) => pl && pl.slot !== (this.netRole === "client" ? this.mySlot : 0))
+          : [];
+      const partySig = allies
+        .map((al) => {
+          const alEf = getActorStatusList(al, false, this)
+            .map((x) => `${x.id}${x.timer ? Math.ceil(x.timer) : ""}`)
+            .join(",");
+          return `${al.slot}|${al.charId}|${al.isGhost ? 1 : 0}|${al.hp}|${al.maxHp}|${al.soulHearts}|${alEf}`;
+        })
+        .join(";");
+      if (prev.partySig !== partySig) {
+        prev.partySig = partySig;
+        let partyEl = document.getElementById("hud-party-panel");
+        if (!partyEl) {
+          partyEl = document.createElement("div");
+          partyEl.id = "hud-party-panel";
+          partyEl.className = "hud-party-panel hidden";
+          document.getElementById("game-shell")?.appendChild(partyEl);
+        }
+        if (allies.length === 0) {
+          partyEl.classList.add("hidden");
+          partyEl.innerHTML = "";
+          partyEl.style.top = "";
+          cachedHudRects.partyBottom = 0;
+        } else {
+          partyEl.classList.remove("hidden");
+          partyEl.innerHTML = allies
+            .map((al) => {
+              const chDef = CHARACTERS.find((c) => c.id === al.charId);
+              const nameStr = chDef ? chDef.name : al.name || `Игрок ${(al.slot || 0) + 1}`;
+              const roleStr = al.slot === 0 ? "Хост" : `P${(al.slot || 0) + 1}`;
+              const ringCol = PLAYER_RING_COLORS[al.slot || 0] || "#ffd166";
+              const hpStr = al.isGhost
+                ? '<span class="party-ghost-tag">ПРИЗРАК</span>'
+                : `<span class="party-hp-txt">${al.maxHp > 0 ? `♥ ${(al.hp / 2).toFixed(al.hp % 2 ? 1 : 0)}/${(al.maxHp / 2).toFixed(al.maxHp % 2 ? 1 : 0)}` : ""}${al.soulHearts > 0 ? ` <b style="color:#4cc9f0">♦ ${(al.soulHearts / 2).toFixed(al.soulHearts % 2 ? 1 : 0)}</b>` : ""}</span>`;
+              const efList = al.isGhost ? [] : getActorStatusList(al, false, this);
+              const efHtml = efList.length
+                ? `<div class="party-eff-row">${efList.map((ef) => renderStatusPillHtml(ef.id, ef.timer, ef.label)).join("")}</div>`
+                : "";
+              return (
+                `<div class="party-card ${al.isGhost ? "is-ghost" : ""}">` +
+                `<div class="party-card-top">` +
+                `<span class="party-dot" style="background:${ringCol}"></span>` +
+                `<span class="party-name">${escapeTipText(roleStr)} · ${escapeTipText(nameStr)}</span>` +
+                hpStr +
+                `</div>${efHtml}</div>`
+              );
+            })
+            .join("");
+          if (typeof syncPartyPanelPosition === "function") {
+            syncPartyPanelPosition();
+          }
+        }
       }
 
       const slots = me.abilities || [null, null, null];
@@ -29517,15 +34768,33 @@
             ui.btn.classList.remove("empty");
             ui.btn.classList.toggle("unlearned", slot.level <= 0);
             ui.btn.classList.toggle("can-upgrade", canUp);
+            const heroIdNow =
+              this.netRole === "client"
+                ? me.charId || selectedCharId
+                : this.charConfig.id;
             if (ui.upBtn) {
               ui.upBtn.classList.toggle("hidden", !canUp);
               ui.upBtn.removeAttribute("title");
-              ui.upBtn.dataset.tipTitle = `Улучшить: ${def.fullName}`;
-              ui.upBtn.dataset.tip = def.desc(slot.level + 1);
+              delete ui.upBtn.dataset.tipTitle;
+              delete ui.upBtn.dataset.tip;
+              ui.upBtn.dataset.tipMode = "ability";
+              ui.upBtn.dataset.abilityId = slot.id;
+              ui.upBtn.dataset.heroId = heroIdNow;
+              ui.upBtn.dataset.skillSlot = String(i + 1);
+              ui.upBtn.dataset.skillLevel = String(slot.level);
+              ui.upBtn.dataset.upgradeTo = String(Math.min(3, slot.level + 1));
+              ui.upBtn.dataset.inGameTip = "1";
             }
             ui.btn.removeAttribute("title");
-            ui.btn.dataset.tipTitle = `${def.fullName} (Ур. ${slot.level}/3)`;
-            ui.btn.dataset.tip = def.desc(Math.max(1, slot.level));
+            delete ui.btn.dataset.tipTitle;
+            delete ui.btn.dataset.tip;
+            ui.btn.dataset.tipMode = "ability";
+            ui.btn.dataset.abilityId = slot.id;
+            ui.btn.dataset.heroId = heroIdNow;
+            ui.btn.dataset.skillSlot = String(i + 1);
+            ui.btn.dataset.skillLevel = String(slot.level);
+            delete ui.btn.dataset.upgradeTo;
+            ui.btn.dataset.inGameTip = "1";
             ui.costEl.textContent = Math.round(def.mana * manaMult);
             ui.iconEl.innerHTML = def.svg;
             ui.nameEl.textContent = def.name;
@@ -29563,6 +34832,9 @@
           } else {
             h.spPill.classList.add("hidden");
           }
+          if (typeof syncBottomHudOffsets === "function") {
+            syncBottomHudOffsets();
+          }
         }
       }
 
@@ -29594,6 +34866,9 @@
         if (prev.bossShown !== true) {
           prev.bossShown = true;
           h.bossWrap.classList.add("show");
+          if (typeof syncBottomHudOffsets === "function") {
+            requestAnimationFrame(syncBottomHudOffsets);
+          }
         }
         const bName = boss.name + (boss.phase2 ? " [ЯРОСТЬ]" : "");
         if (prev.bossName !== bName) {
@@ -29605,12 +34880,50 @@
           prev.bossPct = bPct;
           h.bossFill.style.width = `${bPct}%`;
         }
+        // Отрицательные эффекты на полоске босса (векторные SVG-иконки + таймеры)
+        const bDebs = [];
+        if ((this.timeFreezeTimer || 0) > 0.05) bDebs.push({ id: "freeze", timer: this.timeFreezeTimer });
+        if ((boss.burnTimer || 0) > 0.05) bDebs.push({ id: "burn", timer: boss.burnTimer });
+        if ((boss.poisonTimer || 0) > 0.05) bDebs.push({ id: "poison", timer: boss.poisonTimer });
+        if ((boss.slowTimer || 0) > 0.05) bDebs.push({ id: "slow", timer: boss.slowTimer });
+        if (boss.armorBroken) bDebs.push({ id: "armor", timer: null });
+        const bDebKey = bDebs.map((d) => `${d.id}:${d.timer ? d.timer.toFixed(1) : ""}`).join("|");
+        if (prev.bossDebKey !== bDebKey) {
+          prev.bossDebKey = bDebKey;
+          let bDebEl = document.getElementById("boss-debuffs");
+          if (!bDebEl && h.bossWrap) {
+            bDebEl = document.createElement("div");
+            bDebEl.id = "boss-debuffs";
+            bDebEl.className = "boss-debuffs-row hidden";
+            h.bossWrap.appendChild(bDebEl);
+          }
+          if (bDebEl) {
+            if (bDebs.length === 0) {
+              bDebEl.classList.add("hidden");
+              bDebEl.innerHTML = "";
+            } else {
+              bDebEl.classList.remove("hidden");
+              bDebEl.innerHTML = bDebs
+                .map((d) => renderStatusPillHtml(d.id, d.timer))
+                .join("");
+            }
+          }
+        }
       } else if (prev.bossShown !== false) {
         prev.bossShown = false;
         prev.bossName = "";
         prev.bossPct = -1;
+        prev.bossDebKey = "";
         h.bossWrap.classList.remove("show");
         h.bossFill.style.width = "0%";
+        const bDebEl = document.getElementById("boss-debuffs");
+        if (bDebEl) {
+          bDebEl.classList.add("hidden");
+          bDebEl.innerHTML = "";
+        }
+        if (typeof syncBottomHudOffsets === "function") {
+          syncBottomHudOffsets();
+        }
       }
     }
   }
@@ -29681,18 +34994,44 @@
     `;
   }
 
-  function buildAbilityDetailHtml(abId, charId, slotNum = 1) {
+  function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
     const ab = ABILITIES_DB[abId];
     if (!ab) return "";
     const ch = CHARACTERS.find((c) => c.id === charId);
-    const cdMult = ch && ch.cdMult ? ch.cdMult : 1;
+    const cdMult = opts.cdMult ?? (ch && ch.cdMult ? ch.cdMult : 1);
+    const manaMult = opts.manaMult ?? 1;
+    const curLvl = Number(opts.currentLevel || 0);
+    const nextLvl = Number(opts.upgradeTo || 0);
+    const inGame = !!opts.inGame;
+    const manaCost = Math.round(ab.mana * manaMult);
     const cd1 = (ab.cd * cdMult).toFixed(1);
     const cd2 = (ab.cd * cdMult * 0.86).toFixed(1);
     const cd3 = (ab.cd * cdMult * 0.72).toFixed(1);
-    const slotLbl =
-      Number(slotNum) === 1
+    const activeCd = curLvl >= 3 ? cd3 : curLvl === 2 ? cd2 : cd1;
+    const spec = getAbilityRangeSpec(abId, Math.max(1, nextLvl || curLvl || 1));
+    const rangeVal = spec.castRange || spec.range || spec.radius || 0;
+    const slotLbl = inGame
+      ? nextLvl > 0
+        ? `Слот ${slotNum} · Улучшение до Ур. ${nextLvl}/3`
+        : curLvl > 0
+          ? `Слот ${slotNum} · Уровень ${curLvl}/3`
+          : `Слот ${slotNum} · Не изучено`
+      : Number(slotNum) === 1
         ? "Слот 1 · Стартовая способность"
         : `Слот ${slotNum} · Открывается с уровнем`;
+    const lvlCls = (n) =>
+      nextLvl === n
+        ? "ab-tip-lvl is-next"
+        : curLvl === n
+          ? "ab-tip-lvl is-cur"
+          : "ab-tip-lvl";
+    const footerHint = inGame
+      ? nextLvl > 0
+        ? `<div class="ab-tip-hint">Нажми [+], чтобы улучшить до Ур. ${nextLvl}</div>`
+        : curLvl > 0
+          ? `<div class="ab-tip-hint">Радиус показан на арене · Применение: [${formatKeyCode(keybinds[`ab${Math.max(0, Number(slotNum) - 1)}`])}]</div>`
+          : `<div class="ab-tip-hint">Повысь уровень и нажми [+], чтобы изучить способность</div>`
+      : `<div class="ab-tip-hint">Нажми, чтобы показать 3D-анимацию на подиуме</div>`;
     return `
       <div class="ab-tip-head">
         <svg class="ab-tip-ic" viewBox="0 0 24 24">${ab.svg}</svg>
@@ -29702,15 +35041,16 @@
         </div>
       </div>
       <div class="ab-tip-meta">
-        <span class="ab-tip-chip mana">Мана: <b>${ab.mana}</b></span>
-        <span class="ab-tip-chip cd">КД: <b>${cd1}с</b> <small>(Ур.2: ${cd2}с · Ур.3: ${cd3}с)</small></span>
+        <span class="ab-tip-chip mana">Мана: <b>${manaCost}</b></span>
+        ${rangeVal > 0 ? `<span class="ab-tip-chip range">Радиус: <b>${Math.round(rangeVal)}</b></span>` : ""}
+        <span class="ab-tip-chip cd">КД: <b>${activeCd}с</b> <small>(Ур.1: ${cd1}с · Ур.2: ${cd2}с · Ур.3: ${cd3}с)</small></span>
       </div>
       <div class="ab-tip-lvls">
-        <div class="ab-tip-lvl"><b>Ур. 1:</b> ${escapeTipText(ab.desc(1))}</div>
-        <div class="ab-tip-lvl"><b>Ур. 2:</b> ${escapeTipText(ab.desc(2))}</div>
-        <div class="ab-tip-lvl"><b>Ур. 3:</b> ${escapeTipText(ab.desc(3))}</div>
+        <div class="${lvlCls(1)}"><b>Ур. 1:</b> ${escapeTipText(ab.desc(1))}</div>
+        <div class="${lvlCls(2)}"><b>Ур. 2:</b> ${escapeTipText(ab.desc(2))}</div>
+        <div class="${lvlCls(3)}"><b>Ур. 3:</b> ${escapeTipText(ab.desc(3))}</div>
       </div>
-      <div class="ab-tip-hint">Нажми, чтобы показать 3D-анимацию на подиуме</div>
+      ${footerHint}
     `;
   }
 
@@ -29726,9 +35066,21 @@
     if (roleEl) roleEl.textContent = ch.roleClass || ch.tag;
     if (descEl) descEl.textContent = ch.desc || "";
 
+    const startBtn = document.getElementById("btn-start");
+    const isUnlockedNow = isCharUnlocked(ch.id);
+    if (startBtn) {
+      startBtn.disabled = !isUnlockedNow;
+      if (!isUnlockedNow) {
+        startBtn.textContent = "Герой закрыт";
+      } else {
+        const hasSave = !!loadRunSave("solo");
+        startBtn.textContent = hasSave ? "Новый забег" : "Начать забег";
+      }
+    }
+
     const statsCard = document.getElementById("menu-hero-stats-card");
     if (statsCard) {
-      const unlocked = isCharUnlocked(ch.id);
+      const unlocked = isUnlockedNow;
       const rows = [];
       if (ch.maxHp > 0) {
         rows.push([STAT_SVG.heart, "Здоровье", `${fmtHalf(ch.hp)}/${fmtHalf(ch.maxHp)}`]);
@@ -29782,17 +35134,95 @@
   function syncMenuBodyClass() {
     const inMenu = gameState === STATE.MENU;
     document.body.classList.toggle("in-menu", inMenu);
+    document.body.classList.toggle(
+      "in-tutorial",
+      !inMenu && !!(window.game && window.game.isTutorial),
+    );
     if (inMenu) {
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      document.getElementById("hud-status-bar")?.classList.add("hidden");
+      document.getElementById("hud-party-panel")?.classList.add("hidden");
+      document.getElementById("tutorial-hud")?.classList.add("hidden");
+      document.getElementById("tutorial-complete-screen")?.classList.add("hidden");
+      const sb = document.getElementById("hud-status-bar");
+      const bn = document.getElementById("banner");
+      const sp = document.getElementById("skill-points-pill");
+      if (sb) sb.style.top = "";
+      if (bn) bn.style.top = "";
+      if (sp) sp.style.bottom = "";
     }
   }
 
-  function switchMenuTab(tab) {
-    const valid = ["play", "mp", "trials", "achievements", "settings"];
-    const next = valid.includes(tab) ? tab : "play";
-    if (activeMenuTab === "mp" && next !== "mp" && net.role !== "none") {
-      net.disconnect();
+  function positionLobbyFloatingBadge() {
+    const startEl = document.getElementById("start-screen");
+    const pill = document.getElementById("lobby-floating-pill");
+    if (!startEl || !pill || pill.classList.contains("hidden")) {
+      if (startEl) startEl.style.removeProperty("--lobby-pill-offset");
+      return;
     }
+    const headerEl = startEl.querySelector(".menu-header");
+    const compact =
+      (typeof isMobileLayout === "function" && isMobileLayout()) ||
+      window.innerWidth <= 920 ||
+      window.innerHeight <= 540;
+    const gap = compact ? 4 : 10;
+    const headerBot = headerEl
+      ? Math.round(headerEl.getBoundingClientRect().bottom)
+      : compact
+        ? 40
+        : 78;
+    const topPx = Math.max(gap, headerBot + gap);
+    pill.style.top = `${topPx}px`;
+    const pillH = pill.offsetHeight || (compact ? 28 : 44);
+    startEl.style.setProperty("--lobby-pill-offset", `${pillH + gap + 2}px`);
+  }
+
+  function syncLobbyFloatingBadge() {
+    const startEl = document.getElementById("start-screen");
+    let pill = document.getElementById("lobby-floating-pill");
+    const inMenuLobby =
+      gameState === STATE.MENU && net.role !== "none" && activeMenuTab !== "mp";
+    if (startEl) startEl.classList.toggle("has-lobby-pill", inMenuLobby);
+    if (!inMenuLobby) {
+      if (pill) pill.classList.add("hidden");
+      if (startEl) startEl.style.removeProperty("--lobby-pill-offset");
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement("div");
+      pill.id = "lobby-floating-pill";
+      pill.className = "lobby-floating-pill";
+      startEl?.appendChild(pill);
+    }
+    const cnt = (net.lobbyPlayers || []).length || 1;
+    const codeTxt = net.roomId || "ЛОББИ";
+    const roleTxt = net.role === "host" ? "Хост" : "Гость";
+    pill.classList.remove("hidden");
+    pill.innerHTML =
+      `<span class="lfp-dot"></span>` +
+      `<div class="lfp-info">` +
+        `<span class="lfp-title">Вы в лобби · ${escapeTipText(codeTxt)}</span>` +
+        `<span class="lfp-sub">${roleTxt} · Игроков: ${cnt}/${MAX_PLAYERS}</span>` +
+      `</div>` +
+      `<button type="button" class="btn lfp-return-btn">В лобби</button>` +
+      `<button type="button" class="btn secondary lfp-leave-btn" data-tip="Покинуть лобби">×</button>`;
+    pill.querySelector(".lfp-return-btn")?.addEventListener("click", () => {
+      sfx.coin();
+      switchMenuTab("mp");
+    });
+    pill.querySelector(".lfp-leave-btn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      hideUiTooltip();
+      sfx.coin();
+      net.disconnect();
+    });
+    positionLobbyFloatingBadge();
+    requestAnimationFrame(positionLobbyFloatingBadge);
+  }
+
+  function switchMenuTab(tab) {
+    const valid = ["play", "mp", "trials", "achievements", "guide", "settings"];
+    const next = valid.includes(tab) ? tab : "play";
     activeMenuTab = next;
     const startEl = document.getElementById("start-screen");
     if (startEl) startEl.dataset.activeTab = next;
@@ -29809,19 +35239,26 @@
 
     if (next === "play") {
       buildCharacterSelector();
+      syncRunSaveUI();
       requestAnimationFrame(refreshAllHeroSliders);
     } else if (next === "mp") {
+      syncRunSaveUI();
       requestAnimationFrame(refreshAllHeroSliders);
     } else if (next === "trials") {
       renderTrialsModal();
     } else if (next === "achievements") {
       renderAchievementsModal();
+    } else if (next === "guide") {
+      if (typeof renderGuideTab === "function") renderGuideTab();
     } else if (next === "settings") {
       mountSettingsBody("menu-settings-mount", false);
       syncGameSettingsUI();
       renderControlsModal();
       switchSettingsTab(activeSettingsTab);
     }
+    const activePanel = document.querySelector(`#menu-view-${next} .menu-panel-inner`);
+    if (activePanel) activePanel.scrollTop = 0;
+    syncLobbyFloatingBadge();
   }
 
   // Универсальный контроллер слайдера героев (на ПК: стрелки + свайп/колесо; на телефонах: только свайп)
@@ -29840,24 +35277,74 @@
       return existing;
     }
 
+    const getTrack = () =>
+      vp.querySelector(".hero-slider-track") || vp.firstElementChild;
+
     let pageCount = 1;
+    let activeCols = 4;
+    let activeGap = 14;
+    let activeCardW = 206;
+    let maxOffset = 0;
+    let pageStops = [0];
+    let activePage = 0;
+    let currentX = 0;
+    let targetX = 0;
+    let rafId = null;
+    let lastTs = 0;
 
-    const getStepPx = () =>
-      viewportId === "char-slider-viewport" && window.innerWidth > 920
-        ? Math.max(240, vp.clientWidth + 14)
-        : Math.max(180, vp.clientWidth * 0.86);
+    let dragActive = false;
+    let dragPointerId = null;
+    let dragStartX = 0;
+    let dragStartOffset = 0;
+    let dragLastX = 0;
+    let dragLastTs = 0;
+    let dragVel = 0;
+    let dragMoved = false;
 
-    const refresh = () => {
-      if (viewportId === "char-slider-viewport" && window.innerWidth > 920 && vp.clientWidth > 200) {
-        const innerW = Math.max(120, vp.clientWidth - 8);
-        const cardW = Math.floor((innerW - 14 * 3) / 4);
-        vp.style.setProperty("--hero-card-w", `${cardW}px`);
-      } else {
-        vp.style.removeProperty("--hero-card-w");
+    const getCharSliderMetrics = () => {
+      const compact =
+        (typeof isMobileLayout === "function" && isMobileLayout()) ||
+        window.innerWidth <= 920 ||
+        window.innerHeight <= 540;
+      const gap = compact ? 6 : 14;
+      const innerW = Math.max(120, vp.clientWidth - 8);
+      if (!compact) {
+        return { cols: 4, gap, cardW: Math.floor((innerW - gap * 3) / 4) };
       }
-      const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
-      const canPrev = vp.scrollLeft > 4;
-      const canNext = vp.scrollLeft < maxScroll - 4;
+      // На телефонах строго не больше 6 персонажей на слайде (12 героев = ровно 2 слайда по 6)
+      const cols =
+        innerW >= 460
+          ? 6
+          : Math.max(3, Math.min(6, Math.floor((innerW + gap) / 86)));
+      const cardW = Math.floor((innerW - gap * (cols - 1)) / cols);
+      return { cols, gap, cardW };
+    };
+
+    const applyTransform = () => {
+      const track = getTrack();
+      if (!track) return;
+      vp.scrollLeft = 0;
+      track.style.transform = `translate3d(${(-currentX).toFixed(2)}px, 0, 0)`;
+    };
+
+    const findNearestPage = (xVal) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < pageStops.length; i++) {
+        const d = Math.abs(pageStops[i] - xVal);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+
+    const syncControlsUI = () => {
+      const refX = dragActive ? currentX : targetX;
+      activePage = maxOffset <= 4 ? 0 : findNearestPage(refX);
+      const canPrev = refX > 4;
+      const canNext = refX < maxOffset - 4;
       if (prevBtn) {
         prevBtn.disabled = !canPrev;
         prevBtn.classList.toggle("at-edge", !canPrev);
@@ -29867,15 +35354,6 @@
         nextBtn.classList.toggle("at-edge", !canNext);
       }
       if (dotsEl) {
-        const vw = Math.max(1, vp.clientWidth);
-        pageCount = maxScroll <= 8 ? 1 : Math.max(2, Math.ceil(vp.scrollWidth / vw));
-        const activeIdx =
-          maxScroll <= 8
-            ? 0
-            : Math.min(
-                pageCount - 1,
-                Math.round((vp.scrollLeft / maxScroll) * (pageCount - 1)),
-              );
         if (dotsEl.children.length !== pageCount) {
           dotsEl.innerHTML = "";
           for (let i = 0; i < pageCount; i++) {
@@ -29883,85 +35361,223 @@
             dot.type = "button";
             dot.className = "hero-slider-dot";
             dot.setAttribute("aria-label", `Страница ${i + 1}`);
-            dot.addEventListener("click", () => {
-              const ms = Math.max(0, vp.scrollWidth - vp.clientWidth);
-              const target = pageCount <= 1 ? 0 : (i / (pageCount - 1)) * ms;
-              vp.scrollTo({ left: target, behavior: "smooth" });
-            });
+            dot.addEventListener("click", () => goToPage(i));
             dotsEl.appendChild(dot);
           }
         }
         dotsEl.classList.toggle("hidden", pageCount <= 1);
         Array.from(dotsEl.children).forEach((d, idx) =>
-          d.classList.toggle("active", idx === activeIdx),
+          d.classList.toggle("active", idx === activePage),
         );
       }
     };
 
-    const scrollByDir = (dir) => {
-      vp.scrollBy({ left: dir * getStepPx(), behavior: "smooth" });
+    const startAnim = () => {
+      if (rafId !== null) return;
+      lastTs = performance.now();
+      const step = (ts) => {
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+        lastTs = ts;
+        if (dragActive) {
+          rafId = null;
+          return;
+        }
+        const diff = targetX - currentX;
+        if (Math.abs(diff) <= 0.35) {
+          currentX = targetX;
+          applyTransform();
+          syncControlsUI();
+          rafId = null;
+          return;
+        }
+        // Плавное экспоненциальное смещение (одинаково мягкое на 60/120/144 Гц)
+        const alpha = 1 - Math.exp(-12.5 * dt);
+        currentX += diff * alpha;
+        applyTransform();
+        rafId = requestAnimationFrame(step);
+      };
+      rafId = requestAnimationFrame(step);
+    };
+
+    const goToPage = (idx, instant = false) => {
+      const clampedIdx = clamp(idx, 0, Math.max(0, pageStops.length - 1));
+      activePage = clampedIdx;
+      targetX = clamp(pageStops[clampedIdx] ?? 0, 0, maxOffset);
+      if (instant) {
+        currentX = targetX;
+        applyTransform();
+      } else {
+        startAnim();
+      }
+      syncControlsUI();
+    };
+
+    const refresh = (instant = false) => {
+      const track = getTrack();
+      if (!track) return;
+      let charCols = 0;
+      if (viewportId === "char-slider-viewport" && vp.clientWidth > 160) {
+        const m = getCharSliderMetrics();
+        activeCols = m.cols;
+        activeGap = m.gap;
+        activeCardW = m.cardW;
+        charCols = m.cols;
+        vp.style.setProperty("--hero-card-w", `${m.cardW}px`);
+      } else {
+        vp.style.removeProperty("--hero-card-w");
+      }
+
+      const vw = Math.max(1, vp.clientWidth - 4);
+      const trackW = track.scrollWidth;
+      maxOffset = Math.max(0, Math.round(trackW - vw));
+
+      if (maxOffset <= 4) {
+        pageCount = 1;
+        pageStops = [0];
+      } else if (charCols > 0) {
+        const totalCards = track.querySelectorAll(".char-card").length;
+        pageCount =
+          totalCards <= charCols
+            ? 1
+            : Math.max(2, Math.ceil(totalCards / charCols));
+        const stepPx = charCols * (activeCardW + activeGap);
+        pageStops = [];
+        for (let i = 0; i < pageCount; i++) {
+          pageStops.push(
+            i === pageCount - 1 ? maxOffset : Math.min(maxOffset, Math.round(i * stepPx)),
+          );
+        }
+      } else {
+        pageCount = Math.max(2, Math.ceil(trackW / vw));
+        pageStops = [];
+        for (let i = 0; i < pageCount; i++) {
+          pageStops.push(
+            pageCount <= 1 ? 0 : Math.round((i / (pageCount - 1)) * maxOffset),
+          );
+        }
+      }
+
+      targetX = clamp(pageStops[Math.min(activePage, pageStops.length - 1)] ?? targetX, 0, maxOffset);
+      if (instant || Math.abs(targetX - currentX) < 1) {
+        currentX = targetX;
+        applyTransform();
+      } else {
+        currentX = clamp(currentX, 0, maxOffset);
+        applyTransform();
+        startAnim();
+      }
+      syncControlsUI();
     };
 
     prevBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      scrollByDir(-1);
+      goToPage(activePage - 1);
     });
     nextBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      scrollByDir(1);
+      goToPage(activePage + 1);
     });
 
-    vp.addEventListener("scroll", refresh, { passive: true });
+    // Плавная прокрутка колёсиком мыши или тачпадом с мягким доведением до слайда
+    let wheelSnapTimer = null;
+    let lastWheelPageTs = 0;
     vp.addEventListener(
       "wheel",
       (ev) => {
-        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-          const maxScroll = vp.scrollWidth - vp.clientWidth;
-          if (maxScroll > 4) {
-            ev.preventDefault();
-            vp.scrollLeft += ev.deltaY;
-          }
+        if (maxOffset <= 4) return;
+        const delta =
+          Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+        if (Math.abs(delta) < 2) return;
+        ev.preventDefault();
+        const now = performance.now();
+        if (Math.abs(delta) >= 45 && now - lastWheelPageTs > 220) {
+          lastWheelPageTs = now;
+          goToPage(activePage + (delta > 0 ? 1 : -1));
+          return;
         }
+        targetX = clamp(targetX + delta * 1.15, 0, maxOffset);
+        startAnim();
+        syncControlsUI();
+        if (wheelSnapTimer) clearTimeout(wheelSnapTimer);
+        wheelSnapTimer = setTimeout(() => {
+          goToPage(findNearestPage(targetX));
+        }, 150);
       },
       { passive: false },
     );
 
-    // Плавный свайп мышью на ПК (тач-свайп работает нативно через overflow-x: auto)
-    let dragActive = false;
-    let dragStartX = 0;
-    let dragScrollLeft = 0;
-    let dragMoved = false;
-
+    // Плавный свайп и перетаскивание (едино для мыши и сенсорных экранов)
     vp.addEventListener("pointerdown", (ev) => {
-      if (ev.pointerType === "touch" || ev.button !== 0) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      if (maxOffset <= 4) return;
       dragActive = true;
+      dragPointerId = ev.pointerId;
       dragMoved = false;
       dragStartX = ev.clientX;
-      dragScrollLeft = vp.scrollLeft;
+      dragStartOffset = currentX;
+      dragLastX = ev.clientX;
+      dragLastTs = performance.now();
+      dragVel = 0;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       vp.classList.add("is-dragging");
     });
 
-    window.addEventListener("pointermove", (ev) => {
-      if (!dragActive) return;
-      const dx = ev.clientX - dragStartX;
-      if (Math.abs(dx) > 6) dragMoved = true;
-      if (dragMoved) {
-        vp.scrollLeft = dragScrollLeft - dx;
-      }
-    });
+    const onPointerMove = (ev) => {
+      if (!dragActive || ev.pointerId !== dragPointerId) return;
+      const now = performance.now();
+      const dxTotal = ev.clientX - dragStartX;
+      if (Math.abs(dxTotal) > 8) dragMoved = true;
+      if (!dragMoved) return;
+      const dtMs = Math.max(1, now - dragLastTs);
+      const instVel = (ev.clientX - dragLastX) / dtMs;
+      dragVel = dragVel * 0.55 + instVel * 0.45;
+      dragLastX = ev.clientX;
+      dragLastTs = now;
 
-    window.addEventListener("pointerup", () => {
-      if (!dragActive) return;
+      let nextX = dragStartOffset - dxTotal;
+      // Мягкое резиновое сопротивление на краях слайдера
+      if (nextX < 0) nextX *= 0.28;
+      else if (nextX > maxOffset) nextX = maxOffset + (nextX - maxOffset) * 0.28;
+      currentX = nextX;
+      targetX = clamp(nextX, 0, maxOffset);
+      applyTransform();
+      syncControlsUI();
+    };
+
+    const onPointerEnd = (ev) => {
+      if (!dragActive || ev.pointerId !== dragPointerId) return;
+      const dxTotal = ev.clientX - dragStartX;
       dragActive = false;
+      dragPointerId = null;
       vp.classList.remove("is-dragging");
+
       if (dragMoved) {
         vp.dataset.justDragged = String(performance.now());
+        const startPage = findNearestPage(dragStartOffset);
+        const swipeThreshold = Math.min(90, Math.max(36, vp.clientWidth * 0.14));
+        if (dxTotal < -swipeThreshold || dragVel < -0.32) {
+          goToPage(Math.min(pageCount - 1, startPage + 1));
+        } else if (dxTotal > swipeThreshold || dragVel > 0.32) {
+          goToPage(Math.max(0, startPage - 1));
+        } else {
+          goToPage(findNearestPage(clamp(currentX, 0, maxOffset)));
+        }
+      } else {
+        targetX = clamp(targetX, 0, maxOffset);
+        startAnim();
       }
-    });
+    };
 
-    const ctrl = { refresh };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+
+    const ctrl = { refresh, goToPage };
     heroSliderRegistry.set(viewportId, ctrl);
-    requestAnimationFrame(refresh);
+    requestAnimationFrame(() => refresh(true));
     return ctrl;
   }
 
@@ -29981,6 +35597,9 @@
     if (!isCharUnlocked(selectedCharId) || !CHARACTERS.some((c) => c.id === selectedCharId)) {
       selectedCharId = "alchemist";
     }
+    if (!CHARACTERS.some((c) => c.id === menuPreviewCharId)) {
+      menuPreviewCharId = selectedCharId;
+    }
     const cntEl = document.getElementById("menu-hero-count");
     if (cntEl) {
       const unlockedCnt = CHARACTERS.filter((c) => isCharUnlocked(c.id)).length;
@@ -29993,11 +35612,9 @@
       const card = document.createElement("div");
       card.className =
         "char-card" +
-        (unlocked && ch.id === selectedCharId ? " selected" : "") +
+        (ch.id === menuPreviewCharId ? " selected" : "") +
         (!unlocked ? " locked" : "");
       card.dataset.id = ch.id;
-      card.dataset.tipMode = "hero";
-      card.dataset.heroId = ch.id;
 
       if (!unlocked) {
         const lock = document.createElement("span");
@@ -30030,30 +35647,26 @@
         if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) {
           return;
         }
-        if (!unlocked) {
+        menuPreviewCharId = ch.id;
+        if (unlocked) {
+          selectedCharId = ch.id;
+          sfx.coin();
+        } else {
           sfx.hurt();
-          showUiTooltip(card, true);
-          return;
         }
-        const wasSelected = selectedCharId === ch.id;
-        selectedCharId = ch.id;
         document
           .querySelectorAll(".char-card")
           .forEach((c) =>
             c.classList.toggle(
               "selected",
-              c.dataset.id === selectedCharId,
+              c.dataset.id === menuPreviewCharId,
             ),
           );
-        syncMenuHeroCaption(selectedCharId);
-        sfx.coin();
-        if (isMobileLayout() && wasSelected) {
-          showUiTooltip(card, true);
-        }
+        syncMenuHeroCaption(menuPreviewCharId);
       });
       grid.appendChild(card);
     });
-    syncMenuHeroCaption(selectedCharId);
+    syncMenuHeroCaption(menuPreviewCharId);
     attachHeroSlider(
       "char-slider-viewport",
       "btn-hero-prev",
@@ -30071,8 +35684,6 @@
       btn.type = "button";
       btn.className = "mp-mini-char";
       btn.dataset.id = ch.id;
-      btn.dataset.tipMode = "hero";
-      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
       c.width = 34;
@@ -30188,17 +35799,28 @@
     }
 
     const mobile = isMobileLayout();
-    const cols = window.innerWidth <= 660 ? 2 : 3;
+    const ultraLow = window.innerHeight <= 380;
+    const cols =
+      window.innerWidth <= 460 ? 1 : window.innerWidth <= 760 ? 2 : 3;
     const cs = window.getComputedStyle(listEl);
     const padY =
-      (parseFloat(cs.paddingTop) || 10) + (parseFloat(cs.paddingBottom) || 10);
-    const gap = parseFloat(cs.rowGap || cs.gap) || (mobile ? 8 : 10);
+      (parseFloat(cs.paddingTop) || 8) + (parseFloat(cs.paddingBottom) || 8);
+    const gap =
+      parseFloat(cs.rowGap || cs.gap) || (ultraLow ? 5 : mobile ? 6 : 10);
+    const boxEl = document.querySelector("#items-modal .items-modal-box");
+    const headEl = document.querySelector("#items-modal .items-modal-header");
+    const boxH = boxEl?.clientHeight || window.innerHeight - 16;
+    const usedTop = (headEl?.offsetHeight || 36) + (synBar?.offsetHeight || 26);
     const availH = Math.max(
-      140,
-      (listEl.clientHeight || window.innerHeight - 96) - padY,
+      60,
+      Math.min(listEl.clientHeight || boxH - usedTop, boxH - usedTop) - padY,
     );
-    const cardH = mobile ? 54 : 64;
-    const rows = Math.max(2, Math.floor((availH + gap) / (cardH + gap)));
+    const cardH = ultraLow ? 60 : mobile ? 66 : 80;
+    const minRows = ultraLow ? 1 : 2;
+    const rows = Math.max(
+      minRows,
+      Math.floor((availH + gap) / (cardH + gap)),
+    );
     const perPage = cols * rows;
     const totalPages = Math.max(1, Math.ceil(ownedList.length / perPage));
     itemsModalPage = clamp(itemsModalPage, 0, totalPages - 1);
@@ -30367,9 +35989,8 @@
         const def = ABILITIES_DB[slot.id];
         if (!def) return;
         const lvl = slot.level || 0;
-        const tipDesc = def.desc(Math.max(1, lvl));
         parts.push(
-          `<div class="pause-skill-chip ${lvl === 0 ? "locked" : ""}" data-tip-title="${escapeTipText(def.fullName)} (Ур. ${lvl}/3)" data-tip="${escapeTipText(tipDesc)}" data-tip-tap="1">` +
+          `<div class="pause-skill-chip ${lvl === 0 ? "locked" : ""}" data-tip-mode="ability" data-ability-id="${slot.id}" data-hero-id="${charId}" data-skill-slot="${idx + 1}" data-skill-level="${lvl}" data-in-game-tip="1" data-tip-tap="1">` +
             `<svg class="st-ic" viewBox="0 0 24 24">${def.svg}</svg>` +
             `<span>${escapeTipText(def.name)}</span>` +
             `<b class="pause-skill-lvl">${lvl > 0 ? "Ур." + lvl : "—"}</b>` +
@@ -30443,9 +36064,34 @@
     const pageInfo = document.getElementById("pause-inv-page");
     if (!gridEl) return;
 
-    const veryShort = window.innerHeight <= 450;
+    const narrowPause = window.innerWidth <= 640;
+    const colsP = narrowPause ? 1 : 2;
     const compact = window.innerWidth <= 920 || window.innerHeight <= 580;
-    const perPage = veryShort ? 4 : compact ? 6 : 8;
+    const ultraLow = window.innerHeight <= 380;
+    const csP = window.getComputedStyle(gridEl);
+    const gapP = parseFloat(csP.rowGap || csP.gap) || (compact ? 5 : 8);
+    const cardHP = ultraLow ? 48 : compact ? 52 : 76;
+
+    const parchEl = document.querySelector("#pause-screen .pause-parchment");
+    const topEl = document.querySelector("#pause-screen .pause-inv-top");
+    const headEl = document.querySelector("#pause-screen .pause-inv-items-head");
+    const maxModalH = Math.min(
+      window.innerHeight - 12,
+      parchEl?.clientHeight || window.innerHeight - 12,
+    );
+    const usedAbove =
+      (topEl?.offsetHeight || (compact ? 48 : 74)) +
+      (synBox?.offsetHeight || (compact ? 24 : 34)) +
+      (headEl?.offsetHeight || (compact ? 24 : 32)) +
+      (ultraLow ? 34 : compact ? 44 : 84);
+    const measuredH = Math.max(gridEl.clientHeight || 0, maxModalH - usedAbove);
+    const availHP = Math.max(cardHP, measuredH);
+    const minRows = ultraLow ? 1 : 2;
+    const rowsP = Math.max(
+      minRows,
+      Math.min(4, Math.floor((availHP + gapP) / (cardHP + gapP))),
+    );
+    const perPage = colsP * rowsP;
     const totalPages = Math.max(1, Math.ceil(ownedList.length / perPage));
     pauseInvPage = clamp(pauseInvPage, 0, totalPages - 1);
 
@@ -30536,8 +36182,9 @@
       const sub = document.getElementById("pause-subtitle");
       if (sub) sub.textContent = "Меню гостя — игра у хоста продолжается";
       document.getElementById("btn-pause-restart")?.classList.add("hidden");
-      renderPauseInventory();
+      syncPauseSaveUI(false, true);
       ps.classList.remove("hidden");
+      renderPauseInventory();
       music.setDuck(0.5);
     } else {
       ps.classList.add("hidden");
@@ -30564,8 +36211,10 @@
             : "Подземелье замерло в ожидании...";
       }
       document.getElementById("btn-pause-restart")?.classList.remove("hidden");
-      renderPauseInventory();
+      const savedNow = window.game ? saveRunSnapshot(window.game, "pause") : false;
+      syncPauseSaveUI(savedNow, false);
       document.getElementById("pause-screen").classList.remove("hidden");
+      renderPauseInventory();
       music.setDuck(0.45);
       if (window.game && window.game.netRole === "host") {
         net.sendPause(true, by);
@@ -30598,9 +36247,202 @@
     document.getElementById("victory-screen").classList.add("hidden");
     document.getElementById("skill-points-pill")?.classList.add("hidden");
     document.getElementById("boss-bar-wrap")?.classList.remove("show");
+    document.getElementById("tutorial-hud")?.classList.add("hidden");
+    document.getElementById("tutorial-complete-screen")?.classList.add("hidden");
+    const sb = document.getElementById("hud-status-bar");
+    const bn = document.getElementById("banner");
+    const sp = document.getElementById("skill-points-pill");
+    if (sb) sb.style.top = "";
+    if (bn) bn.style.top = "";
+    if (sp) sp.style.bottom = "";
+  }
+
+  function syncPauseSaveUI(savedNow = false, isGuest = false) {
+    const isTut = !!(window.game && window.game.isTutorial);
+    const exitBtn = document.getElementById("btn-pause-menu");
+    if (exitBtn) {
+      exitBtn.textContent = isTut
+        ? "Пропустить обучение (В меню)"
+        : isGuest
+          ? "Выйти в меню"
+          : "Сохранить и выйти";
+    }
+    const rstBtn = document.getElementById("btn-pause-restart");
+    if (rstBtn) {
+      rstBtn.textContent = isTut ? "Начать обучение сначала" : "Начать заново";
+    }
+    const actionsCol = document.querySelector("#pause-screen .pause-actions-col");
+    if (!actionsCol) return;
+    let badge = document.getElementById("pause-save-badge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "pause-save-badge";
+      badge.className = "pause-save-badge hidden";
+      const btnStack = actionsCol.querySelector(".pause-btn-stack");
+      if (btnStack) actionsCol.insertBefore(badge, btnStack);
+      else actionsCol.appendChild(badge);
+    }
+    if (isGuest) {
+      badge.classList.add("hidden");
+    } else if (savedNow) {
+      const modeLabel =
+        window.game && window.game.netRole === "host"
+          ? "Кооп-забег сохранён"
+          : "Забег сохранён";
+      badge.textContent = `✓ ${modeLabel}`;
+      badge.classList.remove("hidden");
+    }
+  }
+
+  function renderLobbySaveBanner() {
+    const lobbyWrap = document.getElementById("mp-lobby-wrap");
+    if (!lobbyWrap) return;
+    let banner = document.getElementById("mp-lobby-save-banner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "mp-lobby-save-banner";
+      banner.className = "mp-lobby-save-banner hidden";
+      const listEl = document.getElementById("mp-lobby-list");
+      if (listEl && listEl.parentNode) {
+        listEl.parentNode.insertBefore(banner, listEl);
+      } else {
+        lobbyWrap.prepend(banner);
+      }
+    }
+
+    if (net.role === "host") {
+      const coopSave = loadRunSave("coop");
+      if (!coopSave) {
+        banner.classList.add("hidden");
+        return;
+      }
+      banner.classList.remove("hidden");
+      banner.classList.toggle("active", !!net.lobbyUseSave);
+      const sum = formatSaveSummary(coopSave);
+      banner.innerHTML =
+        `<div class="mp-save-info">` +
+          `<div class="mp-save-title">${net.lobbyUseSave ? "Продолжение сохранения" : "Есть сохранённый кооп"}</div>` +
+          `<div class="mp-save-sub">${escapeTipText(sum)}</div>` +
+        `</div>` +
+        `<button type="button" class="btn secondary mp-save-toggle-btn">${net.lobbyUseSave ? "Новый забег" : "Загрузить"}</button>`;
+      banner.querySelector(".mp-save-toggle-btn")?.addEventListener("click", () => {
+        sfx.coin();
+        net.setLobbyUseSave(!net.lobbyUseSave);
+      });
+    } else if (net.role === "client" && net.lobbySaveInfo) {
+      banner.classList.remove("hidden");
+      banner.classList.add("active");
+      banner.innerHTML =
+        `<div class="mp-save-info">` +
+          `<div class="mp-save-title">Хост продолжает сохранённый забег</div>` +
+          `<div class="mp-save-sub">${escapeTipText(net.lobbySaveInfo.summary || "")}</div>` +
+        `</div>`;
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  function syncRunSaveUI() {
+    // 1. Соло-сохранение в футере главного меню
+    const soloSave = loadRunSave("solo");
+    const startBtn = document.getElementById("btn-start");
+    const footer = startBtn ? startBtn.closest(".menu-play-footer") : null;
+    if (footer && startBtn) {
+      let wrap = document.getElementById("solo-continue-wrap");
+      if (!wrap) {
+        wrap = document.createElement("div");
+        wrap.id = "solo-continue-wrap";
+        wrap.className = "solo-continue-wrap hidden";
+
+        const contBtn = document.createElement("button");
+        contBtn.type = "button";
+        contBtn.id = "btn-continue-run";
+        contBtn.className = "btn btn-continue-primary";
+        contBtn.innerHTML =
+          `<span class="cont-main">Продолжить забег</span>` +
+          `<span class="cont-meta" id="btn-continue-meta"></span>`;
+        contBtn.addEventListener("click", continueSoloRun);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.id = "btn-delete-solo-save";
+        delBtn.className = "btn secondary btn-save-del";
+        delBtn.textContent = "×";
+        delBtn.dataset.tipTitle = "Удалить сохранение";
+        delBtn.dataset.tip = "Сбросить сохранённый одиночный забег";
+        delBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          hideUiTooltip();
+          sfx.coin();
+          clearRunSave("solo");
+        });
+
+        wrap.append(contBtn, delBtn);
+        footer.insertBefore(wrap, startBtn);
+      }
+
+      if (soloSave) {
+        const metaEl = document.getElementById("btn-continue-meta");
+        if (metaEl) metaEl.textContent = formatSaveSummary(soloSave);
+        wrap.classList.remove("hidden");
+        startBtn.textContent = "Новый забег";
+        startBtn.classList.add("has-continue");
+      } else {
+        wrap.classList.add("hidden");
+        startBtn.textContent = "Начать забег";
+        startBtn.classList.remove("has-continue");
+      }
+    }
+
+    // 2. Кооп-сохранение в блоке создания комнаты (онлайн)
+    const coopSave = loadRunSave("coop");
+    const hostBox = document.getElementById("mp-host-box");
+    if (hostBox) {
+      let cBox = document.getElementById("mp-coop-save-box");
+      if (!cBox) {
+        cBox = document.createElement("div");
+        cBox.id = "mp-coop-save-box";
+        cBox.className = "mp-coop-save-box hidden";
+        hostBox.appendChild(cBox);
+      }
+      const inLobby = net.role !== "none";
+      if (coopSave && !inLobby) {
+        cBox.classList.remove("hidden");
+        cBox.innerHTML =
+          `<div class="mp-save-info">` +
+            `<div class="mp-save-title">Сохранённый кооп-забег</div>` +
+            `<div class="mp-save-sub">${escapeTipText(formatSaveSummary(coopSave))}</div>` +
+          `</div>` +
+          `<div class="mp-coop-save-actions">` +
+            `<button type="button" id="btn-mp-host-save" class="btn mp-btn-load-coop">Открыть с сохранением</button>` +
+            `<button type="button" id="btn-mp-del-save" class="btn secondary btn-save-del-sm" data-tip-title="Удалить кооп-сохранение" data-tip="Сбросить сохранённый онлайн-забег">×</button>` +
+          `</div>`;
+        cBox.querySelector("#btn-mp-host-save")?.addEventListener("click", () => {
+          ensureAudio(true);
+          sfx.coin();
+          net.hostRoom(true);
+        });
+        cBox.querySelector("#btn-mp-del-save")?.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          hideUiTooltip();
+          sfx.coin();
+          clearRunSave("coop");
+        });
+      } else {
+        cBox.classList.add("hidden");
+      }
+    }
+    renderLobbySaveBanner();
   }
 
   function openMainMenu() {
+    if (
+      window.game &&
+      window.game.netRole !== "client" &&
+      (gameState === STATE.PLAYING || gameState === STATE.PAUSED)
+    ) {
+      saveRunSnapshot(window.game, "exit");
+    }
     net.disconnect();
     gameState = STATE.MENU;
     syncMenuBodyClass();
@@ -30608,23 +36450,61 @@
     document.getElementById("start-screen").classList.remove("hidden");
     syncTrialsMenuBadge();
     syncAchievementsMenuBadge();
+    syncRunSaveUI();
     switchMenuTab("play");
     music.setDuck(1.0);
     music.play("menu");
   }
 
-  function startNewRun() {
+  function startNewRun(forceSkipTutorial = false) {
+    if (!isCharUnlocked(menuPreviewCharId)) {
+      sfx.hurt();
+      const lockedCard = document.querySelector(`.char-card[data-id="${menuPreviewCharId}"]`);
+      if (lockedCard) showUiTooltip(lockedCard, true);
+      return;
+    }
+    selectedCharId = menuPreviewCharId;
+    if (forceSkipTutorial !== true && !tutorialProfile.seen) {
+      startTutorialRun(0, true);
+      return;
+    }
+    if (net.role !== "none") net.disconnect();
     if (document.activeElement) document.activeElement.blur();
     ensureAudio(true);
     hideAllOverlays();
+    clearRunSave("solo");
     music.setDuck(1.0);
     window.game = new Game(selectedCharId);
     gameState = STATE.PLAYING;
     syncMenuBodyClass();
+    saveRunSnapshot(window.game, "start");
     music.play("floor_0");
   }
 
-  function startOnlineGame(role, roster, mySlot = 0) {
+  function continueSoloRun() {
+    const save = loadRunSave("solo");
+    if (!save) {
+      startNewRun();
+      return;
+    }
+    if (net.role !== "none") net.disconnect();
+    if (document.activeElement) document.activeElement.blur();
+    ensureAudio(true);
+    hideAllOverlays();
+    music.setDuck(1.0);
+    selectedCharId = save.charId || selectedCharId;
+    window.game = new Game(selectedCharId, { restoreSave: save });
+    gameState = STATE.PLAYING;
+    syncMenuBodyClass();
+    saveRunSnapshot(window.game, "resume");
+    music.play(
+      window.game.inFinalArena
+        ? "final"
+        : `floor_${window.game.floorIndex % FLOOR_THEMES.length}`,
+    );
+  }
+
+  function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNetState = null) {
     if (document.activeElement) document.activeElement.blur();
     ensureAudio(true);
     hideAllOverlays();
@@ -30632,16 +36512,31 @@
     music.setDuck(1.0);
     const hostEntry = (roster || []).find((r) => r.slot === 0);
     const myEntry = (roster || []).find((r) => r.slot === mySlot);
-    const hostCharId = hostEntry ? hostEntry.charId : selectedCharId;
+    const hostCharId = restoreSave
+      ? restoreSave.charId
+      : hostEntry
+        ? hostEntry.charId
+        : selectedCharId;
     if (myEntry) selectedCharId = myEntry.charId;
     net.initRematch(roster);
     window.game = new Game(hostCharId, {
       netRole: role,
       roster,
       mySlot,
+      restoreSave: role === "host" ? restoreSave : null,
     });
+    if (role === "client" && initialNetState) {
+      window.game.applyNetState(initialNetState);
+    }
     gameState = STATE.PLAYING;
-    music.play("floor_0");
+    if (role === "host") {
+      saveRunSnapshot(window.game, restoreSave ? "coop_resume" : "coop_start");
+    }
+    music.play(
+      window.game.inFinalArena
+        ? "final"
+        : `floor_${window.game.floorIndex % FLOOR_THEMES.length}`,
+    );
   }
 
   document.querySelectorAll(".menu-nav-btn[data-menu-tab]").forEach((btn) => {
@@ -30660,8 +36555,6 @@
       btn.type = "button";
       btn.className = "mp-lobby-char-btn";
       btn.dataset.id = ch.id;
-      btn.dataset.tipMode = "hero";
-      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
       c.width = 34;
@@ -30743,8 +36636,6 @@
       btn.type = "button";
       btn.className = "mp-mini-char";
       btn.dataset.id = ch.id;
-      btn.dataset.tipMode = "hero";
-      btn.dataset.heroId = ch.id;
 
       const c = document.createElement("canvas");
       c.width = 34;
@@ -30855,6 +36746,7 @@
   ["opt-voice-ptt", "mp-voice-ptt"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", (ev) => {
       voice.setPttMode(ev.target.checked);
+      ev.target.blur?.();
     });
   });
 
@@ -30939,8 +36831,10 @@
   document
     .getElementById("btn-pause-restart")
     .addEventListener("click", () => {
-      if (net.role === "host" && net.isConnected()) {
-        net.hostStartGame();
+      if (window.game && window.game.isTutorial) {
+        startTutorialRun(0, false);
+      } else if (net.role === "host" && net.isConnected()) {
+        net.hostStartGame(true);
       } else {
         startNewRun();
       }
@@ -30951,8 +36845,8 @@
   document.getElementById("btn-ng-plus").addEventListener("click", () => {
     if (!window.game) return;
     hideAllOverlays();
-    window.game.loadFloor(window.game.floorIndex + 1);
     gameState = STATE.PLAYING;
+    window.game.loadFloor(window.game.floorIndex + 1);
   });
   document.getElementById("btn-resume").addEventListener("click", () => {
     setGamePaused(false);
@@ -30982,7 +36876,13 @@
     ?.addEventListener("click", openMainMenu);
   document
     .getElementById("btn-pause-menu")
-    .addEventListener("click", openMainMenu);
+    .addEventListener("click", () => {
+      if (window.game && window.game.isTutorial) {
+        skipTutorialRun(true);
+      } else {
+        openMainMenu();
+      }
+    });
   document
     .getElementById("btn-death-menu")
     .addEventListener("click", openMainMenu);
@@ -31065,6 +36965,26 @@
   bindActionButton("btn-ab-slot-0", () => window.game.handleAbilityButtonClick(0));
   bindActionButton("btn-ab-slot-1", () => window.game.handleAbilityButtonClick(1));
   bindActionButton("btn-ab-slot-2", () => window.game.handleAbilityButtonClick(2));
+  [0, 1, 2].forEach((idx) => {
+    const b = document.getElementById(`btn-ab-slot-${idx}`);
+    if (!b) return;
+    const setPrev = () => {
+      if (gameState !== STATE.PLAYING || !window.game) return;
+      const slot = (window.game.getLocalPlayer()?.abilities || [])[idx];
+      if (!slot || !slot.id) return;
+      hoveredAbilityPreview = { abId: slot.id, level: Math.max(1, slot.level || 1) };
+    };
+    const clearPrev = () => {
+      if (hoveredAbilityPreview && hoveredAbilityPreview.abId === b.dataset.abilityId) {
+        hoveredAbilityPreview = null;
+      }
+    };
+    b.addEventListener("pointerenter", setPrev);
+    b.addEventListener("pointerleave", clearPrev);
+    b.addEventListener("touchstart", setPrev, { passive: true });
+    b.addEventListener("touchend", clearPrev, { passive: true });
+    b.addEventListener("touchcancel", clearPrev, { passive: true });
+  });
   bindActionButton("btn-ab-up-0", () => window.game.upgradeAbilitySlot(0));
   bindActionButton("btn-ab-up-1", () => window.game.upgradeAbilitySlot(1));
   bindActionButton("btn-ab-up-2", () => window.game.upgradeAbilitySlot(2));
@@ -31099,15 +37019,32 @@
     }
     if (gameState !== STATE.PLAYING || !window.game) return;
     const room = window.game.currentRoom;
-    if (!room || room.type !== "shop" || !room.rerollMachine) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = (ev.clientX - rect.left) * (CANVAS_W / rect.width);
-    const my = (ev.clientY - rect.top) * (CANVAS_H / rect.height);
+    if (!room) return;
+    const r3d = window.renderer3d;
+    const hitWorldPoint = (wx, wy, wh, screenR) => {
+      if (r3d && typeof r3d.projectTo2D === "function") {
+        const sp = r3d.projectTo2D(wx, wy, wh);
+        return Math.hypot(ev.clientX - sp.x, ev.clientY - sp.y) <= screenR;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const mx = (ev.clientX - rect.left) * (CANVAS_W / rect.width);
+      const my = (ev.clientY - rect.top) * (CANVAS_H / rect.height);
+      return Math.hypot(mx - wx, my - wy) < 38;
+    };
+    if (room.type === "shop" && room.rerollMachine) {
+      if (hitWorldPoint(room.rerollMachine.x, room.rerollMachine.y, 26, 46)) {
+        window.game.tryShopReroll();
+        return;
+      }
+    }
     if (
-      Math.hypot(mx - room.rerollMachine.x, my - room.rerollMachine.y) <
-      34
+      room.altar &&
+      room.altar.kind === "challenge" &&
+      room.altar.state === "ready"
     ) {
-      window.game.tryShopReroll();
+      if (hitWorldPoint(room.altar.x, room.altar.y, 32, 48)) {
+        window.game.tryShopReroll();
+      }
     }
   });
 
@@ -31118,7 +37055,7 @@
   let lastMenuRenderTs = 0;
   let lastFadeActive = false;
   let lastPauseSec = -1;
-  const cachedHudRects = { hudBottom: 42, hudRight: 0, fpsBottom: 0 };
+  const cachedHudRects = { hudBottom: 42, hudRight: 0, fpsBottom: 0, partyBottom: 0, statsBottom: 0 };
   function gameLoop(timestamp) {
     if (gameSettings.maxFps > 0 && lastTime > 0) {
       const minMs = 1000 / gameSettings.maxFps;
@@ -31156,7 +37093,8 @@
       if (rHoldTimer >= R_HOLD_DURATION) {
         rHoldTimer = 0;
         rHoldLocked = true;
-        startNewRun();
+        if (window.game && window.game.isTutorial) startTutorialRun(0, false);
+        else startNewRun();
       }
     } else if (rHoldTimer > 0) {
       rHoldTimer = Math.max(0, rHoldTimer - dt * 2.8);
@@ -31206,8 +37144,9 @@
         const minMenuGap = isMobileLayout() ? 33 : 16;
         if (timestamp - lastMenuRenderTs >= minMenuGap) {
           lastMenuRenderTs = timestamp;
-          window.renderer3d.renderMenuBackdrop(selectedCharId, activeMenuTab);
+          window.renderer3d.renderMenuBackdrop(menuPreviewCharId || selectedCharId, activeMenuTab);
         }
+        // Обучение теперь запускается прямо в живой 3D-игре!
         lastRenderedState = STATE.MENU;
       } else if (
         (gameState === STATE.DEAD || gameState === STATE.VICTORY) &&
@@ -31240,6 +37179,7 @@
 
   function syncMobileLayout() {
     const mobile = isMobileLayout();
+    document.body.classList.toggle("mobile-layout", mobile);
     const hudTop = document.getElementById("hud-top");
     const hudRight = hudTop?.querySelector(".hud-right");
     const hudBottom = document.getElementById("hud-bottom");
@@ -31313,6 +37253,58 @@
     }
   }
 
+  function syncPartyPanelPosition() {
+    const partyEl = document.getElementById("hud-party-panel");
+    if (!partyEl || partyEl.classList.contains("hidden")) {
+      cachedHudRects.partyBottom = 0;
+      return;
+    }
+    const mobile = isMobileLayout();
+    if (mobile) {
+      const topY = Math.max(
+        (cachedHudRects.hudBottom || 42) + 6,
+        cachedHudRects.statsBottom > 0 ? cachedHudRects.statsBottom + 6 : 104,
+      );
+      partyEl.style.top = `${topY}px`;
+      cachedHudRects.partyBottom = 0;
+    } else {
+      const topY = Math.max(84, (cachedHudRects.hudBottom || 74) + 10);
+      partyEl.style.top = `${topY}px`;
+      const pr = partyEl.getBoundingClientRect();
+      cachedHudRects.partyBottom = pr.bottom > 0 ? Math.round(pr.bottom) : 0;
+    }
+  }
+
+  function syncBottomHudOffsets() {
+    const spPill = document.getElementById("skill-points-pill");
+    if (!spPill) return;
+    if (spPill.classList.contains("hidden")) {
+      spPill.style.bottom = "";
+      return;
+    }
+    const mobile = isMobileLayout();
+    const vh = window.innerHeight || 600;
+    let bottomPx = mobile ? 10 : 98;
+
+    const tutEl = document.getElementById("tutorial-hud");
+    if (mobile && tutEl && !tutEl.classList.contains("hidden")) {
+      const tr = tutEl.getBoundingClientRect();
+      if (tr.height > 0) {
+        bottomPx = Math.max(bottomPx, Math.round(vh - tr.top + 8));
+      }
+    }
+
+    const bossEl = document.getElementById("boss-bar-wrap");
+    if (bossEl && bossEl.classList.contains("show")) {
+      const br = bossEl.getBoundingClientRect();
+      if (br.height > 0) {
+        bottomPx = Math.max(bottomPx, Math.round(vh - br.top + 8));
+      }
+    }
+
+    spPill.style.bottom = `${bottomPx}px`;
+  }
+
   function syncFpsPosition() {
     const fpsEl = document.getElementById("fps-counter");
     const mobile = isMobileLayout();
@@ -31349,6 +37341,8 @@
     } else {
       cachedHudRects.fpsBottom = 0;
     }
+    syncPartyPanelPosition();
+    syncBottomHudOffsets();
   }
 
   // ====================================================================
@@ -31413,22 +37407,63 @@
   function positionUiTooltip(targetEl) {
     const tip = document.getElementById("ui-tooltip");
     if (!tip || !targetEl) return;
+
+    // Сбрасываем старые координаты ДО замера, чтобы перенос строк считался при полной ширине без сжатия у края
+    tip.style.left = "0px";
+    tip.style.top = "0px";
+
     const rect = targetEl.getBoundingClientRect();
-    const tw = tip.offsetWidth;
-    const th = tip.offsetHeight;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const pad = 10;
+    const tw = tip.offsetWidth;
+    let th = tip.offsetHeight;
 
-    let left = rect.left + rect.width / 2 - tw / 2;
-    left = clamp(left, pad, Math.max(pad, vw - tw - pad));
+    let left = 0;
+    let top = 0;
 
-    let top = rect.top - th - 8;
-    if (top < pad) {
-      top = rect.bottom + 8;
-    }
-    if (top + th > vh - pad) {
-      top = Math.max(pad, vh - th - pad);
+    const statsCard =
+      targetEl.dataset.tipMode === "ability" && targetEl.closest
+        ? targetEl.closest(".menu-hero-stats-card")
+        : null;
+
+    if (statsCard) {
+      const cardRect = statsCard.getBoundingClientRect();
+      const headerEl = document.querySelector("#start-screen .menu-header");
+      const headerBot = headerEl
+        ? Math.round(headerEl.getBoundingClientRect().bottom) + 8
+        : pad;
+      const topMin = Math.max(pad, headerBot);
+
+      // Ставим описание навыка строго слева от карточки характеристик — не перекрывает кнопки навыков и не прыгает по вертикали
+      if (cardRect.left - tw - 10 >= pad) {
+        left = cardRect.left - tw - 10;
+      } else {
+        left = clamp(
+          cardRect.left + (cardRect.width - tw) / 2,
+          pad,
+          Math.max(pad, vw - tw - pad),
+        );
+      }
+      tip.style.left = `${Math.round(left)}px`;
+      th = tip.offsetHeight;
+      top = clamp(cardRect.top, topMin, Math.max(topMin, vh - th - pad));
+    } else {
+      left = clamp(
+        rect.left + rect.width / 2 - tw / 2,
+        pad,
+        Math.max(pad, vw - tw - pad),
+      );
+      tip.style.left = `${Math.round(left)}px`;
+      th = tip.offsetHeight;
+
+      top = rect.top - th - 8;
+      if (top < pad) {
+        top = rect.bottom + 8;
+      }
+      if (top + th > vh - pad) {
+        top = Math.max(pad, vh - th - pad);
+      }
     }
 
     tip.style.left = `${Math.round(left)}px`;
@@ -31455,10 +37490,29 @@
       const abId = targetEl.dataset.abilityId;
       const heroId = targetEl.dataset.heroId || selectedCharId;
       const slotNum = targetEl.dataset.skillSlot || 1;
+      const inGame = targetEl.dataset.inGameTip === "1";
+      const curLvl = Number(targetEl.dataset.skillLevel || 0);
+      const upgradeTo = Number(targetEl.dataset.upgradeTo || 0);
       if (!ABILITIES_DB[abId]) return;
+      const locP = inGame && window.game ? window.game.getLocalPlayer() : null;
       tip.classList.add("ui-tooltip-wide");
-      tip.innerHTML = buildAbilityDetailHtml(abId, heroId, slotNum);
-      if (window.renderer3d && window.renderer3d.triggerMenuAbilityPreview) {
+      tip.innerHTML = buildAbilityDetailHtml(abId, heroId, slotNum, {
+        inGame,
+        currentLevel: curLvl,
+        upgradeTo,
+        cdMult: locP ? locP.cdMult : undefined,
+        manaMult: locP ? locP.manaCostMult || 1 : 1,
+      });
+      if (inGame && gameState === STATE.PLAYING) {
+        hoveredAbilityPreview = {
+          abId,
+          level: Math.max(1, upgradeTo || curLvl || 1),
+        };
+      } else if (
+        gameState === STATE.MENU &&
+        window.renderer3d &&
+        window.renderer3d.triggerMenuAbilityPreview
+      ) {
         const curPrev = window.renderer3d.menuAbilityPreview;
         if (pinned || !curPrev || curPrev.abId !== abId) {
           window.renderer3d.triggerMenuAbilityPreview(heroId, abId);
@@ -31506,6 +37560,7 @@
     }
     uiTipTarget = null;
     uiTipPinned = false;
+    hoveredAbilityPreview = null;
     if (tip) {
       tip.classList.remove("visible", "ui-tooltip-wide");
       tip.classList.add("hidden");
@@ -31730,6 +37785,8 @@
       .getElementById("ach-panel-endings")
       ?.classList.toggle("hidden", !isEnd);
     renderAchievementsModal();
+    const achPanel = document.querySelector("#menu-view-achievements .menu-panel-inner");
+    if (achPanel) achPanel.scrollTop = 0;
   }
 
   function openAchievementsModal(tab = "feats") {
@@ -31761,14 +37818,29 @@
     syncMobileLayout();
     syncFpsPosition();
     refreshAllHeroSliders();
-    if (isMobileLayout() && activeSettingsTab === "controls") {
+    if (typeof positionLobbyFloatingBadge === "function") {
+      positionLobbyFloatingBadge();
+    }
+    if ((isMobileLayout() || window.innerHeight <= 540) && activeSettingsTab === "controls") {
       switchSettingsTab("general");
+    }
+    if (typeof voice !== "undefined" && voice) {
+      voice.syncSettingsUI();
     }
     if (touchItemsOpen) {
       renderItemsModalPage();
     }
     if (gameState === STATE.PAUSED || clientLocalPauseOpen) {
       renderPauseInventory();
+    }
+    if (gameState === STATE.MENU && activeMenuTab === "guide" && typeof renderGuideSectionBody === "function") {
+      renderGuideSectionBody();
+    }
+    if (gameState === STATE.MENU && activeMenuTab === "mp" && net.role !== "none") {
+      net.renderLobbyUI();
+    }
+    if (window.game && window.game.isTutorial && window.game.syncTutorialOffsets) {
+      requestAnimationFrame(() => window.game.syncTutorialOffsets());
     }
     if (window.renderer3d) {
       window.renderer3d.resize();
@@ -31780,7 +37852,294 @@
     setTimeout(handleViewportChange, 120);
   });
 
+
+  // ====================================================================
+  // ПОЛНОЦЕННОЕ ОБУЧЕНИЕ В 3D-ИГРЕ + ВКЛАДКА «ОБУЧЕНИЕ» И ОНБОРДИНГ НОВИЧКОВ
+  // ====================================================================
+  const TUTORIAL_STAGE_TITLES = [
+    "1. Движение и стрельба",
+    "2. Идеальный перекат",
+    "3. Укрытия и мыши",
+    "4. Навыки и эффекты",
+    "5. Прокачка (+) и Нектар",
+    "6. Бомба и Секретная стена",
+    "7. Артефакты и Синергия",
+  ];
+
+  let tutorialLaunchedFromPlay = false;
+
+  function startTutorialRun(startStep = 0, fromPlayBtn = false) {
+    tutorialLaunchedFromPlay = !!fromPlayBtn;
+    if (net.role !== "none") net.disconnect();
+    if (document.activeElement) document.activeElement.blur();
+    ensureAudio(true);
+    hideAllOverlays();
+    document.body.classList.remove("in-menu");
+    const tutHero = isCharUnlocked(menuPreviewCharId)
+      ? menuPreviewCharId
+      : "alchemist";
+    window.game = new Game(tutHero, { isTutorial: true, tutorialStep: startStep });
+    gameState = STATE.PLAYING;
+    syncMenuBodyClass();
+    music.setDuck(1.0);
+    music.play("floor_0");
+    if (window.game && window.game.syncTutorialHud) {
+      window.game.syncTutorialHud();
+    }
+  }
+
+  function showTutorialSkipToast() {
+    let toast = document.getElementById("tut-skip-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "tut-skip-toast";
+      toast.className = "tut-skip-toast";
+      document.getElementById("start-screen")?.appendChild(toast);
+    }
+    toast.textContent = "Обучение всегда можно пройти заново во вкладке «Обучение»";
+    toast.classList.add("show");
+    const navBtn = document.getElementById("nav-tab-guide");
+    if (navBtn) {
+      navBtn.classList.add("tut-highlight");
+      setTimeout(() => navBtn.classList.remove("tut-highlight"), 4200);
+    }
+    clearTimeout(showTutorialSkipToast._t);
+    showTutorialSkipToast._t = setTimeout(() => {
+      toast.classList.remove("show");
+    }, 4400);
+  }
+
+  function skipTutorialRun(forceToMenu = false) {
+    tutorialProfile.seen = true;
+    saveTutorialState();
+    syncGuideBadge();
+    const goPlay = tutorialLaunchedFromPlay && !forceToMenu;
+    tutorialLaunchedFromPlay = false;
+    if (goPlay) {
+      startNewRun(true);
+      if (window.game) {
+        window.game.showBanner(
+          "ОБУЧЕНИЕ ПРОПУЩЕНО",
+          "Пройти его всегда можно в Главном меню → вкладка «Обучение»",
+          "#f5c451",
+        );
+      }
+    } else {
+      openMainMenu();
+      showTutorialSkipToast();
+    }
+  }
+
+  function completeTutorialRun() {
+    tutorialProfile.seen = true;
+    tutorialProfile.completed = true;
+    saveTutorialState();
+    syncGuideBadge();
+    document.getElementById("tutorial-hud")?.classList.add("hidden");
+    gameState = STATE.PAUSED;
+    sfx.victory();
+    music.setDuck(0.5);
+
+    let modal = document.getElementById("tutorial-complete-screen");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "tutorial-complete-screen";
+      modal.className = "overlay";
+      modal.innerHTML =
+        `<div class="parchment tut-complete-card">` +
+          `<div class="ending-badge">ОБУЧЕНИЕ ПРОЙДЕНО</div>` +
+          `<h2 class="victory-title">Готов к спуску в подземелье!</h2>` +
+          `<p class="subtitle">Ты освоил движение, идеальный перекат, укрытия, иконки эффектов, прокачку навыков, секретные стены и синергии артефактов.</p>` +
+          `<div class="tut-complete-actions">` +
+            `<button type="button" class="btn" id="btn-tut-start-real">Начать первый забег</button>` +
+            `<button type="button" class="btn btn-secondary" id="btn-tut-to-menu">В главное меню</button>` +
+          `</div>` +
+        `</div>`;
+      document.body.appendChild(modal);
+      modal.querySelector("#btn-tut-start-real")?.addEventListener("click", () => {
+        modal.classList.add("hidden");
+        startNewRun(true);
+      });
+      modal.querySelector("#btn-tut-to-menu")?.addEventListener("click", () => {
+        modal.classList.add("hidden");
+        openMainMenu();
+      });
+    }
+    modal.classList.remove("hidden");
+  }
+
+  function syncGuideBadge() {
+    const navBtn = document.getElementById("nav-tab-guide");
+    if (!navBtn) return;
+    const badge = tutorialProfile.completed ? ' <span class="tut-done-dot" title="Пройдено">✓</span>' : "";
+    navBtn.innerHTML = `Обучение${badge}`;
+  }
+
+  let activeGuideSection = "play_tut";
+  let activeGuideEffectCat = "debuffs";
+
+  function switchGuideSection(sec) {
+    activeGuideSection = sec;
+    document.querySelectorAll(".guide-subtab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.gsec === sec);
+    });
+    renderGuideSectionBody();
+  }
+
+  function renderGuideSectionBody() {
+    const body = document.getElementById("guide-content-body");
+    if (!body) return;
+
+    if (activeGuideSection === "play_tut") {
+      const statusTxt = tutorialProfile.completed
+        ? '<span class="tut-status-pill done">Пройдено ✓</span>'
+        : '<span class="tut-status-pill">Рекомендуется новичкам</span>';
+      const stagesHtml = TUTORIAL_STAGE_TITLES.map(
+        (title, idx) =>
+          `<button type="button" class="tut-stage-chip" data-stage-idx="${idx}">${escapeTipText(title)}</button>`,
+      ).join("");
+
+      body.innerHTML =
+        `<div class="tut-launch-hero">` +
+          `<div class="tut-launch-left">` +
+            `<div class="tut-launch-head"><h3>Интерактивное обучение прямо в 3D-игре</h3>${statusTxt}</div>` +
+            `<p>Настоящий учебный этаж подземелья с защитой от гибели: ты сам попробуешь стрельбу, идеальный перекат сквозь снаряд, укрытия против стрелков и летучих мышей, 3D-радиусы и иконки эффектов, прокачку «+», Нектар, подрыв треснувшей стены бомбой и сбор Синергии!</p>` +
+            `<div class="tut-launch-cta">` +
+              `<button type="button" class="btn btn-tut-play-main" id="btn-guide-launch-3d">${tutorialProfile.completed ? "Пройти обучение заново" : "Начать обучение в игре"}</button>` +
+            `</div>` +
+          `</div>` +
+          `<div class="tut-launch-stages">` +
+            `<div class="guide-eff-grp-title">Быстрый запуск любого этапа</div>` +
+            `<div class="tut-stages-grid">${stagesHtml}</div>` +
+          `</div>` +
+        `</div>`;
+
+      document.getElementById("btn-guide-launch-3d")?.addEventListener("click", () => {
+        sfx.coin();
+        startTutorialRun(0, false);
+      });
+      body.querySelectorAll(".tut-stage-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          sfx.coin();
+          startTutorialRun(Number(btn.dataset.stageIdx) || 0, false);
+        });
+      });
+    } else if (activeGuideSection === "effects") {
+      const cats = [
+        { id: "debuffs", label: "Дебаффы", kinds: ["debuff", "curse"] },
+        { id: "buffs", label: "Баффы", kinds: ["buff"] },
+        { id: "champ", label: "Чемпионы", kinds: ["champ"] },
+      ];
+      const allDefs = Object.values(STATUS_EFFECTS_DB);
+      const curCat = cats.find((c) => c.id === activeGuideEffectCat) || cats[0];
+      const catBtns = cats
+        .map((c) => {
+          const cnt = allDefs.filter((d) => c.kinds.includes(d.kind)).length;
+          return `<button type="button" class="guide-eff-cat-btn ${c.id === curCat.id ? "active" : ""}" data-ecat="${c.id}">${c.label} <span>${cnt}</span></button>`;
+        })
+        .join("");
+      const cards = allDefs
+        .filter((d) => curCat.kinds.includes(d.kind))
+        .map(
+          (d) =>
+            `<div class="guide-eff-card" style="--se-col:${d.color}" data-tip-title="${escapeTipText(d.name)}" data-tip="${escapeTipText(d.desc)}" data-tip-tap="1">` +
+              `<div class="gec-icon"><svg class="se-ic" viewBox="0 0 24 24">${d.svg}</svg></div>` +
+              `<div class="gec-meta">` +
+                `<div class="gec-name" style="color:${d.color}">${escapeTipText(d.name)}</div>` +
+                `<div class="gec-desc">${escapeTipText(d.desc)}</div>` +
+              `</div>` +
+            `</div>`,
+        )
+        .join("");
+
+      body.innerHTML =
+        `<div class="guide-eff-catbar">${catBtns}</div>` +
+        `<div class="guide-eff-cards-grid is-${curCat.id}">${cards}</div>`;
+
+      body.querySelectorAll(".guide-eff-cat-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          sfx.coin();
+          activeGuideEffectCat = btn.dataset.ecat || "debuffs";
+          renderGuideSectionBody();
+        });
+      });
+    } else if (activeGuideSection === "world") {
+      body.innerHTML =
+        `<div class="guide-cards-grid">` +
+        `<div class="guide-info-card"><h4>Комнаты этажа</h4><p><b>Сокровищница</b> — бесплатный артефакт. <b>Магазин</b> — товары и автомат реролла <b>[${formatKeyCode(keybinds.reroll)}]</b>. <b>Склеп Элиты</b> — 2 волны за редкую награду. <b>Алтарь</b> — сделка кровью, испытание или Кузница.</p></div>` +
+        `<div class="guide-info-card"><h4>Чемпионы (элитные враги)</h4><p><b>[Алый]</b> — больше HP, ярость и залп при гибели.<br><b>[Быстрый]</b> — рывки, уклонение и частые атаки.<br><b>[Броня]</b> — периодический энергощит и боевой клич союзникам.</p></div>` +
+        `<div class="guide-info-card"><h4>Артефакты, стаки и синергии</h4><p>Часть предметов <b>стакается (×2–×4)</b>. Рисковые предметы дают огромную силу с ценой, а <b>Синергии</b> открывают скрытые комбинации и часто снимают штрафы!</p></div>` +
+        `<div class="guide-info-card"><h4>Боссы, 4 концовки и Печати Тьмы</h4><p>Каждый из 8 этажей имеет <b>уникальный бестиарий</b> и босса. На 8-м этаже открываются 4 портала к разным концовкам. Включай <b>Печати Тьмы</b> в «Испытаниях» для открытия секретных героев.</p></div>` +
+        `</div>`;
+    } else {
+      body.innerHTML =
+        `<div class="guide-cards-grid">` +
+        `<div class="guide-info-card"><h4>Онлайн-кооператив (до 4 игроков)</h4><p>Создай комнату во вкладке <b>Онлайн</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.</p></div>` +
+        `<div class="guide-info-card"><h4>Механика Призрака</h4><p>Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми выстрелами. Как только отряд зачистит комнату или победит босса — Призрак воскресает с 1 сердцем!</p></div>` +
+        `<div class="guide-info-card"><h4>Голосовой чат</h4><p>В лобби и в бою доступен встроенный WebRTC войс-чат. В настройках можно отрегулировать громкость и включить режим <b>Push-to-Talk [${formatKeyCode(keybinds.ptt)}]</b>.</p></div>` +
+        (isMobileLayout()
+          ? `<div class="guide-info-card"><h4>Управление на телефоне</h4><p><b>Левый джойстик</b> — движение, вокруг него: Бомба, Карман и Нектар. <b>Правый джойстик</b> — огонь в 4 стороны, вокруг него: 3 способности и Перекат. Тап по <b>миникарте</b> открывает карту этажа.</p></div>`
+          : `<div class="guide-info-card"><h4>Полезные клавиши</h4><p>Движение: <b>${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}</b> · Стрельба: <b>${formatKeyCode(keybinds.shootUp)}${formatKeyCode(keybinds.shootLeft)}${formatKeyCode(keybinds.shootDown)}${formatKeyCode(keybinds.shootRight)}</b> · Навыки: <b>${formatKeyCode(keybinds.ab0)} ${formatKeyCode(keybinds.ab1)} ${formatKeyCode(keybinds.ab2)}</b> · Нектар: <b>${formatKeyCode(keybinds.estus)}</b> · Бомба: <b>${formatKeyCode(keybinds.bomb)}</b> · Карта: <b>${formatKeyCode(keybinds.map)}</b>.</p></div>`) +
+        `</div>`;
+    }
+  }
+
+  function initGuideTab() {
+    const nav = document.querySelector("#start-screen .menu-nav");
+    const menuBody = document.querySelector("#start-screen .menu-body");
+    if (!nav || !menuBody || document.getElementById("nav-tab-guide")) return;
+
+    const navBtn = document.createElement("button");
+    navBtn.type = "button";
+    navBtn.className = "menu-nav-btn";
+    navBtn.id = "nav-tab-guide";
+    navBtn.dataset.menuTab = "guide";
+    const settingsBtn = document.getElementById("nav-tab-settings");
+    if (settingsBtn && settingsBtn.parentNode === nav) {
+      nav.insertBefore(navBtn, settingsBtn);
+    } else {
+      nav.appendChild(navBtn);
+    }
+    syncGuideBadge();
+    navBtn.addEventListener("click", () => {
+      sfx.coin();
+      switchMenuTab("guide");
+    });
+
+    const sec = document.createElement("section");
+    sec.id = "menu-view-guide";
+    sec.className = "menu-view hidden";
+    sec.innerHTML =
+      `<div class="menu-panel-inner guide-panel-inner">` +
+      `<div class="menu-subhead-row">` +
+      `<div><h2 class="menu-view-title">Обучение</h2><p class="subtitle">Пройди живое обучение в 3D-подземелье или изучи иконки всех эффектов</p></div>` +
+      `<div class="settings-tabs guide-subtabs">` +
+      `<button type="button" class="settings-tab-btn guide-subtab-btn active" data-gsec="play_tut">Пройти в игре</button>` +
+      `<button type="button" class="settings-tab-btn guide-subtab-btn" data-gsec="effects">Все эффекты</button>` +
+      `<button type="button" class="settings-tab-btn guide-subtab-btn" data-gsec="world">Мир и враги</button>` +
+      `<button type="button" class="settings-tab-btn guide-subtab-btn" data-gsec="coop">Кооп</button>` +
+      `</div>` +
+      `</div>` +
+      `<div id="guide-content-body" class="guide-content-body"></div>` +
+      `</div>`;
+    menuBody.appendChild(sec);
+
+    sec.querySelectorAll(".guide-subtab-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        sfx.coin();
+        switchGuideSection(b.dataset.gsec);
+      });
+    });
+  }
+
+  function renderGuideTab() {
+    initGuideTab();
+    syncGuideBadge();
+    renderGuideSectionBody();
+  }
+
   window.onload = function () {
+    initGuideTab();
     buildCharacterSelector();
     updateAbilityKeyLabels();
     syncGameSettingsUI();
@@ -31788,15 +38147,16 @@
     syncTrialsMenuBadge();
     syncAchievementsMenuBadge();
     renderAchievementsModal();
+    syncRunSaveUI();
     initTooltips();
     syncMobileLayout();
     syncFpsPosition();
-    music.play("menu");
-    window.game = new Game(selectedCharId);
     const startEl = document.getElementById("start-screen");
     if (startEl) startEl.dataset.activeTab = "play";
-    syncMenuBodyClass();
     syncMenuHeroCaption(selectedCharId);
+    music.play("menu");
+    window.game = new Game(selectedCharId);
+    syncMenuBodyClass();
     lastTime = performance.now();
     requestAnimationFrame(gameLoop);
   };
