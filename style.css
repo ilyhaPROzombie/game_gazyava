@@ -7846,39 +7846,55 @@ body.in-menu #skill-points-pill {
   }
 
   .menu-play-wrap {
-    gap: 8px;
+    gap: 5px;
   }
 
   #start-screen .char-grid.hero-slider-track {
-    gap: 8px !important;
+    gap: 6px !important;
   }
 
   #start-screen .char-card {
-    flex: 0 0 124px !important;
-    width: 124px !important;
-    padding: 10px 6px 9px !important;
-    border-radius: 11px !important;
-    gap: 4px !important;
+    flex: 0 0 86px !important;
+    width: 86px !important;
+    padding: 5px 4px 5px !important;
+    border-radius: 9px !important;
+    gap: 2px !important;
   }
 
   #start-screen .char-portrait {
-    width: 44px !important;
-    height: 44px !important;
+    width: 30px !important;
+    height: 30px !important;
   }
 
   #start-screen .char-name {
-    font-size: 0.8rem !important;
+    font-size: 0.67rem !important;
+    line-height: 1.1;
   }
 
   #start-screen .char-tag {
-    font-size: 0.6rem !important;
-    padding: 1.5px 6px !important;
+    font-size: 0.51rem !important;
+    padding: 1px 5px !important;
+  }
+
+  .hero-slider-dots {
+    gap: 4px;
+    margin-top: 0;
+  }
+
+  .hero-slider-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .hero-slider-dot.active {
+    width: 14px;
   }
 
   .btn-start-primary {
-    min-width: 175px !important;
-    padding: 8px 24px !important;
-    font-size: 0.82rem !important;
+    min-width: 154px !important;
+    padding: 6px 20px !important;
+    font-size: 0.76rem !important;
+    border-radius: 9px !important;
   }
 
   .menu-panel-inner {
@@ -8388,11 +8404,103 @@ body.in-menu #skill-points-pill {
   gap: 5px;
   padding: 4px 8px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  font-family: inherit;
   font-size: 0.72rem;
   font-weight: 600;
   color: #eef0f4;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.mh-skill-pill:hover,
+.mh-skill-pill.tip-active {
+  background: rgba(245, 196, 81, 0.18);
+  border-color: rgba(245, 196, 81, 0.6);
+  color: #fff6db;
+}
+
+.mh-skill-pill:active {
+  transform: scale(0.96);
+}
+
+.ab-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ab-tip-ic {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.5));
+}
+
+.ab-tip-head .ui-tip-title {
+  margin-bottom: 1px;
+}
+
+.ab-tip-slot {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.ab-tip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.ab-tip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  font-size: 0.69rem;
+  color: #d1d5db;
+}
+
+.ab-tip-chip small {
+  color: #9ca3af;
+  font-size: 0.63rem;
+}
+
+.ab-tip-chip.mana b {
+  color: #60a5fa;
+}
+
+.ab-tip-chip.cd b {
+  color: #ffd166;
+}
+
+.ab-tip-lvls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.72rem;
+  line-height: 1.32;
+  color: #d8dee9;
+}
+
+.ab-tip-lvl b {
+  color: #f5c451;
+}
+
+.ab-tip-hint {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.64rem;
+  color: #9ca3af;
 }
 
 /* Ровно 4 карточки героя на слайд на ПК (без 5-й обрезанной карточки) */
@@ -8429,8 +8537,160 @@ body.in-menu #skill-points-pill {
   }
 }
 
+/* Возвращаем компактную панель «Характеристики» на телефонах и небольших экранах */
 @media (max-width: 1040px), (max-height: 580px) {
   .menu-hero-stats-card {
-    display: none !important;
+    display: flex !important;
+    width: clamp(202px, 34vw, 254px);
+    padding: 7px 10px;
+    gap: 5px;
+    border-radius: 10px;
+    top: 50%;
+    background: rgba(14, 16, 23, 0.88);
+  }
+
+  .mh-card-head {
+    padding-bottom: 3px;
+  }
+
+  .mh-card-title {
+    font-size: 0.72rem;
+  }
+
+  .mh-card-tag {
+    font-size: 0.6rem;
+  }
+
+  .mh-card-lock {
+    font-size: 0.6rem;
+  }
+
+  .mh-stats-grid {
+    gap: 2px 7px;
+  }
+
+  .mh-stat-cell {
+    font-size: 0.65rem;
+    gap: 4px;
+  }
+
+  .mh-stat-cell .st-ic {
+    width: 11px;
+    height: 11px;
+  }
+
+  .mh-stat-lbl {
+    font-size: 0.59rem;
+  }
+
+  .mh-traits-row {
+    gap: 2px 6px;
+    padding-top: 3px;
+  }
+
+  .mh-traits-row .hero-trait {
+    font-size: 0.58rem;
+  }
+
+  .mh-skills-row {
+    gap: 3px;
+  }
+
+  .mh-skill-pill {
+    padding: 2.5px 5.5px;
+    font-size: 0.59rem;
+    gap: 3px;
+    border-radius: 5px;
+  }
+
+  .mh-skill-pill .st-ic {
+    width: 10px;
+    height: 10px;
+  }
+
+  .menu-hero-caption {
+    margin-right: clamp(208px, 35vw, 262px);
+  }
+}
+
+@media (max-height: 430px) {
+  .menu-hero-stats-card {
+    width: clamp(192px, 33vw, 238px);
+    padding: 5px 8px;
+    gap: 3px;
+  }
+
+  .mh-card-head {
+    padding-bottom: 2px;
+  }
+
+  .mh-card-title {
+    font-size: 0.66rem;
+  }
+
+  .mh-card-tag {
+    font-size: 0.55rem;
+  }
+
+  .mh-stats-grid {
+    gap: 1.5px 6px;
+  }
+
+  .mh-stat-cell {
+    font-size: 0.6rem;
+    gap: 3px;
+  }
+
+  .mh-stat-lbl {
+    font-size: 0.54rem;
+  }
+
+  .mh-traits-row {
+    padding-top: 2px;
+    gap: 1px 5px;
+  }
+
+  .mh-traits-row .hero-trait {
+    font-size: 0.53rem;
+  }
+
+  .mh-skill-pill {
+    padding: 2px 5px;
+    font-size: 0.55rem;
+  }
+
+  #start-screen .char-card {
+    flex: 0 0 78px !important;
+    width: 78px !important;
+    padding: 4px 3px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 26px !important;
+    height: 26px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.62rem !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.48rem !important;
+  }
+
+  .btn-start-primary {
+    padding: 5px 18px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .ui-tooltip {
+    padding: 7px 10px;
+    font-size: 0.7rem;
+    max-width: min(84vw, 310px);
+  }
+
+  .ab-tip-lvls {
+    font-size: 0.65rem;
+    gap: 2.5px;
   }
 }
