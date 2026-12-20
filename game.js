@@ -259,14 +259,60 @@
   document.addEventListener("contextmenu", (e) => e.preventDefault());
   document.addEventListener("dragstart", (e) => e.preventDefault());
 
-  // Настройки производительности, звука и музыки
+  // Настройки производительности, графики, камеры, звука и музыки
+  const GFX_PRESETS = {
+    low: {
+      gfxShadows: false,
+      gfxShadowRes: 512,
+      gfxPostFx: false,
+      gfxFog: false,
+      gfxScale: 70,
+      gfxParticles: 35,
+    },
+    medium: {
+      gfxShadows: true,
+      gfxShadowRes: 512,
+      gfxPostFx: true,
+      gfxFog: false,
+      gfxScale: 85,
+      gfxParticles: 70,
+    },
+    high: {
+      gfxShadows: true,
+      gfxShadowRes: 1024,
+      gfxPostFx: true,
+      gfxFog: true,
+      gfxScale: 100,
+      gfxParticles: 100,
+    },
+  };
+
   const DEFAULT_GAME_SETTINGS = {
     maxFps: 0,
     showFps: false,
     sfxVolume: 75,
     musicVolume: 55,
     musicEnabled: true,
+    screenShake: true,
+    gfxPreset: "high",
+    ...GFX_PRESETS.high,
   };
+
+  function detectGfxPreset(s) {
+    for (const [name, cfg] of Object.entries(GFX_PRESETS)) {
+      if (
+        !!s.gfxShadows === cfg.gfxShadows &&
+        (!cfg.gfxShadows || s.gfxShadowRes === cfg.gfxShadowRes) &&
+        !!s.gfxPostFx === cfg.gfxPostFx &&
+        !!s.gfxFog === cfg.gfxFog &&
+        s.gfxScale === cfg.gfxScale &&
+        s.gfxParticles === cfg.gfxParticles
+      ) {
+        return name;
+      }
+    }
+    return "custom";
+  }
 
   function loadGameSettings() {
     try {
@@ -281,13 +327,28 @@
       const musVol = Number.isFinite(Number(raw.musicVolume))
         ? clamp(Math.round(Number(raw.musicVolume)), 0, 100)
         : 55;
-      return {
+      const scaleVal = Number(raw.gfxScale);
+      const gfxScale = [70, 85, 100].includes(scaleVal) ? scaleVal : 100;
+      const partVal = Number(raw.gfxParticles);
+      const gfxParticles = [35, 70, 100].includes(partVal) ? partVal : 100;
+      const shResVal = Number(raw.gfxShadowRes);
+      const gfxShadowRes = shResVal === 512 ? 512 : 1024;
+      const loaded = {
         maxFps,
         showFps: !!raw.showFps,
         sfxVolume: sfxVol,
         musicVolume: musVol,
         musicEnabled: raw.musicEnabled !== undefined ? !!raw.musicEnabled : true,
+        screenShake: raw.screenShake !== undefined ? !!raw.screenShake : true,
+        gfxShadows: raw.gfxShadows !== undefined ? !!raw.gfxShadows : true,
+        gfxShadowRes,
+        gfxPostFx: raw.gfxPostFx !== undefined ? !!raw.gfxPostFx : true,
+        gfxFog: raw.gfxFog !== undefined ? !!raw.gfxFog : true,
+        gfxScale,
+        gfxParticles,
       };
+      loaded.gfxPreset = detectGfxPreset(loaded);
+      return loaded;
     } catch (e) {
       return { ...DEFAULT_GAME_SETTINGS };
     }
@@ -432,6 +493,76 @@
       phase += (2 * Math.PI * f) / sr;
       const env = Math.min(1, t / 0.003) * Math.exp(-u * 4.4);
       out[idx] += Math.sin(phase) * amp * env;
+    }
+  }
+
+  // Тёплый бронзовый колокол (гармоничные парциалы без резкого металлического визга)
+  function _addBellTone(out, sr, startSec, freq, durSec, amp) {
+    const startIdx = Math.floor(startSec * sr);
+    const len = Math.floor(durSec * sr);
+    const partials = [
+      [0.5, 0.36, 1.15],
+      [1.0, 1.0, 1.0],
+      [1.2, 0.42, 0.68],
+      [1.5, 0.34, 0.56],
+      [2.0, 0.22, 0.36],
+      [2.5, 0.09, 0.22],
+    ];
+    const decBase = Math.max(0.08, durSec * 0.42);
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= out.length) break;
+      const t = i / sr;
+      const atk = Math.min(1, t / 0.0045);
+      const tail = Math.min(1, (len - i) / (sr * 0.04));
+      let s = 0;
+      for (let p = 0; p < partials.length; p++) {
+        const [mult, weight, dMul] = partials[p];
+        const f = freq * mult;
+        if (f > sr * 0.36) continue;
+        s += Math.sin(2 * Math.PI * f * t) * weight * Math.exp(-t / (decBase * dMul));
+      }
+      out[idx] += s * amp * atk * tail;
+    }
+  }
+
+  // Деликатная россыпь осколков стекла / хрусталя / льда (мягкий верх, не режет уши)
+  function _addGlassShards(out, sr, startSec, count, spreadSec, baseFreq, amp, rnd = Math.random) {
+    for (let k = 0; k < count; k++) {
+      const st = startSec + rnd() * spreadSec;
+      const f = clamp(baseFreq * (0.72 + rnd() * 0.78), 650, 3000);
+      const dur = 0.036 + rnd() * 0.064;
+      const a = amp * (0.55 + rnd() * 0.45);
+      _addWarmNote(out, sr, st, f, dur, a, "celesta", rnd);
+    }
+  }
+
+  // Плавный гармонический свип (перемотка, телепорты, воронка, ртуть, магнит, лучи)
+  function _addSweepTone(out, sr, startSec, durSec, fStart, fEnd, amp, atkSec = 0.015, decPow = 1.4) {
+    const startIdx = Math.floor(startSec * sr);
+    const len = Math.floor(durSec * sr);
+    let ph1 = 0, ph2 = 0;
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= out.length) break;
+      const u = i / Math.max(1, len);
+      const t = i / sr;
+      const f = fStart * Math.pow(Math.max(0.05, fEnd / Math.max(25, fStart)), u);
+      ph1 += (2 * Math.PI * f) / sr;
+      ph2 += (2 * Math.PI * f * 2) / sr;
+      const atk = Math.min(1, t / Math.max(0.003, atkSec));
+      const rel = Math.pow(Math.max(0, 1 - u), decPow);
+      const s = Math.sin(ph1) + Math.sin(ph2) * 0.15 * (1 - u);
+      out[idx] += s * amp * atk * rel;
+    }
+  }
+
+  // Мягкие лопающиеся пузырьки (кислота, споры, кровавый зов)
+  function _addFizzBubbles(out, sr, startSec, durSec, count, fMin, fMax, amp, rnd = Math.random) {
+    for (let k = 0; k < count; k++) {
+      const st = startSec + rnd() * Math.max(0.04, durSec - 0.05);
+      const f0 = fMin + rnd() * (fMax - fMin);
+      _addSweepTone(out, sr, st, 0.028 + rnd() * 0.024, f0, f0 * 1.42, amp, 0.004, 1.7);
     }
   }
 
@@ -811,6 +942,15 @@
     doorOpen: () => _playSample("doorOpen", 0.3, 0.04, 0.1, 85),
     death: () => _playSample("death", 0.4, 0.01, 0.26, 250),
     victory: () => _playSample("victory", 0.38, 0.01, 0.28, 250),
+    ability(abId, volMul = 1.0, isPreview = false) {
+      _playAbilitySample(abId, volMul, isPreview);
+    },
+    boss(bossRef, ev = "attack") {
+      _playBossSample(bossRef, ev);
+    },
+    mobAbility(kind, pitch = 1.0) {
+      _playMobAbilitySample(kind, pitch);
+    },
     enemy(kind, ev = "attack") {
       const prof = ENEMY_SOUND_PROFILE[kind] || ENEMY_SOUND_PROFILE.gaper;
       if (ev === "death") {
@@ -846,6 +986,859 @@
       }
     },
   };
+
+  // Ленивый кеш тематических звуков для всех 36 способностей героев (мягкая палитра игры, не громкие)
+  const abilityAudioCache = new Map();
+  let activePreviewVoice = null;
+
+  const ABILITY_SFX_META = {
+    acid_flask: { gain: 0.27, delay: 0.09, jitter: 0.04 },
+    mercury_dash: { gain: 0.25, delay: 0.1, jitter: 0.05 },
+    philosopher_transmute: { gain: 0.26, delay: 0.18, jitter: 0.02 },
+    bell_aegis: { gain: 0.28, delay: 0.2, jitter: 0.015 },
+    iron_toll: { gain: 0.3, delay: 0.22, jitter: 0.015 },
+    bastion_oath: { gain: 0.28, delay: 0.08, jitter: 0.04 },
+    time_snare: { gain: 0.26, delay: 0.18, jitter: 0.015 },
+    pendulum_ray: { gain: 0.26, delay: 0.16, jitter: 0.02 },
+    clock_rewind: { gain: 0.26, delay: 0.12, jitter: 0.02 },
+    molten_lance: { gain: 0.26, delay: 0.1, jitter: 0.04 },
+    cinder_ring: { gain: 0.28, delay: 0.1, jitter: 0.04 },
+    kiln_overdrive: { gain: 0.28, delay: 0.14, jitter: 0.02 },
+    briar_volley: { gain: 0.25, delay: 0.06, jitter: 0.05 },
+    spore_bloom: { gain: 0.27, delay: 0.1, jitter: 0.04 },
+    root_carapace: { gain: 0.26, delay: 0.14, jitter: 0.03 },
+    prism_blink: { gain: 0.25, delay: 0.14, jitter: 0.03 },
+    shard_fan: { gain: 0.25, delay: 0.1, jitter: 0.04 },
+    refraction: { gain: 0.25, delay: 0.18, jitter: 0.02 },
+    arc_pylon: { gain: 0.27, delay: 0.1, jitter: 0.04 },
+    magnetic_pulse: { gain: 0.27, delay: 0.12, jitter: 0.03 },
+    overcharge_coil: { gain: 0.26, delay: 0.12, jitter: 0.03 },
+    gravity_well: { gain: 0.28, delay: 0.16, jitter: 0.02 },
+    comet_rain: { gain: 0.27, delay: 0.16, jitter: 0.03 },
+    eclipse_nova: { gain: 0.27, delay: 0.2, jitter: 0.02 },
+    glacier_lance: { gain: 0.26, delay: 0.12, jitter: 0.04 },
+    blizzard_ward: { gain: 0.26, delay: 0.16, jitter: 0.03 },
+    permafrost_fall: { gain: 0.28, delay: 0.12, jitter: 0.03 },
+    crimson_scythe: { gain: 0.26, delay: 0.08, jitter: 0.05 },
+    sanguine_call: { gain: 0.27, delay: 0.14, jitter: 0.02 },
+    bat_swarm: { gain: 0.24, delay: 0.08, jitter: 0.04 },
+    seismic_slam: { gain: 0.29, delay: 0.1, jitter: 0.03 },
+    rune_bastion: { gain: 0.27, delay: 0.16, jitter: 0.02 },
+    titan_shell: { gain: 0.28, delay: 0.16, jitter: 0.02 },
+    void_rift: { gain: 0.27, delay: 0.18, jitter: 0.02 },
+    null_step: { gain: 0.25, delay: 0.14, jitter: 0.03 },
+    oblivion_ray: { gain: 0.28, delay: 0.16, jitter: 0.02 },
+  };
+
+  function _getAbilityBuffer(ac, abId) {
+    if (abilityAudioCache.has(abId)) return abilityAudioCache.get(abId);
+    let seed = 4109;
+    for (let i = 0; i < abId.length; i++) {
+      seed = (Math.imul(seed, 31) + abId.charCodeAt(i)) >>> 0;
+    }
+    const rnd = _seedRand(seed);
+    let buf = null;
+
+    switch (abId) {
+      // --- 1. СОЛЬВЕР (АЛХИМИК) ---
+      case "acid_flask":
+        // Бросок -> разбитие стеклянной склянки -> шипение и пузырьки кислоты
+        buf = _bakeBuf(ac, 0.62, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.08, 320, 1250, 0.22, 0.012, rnd);
+          _addBodyThump(d, sr, 0.065, 0.045, 290, 120, 0.28);
+          _addGlassShards(d, sr, 0.062, 8, 0.095, 1650, 0.16, rnd);
+          _addSoftNoise(d, sr, 0.075, 0.48, 650, 2150, 0.34, 0.016, rnd);
+          _addFizzBubbles(d, sr, 0.1, 0.44, 7, 290, 620, 0.11, rnd);
+        });
+        break;
+      case "mercury_dash":
+        // Жидкий ртутный рывок вверх + перелив капель
+        buf = _bakeBuf(ac, 0.36, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.2, 260, 1300, 0.26, 0.018, rnd);
+          _addSweepTone(d, sr, 0.01, 0.24, 240, 640, 0.26, 0.016, 1.5);
+          _addWarmNote(d, sr, 0.06, 587.33, 0.14, 0.14, "glass", rnd);
+          _addWarmNote(d, sr, 0.12, 783.99, 0.16, 0.14, "celesta", rnd);
+          _addWarmNote(d, sr, 0.18, 880.0, 0.15, 0.12, "celesta", rnd);
+        });
+        break;
+      case "philosopher_transmute":
+        // Резонанс колбы-алембика и перелив золотых монет
+        buf = _bakeBuf(ac, 0.64, (d, sr) => {
+          _addWarmNote(d, sr, 0.0, 293.66, 0.44, 0.24, "glass", rnd);
+          _addWarmNote(d, sr, 0.02, 440.0, 0.42, 0.18, "glass", rnd);
+          _addWarmNote(d, sr, 0.08, 587.33, 0.18, 0.22, "marimba", rnd);
+          _addWarmNote(d, sr, 0.15, 739.99, 0.2, 0.22, "celesta", rnd);
+          _addWarmNote(d, sr, 0.22, 880.0, 0.24, 0.24, "celesta", rnd);
+          _addWarmNote(d, sr, 0.3, 1174.66, 0.3, 0.2, "celesta", rnd);
+        });
+        break;
+
+      // --- 2. БАСТИОН (СТРАЖ КОЛОКОЛА) ---
+      case "bell_aegis":
+        // Тёплый соборный бронзовый колокол Набата + резонансный купол
+        buf = _bakeBuf(ac, 0.92, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.09, 130, 62, 0.26);
+          _addBellTone(d, sr, 0.004, 220.0, 0.86, 0.44);
+          _addWarmNote(d, sr, 0.02, 329.63, 0.72, 0.16, "glass", rnd);
+          _addWarmNote(d, sr, 0.06, 440.0, 0.58, 0.12, "glass", rnd);
+        });
+        break;
+      case "iron_toll":
+        // Глубокий погребальный удар колокола + тяжёлая звуковая волна
+        buf = _bakeBuf(ac, 1.05, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.26, 98, 42, 0.42);
+          _addBellTone(d, sr, 0.006, 146.83, 0.98, 0.48);
+          _addBellTone(d, sr, 0.02, 220.0, 0.64, 0.16);
+          _addSoftNoise(d, sr, 0.01, 0.42, 70, 520, 0.26, 0.015, rnd);
+        });
+        break;
+      case "bastion_oath":
+        // Удар щитом твердыни и запуск каменных валунов
+        buf = _bakeBuf(ac, 0.48, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.14, 135, 48, 0.42);
+          _addSoftNoise(d, sr, 0.0, 0.26, 65, 580, 0.34, 0.006, rnd);
+          _addBodyThump(d, sr, 0.09, 0.11, 120, 52, 0.28);
+          _addWarmNote(d, sr, 0.04, 196.0, 0.16, 0.2, "marimba", rnd);
+          _addWarmNote(d, sr, 0.14, 164.81, 0.18, 0.18, "marimba", rnd);
+          _addWarmNote(d, sr, 0.23, 146.83, 0.2, 0.16, "marimba", rnd);
+        });
+        break;
+
+      // --- 3. ХРОНАР (ЧАСОВЩИК) ---
+      case "time_snare":
+        // Замедляющееся тик-так часов и хрустальная остановка времени
+        buf = _bakeBuf(ac, 0.82, (d, sr) => {
+          _addWarmNote(d, sr, 0.0, 1046.5, 0.045, 0.24, "celesta", rnd);
+          _addWarmNote(d, sr, 0.1, 783.99, 0.055, 0.24, "marimba", rnd);
+          _addWarmNote(d, sr, 0.25, 587.33, 0.08, 0.22, "marimba", rnd);
+          _addSweepTone(d, sr, 0.12, 0.62, 523.25, 196.0, 0.24, 0.04, 1.3);
+          _addWarmNote(d, sr, 0.22, 293.66, 0.56, 0.22, "glass", rnd);
+          _addWarmNote(d, sr, 0.25, 440.0, 0.52, 0.16, "glass", rnd);
+        });
+        break;
+      case "pendulum_ray":
+        // Бой золотого маятника + сфокусированный луч
+        buf = _bakeBuf(ac, 0.58, (d, sr) => {
+          _addBellTone(d, sr, 0.0, 440.0, 0.34, 0.28);
+          _addSweepTone(d, sr, 0.04, 0.44, 587.33, 293.66, 0.26, 0.02, 1.4);
+          _addSoftNoise(d, sr, 0.03, 0.38, 280, 1450, 0.24, 0.02, rnd);
+        });
+        break;
+      case "clock_rewind":
+        // Ускоренное обратное тиканье + плавный реверс-свип назад во времени
+        buf = _bakeBuf(ac, 0.52, (d, sr) => {
+          const times = [0.0, 0.075, 0.135, 0.185, 0.225, 0.26];
+          const freqs = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+          for (let k = 0; k < times.length; k++) {
+            _addWarmNote(d, sr, times[k], freqs[k], 0.045, 0.2, "celesta", rnd);
+          }
+          _addSweepTone(d, sr, 0.02, 0.34, 190, 680, 0.26, 0.08, 1.2);
+          _addSoftNoise(d, sr, 0.18, 0.24, 340, 1550, 0.22, 0.03, rnd);
+        });
+        break;
+
+      // --- 4. ПИРИЯ (СТЕКЛОДУВ ПЕПЛА) ---
+      case "molten_lance":
+        // Вспышка факела + поющее копьё расплавленного стекла
+        buf = _bakeBuf(ac, 0.44, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.3, 180, 1250, 0.34, 0.012, rnd);
+          _addSweepTone(d, sr, 0.01, 0.28, 720, 340, 0.24, 0.01, 1.5);
+          _addWarmNote(d, sr, 0.015, 587.33, 0.26, 0.18, "glass", rnd);
+        });
+        break;
+      case "cinder_ring":
+        // Вспышка горна + кольцевой разлёт горячих стеклянных осколков
+        buf = _bakeBuf(ac, 0.54, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.18, 130, 52, 0.36);
+          _addSoftNoise(d, sr, 0.0, 0.38, 220, 1350, 0.34, 0.01, rnd);
+          _addGlassShards(d, sr, 0.035, 7, 0.16, 1350, 0.16, rnd);
+        });
+        break;
+      case "kiln_overdrive":
+        // Гул раскалённого горнила + шипение закалки стекла и тёплый аккорд жара
+        buf = _bakeBuf(ac, 0.72, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.36, 92, 58, 0.32);
+          _addSoftNoise(d, sr, 0.0, 0.52, 160, 1050, 0.3, 0.035, rnd);
+          _addSoftNoise(d, sr, 0.14, 0.44, 780, 2150, 0.24, 0.025, rnd);
+          _addWarmNote(d, sr, 0.05, 293.66, 0.58, 0.22, "glass", rnd);
+          _addWarmNote(d, sr, 0.09, 440.0, 0.54, 0.18, "glass", rnd);
+        });
+        break;
+
+      // --- 5. ВЕРЕСК (ТКАЧ ТЕРНИЙ) ---
+      case "briar_volley":
+        // Веер из 5 колючих деревянных щелчков шипов + шелест
+        buf = _bakeBuf(ac, 0.34, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.24, 380, 1650, 0.24, 0.01, rnd);
+          const notes = [349.23, 392.0, 440.0, 523.25, 440.0];
+          for (let k = 0; k < notes.length; k++) {
+            _addWarmNote(d, sr, k * 0.032, notes[k], 0.075, 0.22, "marimba", rnd);
+          }
+        });
+        break;
+      case "spore_bloom":
+        // Мягкий хлопок бутона + пушистое облако спор + пузырьки яда
+        buf = _bakeBuf(ac, 0.56, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.11, 200, 92, 0.34);
+          _addSoftNoise(d, sr, 0.03, 0.44, 240, 1180, 0.34, 0.02, rnd);
+          _addFizzBubbles(d, sr, 0.06, 0.42, 6, 300, 580, 0.12, rnd);
+          _addWarmNote(d, sr, 0.02, 261.63, 0.26, 0.14, "marimba", rnd);
+        });
+        break;
+      case "root_carapace":
+        // Смыкание живых корней (деревянные ноты маримбы) + природный щит
+        buf = _bakeBuf(ac, 0.62, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.16, 112, 48, 0.3);
+          const roots = [174.61, 220.0, 261.63, 349.23];
+          roots.forEach((f, idx) => {
+            _addWarmNote(d, sr, idx * 0.055, f, 0.24, 0.24, "marimba", rnd);
+          });
+          _addWarmNote(d, sr, 0.16, 293.66, 0.42, 0.18, "glass", rnd);
+        });
+        break;
+
+      // --- 6. МИРАЖ (ЗЕРКАЛЬЩИК) ---
+      case "prism_blink":
+        // Быстрая хрустальная вспышка-телепорт (исчезновение -> появление)
+        buf = _bakeBuf(ac, 0.4, (d, sr) => {
+          _addWarmNote(d, sr, 0.0, 880.0, 0.16, 0.22, "celesta", rnd);
+          _addWarmNote(d, sr, 0.015, 1318.51, 0.14, 0.16, "celesta", rnd);
+          _addSoftNoise(d, sr, 0.02, 0.14, 520, 1950, 0.2, 0.01, rnd);
+          _addWarmNote(d, sr, 0.11, 1174.66, 0.24, 0.22, "celesta", rnd);
+          _addWarmNote(d, sr, 0.13, 1567.98, 0.2, 0.14, "glass", rnd);
+        });
+        break;
+      case "shard_fan":
+        // Острый, но бархатный веер звенящих зеркальных клинков
+        buf = _bakeBuf(ac, 0.42, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.18, 620, 2100, 0.22, 0.008, rnd);
+          _addGlassShards(d, sr, 0.01, 7, 0.16, 1550, 0.2, rnd);
+        });
+        break;
+      case "refraction":
+        // Двойной мерцающий стеклянный аккорд преломления света
+        buf = _bakeBuf(ac, 0.68, (d, sr) => {
+          _addSweepTone(d, sr, 0.0, 0.36, 440, 784, 0.18, 0.03, 1.4);
+          _addWarmNote(d, sr, 0.02, 523.25, 0.56, 0.2, "glass", rnd);
+          _addWarmNote(d, sr, 0.06, 659.25, 0.54, 0.2, "glass", rnd);
+          _addWarmNote(d, sr, 0.11, 880.0, 0.5, 0.18, "celesta", rnd);
+          _addWarmNote(d, sr, 0.16, 1046.5, 0.44, 0.14, "celesta", rnd);
+        });
+        break;
+
+      // --- 7. ГРОМОБОЙ (МЕХАНИК ИСКР) ---
+      case "arc_pylon":
+        // 3 искровых дуги + приглушённый далёкий раскат грома
+        buf = _bakeBuf(ac, 0.52, (d, sr) => {
+          _addBodyThump(d, sr, 0.02, 0.34, 105, 42, 0.32);
+          for (let k = 0; k < 3; k++) {
+            const st = k * 0.068;
+            _addSoftNoise(d, sr, st, 0.085, 880, 2450, 0.28, 0.003, rnd);
+            _addWarmNote(d, sr, st + 0.005, 987.77 + k * 140, 0.09, 0.16, "celesta", rnd);
+          }
+        });
+        break;
+      case "magnetic_pulse":
+        // Нарастающий электромагнитный гул стяжки + металлический щелчок
+        buf = _bakeBuf(ac, 0.58, (d, sr) => {
+          _addSweepTone(d, sr, 0.0, 0.36, 86, 260, 0.34, 0.03, 1.15);
+          _addSweepTone(d, sr, 0.02, 0.34, 172, 520, 0.16, 0.04, 1.25);
+          _addBodyThump(d, sr, 0.28, 0.14, 165, 58, 0.34);
+          _addWarmNote(d, sr, 0.28, 392.0, 0.22, 0.2, "marimba", rnd);
+        });
+        break;
+      case "overcharge_coil":
+        // Раскрутка катушки Теслы + разлёт шаровых молний
+        buf = _bakeBuf(ac, 0.54, (d, sr) => {
+          _addSweepTone(d, sr, 0.0, 0.24, 220, 587.33, 0.22, 0.02, 1.3);
+          const orbs = [587.33, 659.25, 783.99, 880.0];
+          orbs.forEach((f, idx) => {
+            const st = 0.08 + idx * 0.065;
+            _addWarmNote(d, sr, st, f, 0.18, 0.18, "celesta", rnd);
+            _addSoftNoise(d, sr, st, 0.07, 920, 2350, 0.16, 0.004, rnd);
+          });
+        });
+        break;
+
+      // --- 8. АСТРА (ЗВЕЗДОЧЁТ) ---
+      case "gravity_well":
+        // Глубокий космический вдох-втягивание и мягкое схлопывание воронки
+        buf = _bakeBuf(ac, 0.78, (d, sr) => {
+          _addSweepTone(d, sr, 0.0, 0.48, 165, 60, 0.34, 0.07, 1.15);
+          _addSoftNoise(d, sr, 0.0, 0.46, 90, 680, 0.28, 0.09, rnd);
+          _addBodyThump(d, sr, 0.36, 0.24, 115, 38, 0.38);
+          _addWarmNote(d, sr, 0.34, 146.83, 0.4, 0.24, "glass", rnd);
+          _addWarmNote(d, sr, 0.37, 293.66, 0.36, 0.16, "glass", rnd);
+        });
+        break;
+      case "comet_rain":
+        // 3 падающих кометы: свист падения + мягкий удар + звёздный перезвон
+        buf = _bakeBuf(ac, 0.72, (d, sr) => {
+          const drops = [
+            [0.0, 880, 240, 1046.5],
+            [0.14, 784, 210, 880.0],
+            [0.27, 987, 260, 1174.66],
+          ];
+          for (const [st, f1, f2, starF] of drops) {
+            _addSweepTone(d, sr, st, 0.17, f1, f2, 0.18, 0.015, 1.4);
+            _addBodyThump(d, sr, st + 0.14, 0.15, 110, 44, 0.28);
+            _addWarmNote(d, sr, st + 0.15, starF, 0.24, 0.16, "celesta", rnd);
+          }
+        });
+        break;
+      case "eclipse_nova":
+        // Торжественный аккорд затмения и кольцевой разлёт звёзд
+        buf = _bakeBuf(ac, 0.76, (d, sr) => {
+          _addWarmNote(d, sr, 0.0, 146.83, 0.66, 0.26, "glass", rnd);
+          _addWarmNote(d, sr, 0.02, 220.0, 0.62, 0.2, "glass", rnd);
+          const stars = [587.33, 698.46, 880.0, 1046.5, 1318.51];
+          stars.forEach((f, idx) => {
+            _addWarmNote(d, sr, 0.08 + idx * 0.055, f, 0.34, 0.17, "celesta", rnd);
+          });
+        });
+        break;
+
+      // --- 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) ---
+      case "glacier_lance":
+        // Волна-домино вырастающих ледяных шипов-сталагмитов по линии
+        buf = _bakeBuf(ac, 0.62, (d, sr) => {
+          const freqs = [659.25, 783.99, 987.77, 1174.66, 1318.51];
+          for (let k = 0; k < freqs.length; k++) {
+            const st = k * 0.075;
+            _addBodyThump(d, sr, st, 0.07, 170 + k * 14, 72, 0.2);
+            _addWarmNote(d, sr, st + 0.005, freqs[k], 0.14, 0.17, "celesta", rnd);
+            _addGlassShards(d, sr, st + 0.01, 2, 0.035, 1650 + k * 90, 0.11, rnd);
+          }
+        });
+        break;
+      case "blizzard_ward":
+        // Вихрь снежного бурана + кристальный перелив кружащихся осколков
+        buf = _bakeBuf(ac, 0.78, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.7, 280, 1580, 0.34, 0.07, rnd);
+          _addSweepTone(d, sr, 0.02, 0.64, 392.0, 659.25, 0.14, 0.08, 1.3);
+          _addWarmNote(d, sr, 0.06, 783.99, 0.44, 0.16, "celesta", rnd);
+          _addWarmNote(d, sr, 0.16, 987.77, 0.46, 0.16, "glass", rnd);
+          _addWarmNote(d, sr, 0.26, 1174.66, 0.42, 0.14, "celesta", rnd);
+        });
+        break;
+      case "permafrost_fall":
+        // Замыкание ледяных колонн-тюрьмы вокруг цели + хрустальный звон заморозки
+        buf = _bakeBuf(ac, 0.68, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.15, 135, 52, 0.34);
+          _addGlassShards(d, sr, 0.02, 7, 0.14, 1520, 0.18, rnd);
+          _addWarmNote(d, sr, 0.06, 440.0, 0.54, 0.22, "glass", rnd);
+          _addWarmNote(d, sr, 0.1, 659.25, 0.5, 0.18, "glass", rnd);
+          _addWarmNote(d, sr, 0.16, 880.0, 0.42, 0.16, "celesta", rnd);
+        });
+        break;
+
+      // --- 10. САНГВИН (ЖНЕЦ КРОВИ) ---
+      case "crimson_scythe":
+        // Широкий круговой взмах огромной косы со свистом лезвия
+        buf = _bakeBuf(ac, 0.46, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.12, 165, 62, 0.28);
+          _addSoftNoise(d, sr, 0.0, 0.32, 240, 1650, 0.38, 0.018, rnd);
+          _addSweepTone(d, sr, 0.01, 0.28, 560, 175, 0.22, 0.012, 1.5);
+          _addWarmNote(d, sr, 0.03, 523.25, 0.16, 0.12, "glass", rnd);
+        });
+        break;
+      case "sanguine_call":
+        // Протягивание кровавых уз-цепей + двойной пульс сердца
+        buf = _bakeBuf(ac, 0.72, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.16, 94, 40, 0.4);
+          _addBodyThump(d, sr, 0.15, 0.18, 86, 36, 0.36);
+          _addSweepTone(d, sr, 0.04, 0.52, 185.0, 392.0, 0.2, 0.05, 1.3);
+          _addWarmNote(d, sr, 0.08, 329.63, 0.44, 0.14, "glass", rnd);
+          _addFizzBubbles(d, sr, 0.14, 0.46, 5, 220, 440, 0.09, rnd);
+        });
+        break;
+      case "bat_swarm":
+        // Трепетание крыльев стаи нетопырей + тихие писки эхолокации
+        buf = _bakeBuf(ac, 0.52, (d, sr) => {
+          for (let k = 0; k < 7; k++) {
+            _addSoftNoise(d, sr, k * 0.052, 0.075, 190, 920, 0.26, 0.012, rnd);
+          }
+          _addSweepTone(d, sr, 0.05, 0.055, 1850, 1320, 0.065, 0.005, 1.4);
+          _addSweepTone(d, sr, 0.17, 0.05, 2050, 1480, 0.06, 0.005, 1.4);
+          _addSweepTone(d, sr, 0.29, 0.055, 1750, 1260, 0.055, 0.005, 1.4);
+        });
+        break;
+
+      // --- 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) ---
+      case "seismic_slam":
+        // Удар о пол + бегущий раскат тектонических трещин
+        buf = _bakeBuf(ac, 0.72, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.34, 96, 28, 0.48);
+          _addSoftNoise(d, sr, 0.0, 0.54, 50, 480, 0.42, 0.006, rnd);
+          _addWarmNote(d, sr, 0.09, 196.0, 0.14, 0.18, "marimba", rnd);
+          _addWarmNote(d, sr, 0.18, 164.81, 0.16, 0.16, "marimba", rnd);
+          _addWarmNote(d, sr, 0.27, 146.83, 0.2, 0.16, "marimba", rnd);
+          _addWarmNote(d, sr, 0.36, 130.81, 0.22, 0.15, "marimba", rnd);
+        });
+        break;
+      case "rune_bastion":
+        // Призыв каменного рунного обелиска из-под земли + золотой рунический звон
+        buf = _bakeBuf(ac, 0.68, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.24, 112, 42, 0.4);
+          _addSoftNoise(d, sr, 0.0, 0.26, 65, 420, 0.28, 0.012, rnd);
+          _addBellTone(d, sr, 0.05, 293.66, 0.56, 0.3);
+          _addWarmNote(d, sr, 0.12, 440.0, 0.36, 0.18, "celesta", rnd);
+          _addWarmNote(d, sr, 0.2, 587.33, 0.34, 0.15, "celesta", rnd);
+        });
+        break;
+      case "titan_shell":
+        // Тяжёлый бронированный таран-рывок каменного голема
+        buf = _bakeBuf(ac, 0.58, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.22, 115, 36, 0.44);
+          _addSoftNoise(d, sr, 0.0, 0.46, 85, 620, 0.38, 0.015, rnd);
+          _addSweepTone(d, sr, 0.02, 0.38, 110, 68, 0.26, 0.02, 1.3);
+          _addBodyThump(d, sr, 0.24, 0.22, 92, 30, 0.4);
+        });
+        break;
+
+      // --- 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) ---
+      case "void_rift":
+        // Острый пространственный разрез реальности + пустотный гул трещины
+        buf = _bakeBuf(ac, 0.66, (d, sr) => {
+          _addSoftNoise(d, sr, 0.0, 0.22, 520, 2100, 0.3, 0.006, rnd);
+          _addSweepTone(d, sr, 0.0, 0.2, 820, 195, 0.24, 0.008, 1.5);
+          _addWarmNote(d, sr, 0.08, 185.0, 0.54, 0.24, "glass", rnd);
+          _addWarmNote(d, sr, 0.12, 277.18, 0.48, 0.18, "glass", rnd);
+          _addWarmNote(d, sr, 0.18, 554.37, 0.34, 0.12, "celesta", rnd);
+        });
+        break;
+      case "null_step":
+        // Фазовый скачок + хрустальный звон отражения вражеских снарядов
+        buf = _bakeBuf(ac, 0.52, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.1, 240, 74, 0.28);
+          _addSweepTone(d, sr, 0.02, 0.26, 260, 780, 0.22, 0.015, 1.3);
+          _addWarmNote(d, sr, 0.1, 554.37, 0.3, 0.2, "celesta", rnd);
+          _addWarmNote(d, sr, 0.16, 739.99, 0.3, 0.18, "glass", rnd);
+          _addWarmNote(d, sr, 0.22, 987.77, 0.26, 0.14, "celesta", rnd);
+        });
+        break;
+      case "oblivion_ray":
+        // Вращающийся крест пустоты: пульсирующий вихрь лезвий Небытия
+        buf = _bakeBuf(ac, 0.72, (d, sr) => {
+          _addBodyThump(d, sr, 0.0, 0.34, 96, 48, 0.3);
+          for (let k = 0; k < 4; k++) {
+            _addSoftNoise(d, sr, k * 0.13, 0.14, 240, 1280, 0.26, 0.018, rnd);
+            _addSweepTone(d, sr, k * 0.13, 0.14, 340 - k * 25, 175, 0.16, 0.015, 1.3);
+          }
+          _addWarmNote(d, sr, 0.04, 246.94, 0.58, 0.2, "glass", rnd);
+        });
+        break;
+
+      default:
+        return null;
+    }
+
+    if (buf) abilityAudioCache.set(abId, buf);
+    return buf;
+  }
+
+  function _playAbilitySample(abId, volMul = 1.0, isPreview = false) {
+    const meta = ABILITY_SFX_META[abId];
+    if (!meta) return;
+    const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
+    if (vol <= 0.001) return;
+
+    const minGapMs = isPreview ? 45 : 60;
+    const tKey = isPreview ? `ab_prev_${abId}` : `ab_${abId}`;
+    const nowMs = performance.now();
+    const last = audioLastPlay.get(tKey) || 0;
+    if (nowMs - last < minGapMs) return;
+    audioLastPlay.set(tKey, nowMs);
+
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      _initAudioEngine(ac);
+      const buf = _getAbilityBuffer(ac, abId);
+      if (!buf) return;
+
+      // При быстром переборе способностей в меню мягко заглушаем предыдущий звук превью
+      if (isPreview && activePreviewVoice) {
+        try {
+          const prev = activePreviewVoice;
+          const tNow = ac.currentTime;
+          prev.gain.gain.cancelScheduledValues(tNow);
+          prev.gain.gain.setTargetAtTime(0.0001, tNow, 0.015);
+          prev.src.stop(tNow + 0.06);
+        } catch (e) {}
+        activePreviewVoice = null;
+      }
+
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      const jit = isPreview ? meta.jitter * 0.45 : meta.jitter;
+      src.playbackRate.value = jit > 0 ? 1 + (Math.random() * 2 - 1) * jit : 1;
+
+      const finalGain = meta.gain * vol * clamp(volMul, 0.15, 1.15);
+      const gBus = ac.createGain();
+      gBus.gain.value = finalGain;
+      src.connect(gBus);
+      gBus.connect(audioDryBus);
+      if (meta.delay > 0 && audioDelayBus) {
+        const gDel = ac.createGain();
+        gDel.gain.value = meta.delay;
+        gBus.connect(gDel);
+        gDel.connect(audioDelayBus);
+      }
+
+      if (isPreview) {
+        const voiceObj = { src, gain: gBus };
+        activePreviewVoice = voiceObj;
+        src.onended = () => {
+          if (activePreviewVoice === voiceObj) activePreviewVoice = null;
+        };
+      }
+      src.start(ac.currentTime);
+    } catch (e) {}
+  }
+
+
+  // Ленивый кеш звуков для всех 12 боссов (голос/сигнатура, фаза II, смерть, способности) и спецспособностей мобов
+  const bossAudioCache = new Map();
+
+  function _getBossKey(b) {
+    if (!b) return "tier_0";
+    if (typeof b === "string") return b;
+    if (b.isFinalBoss && b.bossStyle) return b.bossStyle;
+    return `tier_${(b.floorTier || 0) % 8}`;
+  }
+
+  const BOSS_PITCH_MAP = {
+    tier_0: { pitch: 0.96, family: "hive" },     // Матка Ржавчины
+    tier_1: { pitch: 0.78, family: "earth" },    // Обсидиановый Бурильщик
+    tier_2: { pitch: 0.92, family: "bell" },     // Плакальщик Склепа
+    tier_3: { pitch: 1.04, family: "clock" },    // Часовщик Бездны
+    tier_4: { pitch: 1.18, family: "ice" },      // Хрустальная Вдова
+    tier_5: { pitch: 0.72, family: "forge" },    // Кузнец Шлака
+    tier_6: { pitch: 0.96, family: "eclipse" },  // Инквизитор Затмения
+    tier_7: { pitch: 0.76, family: "void" },     // Левиафан Пустоты
+    mother: { pitch: 0.9, family: "hive" },      // Матриарх Кокона
+    gwyn: { pitch: 0.86, family: "solar" },      // Солярис, Король Пепла
+    ancient: { pitch: 1.06, family: "monolith" },// Архитектор Монолита
+    delirium: { pitch: 1.0, family: "void" },    // Архив Безумия
+  };
+
+  function _getBossBuffer(ac, cacheKey, family, ev) {
+    if (bossAudioCache.has(cacheKey)) return bossAudioCache.get(cacheKey);
+    let seed = 7331;
+    for (let i = 0; i < cacheKey.length; i++) {
+      seed = (Math.imul(seed, 31) + cacheKey.charCodeAt(i)) >>> 0;
+    }
+    const rnd = _seedRand(seed);
+    let buf = null;
+
+    if (ev === "phase2") {
+      // Уникальный мощный рёв/аккорд перехода во II фазу для каждой семьи боссов
+      buf = _bakeBuf(ac, 0.95, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.42, 95, 32, 0.46);
+        _addSoftNoise(d, sr, 0.02, 0.56, 120, 980, 0.28, 0.04, rnd);
+        if (family === "bell" || family === "eclipse") {
+          _addBellTone(d, sr, 0.02, 164.81, 0.88, 0.42);
+          _addBellTone(d, sr, 0.14, 246.94, 0.76, 0.24);
+        } else if (family === "clock") {
+          _addBellTone(d, sr, 0.0, 293.66, 0.72, 0.34);
+          _addWarmNote(d, sr, 0.08, 440.0, 0.56, 0.22, "celesta", rnd);
+          _addSweepTone(d, sr, 0.04, 0.62, 520, 175, 0.22, 0.03, 1.3);
+        } else if (family === "ice") {
+          _addGlassShards(d, sr, 0.02, 9, 0.24, 1520, 0.2, rnd);
+          _addWarmNote(d, sr, 0.04, 587.33, 0.76, 0.26, "glass", rnd);
+          _addWarmNote(d, sr, 0.12, 880.0, 0.7, 0.2, "celesta", rnd);
+        } else if (family === "solar" || family === "forge") {
+          _addBellTone(d, sr, 0.02, 196.0, 0.85, 0.36);
+          _addWarmNote(d, sr, 0.08, 293.66, 0.72, 0.24, "glass", rnd);
+          _addSweepTone(d, sr, 0.0, 0.52, 130, 310, 0.24, 0.05, 1.25);
+        } else if (family === "monolith") {
+          _addWarmNote(d, sr, 0.0, 220.0, 0.82, 0.28, "glass", rnd);
+          _addWarmNote(d, sr, 0.06, 329.63, 0.78, 0.24, "glass", rnd);
+          _addWarmNote(d, sr, 0.14, 493.88, 0.72, 0.2, "celesta", rnd);
+        } else if (family === "hive") {
+          _addSweepTone(d, sr, 0.0, 0.48, 240, 520, 0.24, 0.03, 1.3);
+          _addFizzBubbles(d, sr, 0.08, 0.65, 8, 240, 620, 0.13, rnd);
+          _addWarmNote(d, sr, 0.06, 185.0, 0.64, 0.22, "marimba", rnd);
+        } else {
+          // earth / void
+          _addSweepTone(d, sr, 0.0, 0.66, 145, 58, 0.34, 0.05, 1.2);
+          _addWarmNote(d, sr, 0.08, 174.61, 0.78, 0.26, "glass", rnd);
+          _addWarmNote(d, sr, 0.16, 261.63, 0.68, 0.18, "glass", rnd);
+        }
+      });
+    } else if (ev === "death") {
+      // Глубокий торжественно-драматичный звук повержения босса
+      buf = _bakeBuf(ac, 1.25, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.52, 92, 26, 0.52);
+        _addSoftNoise(d, sr, 0.0, 0.64, 55, 620, 0.36, 0.015, rnd);
+        _addBellTone(d, sr, 0.04, 146.83, 1.05, 0.36);
+        if (family === "ice") {
+          _addGlassShards(d, sr, 0.06, 10, 0.36, 1380, 0.19, rnd);
+        } else {
+          _addWarmNote(d, sr, 0.12, 220.0, 0.85, 0.24, "glass", rnd);
+          _addWarmNote(d, sr, 0.24, 293.66, 0.82, 0.2, "celesta", rnd);
+        }
+      });
+    } else if (ev === "attack") {
+      // Характерная подпись начала атаки каждого босса (короткая, не перекрывает эффекты)
+      buf = _bakeBuf(ac, 0.36, (d, sr) => {
+        if (family === "hive") {
+          _addSweepTone(d, sr, 0.0, 0.24, 290, 155, 0.22, 0.012, 1.5);
+          _addFizzBubbles(d, sr, 0.02, 0.26, 4, 280, 560, 0.11, rnd);
+        } else if (family === "earth") {
+          _addBodyThump(d, sr, 0.0, 0.24, 118, 42, 0.38);
+          _addSoftNoise(d, sr, 0.0, 0.24, 60, 440, 0.28, 0.01, rnd);
+        } else if (family === "bell") {
+          _addBellTone(d, sr, 0.0, 220.0, 0.34, 0.28);
+        } else if (family === "clock") {
+          _addWarmNote(d, sr, 0.0, 880.0, 0.07, 0.22, "celesta", rnd);
+          _addWarmNote(d, sr, 0.09, 659.25, 0.18, 0.22, "glass", rnd);
+        } else if (family === "ice") {
+          _addGlassShards(d, sr, 0.0, 5, 0.12, 1680, 0.17, rnd);
+          _addWarmNote(d, sr, 0.02, 987.77, 0.22, 0.16, "celesta", rnd);
+        } else if (family === "forge" || family === "solar") {
+          _addBodyThump(d, sr, 0.0, 0.18, 128, 46, 0.34);
+          _addSoftNoise(d, sr, 0.01, 0.26, 180, 1180, 0.28, 0.014, rnd);
+          _addBellTone(d, sr, 0.02, 261.63, 0.28, 0.2);
+        } else if (family === "eclipse") {
+          _addBellTone(d, sr, 0.0, 293.66, 0.32, 0.24);
+          _addSweepTone(d, sr, 0.02, 0.24, 440, 220, 0.16, 0.015, 1.4);
+        } else if (family === "monolith") {
+          _addWarmNote(d, sr, 0.0, 392.0, 0.28, 0.22, "glass", rnd);
+          _addWarmNote(d, sr, 0.04, 587.33, 0.26, 0.18, "celesta", rnd);
+        } else {
+          // void
+          _addSweepTone(d, sr, 0.0, 0.28, 195, 86, 0.26, 0.02, 1.3);
+          _addWarmNote(d, sr, 0.02, 277.18, 0.26, 0.18, "glass", rnd);
+        }
+      });
+    } else if (ev === "burrow_in") {
+      buf = _bakeBuf(ac, 0.56, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.34, 112, 34, 0.44);
+        _addSoftNoise(d, sr, 0.0, 0.48, 55, 520, 0.4, 0.015, rnd);
+        _addSweepTone(d, sr, 0.04, 0.42, 160, 56, 0.24, 0.02, 1.4);
+      });
+    } else if (ev === "burrow_out") {
+      buf = _bakeBuf(ac, 0.62, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.38, 128, 28, 0.54);
+        _addSoftNoise(d, sr, 0.0, 0.52, 65, 760, 0.44, 0.008, rnd);
+        _addWarmNote(d, sr, 0.04, 164.81, 0.24, 0.18, "marimba", rnd);
+      });
+    } else if (ev === "drill_drift") {
+      buf = _bakeBuf(ac, 0.52, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.44, 92, 175, 0.3, 0.02, 1.2);
+        _addSoftNoise(d, sr, 0.0, 0.46, 120, 920, 0.34, 0.02, rnd);
+      });
+    } else if (ev === "drill_bounce") {
+      buf = _bakeBuf(ac, 0.26, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.2, 125, 42, 0.44);
+        _addSoftNoise(d, sr, 0.0, 0.18, 80, 580, 0.32, 0.004, rnd);
+      });
+    } else if (ev === "jump_takeoff") {
+      buf = _bakeBuf(ac, 0.3, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.14, 110, 260, 0.3);
+        _addSoftNoise(d, sr, 0.02, 0.22, 220, 1200, 0.26, 0.02, rnd);
+      });
+    } else if (ev === "jump_land") {
+      buf = _bakeBuf(ac, 0.54, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.4, 96, 26, 0.52);
+        _addSoftNoise(d, sr, 0.0, 0.44, 48, 540, 0.42, 0.006, rnd);
+      });
+    } else if (ev === "dash_windup") {
+      buf = _bakeBuf(ac, 0.34, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.3, 145, 340, 0.24, 0.04, 1.15);
+        _addSoftNoise(d, sr, 0.02, 0.26, 260, 1100, 0.18, 0.04, rnd);
+      });
+    } else if (ev === "dash_go") {
+      buf = _bakeBuf(ac, 0.36, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.14, 165, 58, 0.34);
+        _addSoftNoise(d, sr, 0.0, 0.28, 220, 1450, 0.34, 0.01, rnd);
+        _addSweepTone(d, sr, 0.01, 0.24, 380, 145, 0.2, 0.01, 1.5);
+      });
+    } else if (ev === "blink") {
+      buf = _bakeBuf(ac, 0.36, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.2, 260, 740, 0.22, 0.012, 1.4);
+        _addWarmNote(d, sr, 0.06, 659.25, 0.22, 0.2, "celesta", rnd);
+        _addWarmNote(d, sr, 0.1, 987.77, 0.2, 0.16, "glass", rnd);
+      });
+    } else if (ev === "zigzag") {
+      buf = _bakeBuf(ac, 0.28, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.22, 340, 1750, 0.32, 0.01, rnd);
+        _addSweepTone(d, sr, 0.0, 0.2, 540, 210, 0.2, 0.008, 1.5);
+      });
+    } else if (ev === "pulse_ring") {
+      buf = _bakeBuf(ac, 0.36, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.16, 155, 62, 0.3);
+        _addWarmNote(d, sr, 0.01, 329.63, 0.28, 0.22, "glass", rnd);
+        _addWarmNote(d, sr, 0.04, 493.88, 0.26, 0.16, "celesta", rnd);
+      });
+    } else if (ev === "void_rift") {
+      buf = _bakeBuf(ac, 0.48, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.26, 560, 140, 0.24, 0.01, 1.4);
+        _addSoftNoise(d, sr, 0.02, 0.34, 240, 1450, 0.26, 0.015, rnd);
+        _addWarmNote(d, sr, 0.06, 220.0, 0.36, 0.2, "glass", rnd);
+      });
+    } else if (ev === "spiral_start" || ev === "spiral_rev") {
+      buf = _bakeBuf(ac, 0.52, (d, sr) => {
+        const up = ev === "spiral_rev";
+        _addSweepTone(d, sr, 0.0, 0.42, up ? 220 : 520, up ? 580 : 210, 0.24, 0.03, 1.3);
+        _addWarmNote(d, sr, 0.04, up ? 587.33 : 440.0, 0.38, 0.18, "celesta", rnd);
+        _addWarmNote(d, sr, 0.14, up ? 880.0 : 329.63, 0.34, 0.16, "glass", rnd);
+      });
+    } else if (ev === "beam_warn") {
+      buf = _bakeBuf(ac, 0.56, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.5, 180, 620, 0.2, 0.06, 1.1);
+        _addWarmNote(d, sr, 0.08, 440.0, 0.42, 0.14, "glass", rnd);
+      });
+    } else if (ev === "beam_fire") {
+      buf = _bakeBuf(ac, 0.58, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.4, 96, 52, 0.36);
+        _addSoftNoise(d, sr, 0.0, 0.52, 160, 1380, 0.4, 0.02, rnd);
+        _addSweepTone(d, sr, 0.0, 0.48, 320, 145, 0.22, 0.015, 1.35);
+      });
+    } else if (ev === "zone_warn") {
+      buf = _bakeBuf(ac, 0.2, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 523.25, 0.16, 0.16, "celesta", rnd);
+      });
+    } else if (ev === "zone_pop") {
+      buf = _bakeBuf(ac, 0.42, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.3, 108, 32, 0.44);
+        _addSoftNoise(d, sr, 0.0, 0.34, 65, 680, 0.34, 0.008, rnd);
+      });
+    } else if (ev === "pull") {
+      buf = _bakeBuf(ac, 0.72, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.62, 175, 62, 0.3, 0.08, 1.15);
+        _addSoftNoise(d, sr, 0.0, 0.62, 85, 640, 0.24, 0.08, rnd);
+      });
+    } else if (ev === "summon") {
+      buf = _bakeBuf(ac, 0.54, (d, sr) => {
+        _addWarmNote(d, sr, 0.0, 329.63, 0.24, 0.2, "glass", rnd);
+        _addWarmNote(d, sr, 0.08, 415.3, 0.28, 0.2, "glass", rnd);
+        _addWarmNote(d, sr, 0.16, 523.25, 0.34, 0.18, "celesta", rnd);
+      });
+    } else if (ev === "burst") {
+      buf = _bakeBuf(ac, 0.22, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.1, 210, 78, 0.26);
+        _addSoftNoise(d, sr, 0.0, 0.14, 340, 1450, 0.24, 0.006, rnd);
+      });
+    } else if (ev === "champ_crimson_windup") {
+      buf = _bakeBuf(ac, 0.4, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.35, 120, 260, 0.24, 0.04, 1.15);
+        _addBodyThump(d, sr, 0.04, 0.18, 98, 44, 0.28);
+      });
+    } else if (ev === "champ_crimson_rally") {
+      buf = _bakeBuf(ac, 0.44, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.22, 118, 42, 0.38);
+        _addWarmNote(d, sr, 0.02, 220.0, 0.32, 0.22, "marimba", rnd);
+        _addWarmNote(d, sr, 0.08, 329.63, 0.3, 0.18, "glass", rnd);
+      });
+    } else if (ev === "champ_swift_dash") {
+      buf = _bakeBuf(ac, 0.22, (d, sr) => {
+        _addSoftNoise(d, sr, 0.0, 0.18, 420, 1850, 0.26, 0.008, rnd);
+        _addSweepTone(d, sr, 0.0, 0.16, 520, 880, 0.16, 0.008, 1.4);
+      });
+    } else if (ev === "champ_armored_shield") {
+      buf = _bakeBuf(ac, 0.42, (d, sr) => {
+        _addBellTone(d, sr, 0.0, 392.0, 0.38, 0.26);
+        _addWarmNote(d, sr, 0.04, 587.33, 0.3, 0.16, "glass", rnd);
+      });
+    } else if (ev === "champ_armored_pulse") {
+      buf = _bakeBuf(ac, 0.38, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.16, 165, 58, 0.32);
+        _addBellTone(d, sr, 0.01, 293.66, 0.34, 0.28);
+      });
+    } else if (ev === "enemy_dash_windup") {
+      buf = _bakeBuf(ac, 0.26, (d, sr) => {
+        _addSweepTone(d, sr, 0.0, 0.22, 160, 310, 0.18, 0.03, 1.2);
+      });
+    } else if (ev === "enemy_death_burst") {
+      buf = _bakeBuf(ac, 0.34, (d, sr) => {
+        _addBodyThump(d, sr, 0.0, 0.22, 145, 42, 0.38);
+        _addSoftNoise(d, sr, 0.0, 0.26, 180, 1280, 0.3, 0.006, rnd);
+      });
+    }
+
+    if (buf) bossAudioCache.set(cacheKey, buf);
+    return buf;
+  }
+
+  function _playBossSample(bossRef, ev = "attack") {
+    const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
+    if (vol <= 0.001) return;
+    const bKey = _getBossKey(bossRef);
+    const prof = BOSS_PITCH_MAP[bKey] || BOSS_PITCH_MAP.tier_0;
+    const cacheKey = ev === "phase2" || ev === "death" || ev === "attack" ? `${prof.family}_${ev}` : `ba_${ev}`;
+
+    const minGap = ev === "zone_warn" ? 90 : ev === "burst" ? 85 : ev === "zone_pop" ? 75 : 70;
+    const tKey = `boss_${ev}`;
+    const nowMs = performance.now();
+    const last = audioLastPlay.get(tKey) || 0;
+    if (nowMs - last < minGap) return;
+    audioLastPlay.set(tKey, nowMs);
+
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      _initAudioEngine(ac);
+      const buf = _getBossBuffer(ac, cacheKey, prof.family, ev);
+      if (!buf) return;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      const jitter = ev === "phase2" || ev === "death" ? 0.02 : 0.05;
+      src.playbackRate.value = prof.pitch * (1 + (Math.random() * 2 - 1) * jitter);
+      const gainMap = {
+        phase2: 0.38,
+        death: 0.42,
+        attack: 0.24,
+        beam_fire: 0.32,
+        beam_warn: 0.22,
+        zone_warn: 0.16,
+        zone_pop: 0.28,
+        burrow_out: 0.36,
+        jump_land: 0.36,
+        pull: 0.26,
+      };
+      const baseGain = gainMap[ev] ?? 0.26;
+      const gBus = ac.createGain();
+      gBus.gain.value = baseGain * vol;
+      src.connect(gBus);
+      gBus.connect(audioDryBus);
+      if (audioDelayBus && (ev === "phase2" || ev === "death" || ev === "blink" || ev === "summon" || ev === "void_rift")) {
+        const gDel = ac.createGain();
+        gDel.gain.value = 0.22;
+        gBus.connect(gDel);
+        gDel.connect(audioDelayBus);
+      }
+      src.start(ac.currentTime);
+    } catch (e) {}
+  }
+
+  function _playMobAbilitySample(kind, pitch = 1.0) {
+    const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
+    if (vol <= 0.001) return;
+    const nowMs = performance.now();
+    const tKey = `ma_${kind}`;
+    const last = audioLastPlay.get(tKey) || 0;
+    if (nowMs - last < 80) return;
+    audioLastPlay.set(tKey, nowMs);
+
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      _initAudioEngine(ac);
+      const buf = _getBossBuffer(ac, `ma_${kind}`, "mob", kind);
+      if (!buf) return;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = pitch * (1 + (Math.random() * 2 - 1) * 0.06);
+      const gBus = ac.createGain();
+      gBus.gain.value = (kind === "enemy_dash_windup" ? 0.17 : 0.24) * vol;
+      src.connect(gBus);
+      gBus.connect(audioDryBus);
+      src.start(ac.currentTime);
+    } catch (e) {}
+  }
 
   // Уникальный гармоничный звуковой профиль для каждого из 32 видов существ
   const ENEMY_SOUND_PROFILE = {
@@ -1230,6 +2223,39 @@
     if (showFpsChk) showFpsChk.checked = !!gameSettings.showFps;
     const fpsEl = document.getElementById("fps-counter");
     if (fpsEl) fpsEl.classList.toggle("hidden", !gameSettings.showFps);
+
+    const shakeChk = document.getElementById("opt-screen-shake");
+    if (shakeChk) shakeChk.checked = !!gameSettings.screenShake;
+    if (!gameSettings.screenShake && window.game) {
+      window.game.shakeTimer = 0;
+      window.game.shakeMag = 0;
+      window.game.camKick = 0;
+    }
+
+    gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+    document.querySelectorAll("#gfx-preset-group .fps-opt-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.preset === gameSettings.gfxPreset);
+    });
+    const customTag = document.getElementById("gfx-custom-badge");
+    if (customTag) customTag.classList.toggle("hidden", gameSettings.gfxPreset !== "custom");
+
+    const shChk = document.getElementById("opt-gfx-shadows");
+    if (shChk) shChk.checked = !!gameSettings.gfxShadows;
+    const postChk = document.getElementById("opt-gfx-postfx");
+    if (postChk) postChk.checked = !!gameSettings.gfxPostFx;
+    const fogChk = document.getElementById("opt-gfx-fog");
+    if (fogChk) fogChk.checked = !!gameSettings.gfxFog;
+
+    document.querySelectorAll("#gfx-scale-group .fps-opt-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.scale) === gameSettings.gfxScale);
+    });
+    document.querySelectorAll("#gfx-particles-group .fps-opt-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.particles) === gameSettings.gfxParticles);
+    });
+
+    if (window.renderer3d && typeof window.renderer3d.applyGraphicsSettings === "function") {
+      window.renderer3d.applyGraphicsSettings();
+    }
     if (typeof syncFpsPosition === "function") syncFpsPosition();
     syncAudioSettingsUI();
   }
@@ -1628,189 +2654,189 @@
     // --- 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) ---
     glacier_lance: {
       id: "glacier_lance",
-      name: "Копьё",
-      fullName: "Ледяное копьё",
+      name: "Хребет",
+      fullName: "Ледяной хребет",
       mana: 28,
       cd: 5.8,
       color: "#72efdd",
-      svg: '<path d="M5 19L19 5m-6 0h6v6" fill="none" stroke="#72efdd" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><polygon points="16,8 19,5 18,10" fill="#caf0f8"/>',
+      svg: '<polygon points="4,19 8,9 11,19" fill="#4cc9f0" stroke="#caf0f8" stroke-width="1.2"/><polygon points="9,19 13,5 17,19" fill="#72efdd" stroke="#e0fbfc" stroke-width="1.3"/><polygon points="15,19 18,10 21,19" fill="#90e0ef" stroke="#caf0f8" stroke-width="1.2"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Запускает пробивающее ледяное копьё, которое замедляет врагов и раскалывается на осколки."
+          ? "Волна-домино из 5 ледяных шипов по линии: вырастают по очереди, замедляют врагов и сбивают пули."
           : lvl === 2
-            ? "Веер из 3 ледяных копий с +45% урона и глубоким замедлением."
-            : "5 пробивающих ледяных копий с гарантированным критом и расколом!",
+            ? "7 крупных ледяных шипов дальше по линии с +40% урона и пробитием брони."
+            : "9 гигантских шипов + морозный взрыв на кончике хребта с критом!",
     },
     blizzard_ward: {
       id: "blizzard_ward",
-      name: "Вьюга",
-      fullName: "Вьюжный щит",
+      name: "Буран",
+      fullName: "Вихрь Бурана",
       mana: 34,
-      cd: 10.5,
+      cd: 11.0,
       color: "#4cc9f0",
-      svg: '<path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" fill="#0077b6" stroke="#90e0ef" stroke-width="1.8"/><path d="M12 7v10M8 10l8 4M16 10l-8 4" stroke="#e0fbfc" stroke-width="1.4" stroke-linecap="round"/>',
+      svg: '<path d="M4 12a8 8 0 0 1 13.5-5.7M20 12a8 8 0 0 1-13.5 5.7" fill="none" stroke="#72efdd" stroke-width="2.1" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="#e0fbfc"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Морозный вихрь вокруг героя: стирает снаряды, ранит и замедляет врагов рядом."
+          ? "Окружает героя живым снежным бураном на 3.2с: режет врагов рядом, замедляет и гасит пули."
           : lvl === 2
-            ? "Шире радиус, сильнее урон и даёт щит Святой мантии на 1 удар."
-            : "Даёт щит мантии, сносит снаряды и замораживает всю комнату на 2.2с!",
+            ? "Буран 4.2с, шире радиус, сильнее тики и даёт щит Святой мантии."
+            : "Буран 5.2с + щит мантии, а в финале разлетается 8 ледяными клинками!",
     },
     permafrost_fall: {
       id: "permafrost_fall",
-      name: "Мерзлота",
-      fullName: "Вечная мерзлота",
+      name: "Тюрьма",
+      fullName: "Ледяная тюрьма",
       mana: 38,
       cd: 9.5,
       color: "#90e0ef",
-      svg: '<polygon points="12,3 17,12 12,21 7,12" fill="#4cc9f0" stroke="#caf0f8" stroke-width="1.6"/><path d="M5 18h14" stroke="#72efdd" stroke-width="2" stroke-linecap="round"/>',
+      svg: '<polygon points="6,19 7,6 10,19" fill="#72efdd"/><polygon points="10.5,19 12,4 13.5,19" fill="#caf0f8"/><polygon points="14,19 17,6 18,19" fill="#4cc9f0"/><path d="M4 19h16" stroke="#90e0ef" stroke-width="2" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Обрушивает ледяную глыбу на ближайшего врага: урон по области, замедление и раскол брони."
+          ? "Запирает ближайшего врага в клетке из ледяных колонн (стазис), затем раскалывает её с уроном."
           : lvl === 2
-            ? "Радиус +40%, урон +50% и обвал 2 глыб по разным целям."
-            : "3 сокрушительных ледяных обвала с критом и стазисом врагов!",
+            ? "Запирает 2 врагов сразу, +45% урона при расколе и разрушение брони."
+            : "Запирает 3 врагов на 2.2с, а финальный раскол бьёт гарантированным критом!",
     },
 
     // --- 10. САНГВИН (ЖНЕЦ КРОВИ) ---
     crimson_scythe: {
       id: "crimson_scythe",
-      name: "Коса",
-      fullName: "Алая коса",
-      mana: 28,
-      cd: 5.5,
+      name: "Жатва",
+      fullName: "Жатва Косы",
+      mana: 26,
+      cd: 5.0,
       color: "#ff2a5f",
-      svg: '<path d="M6 19L16 6" stroke="#c9b086" stroke-width="2.2" stroke-linecap="round"/><path d="M16 6C11 4 6 6 5 11c4-2 8-2 11-1z" fill="#ff2a5f" stroke="#ffccd5" stroke-width="1.3"/>',
+      svg: '<path d="M5 17C5 9 11 4 19 6c-4 2-6 5-6 9" fill="none" stroke="#ff2a5f" stroke-width="2.6" stroke-linecap="round"/><path d="M7 19L16 8" stroke="#e9d8a6" stroke-width="1.8" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Бросает 3 широких пробивающих серпа крови веером."
+          ? "Широкий ближний круговой взмах косой (210°): сносит пули и критует по врагам ниже 40% HP."
           : lvl === 2
-            ? "5 алых серпов с +45% урона и пробитием брони."
-            : "7 пробивающих серпов-бумерангов, возвращающихся назад с двойным ударом!",
+            ? "Взмах 300° с увеличенным радиусом, +45% урона и пробитием брони."
+            : "Полный круг 360° + бросок огромной алой косы-бумеранга вперёд и обратно!",
     },
     sanguine_call: {
       id: "sanguine_call",
-      name: "Зов",
-      fullName: "Кровавый зов",
+      name: "Узы",
+      fullName: "Кровавые узы",
       mana: 36,
-      cd: 11.5,
+      cd: 11.0,
       color: "#e63946",
-      svg: '<path d="M12 3s6.5 6.8 6.5 11a6.5 6.5 0 1 1-13 0c0-4.2 6.5-11 6.5-11z" fill="#c1121f" stroke="#ff758f" stroke-width="1.6"/><circle cx="10" cy="14" r="1.6" fill="#ffccd5"/>',
+      svg: '<circle cx="6" cy="12" r="2.8" fill="#ff2a5f"/><circle cx="18" cy="7" r="2.2" fill="#ff758f"/><circle cx="18" cy="17" r="2.2" fill="#ff758f"/><path d="M8.5 11L16 8M8.5 13L16 16" stroke="#ff4d6d" stroke-width="2" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Вытягивает кровь из врагов вокруг: урон по области и +0.5♥ (или душа) при 2+ целях."
+          ? "Протягивает кровавые цепи к 3 врагам: наносит урон, замедляет и лечит +0.5♥ (от 2+ целей)."
           : lvl === 2
-            ? "Стягивает врагов, урон +50%, сносит снаряды рядом и лечит сильнее."
-            : "Огромный радиус, +95% урона, разрушение брони и +1♥ (или душа) за 2+ цели!",
+            ? "Цепи к 5 врагам, +45% урона, пробитие брони и притяжка к герою."
+            : "Цепи к 7 врагам с критом, сносом пуль и лечением +1♥ (или душа)!",
     },
     bat_swarm: {
       id: "bat_swarm",
-      name: "Стая",
-      fullName: "Стая нетопырей",
-      mana: 32,
-      cd: 7.5,
+      name: "Рой",
+      fullName: "Кровавый рой",
+      mana: 30,
+      cd: 7.0,
       color: "#ff4d6d",
       svg: '<path d="M3 12c3-5 6-2 9 1 3-3 6-6 9-1-3 2-5 5-9 3-4 2-6-1-9-3z" fill="#ff4d6d" stroke="#ffd166" stroke-width="1.2"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Рывок вперёд с неуязвимостью и выпуском 5 самонаводящихся нетопырей."
+          ? "Выпускает стаю из 5 самонаводящихся нетопырей: каждый укус возвращает +4 маны и ускоряет шаг."
           : lvl === 2
-            ? "Дальше рывок, 7 пробивающих нетопырей и снос снарядов на финише."
-            : "10 самонаводящихся нетопырей, 0.7с неуязвимости и заряд Контратаки!",
+            ? "7 быстрых нетопырей (+4 маны за укус) и продлённое ускорение."
+            : "10 пробивающих ядовитых нетопырей с возвратом маны и сносом пуль!",
     },
 
     // --- 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) ---
     seismic_slam: {
       id: "seismic_slam",
       name: "Разлом",
-      fullName: "Сейсмический удар",
+      fullName: "Тектонический разлом",
       mana: 30,
-      cd: 7.0,
+      cd: 6.8,
       color: "#f4a261",
-      svg: '<polygon points="12,3 20,9 17,20 7,20 4,9" fill="#6c757d" stroke="#f4a261" stroke-width="1.8"/><path d="M9 12l3-4 2 5 2-2" fill="none" stroke="#ffd166" stroke-width="1.8" stroke-linecap="round"/>',
+      svg: '<path d="M12 19L5 6M12 19V4M12 19l7-13" stroke="#f4a261" stroke-width="2.4" stroke-linecap="round"/><path d="M9 12l3-4 3 4" fill="none" stroke="#ffd166" stroke-width="1.6"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Сокрушительный удар о пол: волна с сильным отбросом и разлёт 6 каменных глыб."
+          ? "Удар кулаками пускает 3 расходящиеся трещины по полу, подбрасывая врагов вдоль линий."
           : lvl === 2
-            ? "Шире радиус, +50% урона, разрушение брони и 8 рикошетящих глыб."
-            : "12 тяжёлых каменных глыб, снос снарядов и критический сейсмический взрыв!",
+            ? "4 длинные трещины с +45% урона, расколом брони и сносом пуль."
+            : "5 огненно-рунных трещин с критическим уроном и сильным отбросом!",
     },
     rune_bastion: {
       id: "rune_bastion",
-      name: "Руна",
-      fullName: "Рунный бастион",
-      mana: 32,
-      cd: 7.5,
+      name: "Обелиск",
+      fullName: "Рунный обелиск",
+      mana: 34,
+      cd: 10.5,
       color: "#ffd166",
-      svg: '<rect x="5" y="4" width="14" height="16" rx="3" fill="#3a3d45" stroke="#ffd166" stroke-width="1.8"/><path d="M12 7v10M9 10l3-3 3 3M9 14l3 3 3-3" fill="none" stroke="#ffd166" stroke-width="1.6" stroke-linecap="round"/>',
+      svg: '<polygon points="12,3 17,9 15.5,20 8.5,20 7,9" fill="#4b525c" stroke="#ffd166" stroke-width="1.8"/><polygon points="12,8 14,12 12,16 10,12" fill="#ffd166"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Стирает снаряды вокруг и выпускает 4 рикошетящих рунных осколка вперёд."
+          ? "Призывает живой обелиск на 4.5с: сам бьёт рунными импульсами по врагам и гасит пули рядом."
           : lvl === 2
-            ? "6 пробивающих осколков с двойным рикошетом и замедлением."
-            : "8 мощных рунных осколков, снос снарядов и +25% выносливости!",
+            ? "Обелиск стоит 6.0с, стреляет быстрее, пробивает врагов и замедляет их."
+            : "Обелиск 7.5с: мощные рикошетящие импульсы и широкая защита от снарядов!",
     },
     titan_shell: {
       id: "titan_shell",
-      name: "Титан",
-      fullName: "Панцирь Титана",
-      mana: 40,
-      cd: 13.0,
+      name: "Таран",
+      fullName: "Каменный таран",
+      mana: 32,
+      cd: 8.5,
       color: "#e9c46a",
-      svg: '<circle cx="12" cy="12" r="8.5" fill="rgba(233,196,106,0.2)" stroke="#e9c46a" stroke-width="2.2"/><polygon points="12,6 17,12 12,18 7,12" fill="#ffd166"/>',
+      svg: '<path d="M4 12h11M11 6l8 6-8 6" fill="none" stroke="#ffd166" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="3" y="8" width="4" height="8" rx="1.5" fill="#6c757d"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Каменный купол на 4.2с: отражает снаряды, ускоряет шаг и заряжает Контратаку."
+          ? "Бронированный рывок вперёд как валун: неуязвимость, снос пуль, урон и оглушение на пути."
           : lvl === 2
-            ? "Купол на 5.4с, +30% скорости и мощная отбрасывающая волна."
-            : "Купол на 6.6с, снос всех снарядов на арене и двойной урон на 4с!",
+            ? "Дальше таран, шире ударная полоса, пробитие брони и заряд Контратаки."
+            : "Сокрушительный таран с финишным каменным взрывом и +30% выносливости!",
     },
 
     // --- 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) ---
     void_rift: {
       id: "void_rift",
-      name: "Разлом",
-      fullName: "Разлом Бездны",
-      mana: 34,
+      name: "Разрез",
+      fullName: "Разрез Реальности",
+      mana: 32,
       cd: 8.5,
       color: "#9d4edd",
-      svg: '<circle cx="12" cy="12" r="7.5" fill="#10002b" stroke="#c77dff" stroke-width="2"/><path d="M7 12c2-3 8-3 10 0-2 3-8 3-10 0z" fill="#9d4edd"/>',
+      svg: '<path d="M12 2L15 12L12 22L9 12Z" fill="#ffffff" stroke="#c77dff" stroke-width="1.8"/><path d="M5 12h3M16 12h3" stroke="#ff4d6d" stroke-width="2" stroke-linecap="round"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Открывает разлом у ближайшего врага: стяжка, урон по области и раскол брони."
+          ? "Рассекает пространство вертикальной трещиной на 2.4с: режет врагов рядом и ломает броню."
           : lvl === 2
-            ? "Радиус +45%, урон +50% и уничтожение снарядов в зоне разлома."
-            : "Огромный разлом с критом, стазисом и взрывом 6 пустотных искр!",
+            ? "Трещина живёт 3.2с, шире зона, +45% урона и стирает вражеские снаряды."
+            : "Трещина 4.0с: в финале схлопывается с критом и разлётом пустотных осколков!",
     },
     null_step: {
       id: "null_step",
-      name: "Шаг",
-      fullName: "Шаг в Пустоту",
-      mana: 26,
-      cd: 6.0,
+      name: "Инверсия",
+      fullName: "Инверсия Бездны",
+      mana: 28,
+      cd: 6.5,
       color: "#e0aaff",
-      svg: '<path d="M5 12h14m-5-5l5 5-5 5" fill="none" stroke="#e0aaff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="12" r="3" fill="#7b2cbf"/>',
+      svg: '<path d="M4 12a8 8 0 0 1 13-6M20 12a8 8 0 0 1-13 6" fill="none" stroke="#e0aaff" stroke-width="2" stroke-linecap="round"/><polygon points="16,4 19,7 15,8" fill="#ff4d6d"/><polygon points="8,20 5,17 9,16" fill="#c77dff"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Дальний телепорт вперёд сквозь преграды с кольцом из 6 пустотных искр."
+          ? "Фазовый скачок вперёд + отражает вражеские пули рядом обратно во врагов!"
           : lvl === 2
-            ? "Стирает снаряды на старте и финише, 8 искр и 0.5с неуязвимости."
-            : "12 самонаводящихся пустотных искр, 0.75с неуязвимости и заряд Контратаки!",
+            ? "Дальше скачок, шире зона отражения пуль и 0.55с неуязвимости."
+            : "Отражает пули с двойным уроном + оставляет на старте мину Бездны!",
     },
     oblivion_ray: {
       id: "oblivion_ray",
-      name: "Небытие",
-      fullName: "Луч Небытия",
+      name: "Коллапс",
+      fullName: "Коллапс Небытия",
       mana: 38,
-      cd: 8.0,
+      cd: 8.5,
       color: "#c77dff",
-      svg: '<path d="M3 12h18" stroke="#c77dff" stroke-width="4" stroke-linecap="round"/><path d="M3 12h18" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="#ff4d6d" stroke-width="1.6"/>',
+      svg: '<path d="M4 4l16 16M20 4L4 20" stroke="#c77dff" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="12" r="3.5" fill="#10002b" stroke="#ff4d6d" stroke-width="1.8"/>',
       desc: (lvl) =>
         lvl === 1
-          ? "Пронзающий луч Бездны через всю комнату в сторону прицела."
+          ? "Запускает вращающийся крест из 2 лезвий пустоты: летит сквозь камни и многократно режет врагов."
           : lvl === 2
-            ? "Широкий луч с разрушением брони и стиранием снарядов рядом."
-            : "Тройной веер лучей Небытия, разрезающий всю арену!",
+            ? "3 лезвия пустоты, шире размах, сжигание вражеских пуль и пробитие брони."
+            : "Гигантский крест из 4 лезвий с критическими ударами через всю комнату!",
     },
   };
 
@@ -2206,84 +3232,205 @@
     return list;
   }
 
-  // Спецификация радиусов способностей для 3D-индикатора на земле (как в Dota 2)
+  // Точная спецификация радиусов всех 36 способностей (1-в-1 с логикой castAbilityFor)
   function getAbilityRangeSpec(abId, level = 1) {
     const lvl = clamp(Number(level) || 1, 1, 3);
     const def = ABILITIES_DB[abId];
     const color = (def && def.color) || "#ffd166";
     switch (abId) {
+      // 1. Сольвер
       case "acid_flask":
-        return { kind: "aoe_cast", castRange: 340, radius: 92 + (lvl - 1) * 32, color };
+        return { kind: "aoe_cast", fallbackDist: 180, radius: 110 + (lvl - 1) * 35, color };
       case "mercury_dash":
-        return { kind: "dash", range: 155 + (lvl - 1) * 42, radius: 75 + (lvl - 1) * 20, color };
+        return {
+          kind: "dash",
+          range: 155 + (lvl - 1) * 42,
+          startRadius: 95 + (lvl - 1) * 28,
+          endRadius: lvl >= 3 ? 110 : 0,
+          color,
+        };
       case "philosopher_transmute":
-        return { kind: "circle", radius: 190 + (lvl - 1) * 55, color };
+        return { kind: "circle", radius: 220 + (lvl - 1) * 75, color };
+
+      // 2. Бастион
       case "bell_aegis":
-        return { kind: "circle", radius: lvl >= 3 ? 170 : 62, color };
+        return { kind: "circle", radius: lvl >= 3 ? 165 : 62, color };
       case "iron_toll":
         return { kind: "circle", radius: 195 + (lvl - 1) * 65, color };
       case "bastion_oath":
-        return { kind: "cone", range: 300, spread: lvl === 1 ? 0.36 : lvl === 2 ? 0.56 : 0.72, color };
+        return {
+          kind: "cone",
+          range: 490,
+          toWall: true,
+          spread: lvl === 1 ? 0.17 : lvl === 2 ? 0.34 : 0.51,
+          rays: lvl === 1 ? 3 : lvl === 2 ? 5 : 7,
+          color,
+        };
+
+      // 3. Хронар
       case "time_snare":
-        return { kind: "circle", radius: 370, color };
+        return { kind: "room", label: "Вся комната", color };
       case "pendulum_ray":
-        return { kind: "line", range: 520, width: lvl >= 2 ? 32 : 22, spread: lvl >= 3 ? 0.24 : 0, color };
+        return {
+          kind: "line",
+          range: 1100,
+          toWall: true,
+          width: lvl >= 2 ? 32 : 24,
+          spread: lvl >= 3 ? 0.24 : 0,
+          rays: lvl >= 3 ? 3 : 1,
+          color,
+        };
       case "clock_rewind":
-        return { kind: "circle", radius: 115 + (lvl - 1) * 28, color };
+        return {
+          kind: "rewind",
+          radius: 115 + (lvl - 1) * 35,
+          endRadius: lvl >= 2 ? 130 : 0,
+          color,
+        };
+
+      // 4. Пирия
       case "molten_lance":
-        return { kind: "cone", range: 360, spread: lvl === 1 ? 0.1 : lvl === 2 ? 0.28 : 0.44, color };
+        return {
+          kind: "line",
+          range: 820,
+          toWall: true,
+          width: 20,
+          spread: lvl === 1 ? 0 : lvl === 2 ? 0.2 : 0.32,
+          rays: lvl === 1 ? 1 : lvl === 2 ? 3 : 5,
+          color,
+        };
       case "cinder_ring":
-        return { kind: "circle", radius: 190 + (lvl - 1) * 35, color };
+        return { kind: "circle", radius: 130 + lvl * 25, color };
       case "kiln_overdrive":
-        return { kind: "circle", radius: 145 + (lvl - 1) * 35, color };
+        return { kind: "circle", radius: 140 + lvl * 35, color };
+
+      // 5. Вереск
       case "briar_volley":
-        return { kind: "cone", range: 320, spread: 0.44 + (lvl - 1) * 0.12, color };
+        return {
+          kind: "cone",
+          range: 535,
+          toWall: true,
+          spread: lvl === 1 ? 0.28 : lvl === 2 ? 0.42 : 0.56,
+          rays: lvl === 1 ? 5 : lvl === 2 ? 7 : 9,
+          color,
+        };
       case "spore_bloom":
-        return { kind: "aoe_cast", castRange: 360, radius: 92 + (lvl - 1) * 24, color };
+        return { kind: "aoe_cast", multiTargets: lvl, radius: 105 + (lvl - 1) * 28, color };
       case "root_carapace":
-        return { kind: "circle", radius: lvl >= 2 ? 175 : 58, color };
+        return { kind: "circle", radius: lvl === 1 ? 58 : lvl === 2 ? 175 : 210, color };
+
+      // 6. Мираж
       case "prism_blink":
-        return { kind: "dash", range: 170 + (lvl - 1) * 40, radius: 95, color };
+        return {
+          kind: "dash",
+          range: 175 + (lvl - 1) * 45,
+          startRadius: 95 + lvl * 22,
+          endRadius: 0,
+          color,
+        };
       case "shard_fan":
-        return { kind: "cone", range: 330, spread: 0.55 + (lvl - 1) * 0.12, color };
+        return {
+          kind: "cone",
+          range: 600,
+          toWall: true,
+          spread: lvl === 1 ? 0.3 : lvl === 2 ? 0.48 : 0.66,
+          rays: lvl === 1 ? 6 : lvl === 2 ? 9 : 12,
+          color,
+        };
       case "refraction":
-        return { kind: "circle", radius: 155 + (lvl - 1) * 35, color };
+        return { kind: "circle", radius: 175 + lvl * 35, color };
+
+      // 7. Громобой
       case "arc_pylon":
-        return { kind: "circle", radius: 295 + (lvl - 1) * 45, color };
+        return { kind: "room", label: "Вся комната", color };
       case "magnetic_pulse":
-        return { kind: "circle", radius: 230 + (lvl - 1) * 55, color };
+        return { kind: "aoe_cast", fallbackDist: 180, radius: 220 + (lvl - 1) * 80, color };
       case "overcharge_coil":
-        return { kind: "circle", radius: 235 + (lvl - 1) * 30, color };
+        return { kind: "circle", radius: 260 + (lvl - 1) * 35, color };
+
+      // 8. Астра
       case "gravity_well":
-        return { kind: "aoe_cast", castRange: 350, radius: 145 + (lvl - 1) * 50, color };
+        return { kind: "aoe_cast", fallbackDist: 190, radius: 165 + (lvl - 1) * 55, color };
       case "comet_rain":
-        return { kind: "circle", radius: 340, color };
+        return { kind: "room", radius: 82 + (lvl - 1) * 20, label: "Вся комната", color };
       case "eclipse_nova":
-        return { kind: "circle", radius: 245 + (lvl - 1) * 35, color };
+        return { kind: "circle", radius: 260 + lvl * 45, color };
+
+      // 9. Вьюга
       case "glacier_lance":
-        return { kind: "cone", range: 380, spread: lvl === 1 ? 0.1 : lvl === 2 ? 0.28 : 0.46, color };
+        return {
+          kind: "line",
+          range: 320 + (lvl - 1) * 75,
+          toWall: false,
+          width: 80,
+          endRadius: lvl >= 3 ? 105 : 0,
+          spread: 0,
+          rays: 1,
+          color,
+        };
       case "blizzard_ward":
-        return { kind: "circle", radius: 185 + (lvl - 1) * 45, color };
+        return { kind: "circle", radius: 145 + (lvl - 1) * 32, color };
       case "permafrost_fall":
-        return { kind: "aoe_cast", castRange: 360, radius: 105 + (lvl - 1) * 35, color };
+        return { kind: "aoe_cast", multiTargets: lvl, radius: 100 + (lvl - 1) * 18, color };
+
+      // 10. Сангвин
       case "crimson_scythe":
-        return { kind: "cone", range: 320, spread: 0.42 + (lvl - 1) * 0.14, color };
+        return {
+          kind: "arc",
+          radius: 138 + (lvl - 1) * 24,
+          halfArc: lvl === 1 ? Math.PI * 0.6 : lvl === 2 ? Math.PI * 0.85 : Math.PI,
+          color,
+        };
       case "sanguine_call":
-        return { kind: "circle", radius: 195 + (lvl - 1) * 55, color };
+        return { kind: "circle", radius: 250 + (lvl - 1) * 55, color };
       case "bat_swarm":
-        return { kind: "dash", range: 165 + (lvl - 1) * 38, radius: 90, color };
+        return { kind: "circle", radius: 280 + (lvl - 1) * 30, color };
+
+      // 11. Монолит
       case "seismic_slam":
-        return { kind: "circle", radius: 190 + (lvl - 1) * 50, color };
+        return {
+          kind: "cone",
+          range: 295 + (lvl - 1) * 45,
+          toWall: false,
+          spread: 0.48 + (lvl - 1) * 0.12,
+          rays: lvl === 1 ? 3 : lvl === 2 ? 4 : 5,
+          rayWidth: 44,
+          color,
+        };
       case "rune_bastion":
-        return { kind: "cone", range: 320, spread: 0.36 + (lvl - 1) * 0.12, color };
+        return { kind: "place", placeDist: 95, radius: 125 + (lvl - 1) * 28, color };
       case "titan_shell":
-        return { kind: "circle", radius: lvl >= 2 ? 195 : 80, color };
+        return {
+          kind: "dash",
+          range: 215 + (lvl - 1) * 45,
+          laneWidth: (54 + (lvl - 1) * 12) * 2,
+          startRadius: 0,
+          endRadius: lvl >= 3 ? 155 : 54 + (lvl - 1) * 12,
+          color,
+        };
+
+      // 12. Нуль
       case "void_rift":
-        return { kind: "aoe_cast", castRange: 360, radius: 140 + (lvl - 1) * 50, color };
+        return { kind: "aoe_cast", fallbackDist: 185, radius: 92 + (lvl - 1) * 22, color };
       case "null_step":
-        return { kind: "dash", range: 210 + (lvl - 1) * 40, radius: 110, color };
+        return {
+          kind: "dash",
+          range: 210 + (lvl - 1) * 40,
+          startRadius: 155 + (lvl - 1) * 30,
+          endRadius: 155 + (lvl - 1) * 30,
+          color,
+        };
       case "oblivion_ray":
-        return { kind: "line", range: 540, width: lvl >= 2 ? 34 : 24, spread: lvl >= 3 ? 0.24 : 0, color };
+        return {
+          kind: "line",
+          range: Math.round(215 * (2.15 + lvl * 0.25)),
+          toWall: true,
+          width: (82 + (lvl - 1) * 18) * 2,
+          spread: 0,
+          rays: 1,
+          color,
+        };
+
       default:
         return { kind: "circle", radius: 180, color };
     }
@@ -2730,6 +3877,65 @@
       coinBonus: 0,
     },
   ];
+
+  const HERO_BOLT_COLORS = {
+    alchemist: "#80ed99",
+    warden: "#ffd166",
+    chronomancer: "#72efdd",
+    pyro_glass: "#ff8c24",
+    thornweaver: "#9ef01a",
+    mirage: "#5eead4",
+    volt_smith: "#38bdf8",
+    stargazer: "#c77dff",
+    frost_knight: "#72efdd",
+    blood_reaper: "#ff2a5f",
+    rune_golem: "#f4a261",
+    void_harbinger: "#c77dff",
+  };
+
+  const HERO_BEAM_PALETTES = {
+    alchemist: { outer: "#1b4332", mid: "#52b788", core: "#d8f3dc" },
+    warden: { outer: "#7a4b00", mid: "#e9c46a", core: "#fff8d6" },
+    chronomancer: { outer: "#1d3557", mid: "#72efdd", core: "#e0fbfc" },
+    pyro_glass: { outer: "#9d0208", mid: "#ff6b00", core: "#fff3b0" },
+    thornweaver: { outer: "#2b5919", mid: "#70e000", core: "#e9ffdb" },
+    mirage: { outer: "#0f766e", mid: "#34d399", core: "#d1fae5" },
+    volt_smith: { outer: "#075985", mid: "#38bdf8", core: "#e0f2fe" },
+    stargazer: { outer: "#3c096c", mid: "#c77dff", core: "#f3e8ff" },
+    frost_knight: { outer: "#023e8a", mid: "#4cc9f0", core: "#e0fbfc" },
+    blood_reaper: { outer: "#590d22", mid: "#ff2a5f", core: "#ffd6e0" },
+    rune_golem: { outer: "#7c2d12", mid: "#f4a261", core: "#fef3c7" },
+    void_harbinger: { outer: "#240046", mid: "#9d4edd", core: "#f3d5ff" },
+  };
+
+  function getActorCharId(actor, gameRef = null) {
+    if (!actor) return (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "warden";
+    if (actor.slot === 0 && gameRef && gameRef.charConfig) return gameRef.charConfig.id;
+    return actor.charId || (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "warden";
+  }
+
+  function getActorBoltColor(actor, gameRef = null) {
+    const cid = getActorCharId(actor, gameRef);
+    if (!actor) return HERO_BOLT_COLORS[cid] || "#7dd3fc";
+    if (actor.explosive) return "#80b918";
+    if (actor.poison && cid !== "thornweaver") return "#70e000";
+    if (actor.pyro && cid !== "pyro_glass") return "#ff7b00";
+    if (actor.skadi && cid !== "frost_knight") return "#72efdd";
+    if (actor.homing && cid !== "stargazer") return "#c77dff";
+    return HERO_BOLT_COLORS[cid] || "#7dd3fc";
+  }
+
+  function getActorBeamPalette(actor, style = null, gameRef = null) {
+    if (style === "pendulum") return { outer: "#8c6626", mid: "#f5c451", core: "#dff9ff" };
+    if (style === "void") return { outer: "#240046", mid: "#9d4edd", core: "#ffd6ff" };
+    const cid = getActorCharId(actor, gameRef);
+    if (actor) {
+      if (actor.homing && cid !== "stargazer") return { outer: "#3c096c", mid: "#9d4edd", core: "#f3d5ff" };
+      if (actor.skadi && cid !== "frost_knight") return { outer: "#023e8a", mid: "#00b4d8", core: "#e0fbfc" };
+      if (actor.pyro && cid !== "pyro_glass") return { outer: "#9d0208", mid: "#ff6b00", core: "#fff3b0" };
+    }
+    return HERO_BEAM_PALETTES[cid] || { outer: "#9d0208", mid: "#ff6b00", core: "#fff3b0" };
+  }
 
   const FLOOR_THEMES = [
     {
@@ -4488,10 +5694,15 @@
     document
       .getElementById("tab-panel-controls")
       ?.classList.toggle("hidden", !isCtrl);
-    if (isCtrl) renderControlsModal();
-    else {
+    if (isCtrl) {
+      renderControlsModal();
+      if (typeof fitSettingsModal === "function") fitSettingsModal(true);
+    } else {
       syncGameSettingsUI();
       if (typeof voice !== "undefined" && voice) voice.syncSettingsUI();
+      if (typeof fitSettingsModal === "function") {
+        requestAnimationFrame(() => fitSettingsModal(false));
+      }
     }
   }
 
@@ -4520,10 +5731,14 @@
     mountSettingsBody("pause-settings-mount", true);
     document.getElementById("pause-screen")?.classList.add("hidden");
     document.getElementById("controls-screen")?.classList.remove("hidden");
+    if (typeof fitSettingsModal === "function") {
+      requestAnimationFrame(() => fitSettingsModal(false));
+    }
   }
 
   function closeControlsModal() {
     listeningAction = null;
+    if (typeof fitSettingsModal === "function") fitSettingsModal(true);
     document.getElementById("controls-screen")?.classList.add("hidden");
     mountSettingsBody("menu-settings-mount", false);
     if (controlsReturnState === STATE.PAUSED) {
@@ -4925,12 +6140,12 @@
   // ====================================================================
   // 5. ПОИСК ПУТИ (BFS FLOW FIELD + LINE OF SIGHT ИЗ 5-Й ВЕРСИИ)
   // ====================================================================
-  function hasLineOfSight(room, x1, y1, x2, y2) {
-    const steps = Math.max(
-      4,
-      Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 22),
-    );
-    for (let i = 1; i < steps; i++) {
+  function hasLineOfSight(room, x1, y1, x2, y2, radius = 18) {
+    if (!room || !room.obstacles || room.obstacles.length === 0) return true;
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    if (dist < 4) return true;
+    const steps = Math.max(5, Math.ceil(dist / 10));
+    for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       const px = x1 + (x2 - x1) * t;
       const py = y1 + (y2 - y1) * t;
@@ -4940,7 +6155,7 @@
             o.kind === "pit" ||
             o.kind === "barrel" ||
             o.kind === "spikes") &&
-          circleRectCollide(px, py, 14, o.x, o.y, o.w, o.h)
+          circleRectCollide(px, py, radius, o.x, o.y, o.w, o.h)
         ) {
           return false;
         }
@@ -4969,6 +6184,87 @@
     }
     return true;
   }
+
+  // BFS-карта достижимых клеток от дверных проходов (гарантирует, что наземные мобы не спавнятся/телепортируются в замкнутые ловушки из шипов, ям и камней)
+  function computeReachableTiles(room) {
+    const blocked = Array.from({ length: GRID_ROWS }, () =>
+      Array(GRID_COLS).fill(false),
+    );
+    if (room && room.obstacles) {
+      for (const o of room.obstacles) {
+        if (
+          o.kind === "rock" ||
+          o.kind === "pit" ||
+          o.kind === "barrel" ||
+          o.kind === "spikes"
+        ) {
+          const t = worldToTile(o.x + o.w / 2, o.y + o.h / 2);
+          blocked[t.r][t.c] = true;
+        }
+      }
+    }
+    const reachable = Array.from({ length: GRID_ROWS }, () =>
+      Array(GRID_COLS).fill(false),
+    );
+    const queue = [];
+    const seeds = [
+      [6, 0],
+      [6, GRID_ROWS - 1],
+      [0, 3],
+      [GRID_COLS - 1, 3],
+    ];
+    for (const [sc, sr] of seeds) {
+      if (!blocked[sr][sc] && !reachable[sr][sc]) {
+        reachable[sr][sc] = true;
+        queue.push([sc, sr]);
+      }
+    }
+    if (queue.length === 0) {
+      for (let r = 0; r < GRID_ROWS && queue.length === 0; r++) {
+        for (let c = 0; c < GRID_COLS && queue.length === 0; c++) {
+          if (!blocked[r][c]) {
+            reachable[r][c] = true;
+            queue.push([c, r]);
+          }
+        }
+      }
+    }
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    let head = 0;
+    while (head < queue.length) {
+      const [c, r] = queue[head++];
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+        if (blocked[nr][nc] || reachable[nr][nc]) continue;
+        reachable[nr][nc] = true;
+        queue.push([nc, nr]);
+      }
+    }
+    return reachable;
+  }
+
+  function isTileReachableForGround(room, x, y, cachedGrid = null) {
+    if (!room || !room.obstacles || room.obstacles.length === 0) return true;
+    const grid = cachedGrid || computeReachableTiles(room);
+    const t = worldToTile(x, y);
+    return !!(grid[t.r] && grid[t.r][t.c]);
+  }
+
+  const FLYING_ENEMY_KINDS = new Set([
+    "fly",
+    "cave_bat",
+    "crypt_wraith",
+    "frost_wisp",
+    "bell_gargoyle",
+    "void_eye",
+  ]);
 
   function computeFlowField(room, targetX, targetY) {
     const blocked = Array.from({ length: GRID_ROWS }, () =>
@@ -5017,51 +6313,78 @@
   }
 
   function getSmartDirection(room, flow, ent, targetX, targetY) {
-    if (hasLineOfSight(room, ent.x, ent.y, targetX, targetY)) {
+    const clearR = Math.max(16, (ent.r || 17) + 4);
+    if (hasLineOfSight(room, ent.x, ent.y, targetX, targetY, clearR)) {
       const dx = targetX - ent.x;
       const dy = targetY - ent.y;
       const d = Math.hypot(dx, dy) || 1;
-      return { x: dx / d, y: dy / d };
+      return { x: dx / d, y: dy / d, direct: true };
     }
     const cur = worldToTile(ent.x, ent.y);
-    let bestC = cur.c;
-    let bestR = cur.r;
-    let bestD = flow.dist[cur.r][cur.c];
+    const pickBestNeighbor = (c, r) => {
+      let bC = c;
+      let bR = r;
+      let bD = flow.blocked[r][c] ? 9999 : flow.dist[r][c];
+      const neighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+      for (const [dc, dr] of neighbors) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+        if (flow.blocked[nr][nc]) continue;
+        if (
+          dc !== 0 &&
+          dr !== 0 &&
+          (flow.blocked[r][nc] || flow.blocked[nr][c])
+        )
+          continue;
+        const nd = flow.dist[nr][nc] + (dc !== 0 && dr !== 0 ? 0.18 : 0);
+        if (nd < bD) {
+          bD = nd;
+          bC = nc;
+          bR = nr;
+        }
+      }
+      return { c: bC, r: bR };
+    };
 
-    const neighbors = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-      [1, 1],
-      [1, -1],
-      [-1, 1],
-      [-1, -1],
-    ];
-    for (const [dc, dr] of neighbors) {
-      const nc = cur.c + dc;
-      const nr = cur.r + dr;
-      if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS)
-        continue;
-      if (flow.blocked[nr][nc]) continue;
-      if (
-        dc !== 0 &&
-        dr !== 0 &&
-        (flow.blocked[cur.r][nc] || flow.blocked[nr][cur.c])
-      )
-        continue;
-      const nd = flow.dist[nr][nc] + (dc !== 0 && dr !== 0 ? 0.15 : 0);
-      if (nd < bestD) {
-        bestD = nd;
-        bestC = nc;
-        bestR = nr;
+    const next1 = pickBestNeighbor(cur.c, cur.r);
+    let wp = tileToWorld(next1.c, next1.r);
+    const stepR = Math.max(14, (ent.r || 17) + 2);
+
+    // Если прямой поворот в следующую клетку задевает угол блока — сначала выходим в центр текущей клетки
+    if (
+      (next1.c !== cur.c || next1.r !== cur.r) &&
+      !flow.blocked[cur.r][cur.c] &&
+      !hasLineOfSight(room, ent.x, ent.y, wp.x, wp.y, stepR)
+    ) {
+      const curCenter = tileToWorld(cur.c, cur.r);
+      if (Math.hypot(curCenter.x - ent.x, curCenter.y - ent.y) > 4) {
+        wp = curCenter;
+      }
+    } else if (next1.c !== cur.c || next1.r !== cur.r) {
+      // Плавное сглаживание на шаг вперёд, если проход к следующей клетке полностью свободен
+      const next2 = pickBestNeighbor(next1.c, next1.r);
+      if (next2.c !== next1.c || next2.r !== next1.r) {
+        const wp2 = tileToWorld(next2.c, next2.r);
+        if (hasLineOfSight(room, ent.x, ent.y, wp2.x, wp2.y, clearR)) {
+          wp = wp2;
+        }
       }
     }
-    const wp = tileToWorld(bestC, bestR);
+
     const dx = wp.x - ent.x;
     const dy = wp.y - ent.y;
     const d = Math.hypot(dx, dy) || 1;
-    return { x: dx / d, y: dy / d };
+    return { x: dx / d, y: dy / d, direct: false };
   }
 
   // ====================================================================
@@ -6167,27 +7490,52 @@
       ];
       const nearDoor = (x, y) =>
         doorSpots.some(([dx, dy]) => Math.hypot(x - dx, y - dy) < 155);
-      for (let i = 0; i < count; i++) {
-        let ex,
-          ey,
-          tries = 0;
-        do {
-          const c = randInt(2, GRID_COLS - 3);
-          const r = randInt(1, GRID_ROWS - 2);
+      const reachableGrid = computeReachableTiles(room);
+      const safeGroundTiles = [];
+      for (let r = 1; r <= GRID_ROWS - 2; r++) {
+        for (let c = 1; c <= GRID_COLS - 2; c++) {
+          if (!reachableGrid[r][c]) continue;
           const wp = tileToWorld(c, r);
-          ex = wp.x;
-          ey = wp.y;
-          tries++;
-        } while (
-          tries < 40 &&
-          (nearDoor(ex, ey) ||
+          if (nearDoor(wp.x, wp.y)) continue;
+          if (
             room.obstacles.some((o) =>
-              circleRectCollide(ex, ey, 24, o.x, o.y, o.w, o.h),
-            ))
-        );
+              circleRectCollide(wp.x, wp.y, 24, o.x, o.y, o.w, o.h),
+            )
+          )
+            continue;
+          safeGroundTiles.push(wp);
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        const kind = pool[randInt(0, pool.length - 1)];
+        const isFlyKind = FLYING_ENEMY_KINDS.has(kind);
+        let ex, ey;
+        if (!isFlyKind && safeGroundTiles.length > 0) {
+          const pick = safeGroundTiles[randInt(0, safeGroundTiles.length - 1)];
+          ex = pick.x;
+          ey = pick.y;
+        } else {
+          let tries = 0;
+          do {
+            const c = randInt(2, GRID_COLS - 3);
+            const r = randInt(1, GRID_ROWS - 2);
+            const wp = tileToWorld(c, r);
+            ex = wp.x;
+            ey = wp.y;
+            tries++;
+          } while (
+            tries < 40 &&
+            (nearDoor(ex, ey) ||
+              (!isFlyKind &&
+                (!reachableGrid[worldToTile(ex, ey).r][worldToTile(ex, ey).c] ||
+                  room.obstacles.some((o) =>
+                    circleRectCollide(ex, ey, 24, o.x, o.y, o.w, o.h),
+                  ))))
+          );
+        }
         room.enemies.push(
           createEnemy(
-            pool[randInt(0, pool.length - 1)],
+            kind,
             ex,
             ey,
             floorIndex,
@@ -6570,11 +7918,71 @@
       c.translate(x, y);
       c.rotate(angle);
       drawDiamond(0, 0, rx, ry, fill);
-      if (core) drawDiamond(0, 0, rx * 0.48, ry * 0.45, core);
+      if (core) drawDiamond(0, 0, rx * 0.46, ry * 0.44, core);
       c.restore();
     };
 
-    if (flying && charId !== "pyro_glass") {
+    // Общий гладкий скруглённый капюшон 1-в-1 с 3D-моделями (без острых рогов-треугольников)
+    const drawRoundedHood = (hoodCol, strokeCol, faceCol, trimCol = null) => {
+      c.fillStyle = hoodCol;
+      c.strokeStyle = strokeCol;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.arc(0, -0.5, 13.8, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      // Мягкий объёмный блик сверху на куполе капюшона
+      c.fillStyle = "rgba(255, 255, 255, 0.11)";
+      c.beginPath();
+      c.ellipse(-4.0, -7.2, 4.6, 2.5, -0.35, 0, Math.PI * 2);
+      c.fill();
+      // Тёмный круглый проём лица, утопленный внутрь капюшона
+      c.fillStyle = faceCol;
+      c.beginPath();
+      c.arc(0, 1.4, 9.8, 0, Math.PI * 2);
+      c.fill();
+      if (trimCol) {
+        c.strokeStyle = trimCol;
+        c.lineWidth = 1.7;
+        c.beginPath();
+        c.arc(0, 1.4, 10.1, 0, Math.PI * 2);
+        c.stroke();
+      }
+    };
+
+    // Остроконечный рваный капюшон с острым углом макушки и зубчатым краем у лица
+    const drawConicalHood = (hoodCol, strokeCol, faceCol) => {
+      c.fillStyle = hoodCol;
+      c.strokeStyle = strokeCol;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(0, -18.2);
+      c.lineTo(13.0, 11.0);
+      c.quadraticCurveTo(0, 13.6, -13.0, 11.0);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      // Рваный зубчатый вырез лица плотнее к глазам
+      c.fillStyle = faceCol;
+      c.beginPath();
+      c.moveTo(0, -6.2);
+      c.lineTo(3.2, -2.8);
+      c.lineTo(4.8, -3.6);
+      c.lineTo(7.2, 1.0);
+      c.lineTo(6.1, 3.8);
+      c.lineTo(7.4, 7.2);
+      c.lineTo(6.4, 11.2);
+      c.lineTo(-6.4, 11.2);
+      c.lineTo(-7.4, 7.2);
+      c.lineTo(-6.1, 3.8);
+      c.lineTo(-7.2, 1.0);
+      c.lineTo(-4.8, -3.6);
+      c.lineTo(-3.2, -2.8);
+      c.closePath();
+      c.fill();
+    };
+
+    if (flying && charId !== "pyro_glass" && charId !== "void_harbinger") {
       c.fillStyle = "#e2e8f0";
       c.strokeStyle = "#161922";
       c.lineWidth = 1.4;
@@ -6587,396 +7995,482 @@
     }
 
     if (charId === "warden") {
-      // Бастион — соборный бронзовый шлем-колокол, золотой гребень, фонарь-кристалл и алый горжет
+      // Бастион — соборный бронзовый шлем-колокол, золотой гребень, фонарь-кристалл, наплечники и багровый табард
       for (const s of [-1, 1]) {
-        c.fillStyle = "#5c3f2a";
-        c.strokeStyle = "#241710";
-        c.lineWidth = 1.5;
+        c.fillStyle = "#b58656";
+        c.strokeStyle = "#2b1c12";
+        c.lineWidth = 1.4;
         c.beginPath();
-        c.ellipse(s * 13.5, 12.5, 5.2, 4.2, s * 0.25, 0, Math.PI * 2);
+        c.ellipse(s * 13.2, 12.2, 5.0, 3.8, s * 0.22, 0, Math.PI * 2);
         c.fill();
         c.stroke();
         c.fillStyle = "#e6b84c";
         c.beginPath();
-        c.moveTo(s * 13.5, 7.6);
-        c.lineTo(s * 18.6, 10.6);
-        c.lineTo(s * 14.5, 13.4);
+        c.moveTo(s * 13.0, 8.0);
+        c.lineTo(s * 18.2, 10.6);
+        c.lineTo(s * 14.0, 13.2);
         c.closePath();
         c.fill();
       }
       c.fillStyle = "#661c24";
       c.strokeStyle = "#241710";
-      c.lineWidth = 1.5;
-      c.beginPath();
-      c.moveTo(-7.5, 11);
-      c.lineTo(7.5, 11);
-      c.lineTo(6.2, 18.5);
-      c.lineTo(-6.2, 18.5);
-      c.closePath();
+      c.lineWidth = 1.4;
+      drawRoundRect(c, -7.2, 11.0, 14.4, 7.2, 2.0);
       c.fill();
       c.stroke();
-      drawDiamond(0, 14.8, 2.8, 3.6, "#ffd166");
+      drawDiamond(0, 14.4, 2.6, 3.4, "#ffd166");
 
-      // Соборный шлем-колокол
+      // Соборный бронзовый шлем-колокол (точно по 3D-конусу с золотым ободом)
       c.fillStyle = "#b58656";
       c.strokeStyle = "#332013";
-      c.lineWidth = 1.9;
+      c.lineWidth = 1.8;
       c.beginPath();
-      c.moveTo(0, -14.2);
-      c.quadraticCurveTo(13.2, -11.5, 14.8, 10.2);
-      c.quadraticCurveTo(0, 13.4, -14.8, 10.2);
-      c.quadraticCurveTo(-13.2, -11.5, 0, -14.2);
+      c.moveTo(-4.0, -13.2);
+      c.lineTo(4.0, -13.2);
+      c.quadraticCurveTo(13.0, -5.0, 14.6, 10.0);
+      c.quadraticCurveTo(0, 13.2, -14.6, 10.0);
+      c.quadraticCurveTo(-13.0, -5.0, -4.0, -13.2);
       c.closePath();
       c.fill();
       c.stroke();
 
-      // Лёгкий блик и центральный золотой гребень
       c.fillStyle = "rgba(255, 236, 194, 0.2)";
       c.beginPath();
-      c.ellipse(-5.5, -4.5, 3.2, 6.2, 0.3, 0, Math.PI * 2);
+      c.ellipse(-5.2, -3.5, 2.8, 5.6, 0.25, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = "#e6b84c";
-      c.fillRect(-1.5, -13.6, 3.0, 10.8);
+      c.fillRect(-1.4, -12.6, 2.8, 10.2);
 
-      // Золотой обод колокола по низу
-      c.strokeStyle = "#e6b84c";
-      c.lineWidth = 2.6;
-      c.beginPath();
-      c.moveTo(-14.6, 9.6);
-      c.quadraticCurveTo(0, 13.0, 14.6, 9.6);
-      c.stroke();
-
-      // Прорезь забрала и скошенные янтарные глаза
-      c.fillStyle = "#1b1e29";
-      c.strokeStyle = "#5c3f2a";
-      c.lineWidth = 1.3;
-      drawRoundRect(c, -10.8, -1.6, 21.6, 5.6, 2.2);
-      c.fill();
-      c.stroke();
-      drawSlantEye(-5.2, 1.2, 3.2, 1.5, 0.16, "#ff9f1c", "#fff3b0");
-      drawSlantEye(5.2, 1.2, 3.2, 1.5, -0.16, "#ff9f1c", "#fff3b0");
-
-      // Вершие шлема: цоколь, золотое кольцо и кристалл-фонарь
-      c.fillStyle = "#5c3f2a";
-      c.fillRect(-3.6, -16.6, 7.2, 3.2);
-      c.strokeStyle = "#e6b84c";
-      c.lineWidth = 1.8;
-      c.beginPath();
-      c.arc(0, -19.2, 3.6, 0, Math.PI * 2);
-      c.stroke();
-      drawDiamond(0, -19.2, 2.4, 3.2, "#ffd166", "#ff9f1c", 0.9);
-    } else if (charId === "chronomancer") {
-      // Хронар — двойной циферблат за спиной, синий капюшон с золотой дугой, 3D-монокль и песочная брошь
       c.strokeStyle = "#e6b84c";
       c.lineWidth = 2.4;
       c.beginPath();
-      c.arc(0, -2.5, 19.2, 0, Math.PI * 2);
+      c.moveTo(-14.4, 9.6);
+      c.quadraticCurveTo(0, 12.8, 14.4, 9.6);
+      c.stroke();
+
+      c.fillStyle = "#242834";
+      c.strokeStyle = "#5c3f2a";
+      c.lineWidth = 1.3;
+      drawRoundRect(c, -10.4, -1.2, 20.8, 5.4, 2.0);
+      c.fill();
+      c.stroke();
+      drawSlantEye(-5.0, 1.5, 3.1, 1.5, 0.16, "#ff9f1c", "#fff3b0");
+      drawSlantEye(5.0, 1.5, 3.1, 1.5, -0.16, "#ff9f1c", "#fff3b0");
+
+      c.fillStyle = "#5c3f2a";
+      c.fillRect(-3.8, -15.6, 7.6, 3.0);
+      c.strokeStyle = "#e6b84c";
+      c.lineWidth = 1.7;
+      c.beginPath();
+      c.arc(0, -18.2, 3.5, 0, Math.PI * 2);
+      c.stroke();
+      drawDiamond(0, -18.2, 2.3, 3.1, "#ffd166", "#ff9f1c", 0.9);
+    } else if (charId === "chronomancer") {
+      // Хронар — двойной циферблат за спиной, гладкий синий капюшон с латунным ободом проёма, 3D-монокль и песочная брошь
+      c.strokeStyle = "#e6b84c";
+      c.lineWidth = 2.3;
+      c.beginPath();
+      c.arc(0, -3.2, 18.8, 0, Math.PI * 2);
       c.stroke();
       c.strokeStyle = "#8c6626";
       c.lineWidth = 1.3;
       c.beginPath();
-      c.arc(0, -2.5, 15.2, 0, Math.PI * 2);
+      c.arc(0, -3.2, 14.8, 0, Math.PI * 2);
       c.stroke();
       for (let k = 0; k < 8; k++) {
         const a = (k * Math.PI) / 4;
         c.strokeStyle = k % 2 === 0 ? "#dff9ff" : "#e6b84c";
-        c.lineWidth = k % 2 === 0 ? 1.7 : 1.2;
+        c.lineWidth = k % 2 === 0 ? 1.6 : 1.1;
         c.beginPath();
-        c.moveTo(Math.cos(a) * 15.8, -2.5 + Math.sin(a) * 15.8);
-        c.lineTo(Math.cos(a) * 19.0, -2.5 + Math.sin(a) * 19.0);
+        c.moveTo(Math.cos(a) * 15.6, -3.2 + Math.sin(a) * 15.6);
+        c.lineTo(Math.cos(a) * 18.6, -3.2 + Math.sin(a) * 18.6);
         c.stroke();
       }
       c.strokeStyle = "#72efdd";
-      c.lineWidth = 1.7;
+      c.lineWidth = 1.6;
       c.beginPath();
-      c.moveTo(0, -11);
-      c.lineTo(6.5, -18.5);
+      c.moveTo(0, -11.5);
+      c.lineTo(6.2, -18.6);
       c.stroke();
 
-      // Воротник с золотым кантом
+      // Воротник, острые плечи и золотая стола
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#17223d";
+        c.strokeStyle = "#0e1526";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(s * 9.5, 10.8);
+        c.lineTo(s * 17.5, 12.2);
+        c.lineTo(s * 11.8, 16.4);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
       c.fillStyle = "#2d426e";
       c.strokeStyle = "#0e1526";
-      c.lineWidth = 1.5;
+      c.lineWidth = 1.4;
       c.beginPath();
-      c.ellipse(0, 13.8, 12.2, 4.6, 0, 0, Math.PI * 2);
+      c.ellipse(0, 13.6, 12.0, 4.5, 0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.strokeStyle = "#e6b84c";
       c.lineWidth = 1.5;
       c.beginPath();
-      c.arc(0, 12.8, 11.4, 0.25, Math.PI - 0.25);
+      c.arc(0, 12.6, 11.4, 0.25, Math.PI - 0.25);
       c.stroke();
 
-      // Капюшон часовщика
-      c.fillStyle = "#17223d";
+      // Гладкий круглый капюшон с латунной окантовкой проёма
+      drawRoundedHood("#17223d", "#0c1324", "#0a0f1c", "#e6b84c");
+
+      // Скошенные циановые глаза и латунный монокль
+      drawSlantEye(-4.6, 1.4, 2.9, 1.8, 0.14, "#72efdd", "#ffffff");
+      drawSlantEye(4.6, 1.4, 2.9, 1.8, -0.14, "#72efdd", "#ffffff");
       c.strokeStyle = "#e6b84c";
       c.lineWidth = 1.9;
       c.beginPath();
-      c.moveTo(0, -15.6);
-      c.quadraticCurveTo(15.2, -9.2, 13.6, 10.2);
-      c.quadraticCurveTo(0, 15.2, -13.6, 10.2);
-      c.quadraticCurveTo(-15.2, -9.2, 0, -15.6);
-      c.closePath();
-      c.fill();
-      c.stroke();
-
-      // Тень лица под капюшоном
-      c.fillStyle = "#0a0f1c";
-      c.beginPath();
-      c.ellipse(0, 1.4, 10.2, 10.4, 0, 0, Math.PI * 2);
-      c.fill();
-
-      // Скошенные глаза и латунный монокль с 3 калибровочными зубцами
-      drawSlantEye(-5.0, 0.5, 3.0, 1.9, 0.14, "#72efdd", "#ffffff");
-      drawSlantEye(5.0, 0.5, 3.0, 1.9, -0.14, "#72efdd", "#ffffff");
-      c.strokeStyle = "#e6b84c";
-      c.lineWidth = 2.0;
-      c.beginPath();
-      c.arc(5.0, 0.5, 4.9, 0, Math.PI * 2);
+      c.arc(4.6, 1.4, 4.7, 0, Math.PI * 2);
       c.stroke();
       c.fillStyle = "#8c6626";
       for (const ang of [-0.5, 1.5, 3.6]) {
         c.beginPath();
-        c.arc(5.0 + Math.cos(ang) * 5.6, 0.5 + Math.sin(ang) * 5.6, 1.15, 0, Math.PI * 2);
+        c.arc(4.6 + Math.cos(ang) * 5.4, 1.4 + Math.sin(ang) * 5.4, 1.1, 0, Math.PI * 2);
         c.fill();
       }
 
       // Мини-песочные часы на воротнике
       c.fillStyle = "#e6b84c";
       c.beginPath();
-      c.moveTo(-3.4, 12.2);
-      c.lineTo(3.4, 12.2);
-      c.lineTo(0, 15.4);
-      c.lineTo(3.4, 18.6);
-      c.lineTo(-3.4, 18.6);
-      c.lineTo(0, 15.4);
+      c.moveTo(-3.2, 12.2);
+      c.lineTo(3.2, 12.2);
+      c.lineTo(0, 15.2);
+      c.lineTo(3.2, 18.2);
+      c.lineTo(-3.2, 18.2);
+      c.lineTo(0, 15.2);
       c.closePath();
       c.fill();
-      drawDiamond(0, 15.4, 1.4, 1.6, "#72efdd");
+      drawDiamond(0, 15.2, 1.4, 1.6, "#72efdd");
     } else if (charId === "pyro_glass") {
-      // Пирия — золотой нимб, витражные огненные перья-клинки, бордовый капюшон и обсидиановая маска
-      c.strokeStyle = "#c98a38";
-      c.lineWidth = 2.2;
+      // Пирия — 1-в-1 с 3D: золотой нимб, 3 веерных витражных крыла-клинка, 3 высоких пика короны, обсидиановая голова с бордовым и золотым ободами и золотой переносицей
+      c.strokeStyle = "#b8822e";
+      c.lineWidth = 2.5;
       c.beginPath();
-      c.arc(0, -4.2, 15.2, 0, Math.PI * 2);
+      c.arc(0, -6.4, 13.8, 0, Math.PI * 2);
       c.stroke();
 
+      // Веер из 3 витражных огненных клинков за спиной с каждой стороны
       for (const s of [-1, 1]) {
-        const shards = [
-          { x1: 9.5, y1: -2.0, x2: 21.8, y2: -11.5, x3: 15.8, y3: 2.2, col: "#ffe066" },
-          { x1: 10.2, y1: 4.0, x2: 20.6, y2: 0.2, x3: 14.5, y3: 10.6, col: "#ff6b00" },
+        const blades = [
+          { x: 14.2, y: -6.4, rx: 3.1, ry: 9.8, rot: 0.46, col: "#f7f3a8" },
+          { x: 16.4, y: 0.6, rx: 2.6, ry: 8.2, rot: 0.82, col: "#f2d657" },
+          { x: 15.0, y: 6.2, rx: 2.1, ry: 6.4, rot: 1.14, col: "#e6a82e" },
         ];
-        for (const sh of shards) {
-          c.fillStyle = "#221920";
-          c.strokeStyle = "#120c10";
-          c.lineWidth = 1.2;
-          c.beginPath();
-          c.moveTo(s * sh.x1, sh.y1);
-          c.lineTo(s * sh.x2, sh.y2);
-          c.lineTo(s * sh.x3, sh.y3);
-          c.closePath();
-          c.fill();
-          c.stroke();
-
-          c.fillStyle = sh.col;
-          c.beginPath();
-          c.moveTo(s * (sh.x1 + 2.4), sh.y1 - 0.5);
-          c.lineTo(s * (sh.x2 - 1.2), sh.y2 + 0.5);
-          c.lineTo(s * (sh.x3 - 0.6), sh.y3 - 2.0);
-          c.closePath();
-          c.fill();
+        for (const bl of blades) {
+          c.save();
+          c.translate(s * bl.x, bl.y);
+          c.rotate(s * bl.rot);
+          drawDiamond(0, 0, bl.rx, bl.ry, "#22181f", "#100a0e", 1.1);
+          drawDiamond(0, -0.4, bl.rx * 0.62, bl.ry * 0.78, bl.col);
+          c.restore();
         }
+        // Тёмные острые наплечники
+        c.fillStyle = "#22181f";
+        c.strokeStyle = "#100a0e";
+        c.lineWidth = 1.1;
+        c.beginPath();
+        c.moveTo(s * 7.8, 10.0);
+        c.lineTo(s * 15.2, 7.6);
+        c.lineTo(s * 12.0, 14.8);
+        c.closePath();
+        c.fill();
+        c.stroke();
       }
 
-      // Бордовый капюшон с золотой окантовкой
-      c.fillStyle = "#4a1b22";
-      c.strokeStyle = "#c98a38";
-      c.lineWidth = 2.0;
-      c.beginPath();
-      c.moveTo(0, -16.8);
-      c.quadraticCurveTo(15.6, -6.2, 13.2, 12.2);
-      c.quadraticCurveTo(0, 16.8, -13.2, 12.2);
-      c.quadraticCurveTo(-15.6, -6.2, 0, -16.8);
-      c.closePath();
-      c.fill();
-      c.stroke();
-
-      // Тёмный проём, обсидиановая маска-ромб, золотой гребень и скошенные огненные глаза
-      c.fillStyle = "#120c10";
-      c.beginPath();
-      c.ellipse(0, 1.2, 10.0, 10.6, 0, 0, Math.PI * 2);
-      c.fill();
-      drawDiamond(0, 1.2, 8.6, 10.4, "#221920", "#c98a38", 1.1);
-      c.fillStyle = "#c98a38";
-      c.fillRect(-1.2, -9.2, 2.4, 19.6);
-      drawSlantEye(-4.8, 0.2, 3.4, 1.7, 0.28, "#ff6b00", "#ffe066");
-      drawSlantEye(4.8, 0.2, 3.4, 1.7, -0.28, "#ff6b00", "#ffe066");
-      drawDiamond(0, 15.0, 2.6, 3.8, "#ffe066", "#ff6b00", 1.0);
-    } else if (charId === "thornweaver") {
-      // Вереск — корневой венец со спорами, 3-сегментные оленьи рога, моховой капюшон и резная маска
-      c.strokeStyle = "#54351e";
-      c.lineWidth = 2.0;
-      c.beginPath();
-      c.arc(0, 0.5, 17.6, 0, Math.PI * 2);
-      c.stroke();
-      for (const [mx, my, col] of [[-17.6, 0.5, "#70e000"], [17.6, 0.5, "#70e000"], [-12.5, -12, "#c7f9cc"], [12.5, -12, "#c7f9cc"]]) {
-        drawDiamond(mx, my, 2.1, 2.5, col);
-      }
-
-      // Ветвистые оленьи рога с листьями и светящимися споровыми бутонами
+      // 3 высоких пика витражной короны + тёмные боковые шипы
       for (const s of [-1, 1]) {
-        c.strokeStyle = "#54351e";
-        c.lineWidth = 2.8;
-        c.beginPath();
-        c.moveTo(s * 6.5, -10.5);
-        c.lineTo(s * 12.8, -16.8);
-        c.lineTo(s * 15.2, -21.8);
-        c.stroke();
-        c.strokeStyle = "#331f11";
-        c.lineWidth = 2.1;
-        c.beginPath();
-        c.moveTo(s * 11.4, -15.4);
-        c.lineTo(s * 8.2, -20.8);
-        c.stroke();
-        drawDiamond(s * 13.8, -14.2, 2.4, 3.4, "#3d7047");
-        drawDiamond(s * 15.4, -22.2, 2.7, 3.2, "#c7f9cc", "#70e000", 1.0);
-      }
-
-      // Листовая накидка-воротник
-      for (const [lx, ly, rot, col] of [
-        [-9.5, 13.2, 0.45, "#3d7047"],
-        [9.5, 13.2, -0.45, "#3d7047"],
-        [0, 15.6, 0, "#223f2b"],
-      ]) {
         c.save();
-        c.translate(lx, ly);
-        c.rotate(rot);
-        drawDiamond(0, 0, 5.6, 3.8, col, "#101a12", 1.2);
+        c.translate(s * 9.2, -10.8);
+        c.rotate(s * 0.56);
+        drawDiamond(0, 0, 2.3, 5.4, "#22181f");
+        c.restore();
+
+        c.save();
+        c.translate(s * 6.0, -13.0);
+        c.rotate(s * 0.36);
+        drawDiamond(0, 0, 2.7, 6.8, "#e6c835", "#22181f", 1.0);
+        drawDiamond(0, -0.4, 1.5, 4.4, "#fff7b0");
         c.restore();
       }
+      drawDiamond(0, -14.8, 3.2, 8.2, "#f7f3a8", "#22181f", 1.0);
+      drawDiamond(0, -15.2, 1.7, 5.4, "#ffffff");
 
-      // Моховой капюшон
-      c.fillStyle = "#223f2b";
-      c.strokeStyle = "#3d7047";
+      // Золотой воротник и крупный светящийся ромб на груди
+      c.fillStyle = "#22181f";
+      c.strokeStyle = "#b8822e";
       c.lineWidth = 2.0;
       c.beginPath();
-      c.moveTo(0, -14.6);
-      c.quadraticCurveTo(15.2, -7.2, 13.4, 10.6);
-      c.quadraticCurveTo(0, 14.8, -13.4, 10.6);
-      c.quadraticCurveTo(-15.2, -7.2, 0, -14.6);
+      c.ellipse(0, 13.4, 11.4, 4.2, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      drawDiamond(0, 15.0, 3.4, 4.4, "#fff29c", "#b8822e", 0.9);
+
+      // Круглая обсидиановая голова (без золотой рамки-ромба вокруг лица)
+      c.fillStyle = "#23181e";
+      c.strokeStyle = "#100a0e";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.arc(0, 0.2, 11.8, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = "rgba(255, 224, 210, 0.08)";
+      c.beginPath();
+      c.ellipse(-3.2, -6.8, 3.8, 2.0, -0.25, 0, Math.PI * 2);
+      c.fill();
+
+      // Бордовый ободок с ушками-крылышками прямо над золотым венцом
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#6e262e";
+        c.beginPath();
+        c.moveTo(s * 8.6, -5.8);
+        c.lineTo(s * 12.2, -9.8);
+        c.lineTo(s * 11.2, -4.4);
+        c.closePath();
+        c.fill();
+      }
+      c.strokeStyle = "#6e262e";
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(-10.8, -6.2);
+      c.quadraticCurveTo(0, -4.0, 10.8, -6.2);
+      c.stroke();
+
+      c.strokeStyle = "#b8822e";
+      c.lineWidth = 2.2;
+      c.beginPath();
+      c.moveTo(-11.4, -4.0);
+      c.quadraticCurveTo(0, -1.8, 11.4, -4.0);
+      c.stroke();
+
+      // Вертикальная золотая переносица и светящиеся палево-жёлтые скошенные глаза
+      c.fillStyle = "#b8822e";
+      c.fillRect(-1.2, -2.8, 2.4, 10.6);
+      drawSlantEye(-5.0, 1.8, 3.4, 1.65, 0.22, "#f7f3a8", "#ffffff");
+      drawSlantEye(5.0, 1.8, 3.4, 1.65, -0.22, "#f7f3a8", "#ffffff");
+    } else if (charId === "thornweaver") {
+      // Вереск — 1-в-1 с 3D: деревянный корневой венец, ветвистые рога с листьями и белыми спорами, большой округлый зелёный капюшон, тёмный вырез лица с тонкой коричневой переносицей и листовым подбородком
+      c.strokeStyle = "#6e4422";
+      c.lineWidth = 2.3;
+      c.beginPath();
+      c.arc(0, -2.0, 16.2, 0, Math.PI * 2);
+      c.stroke();
+
+      // Ветвистые рога с листьями и светящимися белыми/салатовыми спорами
+      for (const s of [-1, 1]) {
+        c.strokeStyle = "#6e4422";
+        c.lineWidth = 2.8;
+        c.beginPath();
+        c.moveTo(s * 7.8, -8.8);
+        c.lineTo(s * 12.6, -15.4);
+        c.lineTo(s * 14.4, -20.6);
+        c.stroke();
+        c.strokeStyle = "#472b14";
+        c.lineWidth = 2.1;
+        c.beginPath();
+        c.moveTo(s * 11.4, -13.8);
+        c.lineTo(s * 8.2, -18.8);
+        c.stroke();
+        c.save();
+        c.translate(s * 12.8, -12.6);
+        c.rotate(s * 0.52);
+        drawDiamond(0, 0, 2.6, 4.4, "#4a7a4f", "#1e3622", 0.9);
+        c.restore();
+        drawDiamond(s * 14.8, -20.8, 2.4, 3.2, "#e8f5e9", "#80ed99", 0.7);
+      }
+      drawDiamond(2.2, -17.6, 2.1, 2.8, "#e8f5e9", "#80ed99", 0.7);
+      drawDiamond(-15.6, -5.2, 2.0, 2.6, "#ccff33");
+      drawDiamond(15.6, -5.2, 2.0, 2.6, "#ccff33");
+
+      // Округлый пышный зелёный капюшон с гладким лбом
+      c.fillStyle = "#3a6640";
+      c.strokeStyle = "#19301e";
+      c.lineWidth = 1.7;
+      c.beginPath();
+      c.arc(0, -0.4, 13.4, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = "rgba(166, 214, 162, 0.14)";
+      c.beginPath();
+      c.ellipse(-3.2, -7.8, 5.2, 2.8, -0.2, 0, Math.PI * 2);
+      c.fill();
+
+      // Тёмный проём лица в нижней части капюшона (неровный зубчатый верх, как в 3D)
+      c.fillStyle = "#142116";
+      c.beginPath();
+      c.moveTo(0, -6.2);
+      c.lineTo(3.4, -5.2);
+      c.lineTo(6.4, -3.4);
+      c.lineTo(8.8, 0.6);
+      c.lineTo(8.2, 6.2);
+      c.lineTo(4.6, 10.2);
+      c.lineTo(-4.6, 10.2);
+      c.lineTo(-8.2, 6.2);
+      c.lineTo(-8.8, 0.6);
+      c.lineTo(-6.4, -3.4);
+      c.lineTo(-3.4, -5.2);
+      c.closePath();
+      c.fill();
+
+      // Тонкая вертикальная коричневая переносица и ярко-салатовые скошенные глаза
+      c.fillStyle = "#63381c";
+      c.fillRect(-1.35, -3.2, 2.7, 10.2);
+      drawSlantEye(-4.7, 1.8, 3.2, 1.65, 0.22, "#c8f028", "#f4ff99");
+      drawSlantEye(4.7, 1.8, 3.2, 1.65, -0.22, "#c8f028", "#f4ff99");
+
+      // Боковые зелёные листья у щёк, крупный центральный лист-подбородок и кристалл спор на груди
+      for (const s of [-1, 1]) {
+        c.save();
+        c.translate(s * 9.8, 9.2);
+        c.rotate(s * -0.42);
+        drawDiamond(0, 0, 3.2, 5.4, "#4a7c4e", "#19301e", 1.1);
+        c.restore();
+      }
+      c.fillStyle = "#2b5232";
+      c.strokeStyle = "#162b1b";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(0, 5.6);
+      c.lineTo(6.6, 11.4);
+      c.lineTo(0, 14.4);
+      c.lineTo(-6.6, 11.4);
       c.closePath();
       c.fill();
       c.stroke();
-
-      // Резная деревянная маска из коры с центральным швом и споровыми глазами
-      c.fillStyle = "#101a12";
-      c.beginPath();
-      c.ellipse(0, 1.2, 10.0, 9.8, 0, 0, Math.PI * 2);
-      c.fill();
-      drawDiamond(0, 1.4, 8.8, 10.2, "#54351e", "#331f11", 1.3);
-      c.fillStyle = "#331f11";
-      c.fillRect(-1.3, -8.5, 2.6, 19.0);
-      drawSlantEye(-4.6, 0.4, 3.3, 1.8, 0.25, "#70e000", "#e9ffdb");
-      drawSlantEye(4.6, 0.4, 3.3, 1.8, -0.25, "#70e000", "#e9ffdb");
-      drawDiamond(0, 14.8, 2.1, 2.8, "#70e000");
+      drawDiamond(0, 16.4, 3.0, 3.8, "#d4ff33", "#4a7c4e", 0.9);
     } else if (charId === "mirage") {
-      // Мираж — парящая призма с кольцом преломления, гранёная зеркальная маска, боковые плавники и шарф
-      c.strokeStyle = "#34d399";
-      c.lineWidth = 1.5;
+      // Мираж — 1-в-1 с 3D: яркое мятное кольцо-нимб с 2 осколками и призмой сзади, тёмный пирамидальный капюшон с оливково-серыми ушками и щитком лба, тёмная переносица, циановые глаза и пышный изумрудный шарф
+      c.strokeStyle = "#8ef2dc";
+      c.lineWidth = 2.0;
       c.beginPath();
-      c.ellipse(0, -17.4, 8.6, 3.0, 0.15, 0, Math.PI * 2);
+      c.arc(0, -7.2, 13.0, 0, Math.PI * 2);
       c.stroke();
-      drawDiamond(0, -18.2, 3.4, 5.2, "#c7f9e8", "#141e27", 1.1);
 
+      // Два парящих мятных осколка вдоль кольца и тёмная призма за макушкой
       for (const s of [-1, 1]) {
-        c.fillStyle = "#c7f9e8";
-        c.strokeStyle = "#141e27";
-        c.lineWidth = 1.3;
-        c.beginPath();
-        c.moveTo(s * 10.5, -5.5);
-        c.lineTo(s * 18.8, -11.8);
-        c.lineTo(s * 14.2, 1.5);
-        c.closePath();
-        c.fill();
-        c.stroke();
+        c.save();
+        c.translate(s * 9.8, -9.8);
+        c.rotate(s * 0.72);
+        drawDiamond(0, 0, 2.2, 4.8, "#d4fcf0");
+        c.restore();
+      }
+      drawDiamond(0, -15.4, 4.2, 5.8, "#38423c", "#141d24", 1.1);
 
-        c.fillStyle = "#222c38";
+      // Боковые остроконечные оливково-стальные плавники-рожки на висках
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#5a6349";
+        c.strokeStyle = "#11181e";
+        c.lineWidth = 1.2;
         c.beginPath();
-        c.moveTo(s * 8.5, 10.5);
-        c.lineTo(s * 17.5, 13.5);
-        c.lineTo(s * 11.2, 17.2);
+        c.moveTo(s * 8.6, -2.0);
+        c.lineTo(s * 16.4, -10.8);
+        c.lineTo(s * 13.0, 2.6);
         c.closePath();
         c.fill();
         c.stroke();
       }
 
-      // Капюшон ассасина
-      c.fillStyle = "#141e27";
-      c.strokeStyle = "#34d399";
-      c.lineWidth = 1.8;
+      // Заострённые обсидиановые наплечники со светлой зеркальной гранью
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#182128";
+        c.strokeStyle = "#0b1014";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(s * 8.4, 9.2);
+        c.lineTo(s * 18.0, 8.8);
+        c.lineTo(s * 14.0, 16.2);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.fillStyle = "#d4ece4";
+        c.beginPath();
+        c.moveTo(s * 10.6, 10.0);
+        c.lineTo(s * 16.2, 9.8);
+        c.lineTo(s * 13.4, 14.0);
+        c.closePath();
+        c.fill();
+      }
+
+      // Пышный изумрудно-бирюзовый шарф на шее (как в 3D-модели)
+      c.fillStyle = "#2d8a6e";
+      c.strokeStyle = "#11382d";
+      c.lineWidth = 1.5;
       c.beginPath();
-      c.moveTo(0, -14.8);
-      c.lineTo(14.0, -3.5);
-      c.lineTo(11.4, 12.2);
-      c.lineTo(0, 15.5);
-      c.lineTo(-11.4, 12.2);
-      c.lineTo(-14.0, -3.5);
-      c.closePath();
+      c.ellipse(0, 12.2, 12.2, 5.0, 0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-
-      // Гранёная зеркальная маска
-      c.fillStyle = "#c7f9e8";
-      c.beginPath();
-      c.moveTo(0, -10.8);
-      c.lineTo(-9.6, -1.6);
-      c.lineTo(-6.8, 9.6);
-      c.lineTo(0, 11.6);
-      c.closePath();
-      c.fill();
-      c.fillStyle = "#9be5cf";
-      c.beginPath();
-      c.moveTo(0, -10.8);
-      c.lineTo(9.6, -1.6);
-      c.lineTo(6.8, 9.6);
-      c.lineTo(0, 11.6);
-      c.closePath();
-      c.fill();
-
-      // Центральный обсидиановый гребень и скошенные изумрудные глаза
-      c.fillStyle = "#222c38";
-      c.fillRect(-1.3, -10.8, 2.6, 22.0);
-      drawSlantEye(-4.8, -0.5, 3.6, 1.5, 0.28, "#34d399", "#ffffff");
-      drawSlantEye(4.8, -0.5, 3.6, 1.5, -0.28, "#34d399", "#ffffff");
-
-      // Высокий бирюзовый шарф на подбородке
-      c.fillStyle = "#1b4d42";
-      c.strokeStyle = "#0e2b24";
+      c.strokeStyle = "#48b895";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.moveTo(-11.6, 8.8);
-      c.quadraticCurveTo(0, 12.8, 11.6, 8.8);
-      c.lineTo(9.8, 16.4);
-      c.quadraticCurveTo(0, 19.2, -9.8, 16.4);
+      c.arc(0, 11.4, 10.8, 0.25, Math.PI - 0.25);
+      c.stroke();
+
+      // Широкий тёмный пирамидальный капюшон ассасина
+      c.fillStyle = "#253036";
+      c.strokeStyle = "#10161c";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(0, -14.2);
+      c.lineTo(13.6, 1.4);
+      c.lineTo(11.6, 4.4);
+      c.lineTo(0, 11.6);
+      c.lineTo(-11.6, 4.4);
+      c.lineTo(-13.6, 1.4);
       c.closePath();
       c.fill();
       c.stroke();
-      drawDiamond(0, 14.2, 2.3, 2.8, "#34d399");
+
+      // Тёмный низ лица + характерный оливково-серый треугольный лобный щиток маски
+      c.fillStyle = "#11171d";
+      c.beginPath();
+      c.moveTo(-9.6, 3.0);
+      c.lineTo(9.6, 3.0);
+      c.lineTo(0, 12.0);
+      c.closePath();
+      c.fill();
+
+      c.fillStyle = "#5c6648";
+      c.strokeStyle = "#222c30";
+      c.lineWidth = 1.0;
+      c.beginPath();
+      c.moveTo(0, -6.8);
+      c.lineTo(10.0, 3.2);
+      c.lineTo(0, 5.4);
+      c.lineTo(-10.0, 3.2);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      // Светящиеся ледяные циановые глаза под щитком и толстая тёмная вертикальная переносица
+      drawSlantEye(-4.8, 4.6, 3.4, 1.55, 0.22, "#9bf7e8", "#ffffff");
+      drawSlantEye(4.8, 4.6, 3.4, 1.55, -0.22, "#9bf7e8", "#ffffff");
+      c.fillStyle = "#1a2229";
+      c.strokeStyle = "#0b1014";
+      c.lineWidth = 0.9;
+      c.fillRect(-1.6, -1.6, 3.2, 14.0);
+      c.strokeRect(-1.6, -1.6, 3.2, 14.0);
     } else if (charId === "volt_smith") {
-      // Громобой — плечевые катушки Теслы с кольцами, клёпаный медный шлем, гребень и дуговой визор
+      // Громобой — плечевые катушки Теслы с кольцами и искрами, клёпаный медный шлем, гребень и дуговой визор
       for (const s of [-1, 1]) {
         c.strokeStyle = "#9c5d2a";
         c.lineWidth = 3.2;
         c.beginPath();
         c.moveTo(s * 14.5, 11.5);
-        c.lineTo(s * 18.2, -9.5);
+        c.lineTo(s * 18.0, -9.2);
         c.stroke();
         c.strokeStyle = "#e6b84c";
         c.lineWidth = 1.6;
         for (let ri = 0; ri < 3; ri++) {
           const tK = 0.25 + ri * 0.27;
-          const cx = s * (14.5 + 3.7 * tK);
-          const cy = 11.5 - 21.0 * tK;
+          const cx = s * (14.5 + 3.5 * tK);
+          const cy = 11.5 - 20.7 * tK;
           c.beginPath();
           c.moveTo(cx - 2.8, cy);
           c.lineTo(cx + 2.8, cy);
@@ -6985,39 +8479,37 @@
         c.strokeStyle = "rgba(224, 242, 254, 0.85)";
         c.lineWidth = 1.2;
         c.beginPath();
-        c.arc(s * 18.6, -12.2, 4.4, 0, Math.PI * 2);
+        c.arc(s * 18.4, -12.0, 4.4, 0, Math.PI * 2);
         c.stroke();
         c.fillStyle = "#38bdf8";
         c.beginPath();
-        c.arc(s * 18.6, -12.2, 3.0, 0, Math.PI * 2);
+        c.arc(s * 18.4, -12.0, 3.0, 0, Math.PI * 2);
         c.fill();
         c.fillStyle = "#e0f2fe";
         c.beginPath();
-        c.arc(s * 18.6, -12.2, 1.3, 0, Math.PI * 2);
+        c.arc(s * 18.4, -12.0, 1.3, 0, Math.PI * 2);
         c.fill();
       }
 
-      // Медное шейное кольцо и нагрудный конденсатор
       c.fillStyle = "#59341a";
       c.strokeStyle = "#26160b";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.ellipse(0, 14.4, 12.6, 4.4, 0, 0, Math.PI * 2);
+      c.ellipse(0, 14.2, 12.6, 4.4, 0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.fillStyle = "#38bdf8";
       c.strokeStyle = "#e6b84c";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.arc(0, 15.6, 3.0, 0, Math.PI * 2);
+      c.arc(0, 15.4, 3.0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
 
-      // Верхний латунный гребень и боковые клеммы на шлеме
       c.fillStyle = "#e6b84c";
       c.strokeStyle = "#3d2410";
       c.lineWidth = 1.3;
-      drawRoundRect(c, -2.6, -18.2, 5.2, 6.4, 1.6);
+      drawRoundRect(c, -2.4, -16.8, 4.8, 5.0, 1.4);
       c.fill();
       c.stroke();
       for (const s of [-1, 1]) {
@@ -7026,12 +8518,11 @@
         c.stroke();
       }
 
-      // Медный купол шлема
       c.fillStyle = "#9c5d2a";
       c.strokeStyle = "#381f0e";
       c.lineWidth = 1.9;
       c.beginPath();
-      c.arc(0, 0.6, 14.2, 0, Math.PI * 2);
+      c.arc(0, 0.6, 14.0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.fillStyle = "rgba(255, 224, 180, 0.2)";
@@ -7039,30 +8530,29 @@
       c.arc(-4.6, -5.8, 4.2, 0, Math.PI * 2);
       c.fill();
 
-      // Кожаный козырёк и многослойный дуговой визор
       c.fillStyle = "#3f281a";
-      drawRoundRect(c, -12.4, -7.2, 24.8, 3.6, 1.4);
+      drawRoundRect(c, -12.2, -7.0, 24.4, 3.4, 1.4);
       c.fill();
       c.fillStyle = "#59341a";
       c.strokeStyle = "#26160b";
       c.lineWidth = 1.3;
-      drawRoundRect(c, -12.0, -4.0, 24.0, 8.6, 3.0);
+      drawRoundRect(c, -11.8, -3.8, 23.6, 8.4, 2.8);
       c.fill();
       c.stroke();
       c.fillStyle = "#38bdf8";
-      drawRoundRect(c, -10.2, -2.4, 20.4, 5.4, 2.2);
+      drawRoundRect(c, -10.0, -2.2, 20.0, 5.2, 2.0);
       c.fill();
       c.fillStyle = "#e0f2fe";
-      drawRoundRect(c, -7.6, -1.0, 15.2, 2.4, 1.2);
+      drawRoundRect(c, -7.4, -0.8, 14.8, 2.2, 1.1);
       c.fill();
     } else if (charId === "stargazer") {
-      // Астра — двухосная астролябия, орбитальная звезда, фиолетовый капюшон, диадема и сияющие глаза
+      // Астра — двухосная астролябия, звезда и луна, гладкий звёздный капюшон с золотой короной-обручем и диадемой
       c.save();
       c.rotate(-0.38);
       c.strokeStyle = "#ecc04d";
       c.lineWidth = 2.0;
       c.beginPath();
-      c.ellipse(0, 0, 21.2, 9.2, 0, 0, Math.PI * 2);
+      c.ellipse(0, 0, 21.0, 9.0, 0, 0, Math.PI * 2);
       c.stroke();
       c.restore();
 
@@ -7071,231 +8561,333 @@
       c.strokeStyle = "#c77dff";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.ellipse(0, 0, 19.0, 8.0, 0, 0, Math.PI * 2);
+      c.ellipse(0, 0, 18.8, 7.8, 0, 0, Math.PI * 2);
       c.stroke();
       c.restore();
 
-      // Орбитальная золотая звезда и малая белая луна
-      drawDiamond(18.6, -7.8, 3.2, 3.2, "#ecc04d", "#5e3e08", 0.9);
+      drawDiamond(18.4, -7.8, 3.1, 3.1, "#ecc04d", "#5e3e08", 0.9);
       c.fillStyle = "#faf0ff";
       c.beginPath();
-      c.arc(-16.8, 7.6, 2.3, 0, Math.PI * 2);
+      c.arc(-16.6, 7.6, 2.2, 0, Math.PI * 2);
       c.fill();
 
-      // Аметистовый воротник с золотой столой
       c.fillStyle = "#4b2780";
       c.strokeStyle = "#150a29";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.ellipse(0, 13.8, 12.6, 4.6, 0, 0, Math.PI * 2);
+      c.ellipse(0, 13.8, 12.4, 4.6, 0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.fillStyle = "#ecc04d";
       c.fillRect(-2.4, 11.4, 4.8, 7.2);
       drawDiamond(0, 15.2, 1.8, 2.2, "#faf0ff");
 
-      // Звёздный капюшон
-      c.fillStyle = "#22133b";
+      // Гладкий скруглённый звёздный капюшон (без жёлтой обводки по всему контуру)
+      drawRoundedHood("#22133b", "#110821", "#0c061a");
+
+      // Золотой венец на куполе капюшона и парящее кольцо со звездой на лбу
       c.strokeStyle = "#ecc04d";
-      c.lineWidth = 1.9;
+      c.lineWidth = 1.7;
       c.beginPath();
-      c.moveTo(0, -16.6);
-      c.quadraticCurveTo(15.6, -8.5, 13.4, 10.6);
-      c.quadraticCurveTo(0, 15.0, -13.4, 10.6);
-      c.quadraticCurveTo(-15.6, -8.5, 0, -16.6);
-      c.closePath();
-      c.fill();
+      c.arc(0, -10.6, 11.6, Math.PI * 0.14, Math.PI * 0.86);
       c.stroke();
+      drawSlantEye(-4.6, 1.6, 3.1, 1.8, 0.18, "#e0aaff", "#faf0ff");
+      drawSlantEye(4.6, 1.6, 3.1, 1.8, -0.18, "#e0aaff", "#faf0ff");
 
-      // Бездна лица и сияющие лавандовые глаза
-      c.fillStyle = "#0c061a";
-      c.beginPath();
-      c.ellipse(0, 1.8, 10.0, 9.8, 0, 0, Math.PI * 2);
-      c.fill();
-      drawSlantEye(-4.8, 1.6, 3.3, 1.9, 0.16, "#c77dff", "#faf0ff");
-      drawSlantEye(4.8, 1.6, 3.3, 1.9, -0.16, "#c77dff", "#faf0ff");
-
-      // Парящее кольцо-диадема со звездой на лбу
       c.strokeStyle = "#ecc04d";
       c.lineWidth = 1.8;
       c.beginPath();
-      c.arc(0, -11.4, 5.2, 0, Math.PI * 2);
+      c.arc(0, -13.6, 5.0, 0, Math.PI * 2);
       c.stroke();
-      drawDiamond(0, -11.4, 2.5, 3.4, "#faf0ff", "#c77dff", 0.9);
+      drawDiamond(0, -13.6, 2.4, 3.2, "#faf0ff", "#c77dff", 0.9);
     } else if (charId === "frost_knight") {
-      // Вьюга — ледяная корона с шипами, синий стальной шлем-забрало и морозный воротник
+      // Вьюга — 1-в-1 с 3D: шестилучевой ледяной нимб, тройная корона с наклонными боковыми пиками, серебряный гребень и шлем
+      c.strokeStyle = "#72efdd";
+      c.lineWidth = 1.7;
+      c.beginPath();
+      c.arc(0, -1.0, 17.8, 0, Math.PI * 2);
+      c.stroke();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        drawDiamond(Math.cos(a) * 17.8, -1.0 + Math.sin(a) * 17.8, 1.8, 2.4, k % 2 === 0 ? "#caf0f8" : "#72efdd");
+      }
       for (const s of [-1, 1]) {
-        c.fillStyle = "#1e3a5f";
-        c.strokeStyle = "#0a1728";
+        c.fillStyle = "#3a6d8c";
+        c.strokeStyle = "#0a1424";
         c.lineWidth = 1.4;
         c.beginPath();
-        c.ellipse(s * 13, 12.8, 5.2, 4.0, s * 0.28, 0, Math.PI * 2);
+        c.ellipse(s * 13.2, 12.2, 5.2, 3.8, s * 0.28, 0, Math.PI * 2);
         c.fill();
         c.stroke();
-        drawDiamond(s * 14.5, 8.2, 2.4, 4.0, "#72efdd", "#0077b6", 0.9);
+        c.save();
+        c.translate(s * 15.2, 7.8);
+        c.rotate(s * 0.48);
+        drawDiamond(0, 0, 2.3, 4.4, "#caf0f8", "#0077b6", 0.9);
+        c.restore();
       }
-      for (const [cx, cy, h] of [[-7.2, -13.5, 7.5], [0, -16.5, 9.8], [7.2, -13.5, 7.5]]) {
-        c.fillStyle = "#90e0ef";
-        c.strokeStyle = "#023e8a";
-        c.lineWidth = 1.2;
+      for (const [cx, cy, h, rot] of [[-7.6, -13.2, 8.2, -0.28], [0, -16.6, 10.6, 0], [7.6, -13.2, 8.2, 0.28]]) {
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(rot);
+        c.fillStyle = "#caf0f8";
+        c.strokeStyle = "#0077b6";
+        c.lineWidth = 1.1;
         c.beginPath();
-        c.moveTo(cx - 3.0, cy + 5.5);
-        c.lineTo(cx, cy - h * 0.55);
-        c.lineTo(cx + 3.0, cy + 5.5);
+        c.moveTo(-2.9, 5.4);
+        c.lineTo(0, -h * 0.56);
+        c.lineTo(2.9, 5.4);
         c.closePath();
         c.fill();
         c.stroke();
+        c.restore();
       }
+      c.fillStyle = "#cbdce6";
+      c.fillRect(-1.4, -14.0, 2.8, 5.2);
       c.fillStyle = "#3a6d8c";
-      c.strokeStyle = "#0d1f33";
+      c.strokeStyle = "#0a1424";
       c.lineWidth = 1.9;
       c.beginPath();
-      c.moveTo(0, -13.8);
-      c.lineTo(13.6, -4.2);
-      c.lineTo(12.2, 11.4);
-      c.lineTo(0, 15.2);
-      c.lineTo(-12.2, 11.4);
-      c.lineTo(-13.6, -4.2);
-      c.closePath();
+      c.arc(0, 0.2, 13.6, 0, Math.PI * 2);
       c.fill();
       c.stroke();
-      c.fillStyle = "#0c1829";
-      drawRoundRect(c, -10.2, -2.0, 20.4, 5.8, 2.2);
+      c.fillStyle = "rgba(202, 240, 248, 0.2)";
+      c.beginPath();
+      c.ellipse(-4.5, -5.8, 3.8, 2.6, -0.35, 0, Math.PI * 2);
       c.fill();
-      drawSlantEye(-4.8, 0.9, 3.4, 1.6, 0.22, "#4cc9f0", "#ffffff");
-      drawSlantEye(4.8, 0.9, 3.4, 1.6, -0.22, "#4cc9f0", "#ffffff");
-      drawDiamond(0, 13.6, 2.8, 3.6, "#72efdd", "#023e8a", 0.9);
-    } else if (charId === "blood_reaper") {
-      // Сангвин — алый высокий воротник, багровый капюшон, бледная костяная полумаска и клыки
-      c.fillStyle = "#590d22";
-      c.strokeStyle = "#1a050b";
+      // Серебряный горжет и тёмный визор со скошенными ледяными глазами-ромбами
+      c.strokeStyle = "#cbdce6";
       c.lineWidth = 1.6;
       c.beginPath();
-      c.moveTo(-15.5, 2.5);
-      c.lineTo(-11.0, 17.0);
-      c.lineTo(11.0, 17.0);
-      c.lineTo(15.5, 2.5);
-      c.lineTo(9.0, 10.5);
-      c.lineTo(-9.0, 10.5);
-      c.closePath();
-      c.fill();
+      c.arc(0, 12.2, 11.4, 0.22, Math.PI - 0.22);
       c.stroke();
-      c.fillStyle = "#2b0a14";
-      c.strokeStyle = "#ff2a5f";
-      c.lineWidth = 1.8;
-      c.beginPath();
-      c.moveTo(0, -16.8);
-      c.quadraticCurveTo(15.2, -6.5, 13.2, 10.8);
-      c.quadraticCurveTo(0, 15.2, -13.2, 10.8);
-      c.quadraticCurveTo(-15.2, -6.5, 0, -16.8);
-      c.closePath();
+      c.fillStyle = "#0a1424";
+      drawRoundRect(c, -10.2, -2.0, 20.4, 5.4, 2.0);
       c.fill();
-      c.stroke();
-      c.fillStyle = "#0f0408";
-      c.beginPath();
-      c.ellipse(0, 1.0, 9.8, 10.2, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = "#eadfd5";
-      c.strokeStyle = "#3a121c";
-      c.lineWidth = 1.2;
-      c.beginPath();
-      c.moveTo(-8.6, 2.0);
-      c.lineTo(8.6, 2.0);
-      c.lineTo(5.6, 11.4);
-      c.lineTo(0, 13.4);
-      c.lineTo(-5.6, 11.4);
-      c.closePath();
-      c.fill();
-      c.stroke();
-      drawSlantEye(-4.6, -1.6, 3.5, 1.6, 0.3, "#ff2a5f", "#ffd6e0");
-      drawSlantEye(4.6, -1.6, 3.5, 1.6, -0.3, "#ff2a5f", "#ffd6e0");
-      drawDiamond(0, 14.8, 2.8, 3.8, "#ff2a5f", "#ffd166", 1.0);
-    } else if (charId === "rune_golem") {
-      // Монолит — массивный каменный лик с золотыми руническими швами и парящими осколками
-      for (const s of [-1, 1]) {
-        drawDiamond(s * 17.2, -5.5, 3.4, 5.2, "#5c636e", "#22262e", 1.2);
-        drawDiamond(s * 17.2, -5.5, 1.4, 2.2, "#ffd166");
-      }
-      c.fillStyle = "#4b525c";
-      c.strokeStyle = "#1d2026";
+      drawSlantEye(-4.8, 0.7, 3.2, 1.6, 0.2, "#72efdd", "#ffffff");
+      drawSlantEye(4.8, 0.7, 3.2, 1.6, -0.2, "#72efdd", "#ffffff");
+      drawDiamond(0, 14.2, 2.8, 3.8, "#72efdd", "#023e8a", 0.9);
+    } else if (charId === "blood_reaper") {
+      // Сангвин — 1-в-1 с 3D: розовый ореол, высокий алый воротник с золотым кантом, ровная остроконечная бордовая шляпа, золотой обруч с рубином и возвращённая готическая морда
+      c.strokeStyle = "#f29ab4";
       c.lineWidth = 2.0;
       c.beginPath();
-      c.moveTo(-10.5, -14.2);
-      c.lineTo(10.5, -14.2);
-      c.lineTo(14.6, -2.5);
-      c.lineTo(11.8, 13.0);
-      c.lineTo(0, 16.0);
-      c.lineTo(-11.8, 13.0);
-      c.lineTo(-14.6, -2.5);
-      c.closePath();
-      c.fill();
+      c.arc(0, -2.4, 16.8, 0, Math.PI * 2);
       c.stroke();
-      c.strokeStyle = "#f4a261";
-      c.lineWidth = 1.9;
-      c.beginPath();
-      c.moveTo(0, -13.0);
-      c.lineTo(0, -3.5);
-      c.moveTo(-4.8, -8.5);
-      c.lineTo(0, -12.0);
-      c.lineTo(4.8, -8.5);
-      c.stroke();
-      drawSlantEye(-5.4, 1.2, 3.4, 2.0, 0.14, "#ffd166", "#ffffff");
-      drawSlantEye(5.4, 1.2, 3.4, 2.0, -0.14, "#ffd166", "#ffffff");
-      c.fillStyle = "#262a33";
-      drawRoundRect(c, -6.5, 7.6, 13.0, 3.4, 1.4);
-      c.fill();
-    } else if (charId === "void_harbinger") {
-      // Нуль — ореол расколотого затмения, обсидиановая корона и сияющий третий глаз Бездны
-      c.strokeStyle = "#c77dff";
-      c.lineWidth = 2.2;
-      c.beginPath();
-      c.arc(0, -2.0, 18.6, 0, Math.PI * 2);
-      c.stroke();
+
+      // Высокий алый воротник и тёмные латные плечи
       for (const s of [-1, 1]) {
-        c.fillStyle = "#160824";
-        c.strokeStyle = "#9d4edd";
-        c.lineWidth = 1.3;
+        c.fillStyle = "#241b24";
         c.beginPath();
-        c.moveTo(s * 9.0, -10.5);
-        c.lineTo(s * 17.8, -17.0);
-        c.lineTo(s * 13.2, -3.0);
+        c.moveTo(s * 9.6, 11.4);
+        c.lineTo(s * 17.6, 10.4);
+        c.lineTo(s * 13.8, 16.4);
+        c.closePath();
+        c.fill();
+
+        c.fillStyle = "#9e1633";
+        c.strokeStyle = "#4d0a18";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(s * 10.4, 11.4);
+        c.lineTo(s * 14.8, -5.6);
+        c.lineTo(s * 10.2, -1.2);
+        c.lineTo(s * 8.4, 11.0);
         c.closePath();
         c.fill();
         c.stroke();
       }
-      c.fillStyle = "#140924";
-      c.strokeStyle = "#c77dff";
+
+      // Воротник с золотым кольцом и нагрудный рубин
+      c.fillStyle = "#7a1026";
+      c.strokeStyle = "#d9a145";
       c.lineWidth = 1.9;
       c.beginPath();
-      c.moveTo(0, -16.2);
-      c.quadraticCurveTo(14.5, -7.2, 12.6, 10.8);
-      c.quadraticCurveTo(0, 15.6, -12.6, 10.8);
-      c.quadraticCurveTo(-14.5, -7.2, 0, -16.2);
+      c.ellipse(0, 12.8, 11.6, 4.2, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      drawDiamond(0, 15.2, 2.9, 3.8, "#ff9eb8", "#d9a145", 0.8);
+
+      // Боковые алые шипы шляпы + ровная симметричная остроконечная бордовая шляпа
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#8a122b";
+        c.strokeStyle = "#2b0a14";
+        c.lineWidth = 1.1;
+        c.beginPath();
+        c.moveTo(s * 7.2, -6.0);
+        c.lineTo(s * 11.4, -14.2);
+        c.lineTo(s * 11.2, -3.6);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+
+      // Тёмно-сливовая сфера лица
+      c.fillStyle = "#331a22";
+      c.strokeStyle = "#190a10";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.arc(0, 1.4, 11.4, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+
+      // Ровный симметричный купол и острый пик готической шляпы строго над обручем
+      c.fillStyle = "#541422";
+      c.strokeStyle = "#26070f";
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(-11.4, -3.6);
+      c.quadraticCurveTo(-11.0, -11.4, -4.6, -13.2);
+      c.lineTo(0, -19.8);
+      c.lineTo(4.6, -13.2);
+      c.quadraticCurveTo(11.0, -11.4, 11.4, -3.6);
+      c.quadraticCurveTo(0, -1.2, -11.4, -3.6);
       c.closePath();
       c.fill();
       c.stroke();
-      c.fillStyle = "#05020a";
+
+      // Золотой обруч с розово-алым ромбом по линии кромки шляпы
+      c.strokeStyle = "#d9a145";
+      c.lineWidth = 2.1;
       c.beginPath();
-      c.ellipse(0, 1.2, 9.6, 10.2, 0, 0, Math.PI * 2);
+      c.moveTo(-11.4, -3.6);
+      c.quadraticCurveTo(0, -1.2, 11.4, -3.6);
+      c.stroke();
+      drawDiamond(0, -2.8, 2.3, 3.2, "#ff9eb8", "#d9a145", 0.8);
+
+      // Скошенные розово-алые глаза и возвращённая готическая морда (ромб-оскал с железным гребнем + парные щёчные клыки)
+      drawSlantEye(-4.7, 1.8, 3.3, 1.55, 0.24, "#ff8fab", "#ffffff");
+      drawSlantEye(4.7, 1.8, 3.3, 1.55, -0.24, "#ff8fab", "#ffffff");
+      drawDiamond(0, 7.2, 4.0, 2.2, "#eadfd5", "#2b1218", 0.9);
+      c.fillStyle = "#1f1b24";
+      c.fillRect(-1.1, 4.4, 2.2, 5.8);
+      drawDiamond(-7.2, 5.4, 1.5, 0.95, "#eadfd5");
+      drawDiamond(7.2, 5.4, 1.5, 0.95, "#eadfd5");
+    } else if (charId === "rune_golem") {
+      // Монолит — золотой рунический нимб, парящие каменные наплечники в золотых ободах, купольный каменный шлем и скошенные янтарные глаза
+      c.strokeStyle = "#ffd166";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.arc(0, 0.4, 18.4, 0, Math.PI * 2);
+      c.stroke();
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2;
+        drawDiamond(Math.cos(a) * 18.4, 0.4 + Math.sin(a) * 18.4, 1.8, 2.5, "#e6b84c");
+      }
+      for (const s of [-1, 1]) {
+        drawDiamond(s * 17.2, 2.2, 3.8, 5.2, "#505863", "#e6b84c", 1.3);
+        drawDiamond(s * 17.2, 2.2, 1.6, 2.2, "#ffd166");
+      }
+      c.fillStyle = "#2c313a";
+      c.strokeStyle = "#e6b84c";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.ellipse(0, 13.8, 12.6, 4.6, 0, 0, Math.PI * 2);
       c.fill();
-      drawDiamond(0, -4.6, 2.6, 4.4, "#ff4d6d", "#e0aaff", 0.9);
-      drawSlantEye(-4.8, 2.6, 3.2, 1.5, 0.24, "#c77dff", "#ffffff");
-      drawSlantEye(4.8, 2.6, 3.2, 1.5, -0.24, "#c77dff", "#ffffff");
+      c.stroke();
+      drawDiamond(0, 14.6, 3.0, 3.6, "#ffd166", "#b58656", 0.9);
+
+      // Купольно-гранёный рунный шлем с бронзовым обручем на лбу
+      c.fillStyle = "#505863";
+      c.strokeStyle = "#1d2026";
+      c.lineWidth = 1.9;
+      c.beginPath();
+      c.arc(0, -1.8, 13.2, Math.PI, 0);
+      c.lineTo(13.2, 9.6);
+      c.quadraticCurveTo(0, 13.4, -13.2, 9.6);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.strokeStyle = "#b58656";
+      c.lineWidth = 2.0;
+      c.beginPath();
+      c.moveTo(-13.0, -5.0);
+      c.quadraticCurveTo(0, -7.2, 13.0, -5.0);
+      c.stroke();
+      c.fillStyle = "#e6b84c";
+      drawRoundRect(c, -1.6, -12.6, 3.2, 8.6, 1.2);
+      c.fill();
+      c.fillStyle = "#151920";
+      drawRoundRect(c, -10.2, -1.6, 20.4, 5.6, 2.0);
+      c.fill();
+      drawSlantEye(-4.8, 1.2, 3.2, 1.7, 0.16, "#ffd166", "#ffffff");
+      drawSlantEye(4.8, 1.2, 3.2, 1.7, -0.16, "#ffd166", "#ffffff");
+    } else if (charId === "void_harbinger") {
+      // Нуль — 1-в-1 с 3D: чёрный портал Бездны в двойном сияющем кольце, фиолетовые плечи, золотой горжет, узкий рваный капюшон плотно у лица и рога с золотыми кольцами
+      c.fillStyle = "#080310";
+      c.beginPath();
+      c.arc(0, -2.0, 14.6, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = "#e888b8";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(0, -2.0, 18.8, 0, Math.PI * 2);
+      c.stroke();
+      c.strokeStyle = "#dec4f8";
+      c.lineWidth = 2.4;
+      c.beginPath();
+      c.arc(0, -2.0, 15.6, 0, Math.PI * 2);
+      c.stroke();
+
+      // Фиолетовые острые плечи и золотой горжет с нагрудным кристаллом
+      for (const s of [-1, 1]) {
+        c.fillStyle = "#6c18a8";
+        c.strokeStyle = "#220638";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(s * 8.4, 10.2);
+        c.lineTo(s * 18.0, 8.6);
+        c.lineTo(s * 14.0, 15.8);
+        c.closePath();
+        c.fill();
+        c.stroke();
+
+        // Фиолетовые рога с золотыми кольцами, выходящие из боков капюшона
+        c.fillStyle = "#5c1296";
+        c.strokeStyle = "#1f0733";
+        c.lineWidth = 1.1;
+        c.beginPath();
+        c.moveTo(s * 5.2, -9.8);
+        c.lineTo(s * 11.4, -18.2);
+        c.lineTo(s * 8.8, -4.8);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.strokeStyle = "#d9a145";
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.moveTo(s * 6.5, -12.0);
+        c.lineTo(s * 10.0, -10.2);
+        c.stroke();
+      }
+      c.fillStyle = "#6c18a8";
+      c.strokeStyle = "#c9963b";
+      c.lineWidth = 1.9;
+      c.beginPath();
+      c.ellipse(0, 13.0, 11.6, 4.0, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      drawDiamond(0, 15.4, 2.7, 3.5, "#f3b6d4", "#a84488", 0.8);
+
+      // Плотно облегающий остроконечный рваный капюшон (как в 3D, без неоновой обводки по краю)
+      drawConicalHood("#261038", "#10051a", "#06020b");
+      drawDiamond(0, -0.6, 2.2, 3.6, "#f5b8d4", "#ff6b94", 0.7);
+      drawSlantEye(-4.0, 4.2, 3.0, 1.5, 0.22, "#e8d8ff", "#ffffff");
+      drawSlantEye(4.0, 4.2, 3.0, 1.5, -0.22, "#e8d8ff", "#ffffff");
     } else {
-      // Сольвер (alchemist) — алембик за спиной, капюшон, респиратор с фильтрами и 3D-латунные очки
+      // Сольвер (alchemist) — алембик за спиной, фирменная зелёная КАСКА с отогнутыми полями и латунным кантом, респиратор и 3D-очки
       c.fillStyle = "#80ed99";
       c.strokeStyle = "#243329";
       c.lineWidth = 1.3;
       c.beginPath();
-      c.arc(-11.8, -11.2, 4.4, 0, Math.PI * 2);
+      c.arc(-12.6, -11.4, 4.2, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.fillStyle = "#e6b84c";
-      c.fillRect(-13.4, -17.6, 3.2, 4.6);
+      c.fillRect(-14.2, -17.6, 3.2, 4.4);
       c.fillStyle = "#b7f7c6";
       c.beginPath();
-      c.arc(-12.2, -20.6, 1.7, 0, Math.PI * 2);
-      c.arc(-9.0, -22.2, 1.2, 0, Math.PI * 2);
+      c.arc(-12.8, -20.4, 1.6, 0, Math.PI * 2);
+      c.arc(-9.6, -21.8, 1.1, 0, Math.PI * 2);
       c.fill();
 
       // Кожаный воротник с латунным кантом
@@ -7303,72 +8895,88 @@
       c.strokeStyle = "#1b110a";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.ellipse(0, 14.0, 12.8, 4.6, 0, 0, Math.PI * 2);
+      c.ellipse(0, 14.0, 12.6, 4.5, 0, 0, Math.PI * 2);
       c.fill();
       c.stroke();
       c.strokeStyle = "#e6b84c";
       c.lineWidth = 1.4;
       c.beginPath();
-      c.arc(0, 12.8, 12.0, 0.25, Math.PI - 0.25);
+      c.arc(0, 12.8, 11.8, 0.25, Math.PI - 0.25);
       c.stroke();
 
-      // Капюшон алхимика
-      c.fillStyle = "#243329";
-      c.strokeStyle = "#80ed99";
-      c.lineWidth = 1.9;
+      // Тёмное подкасочное пространство + фирменная алхимическая КАСКА с отогнутыми полями и латунным кантом
+      c.fillStyle = "#101712";
+      c.strokeStyle = "#1b110a";
+      c.lineWidth = 1.5;
       c.beginPath();
-      c.moveTo(0, -15.6);
-      c.quadraticCurveTo(15.6, -8.5, 13.8, 10.4);
-      c.quadraticCurveTo(0, 14.8, -13.8, 10.4);
-      c.quadraticCurveTo(-15.6, -8.5, 0, -15.6);
+      c.arc(0, 2.2, 11.8, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+
+      // Купол каски (гладкий, скруглённый) + характерные отогнутые поля с боков
+      c.fillStyle = "#283b2f";
+      c.strokeStyle = "#131c16";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(-16.2, -2.0);
+      c.quadraticCurveTo(-14.2, -4.4, -13.4, -6.2);
+      c.arc(0, -3.0, 13.6, Math.PI * 1.07, -Math.PI * 0.07);
+      c.quadraticCurveTo(14.2, -4.4, 16.2, -2.0);
+      c.quadraticCurveTo(0, -6.6, -16.2, -2.0);
       c.closePath();
       c.fill();
       c.stroke();
-
-      // Тёмное подкапюшонье
-      c.fillStyle = "#101712";
+      // Блик на куполе и латунный обод кромки каски + клёпка-ромб на лбу
+      c.fillStyle = "rgba(255, 255, 255, 0.14)";
       c.beginPath();
-      c.ellipse(0, 0.8, 10.8, 10.4, 0, 0, Math.PI * 2);
+      c.ellipse(-4.4, -10.8, 4.5, 2.2, -0.35, 0, Math.PI * 2);
       c.fill();
+      c.strokeStyle = "#e6b84c";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(-15.8, -2.1);
+      c.quadraticCurveTo(0, -6.4, 15.8, -2.1);
+      c.stroke();
+      drawDiamond(0, -9.4, 1.8, 2.2, "#e6b84c");
 
       // Маска-респиратор с двумя боковыми латунными фильтрами
       for (const s of [-1, 1]) {
         c.save();
-        c.translate(s * 7.8, 7.6);
+        c.translate(s * 7.6, 7.6);
         c.rotate(s * 0.45);
         c.fillStyle = "#e6b84c";
         c.strokeStyle = "#2b1c0e";
         c.lineWidth = 1.2;
-        drawRoundRect(c, -2.6, -2.2, 5.2, 4.4, 1.3);
+        drawRoundRect(c, -2.5, -2.1, 5.0, 4.2, 1.3);
         c.fill();
         c.stroke();
         c.restore();
       }
-      drawDiamond(0, 6.8, 7.8, 6.2, "#4b301d", "#1d2228", 1.3);
+      drawDiamond(0, 6.8, 7.4, 5.6, "#4b301d", "#1d2228", 1.2);
       c.fillStyle = "#1d2228";
-      drawRoundRect(c, -3.2, 4.6, 6.4, 5.4, 1.4);
+      drawRoundRect(c, -3.0, 4.6, 6.0, 5.0, 1.4);
       c.fill();
 
       // Кожаный ремешок и объёмные латунные очки с изумрудными линзами
       c.fillStyle = "#4b301d";
-      c.fillRect(-13.2, -5.0, 26.4, 5.6);
+      c.fillRect(-12.8, -4.4, 25.6, 5.2);
       c.fillStyle = "#e6b84c";
-      c.fillRect(-2.4, -3.2, 4.8, 2.0);
+      c.fillRect(-2.4, -2.6, 4.8, 2.0);
       for (const s of [-1, 1]) {
         c.fillStyle = "#38b000";
         c.strokeStyle = "#e6b84c";
         c.lineWidth = 2.2;
         c.beginPath();
-        c.arc(s * 5.6, -2.0, 4.5, 0, Math.PI * 2);
+        c.arc(s * 5.4, -1.6, 4.5, 0, Math.PI * 2);
         c.fill();
         c.stroke();
         c.fillStyle = "#80ed99";
         c.beginPath();
-        c.arc(s * 5.6, -2.0, 3.0, 0, Math.PI * 2);
+        c.arc(s * 5.4, -1.6, 3.0, 0, Math.PI * 2);
         c.fill();
         c.fillStyle = "#eaffef";
         c.beginPath();
-        c.arc(s * 5.6 - 1.2, -3.2, 1.1, 0, Math.PI * 2);
+        c.arc(s * 5.4 - 1.2, -2.8, 1.1, 0, Math.PI * 2);
         c.fill();
       }
     }
@@ -11942,11 +13550,12 @@
       this.scene.background = new THREE.Color("#120c10");
       this.scene.fog = new THREE.FogExp2("#120c10", 0.016);
 
+      // near=2.5, far=75 даёт ×25 точность Z-буфера на мобильных GPU (убирает Z-fighting на полу, ямах и люке)
       this.camera = new THREE.PerspectiveCamera(
         42,
         CANVAS_W / CANVAS_H,
-        0.1,
-        120,
+        2.5,
+        75,
       );
       this.camera.position.set(0, 21.5, 18.8);
       this.camera.lookAt(0, 0, 1.1);
@@ -11987,13 +13596,16 @@
       this.dirLight = new THREE.DirectionalLight("#ffe6c4", 0.78);
       this.dirLight.position.set(9, 25, 11);
       this.dirLight.castShadow = true;
-      const shadowSz = window.innerWidth <= 920 ? 512 : 1024;
+      const shadowSz = 1024;
       this.dirLight.shadow.mapSize.set(shadowSz, shadowSz);
-      this.dirLight.shadow.bias = -0.0006;
-      this.dirLight.shadow.camera.left = -22;
-      this.dirLight.shadow.camera.right = 22;
-      this.dirLight.shadow.camera.top = 18;
-      this.dirLight.shadow.camera.bottom = -18;
+      this.dirLight.shadow.bias = -0.0005;
+      this.dirLight.shadow.normalBias = 0.045;
+      this.dirLight.shadow.camera.near = 6;
+      this.dirLight.shadow.camera.far = 55;
+      this.dirLight.shadow.camera.left = -20;
+      this.dirLight.shadow.camera.right = 20;
+      this.dirLight.shadow.camera.top = 16;
+      this.dirLight.shadow.camera.bottom = -16;
       this.scene.add(this.dirLight);
 
       this.playerLight = new THREE.PointLight("#ffbe73", 1.05, 15.5, 1.35);
@@ -12003,6 +13615,150 @@
       this.dynamicGroup = new THREE.Group();
       this.scene.add(this.roomGroup, this.dynamicGroup);
 
+      const makeHoodCowlGeo = () => {
+        // Остроконечный рваный капюшон: чёткий острый угол макушки и рваный зубчатый край ткани у лица
+        const uSegs = 32;
+        const ys = [
+          -0.5, -0.4, -0.31, -0.23, -0.15, -0.09, -0.03,
+          0.03, 0.09, 0.14, 0.22,
+          0.34, 0.47, 0.6,
+        ];
+        // Прямой острый конус до самого острого пика (y = 0.60, r = 0)
+        const rs = ys.map((y) => Math.max(0, 0.45 * ((0.6 - y) / 1.1)));
+        const zsh = ys.map((y) => -0.06 * Math.pow((y + 0.5) / 1.1, 1.45));
+        const raggedKeys = [-0.5, -0.4, -0.31, -0.23, -0.15, -0.09, -0.03, 0.03, 0.09, 0.14];
+        const raggedOx = [0.232, 0.206, 0.244, 0.21, 0.242, 0.178, 0.202, 0.125, 0.088, 0.0];
+        const getOpenTh = (y, r) => {
+          if (y >= 0.14 - 1e-5 || r < 0.04) return 0;
+          let ox = raggedOx[0];
+          for (let k = 0; k < raggedKeys.length - 1; k++) {
+            if (y >= raggedKeys[k] - 1e-5 && y <= raggedKeys[k + 1] + 1e-5) {
+              const t = (y - raggedKeys[k]) / Math.max(1e-5, raggedKeys[k + 1] - raggedKeys[k]);
+              ox = raggedOx[k] + (raggedOx[k + 1] - raggedOx[k]) * clamp(t, 0, 1);
+              break;
+            }
+          }
+          return Math.asin(Math.min(0.92, ox / Math.max(r, 1e-5)));
+        };
+
+        const positions = [];
+        const uvs = [];
+        const indices = [];
+        const stride = uSegs + 1;
+
+        const addShell = (rOff, flipWinding) => {
+          const base = positions.length / 3;
+          for (let iv = 0; iv < ys.length; iv++) {
+            const y = ys[iv];
+            const v = iv / (ys.length - 1);
+            const r = iv === ys.length - 1 ? 0 : Math.max(0, rs[iv] + rOff);
+            const ot = getOpenTh(y, rs[iv]);
+            for (let iu = 0; iu <= uSegs; iu++) {
+              const frac = iu / uSegs;
+              const th = ot + frac * (Math.PI * 2 - 2 * ot);
+              positions.push(r * Math.sin(th), y, r * Math.cos(th) + zsh[iv]);
+              uvs.push(frac, v);
+            }
+          }
+          for (let iv = 0; iv < ys.length - 1; iv++) {
+            for (let iu = 0; iu < uSegs; iu++) {
+              const a = base + iv * stride + iu;
+              const b = a + 1;
+              const c = a + stride;
+              const d = c + 1;
+              if (!flipWinding) indices.push(a, b, c, b, d, c);
+              else indices.push(a, c, b, b, c, d);
+            }
+          }
+          return base;
+        };
+
+        const outerBase = addShell(0, false);
+        const innerBase = addShell(-0.032, true);
+
+        const pushVertCopy = (idx, uVal, vVal) => {
+          positions.push(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]);
+          uvs.push(uVal, vVal);
+        };
+
+        // Чёткая рваная кромка выреза без сглаживания нормалей
+        const openRows = [];
+        for (let iv = 0; iv < ys.length; iv++) {
+          if (ys[iv] <= 0.14 + 1e-5) openRows.push(iv);
+        }
+        const addEdgeStrip = (iuIdx, flip) => {
+          const sBase = positions.length / 3;
+          for (let k = 0; k < openRows.length; k++) {
+            const iv = openRows[k];
+            const v = k / Math.max(1, openRows.length - 1);
+            pushVertCopy(outerBase + iv * stride + iuIdx, 0, v);
+            pushVertCopy(innerBase + iv * stride + iuIdx, 1, v);
+          }
+          for (let k = 0; k < openRows.length - 1; k++) {
+            const o0 = sBase + k * 2;
+            const i0 = o0 + 1;
+            const o1 = o0 + 2;
+            const i1 = o0 + 3;
+            if (!flip) indices.push(o0, o1, i0, i0, o1, i1);
+            else indices.push(o0, i0, o1, i0, i1, o1);
+          }
+        };
+        addEdgeStrip(0, false);
+        addEdgeStrip(uSegs, true);
+
+        // Нижняя кромка капюшона (нормаль вниз -Y)
+        const bBase = positions.length / 3;
+        for (let iu = 0; iu <= uSegs; iu++) {
+          const u = iu / uSegs;
+          pushVertCopy(outerBase + iu, u, 0);
+          pushVertCopy(innerBase + iu, u, 1);
+        }
+        for (let iu = 0; iu < uSegs; iu++) {
+          const o0 = bBase + iu * 2;
+          const i0 = o0 + 1;
+          const o1 = o0 + 2;
+          const i1 = o0 + 3;
+          indices.push(o0, i0, o1, i0, i1, o1);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+      };
+
+      const makeScytheBladeGeo = () => {
+        const sh = new THREE.Shape();
+        sh.moveTo(0.03, 0.062);
+        sh.quadraticCurveTo(-0.24, 0.14, -0.55, -0.115);
+        sh.quadraticCurveTo(-0.23, 0.004, 0.03, -0.06);
+        sh.closePath();
+        const geo = new THREE.ExtrudeGeometry(sh, {
+          depth: 0.026,
+          bevelEnabled: false,
+          curveSegments: 16,
+        });
+        geo.translate(0, 0, -0.013);
+        return geo;
+      };
+
+      const makeScytheSpineGeo = () => {
+        const sh = new THREE.Shape();
+        sh.moveTo(0.04, 0.072);
+        sh.quadraticCurveTo(-0.18, 0.135, -0.4, 0.02);
+        sh.quadraticCurveTo(-0.18, 0.09, 0.04, 0.022);
+        sh.closePath();
+        const geo = new THREE.ExtrudeGeometry(sh, {
+          depth: 0.042,
+          bevelEnabled: false,
+          curveSegments: 14,
+        });
+        geo.translate(0, 0, -0.021);
+        return geo;
+      };
+
       this.geo = {
         box: new THREE.BoxGeometry(1, 1, 1),
         sphere: new THREE.SphereGeometry(1, 20, 16),
@@ -12010,6 +13766,9 @@
         cylBarrel: new THREE.CylinderGeometry(1, 1, 1, 24),
         cylSmooth: new THREE.CylinderGeometry(1, 1, 1, 36),
         cone: new THREE.ConeGeometry(0.5, 1, 20),
+        hoodCowl: makeHoodCowlGeo(),
+        scytheBlade: makeScytheBladeGeo(),
+        scytheSpine: makeScytheSpineGeo(),
         ring: new THREE.RingGeometry(0.8, 1, 32),
         ringSmooth: new THREE.RingGeometry(0.84, 1, 48),
         torus: new THREE.TorusGeometry(0.9, 0.1, 12, 32),
@@ -12026,6 +13785,7 @@
       this.wallMatCache = new Map();
       this.propMatCache = new Map();
       this.boxGeoCache = new Map();
+      this.thinRingGeoCache = new Map();
       this.itemTexCache = new Map();
       this.labelCache = new Map();
       this.torchFlames = [];
@@ -12043,11 +13803,17 @@
       this._postBiomeColor = new THREE.Color("#ffd29d");
       this._initTactileTextures();
       this.diceMat = this.createDiceMaterial();
-      this.crackMat = this.createCrackMaterial();
+      this.crackMatCache = new Map();
       this.lastRoomSig = "";
+      this._pitMaskActive = false;
+      this.initPitMask();
       this.initWallCutout();
       this.initAbyssFog();
+      this._appliedShadows = true;
+      this._appliedShadowRes = 1024;
+      this._appliedScale = 100;
       this.initPostShader();
+      this.applyGraphicsSettings();
       this.resize();
       window.addEventListener("resize", () => this.resize());
       window.addEventListener(
@@ -12247,17 +14013,140 @@
       this.heroMetalBumpTex = hMetal.bumpTex;
     }
 
+    initPitMask() {
+      this._maxPitMasks = 24;
+      this._pitRectsList = [];
+      const rects = [];
+      for (let i = 0; i < this._maxPitMasks; i++) {
+        rects.push(new THREE.Vector4(999, 999, 999, 999));
+      }
+      this.pitMaskUniforms = {
+        uPitCount: { value: 0 },
+        uPitRects: { value: rects },
+      };
+    }
+
+    updatePitMask(room) {
+      if (!this.pitMaskUniforms) return;
+      const u = this.pitMaskUniforms;
+      const arr = u.uPitRects.value;
+      const list = [];
+      if (room && room.obstacles && room.obstacles.length > 0) {
+        for (const o of room.obstacles) {
+          if (!o || o.kind !== "pit") continue;
+          if (list.length >= this._maxPitMasks) break;
+          const p3 = this.to3D(o.x + o.w / 2, o.y + o.h / 2, 0);
+          const hw = o.w * this.scale * 0.5 - 0.02;
+          const hh = o.h * this.scale * 0.5 - 0.02;
+          const xMin = p3.x - hw;
+          const zMin = p3.z - hh;
+          const xMax = p3.x + hw;
+          const zMax = p3.z + hh;
+          arr[list.length].set(xMin, zMin, xMax, zMax);
+          list.push({ xMin, zMin, xMax, zMax });
+        }
+      }
+      u.uPitCount.value = list.length;
+      this._pitRectsList = list;
+      for (let i = list.length; i < this._maxPitMasks; i++) {
+        arr[i].set(999, 999, 999, 999);
+      }
+    }
+
+    isWorldInPit(wx, wz, pad = 0) {
+      const list = this._pitRectsList;
+      if (!list || list.length === 0) return false;
+      for (let i = 0; i < list.length; i++) {
+        const pr = list[i];
+        if (
+          wx > pr.xMin - pad &&
+          wx < pr.xMax + pad &&
+          wz > pr.zMin - pad &&
+          wz < pr.zMax + pad
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    _applyPitMaskToMat(mat, keyTag) {
+      if (!mat || !this.pitMaskUniforms) return mat;
+      const uniforms = this.pitMaskUniforms;
+      const maxPits = this._maxPitMasks || 24;
+      mat.customProgramCacheKey = () => `pit_mask_v1_${mat.type}_${keyTag}`;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uPitCount = uniforms.uPitCount;
+        shader.uniforms.uPitRects = uniforms.uPitRects;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            "#include <common>",
+            `#include <common>
+            varying vec3 vPitWorldPos;`,
+          )
+          .replace(
+            "#include <project_vertex>",
+            `#include <project_vertex>
+            vPitWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <common>",
+            `#include <common>
+            varying vec3 vPitWorldPos;
+            uniform int uPitCount;
+            uniform vec4 uPitRects[${maxPits}];`,
+          )
+          .replace(
+            "#include <clipping_planes_fragment>",
+            `#include <clipping_planes_fragment>
+            if (uPitCount > 0) {
+              for (int i = 0; i < ${maxPits}; i++) {
+                if (i >= uPitCount) break;
+                vec4 pr = uPitRects[i];
+                if (vPitWorldPos.x > pr.x && vPitWorldPos.x < pr.z && vPitWorldPos.z > pr.y && vPitWorldPos.z < pr.w) {
+                  discard;
+                }
+              }
+            }`,
+          );
+      };
+      mat.needsUpdate = true;
+      return mat;
+    }
+
     initWallCutout() {
       this._wallCutCache = new WeakMap();
       this._tmpVec3Edge = new THREE.Vector3();
+      this._tmpVec3B = new THREE.Vector3();
+      this._maxWallCuts = 24;
+      this._maxWallLineCuts = 8;
+      this._wallCutTracks = [];
+      this._wallLineTracks = [];
+      this._wallCutFrame = 0;
+      this._wallCutLastMs = 0;
+      this._wallCutRoomRef = null;
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
+      const cutSlots = [];
+      for (let i = 0; i < this._maxWallCuts; i++) {
+        cutSlots.push(new THREE.Vector4(0.5, 0.5, 0.14, 0.0));
+      }
+      const lineSlotsA = [];
+      const lineSlotsB = [];
+      for (let i = 0; i < this._maxWallLineCuts; i++) {
+        lineSlotsA.push(new THREE.Vector4(0.5, 0.5, 0.5, 0.5));
+        lineSlotsB.push(new THREE.Vector4(0.06, 0.0, 0.0, 0.0));
+      }
       this.wallCutUniforms = {
         uCutRes: { value: new THREE.Vector2(1, 1) },
         uCutZ0: { value: innerH / 2 - 0.06 },
-        uCut0: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
-        uCut1: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
-        uCut2: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
-        uCut3: { value: new THREE.Vector4(0.5, 0.5, 0.16, 0.0) },
+        uCutTime: { value: 0 },
+        uCutFogCol: { value: new THREE.Color("#b8a596") },
+        uCutCount: { value: 0 },
+        uCuts: { value: cutSlots },
+        uLineCutCount: { value: 0 },
+        uLineCutsA: { value: lineSlotsA },
+        uLineCutsB: { value: lineSlotsB },
       };
     }
 
@@ -12275,15 +14164,20 @@
       mat.transparent = true;
       mat.depthWrite = keepDepthWrite;
       const uniforms = this.wallCutUniforms;
-      const showDots = keepDepthWrite;
-      mat.customProgramCacheKey = () => `south_wall_cutout_v3_${baseMat.type}_${key}`;
+      const maxCuts = this._maxWallCuts || 24;
+      const maxLineCuts = this._maxWallLineCuts || 8;
+      const showGrid = keepDepthWrite;
+      mat.customProgramCacheKey = () => `south_wall_cutout_v7_${baseMat.type}_${key}`;
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uCutRes = uniforms.uCutRes;
         shader.uniforms.uCutZ0 = uniforms.uCutZ0;
-        shader.uniforms.uCut0 = uniforms.uCut0;
-        shader.uniforms.uCut1 = uniforms.uCut1;
-        shader.uniforms.uCut2 = uniforms.uCut2;
-        shader.uniforms.uCut3 = uniforms.uCut3;
+        shader.uniforms.uCutTime = uniforms.uCutTime;
+        shader.uniforms.uCutFogCol = uniforms.uCutFogCol;
+        shader.uniforms.uCutCount = uniforms.uCutCount;
+        shader.uniforms.uCuts = uniforms.uCuts;
+        shader.uniforms.uLineCutCount = uniforms.uLineCutCount;
+        shader.uniforms.uLineCutsA = uniforms.uLineCutsA;
+        shader.uniforms.uLineCutsB = uniforms.uLineCutsB;
 
         shader.vertexShader = shader.vertexShader
           .replace(
@@ -12306,50 +14200,66 @@
           varying vec3 vCutWorldNorm;
           uniform vec2 uCutRes;
           uniform float uCutZ0;
-          uniform vec4 uCut0;
-          uniform vec4 uCut1;
-          uniform vec4 uCut2;
-          uniform vec4 uCut3;
+          uniform float uCutTime;
+          uniform vec3 uCutFogCol;
+          uniform int uCutCount;
+          uniform vec4 uCuts[${maxCuts}];
+          uniform int uLineCutCount;
+          uniform vec4 uLineCutsA[${maxLineCuts}];
+          uniform vec4 uLineCutsB[${maxLineCuts}];
           float calcWallCutFactor(vec2 fragUv, float asp, vec4 c) {
             if (c.w <= 0.001 || c.z <= 0.001) return 0.0;
             vec2 d = (fragUv - c.xy) * vec2(asp, 1.0);
             float dist = length(d);
-            float inside = 1.0 - smoothstep(c.z * 0.50, c.z, dist);
+            float inside = 1.0 - smoothstep(c.z * 0.44, c.z, dist);
             return inside * c.w;
+          }
+          float calcWallLineCutFactor(vec2 fragUv, float asp, vec4 seg, vec4 params) {
+            if (params.y <= 0.001 || params.x <= 0.001) return 0.0;
+            vec2 sc = vec2(asp, 1.0);
+            vec2 p = fragUv * sc;
+            vec2 a = seg.xy * sc;
+            vec2 b = seg.zw * sc;
+            vec2 ab = b - a;
+            float denom = max(dot(ab, ab), 0.00001);
+            float h = clamp(dot(p - a, ab) / denom, 0.0, 1.0);
+            float dist = length(p - a - ab * h);
+            float inside = 1.0 - smoothstep(params.x * 0.42, params.x, dist);
+            return inside * params.y;
           }`,
         );
 
         const anchor = shader.fragmentShader.includes("#include <dithering_fragment>")
           ? "#include <dithering_fragment>"
           : "#include <premultiplied_alpha_fragment>";
-        const dotsBlock = showDots
+        const gridBlock = showGrid
           ? `
             if (cut > 0.001) {
               vec3 wn = abs(normalize(vCutWorldNorm));
-              vec2 dUV;
+              vec2 gUV;
               if (wn.y > 0.5) {
-                dUV = vec2(vCutWorldPos.x / 0.34, (vCutWorldPos.z - uCutZ0) / 0.34);
+                gUV = vec2(vCutWorldPos.x / 0.36, (vCutWorldPos.z - uCutZ0) / 0.36);
               } else if (wn.z > 0.5) {
-                dUV = vec2(vCutWorldPos.x / 0.34, vCutWorldPos.y / 0.42);
+                gUV = vec2(vCutWorldPos.x / 0.36, vCutWorldPos.y / 0.36);
               } else {
-                dUV = vec2((vCutWorldPos.z - uCutZ0) / 0.34, vCutWorldPos.y / 0.42);
+                gUV = vec2((vCutWorldPos.z - uCutZ0) / 0.36, vCutWorldPos.y / 0.36);
               }
-              // Шахматное смещение рядов, чтобы точки мягко передавали 3D-объём без ощущения сетки
-              dUV.x += mod(floor(dUV.y), 2.0) * 0.5;
-              float distDot = length(fract(dUV) - 0.5);
-              float dotMask = 1.0 - smoothstep(0.11, 0.20, distDot);
+              // Чёткая аккуратная 3D-сетка по граням стены с мягким плавным переходом прозрачности
+              vec2 f = abs(fract(gUV) - 0.5);
+              float distToLine = min(0.5 - f.x, 0.5 - f.y);
+              float lineMask = 1.0 - smoothstep(0.035, 0.095, distToLine);
 
-              float cellA = mix(1.0, 0.04, cut);
-              float dotA = mix(1.0, 0.72, cut);
-              float cutA = mix(cellA, dotA, dotMask);
+              float cellA = mix(1.0, 0.03, cut);
+              float lineA = mix(1.0, 0.46, cut);
+              float cutA = mix(cellA, lineA, lineMask);
 
-              vec3 dotTint = gl_FragColor.rgb * 1.22 + vec3(0.12, 0.09, 0.07);
-              gl_FragColor.rgb = mix(gl_FragColor.rgb, dotTint, dotMask * cut * 0.58);
-              gl_FragColor.a *= cutA;
+              vec3 gridTint = mix(gl_FragColor.rgb * 1.24 + vec3(0.10, 0.08, 0.06), uCutFogCol, 0.38);
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, gridTint, lineMask * cut * 0.65);
+              gl_FragColor.a *= clamp(cutA, 0.03, 1.0);
             }`
           : `
             if (cut > 0.001) {
-              gl_FragColor.a *= mix(1.0, 0.12, cut);
+              gl_FragColor.a *= mix(1.0, 0.08, cut);
               if (gl_FragColor.a < 0.015) discard;
             }`;
 
@@ -12360,11 +14270,15 @@
             vec2 cutUv = gl_FragCoord.xy / max(uCutRes, vec2(1.0));
             float cutAsp = uCutRes.x / max(uCutRes.y, 1.0);
             float cut = 0.0;
-            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut0));
-            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut1));
-            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut2));
-            cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCut3));
-            ${dotsBlock}
+            for (int i = 0; i < ${maxCuts}; i++) {
+              if (i >= uCutCount) break;
+              cut = max(cut, calcWallCutFactor(cutUv, cutAsp, uCuts[i]));
+            }
+            for (int j = 0; j < ${maxLineCuts}; j++) {
+              if (j >= uLineCutCount) break;
+              cut = max(cut, calcWallLineCutFactor(cutUv, cutAsp, uLineCutsA[j], uLineCutsB[j]));
+            }
+            ${gridBlock}
           }`,
         );
       };
@@ -12376,46 +14290,429 @@
     updateWallCutout(game) {
       if (!this.wallCutUniforms) return;
       const u = this.wallCutUniforms;
-      const slots = [u.uCut0.value, u.uCut1.value, u.uCut2.value, u.uCut3.value];
-      for (const s of slots) s.set(0.5, 0.5, 0.16, 0.0);
-      if (!game) return;
+      const slots = u.uCuts.value;
+      const maxSlots = slots.length;
+      const nowMs = performance.now();
+      const dt = this._wallCutLastMs
+        ? clamp((nowMs - this._wallCutLastMs) * 0.001, 0.001, 0.06)
+        : 0.016;
+      this._wallCutLastMs = nowMs;
+      u.uCutTime.value = nowMs * 0.001;
 
-      const rw = this.rt ? this.rt.width : this.renderer.domElement.width;
-      const rh = this.rt ? this.rt.height : this.renderer.domElement.height;
+      const lineSlotsA = u.uLineCutsA.value;
+      const lineSlotsB = u.uLineCutsB.value;
+      const maxLineSlots = lineSlotsA.length;
+
+      if (!game) {
+        this._wallCutTracks.length = 0;
+        this._wallLineTracks.length = 0;
+        this._wallCutRoomRef = null;
+        u.uCutCount.value = 0;
+        u.uLineCutCount.value = 0;
+        for (let i = 0; i < maxSlots; i++) slots[i].set(0.5, 0.5, 0.14, 0.0);
+        for (let i = 0; i < maxLineSlots; i++) lineSlotsB[i].set(0.06, 0.0, 0.0, 0.0);
+        return;
+      }
+
+      const room = game.currentRoom;
+      if (room !== this._wallCutRoomRef) {
+        this._wallCutTracks.length = 0;
+        this._wallLineTracks.length = 0;
+        this._wallCutRoomRef = room;
+      }
+
+      // Оттенок тумана просвета под текущий биом этажа
+      const theme = FLOOR_THEMES[(game.floorIndex || 0) % FLOOR_THEMES.length];
+      if (theme && theme.floorA) {
+        u.uCutFogCol.value.set(theme.floorA).lerp(new THREE.Color("#e8dfd8"), 0.42);
+      }
+
+      const useRt = !!gameSettings.gfxPostFx && !!this.rt;
+      const rw = useRt ? this.rt.width : this.renderer.domElement.width;
+      const rh = useRt ? this.rt.height : this.renderer.domElement.height;
       u.uCutRes.value.set(Math.max(1, rw), Math.max(1, rh));
       const aspect = rw / Math.max(1, rh);
 
       this.camera.updateMatrixWorld();
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
-      const worldRadius = 3.6;
+      const southZ = innerH / 2;
+      const desired = [];
 
-      const list = [];
-      const me = game.getLocalPlayer ? game.getLocalPlayer() : game.player;
-      if (me) list.push(me);
-      if (game.getAllPlayers) {
-        for (const pl of game.getAllPlayers()) {
-          if (pl && !list.includes(pl) && (pl.alive !== false || pl === game.player)) {
-            list.push(pl);
-          }
-        }
-      }
-
-      for (let i = 0; i < Math.min(4, list.length); i++) {
-        const pl = list[i];
-        const p3 = this.to3D(pl.x, pl.y, 0);
-        const distToSouth = innerH / 2 - p3.z;
-        let s = clamp((5.8 - distToSouth) / 3.0, 0, 1);
+      const pushCut = (
+        ref,
+        priority,
+        wx,
+        wz,
+        wy,
+        worldRadius,
+        distThresh,
+        ramp,
+        minUvR = 0.055,
+        mergeDist = 0,
+        fadeInRate = 12.0,
+        fadeOutRate = 3.2,
+      ) => {
+        const distToSouth = southZ - wz;
+        let s = clamp((distThresh - distToSouth) / ramp, 0, 1);
         s = s * s * (3 - 2 * s);
-        if (s <= 0.001) continue;
+        if (s <= 0.001) return;
 
-        const c = this._tmpVec3.set(p3.x, 0.72, p3.z).project(this.camera);
+        const c = this._tmpVec3.set(wx, wy, wz).project(this.camera);
         const e = this._tmpVec3Edge
-          .set(p3.x + worldRadius, 0.72, p3.z)
+          .set(wx + worldRadius, wy, wz)
           .project(this.camera);
         const ux = c.x * 0.5 + 0.5;
         const uy = c.y * 0.5 + 0.5;
-        const ur = Math.max(0.08, Math.abs(e.x * 0.5 + 0.5 - ux) * aspect);
-        slots[i].set(ux, uy, ur, s);
+        const ur = Math.max(minUvR, Math.abs(e.x * 0.5 + 0.5 - ux) * aspect);
+
+        if (mergeDist > 0) {
+          for (let k = 0; k < desired.length; k++) {
+            const d = desired[k];
+            const dx = (ux - d.ux) * aspect;
+            const dy = uy - d.uy;
+            if (dx * dx + dy * dy <= mergeDist * mergeDist) {
+              if (s > d.s) d.s = s;
+              if (ur > d.ur) d.ur = ur;
+              return;
+            }
+          }
+        }
+        desired.push({
+          ref,
+          priority,
+          ux,
+          uy,
+          ur,
+          s,
+          fadeInRate,
+          fadeOutRate,
+        });
+      };
+
+      // 1. Герои (высший приоритет)
+      const players = [];
+      const me = game.getLocalPlayer ? game.getLocalPlayer() : game.player;
+      if (me) players.push(me);
+      if (game.getAllPlayers) {
+        for (const pl of game.getAllPlayers()) {
+          if (pl && !players.includes(pl) && (pl.alive !== false || pl === game.player)) {
+            players.push(pl);
+          }
+        }
+      }
+      const southPlayers = [];
+      for (let i = 0; i < Math.min(4, players.length); i++) {
+        const pl = players[i];
+        const p3 = this.to3D(pl.x, pl.y, 0);
+        const distP = southZ - p3.z;
+        let ps = clamp((5.9 - distP) / 3.1, 0, 1);
+        ps = ps * ps * (3 - 2 * ps);
+        if (ps > 0.01) southPlayers.push({ pl, s: ps });
+        pushCut(pl, 3, p3.x, p3.z, 0.72, 3.85, 5.9, 3.1, 0.085, 0, 13.0, 3.0);
+      }
+
+      // Просвет для пуль и лучей работает только когда герой стоит горизонтально в нижней зоне стены
+      // и сам выстрел летит горизонтально вдоль стены (при вертикальной стрельбе вниз стена не просвечивается)
+      const isHorizontalAtSouth = (shotY, vx, vy) => {
+        if (southPlayers.length === 0) return false;
+        const ax = Math.abs(vx || 0);
+        const ay = Math.abs(vy || 0);
+        if (ax <= 1 || ax <= ay * 1.15) return false;
+        for (let i = 0; i < southPlayers.length; i++) {
+          if (Math.abs(shotY - southPlayers[i].pl.y) < 135) return true;
+        }
+        return false;
+      };
+
+      // 2. Существа и боссы у южной стены (ближайшие к южной стене — первыми)
+      if (room && room.enemies && room.enemies.length > 0) {
+        const nearEnemies = [];
+        for (const en of room.enemies) {
+          if (!en) continue;
+          const e3 = this.to3D(en.x, en.y, 0);
+          const thresh = en.isBoss ? 6.5 : 5.7;
+          if (southZ - e3.z < thresh) nearEnemies.push({ en, e3, thresh });
+        }
+        nearEnemies.sort((a, b) => b.e3.z - a.e3.z);
+        for (const item of nearEnemies) {
+          if (desired.length >= maxSlots) break;
+          const en = item.en;
+          const eRad = Math.max(0.45, (en.r || 17) * this.scale);
+          const wy = Math.min(2.2, eRad * 1.15) + (en.jumpHeight || 0) * 1.45 * this.scale;
+          const wRad = en.isBoss
+            ? Math.min(5.0, 3.25 + eRad * 1.15)
+            : clamp(2.4 + eRad * 1.55, 2.7, 3.8);
+          pushCut(en, 2, item.e3.x, item.e3.z, wy, wRad, item.thresh, 2.9, 0.075, 0, 12.0, 2.8);
+        }
+      }
+
+      // 3. Вражеские выстрелы у южной стены — только горизонтальные, когда герой на той же линии у стены
+      if (southPlayers.length > 0 && game.enemyShots && game.enemyShots.length > 0 && desired.length < maxSlots) {
+        for (const sh of game.enemyShots) {
+          if (!isHorizontalAtSouth(sh.y, sh.vx, sh.vy)) continue;
+          const s3 = this.to3D(sh.x, sh.y, 0);
+          if (southZ - s3.z >= 4.8) continue;
+          const wy = sh.overRocks ? 1.58 : 0.82;
+          const wRad = clamp(2.0 + (sh.r || 6) * this.scale * 1.4, 2.05, 3.0);
+          pushCut(sh, 1, s3.x, s3.z, wy, wRad, 4.8, 2.4, 0.056, 0.05, 16.0, 3.6);
+        }
+      }
+
+      // 4. Выстрелы героев у южной стены — только горизонтальные, когда герой на той же линии у стены
+      if (southPlayers.length > 0 && game.tears && game.tears.length > 0 && desired.length < maxSlots) {
+        for (const tr of game.tears) {
+          if (!isHorizontalAtSouth(tr.y, tr.vx, tr.vy)) continue;
+          const t3 = this.to3D(tr.x, tr.y, 0);
+          if (southZ - t3.z >= 4.8) continue;
+          const wRad = clamp(1.9 + (tr.r || 6) * this.scale * 1.3, 1.95, 2.8);
+          pushCut(tr, 1, t3.x, t3.z, 0.8, wRad, 4.8, 2.4, 0.054, 0.05, 16.0, 3.8);
+        }
+      }
+
+      // 5. Горизонтальные лучи (цельная непрерывная линия-капсула вместо точек!), бомбы и опасные зоны
+      const desiredLines = [];
+      const pushLineCut = (
+        ref,
+        wx1,
+        wz1,
+        wx2,
+        wz2,
+        wy,
+        worldRadius,
+        distThresh,
+        ramp,
+        minUvR = 0.064,
+        fadeInRate = 24.0,
+        fadeOutRate = 4.2,
+      ) => {
+        if (desiredLines.length >= maxLineSlots) return;
+        const midZ = (wz1 + wz2) * 0.5;
+        const nearZ = Math.max(wz1, wz2, midZ);
+        const distToSouth = southZ - nearZ;
+        let s = clamp((distThresh - distToSouth) / ramp, 0, 1);
+        s = s * s * (3 - 2 * s);
+        if (s <= 0.001) return;
+
+        const cA = this._tmpVec3.set(wx1, wy, wz1).project(this.camera);
+        const cB = this._tmpVec3B.set(wx2, wy, wz2).project(this.camera);
+        const mx = (wx1 + wx2) * 0.5;
+        const mz = (wz1 + wz2) * 0.5;
+        const cM = this._tmpVec3Edge.set(mx, wy, mz).project(this.camera);
+        const umx = cM.x * 0.5 + 0.5;
+        const eM = this._tmpVec3Edge.set(mx + worldRadius, wy, mz).project(this.camera);
+        const ur = Math.max(minUvR, Math.abs(eM.x * 0.5 + 0.5 - umx) * aspect);
+
+        desiredLines.push({
+          ref,
+          ax: cA.x * 0.5 + 0.5,
+          ay: cA.y * 0.5 + 0.5,
+          bx: cB.x * 0.5 + 0.5,
+          by: cB.y * 0.5 + 0.5,
+          ur,
+          s,
+          fadeInRate,
+          fadeOutRate,
+        });
+      };
+
+      if (southPlayers.length > 0 && game.beams && game.beams.length > 0) {
+        for (const bm of game.beams) {
+          if (!bm || !bm.points || bm.points.length < 2) continue;
+          const pts = bm.points;
+          const wRad = clamp(2.25 + (bm.width || 18) * this.scale * 0.75, 2.35, 3.15);
+          for (let pi = 0; pi < pts.length - 1; pi++) {
+            const pA = pts[pi];
+            const pB = pts[pi + 1];
+            const dx = pB.x - pA.x;
+            const dy = pB.y - pA.y;
+            if (!isHorizontalAtSouth((pA.y + pB.y) * 0.5, dx, dy)) continue;
+            const a3 = this.to3D(pA.x, pA.y, 0);
+            const b3 = this.to3D(pB.x, pB.y, 0);
+            if (southZ - Math.max(a3.z, b3.z) < 5.2) {
+              pushLineCut(`${bm.ownerSlot || 0}_${pi}`, a3.x, a3.z, b3.x, b3.z, 0.82, wRad, 5.2, 2.5, 0.068, 26.0, 4.4);
+            }
+          }
+        }
+      }
+      if (game.bombs && game.bombs.length > 0 && desired.length < maxSlots) {
+        for (const b of game.bombs) {
+          const b3 = this.to3D(b.x, b.y, 0);
+          if (southZ - b3.z >= 5.3) continue;
+          pushCut(b, 1, b3.x, b3.z, 0.55, 2.55, 5.3, 2.6, 0.062, 0.045, 13.0, 2.8);
+        }
+      }
+      if (game.hazards && game.hazards.length > 0) {
+        for (const hz of game.hazards) {
+          if (!hz || hz.x === undefined || hz.y === undefined) continue;
+          if (hz.kind === "beam") {
+            const lenPx = hz.len || 640;
+            const x2 = hz.x + Math.cos(hz.angle || 0) * lenPx;
+            const y2 = hz.y + Math.sin(hz.angle || 0) * lenPx;
+            const a3 = this.to3D(hz.x, hz.y, 0);
+            const b3 = this.to3D(x2, y2, 0);
+            if (southZ - Math.max(a3.z, b3.z) < 5.2) {
+              const bwRad = clamp(2.1 + (hz.w || 22) * this.scale * 0.7, 2.2, 3.1);
+              pushLineCut(hz, a3.x, a3.z, b3.x, b3.z, 0.78, bwRad, 5.2, 2.5, 0.062, 22.0, 4.0);
+            }
+            continue;
+          }
+          if (desired.length >= maxSlots) continue;
+          const h3 = this.to3D(hz.x, hz.y, 0);
+          if (southZ - h3.z >= 5.5) continue;
+          const wRad = clamp(2.1 + (hz.r || 42) * this.scale * 0.9, 2.3, 4.1);
+          pushCut(hz, 1, h3.x, h3.z, 0.4, wRad, 5.5, 2.7, 0.068, 0.055, 12.0, 2.8);
+        }
+      }
+
+      // Сопоставление с треками для плавного появления и плавного затухания при потере видимости
+      const frame = ++this._wallCutFrame;
+      const tracks = this._wallCutTracks;
+      const posK = 1 - Math.exp(-22 * dt);
+
+      for (const d of desired) {
+        let matched = null;
+        if (d.ref) {
+          for (let i = 0; i < tracks.length; i++) {
+            const tr = tracks[i];
+            if (tr.seenFrame !== frame && tr.ref === d.ref) {
+              const jump = Math.hypot((d.ux - tr.ux) * aspect, d.uy - tr.uy);
+              if (jump < 0.22) {
+                matched = tr;
+              } else {
+                // При резком телепорте старый просвет плавно затухает на месте, а на новом месте открывается новый
+                tr.ref = null;
+              }
+              break;
+            }
+          }
+        }
+        if (!matched) {
+          let bestDist = 0.062;
+          for (let i = 0; i < tracks.length; i++) {
+            const tr = tracks[i];
+            if (tr.seenFrame === frame || tr.ref) continue;
+            const dist = Math.hypot((d.ux - tr.ux) * aspect, d.uy - tr.uy);
+            if (dist < bestDist) {
+              bestDist = dist;
+              matched = tr;
+            }
+          }
+        }
+
+        if (matched) {
+          matched.seenFrame = frame;
+          matched.priority = d.priority;
+          matched.ux += (d.ux - matched.ux) * posK;
+          matched.uy += (d.uy - matched.uy) * posK;
+          matched.ur += (d.ur - matched.ur) * posK;
+          matched.targetS = d.s;
+          matched.fadeInRate = d.fadeInRate;
+          matched.fadeOutRate = d.fadeOutRate;
+        } else if (tracks.length < maxSlots + 12) {
+          tracks.push({
+            ref: d.ref,
+            priority: d.priority,
+            ux: d.ux,
+            uy: d.uy,
+            ur: d.ur,
+            curS: Math.min(d.s, 0.12),
+            targetS: d.s,
+            fadeInRate: d.fadeInRate,
+            fadeOutRate: d.fadeOutRate,
+            seenFrame: frame,
+          });
+        }
+      }
+
+      // Плавный переход видимости для всех треков (включая исчезающие объекты и ушедшие из зоны)
+      for (let i = tracks.length - 1; i >= 0; i--) {
+        const tr = tracks[i];
+        if (tr.seenFrame !== frame) {
+          tr.targetS = 0;
+          tr.priority = Math.min(tr.priority, 1);
+          // При затухании туман мягко стягивается обратно в стену
+          tr.ur = Math.max(0.02, tr.ur * (1 - 0.22 * dt));
+        }
+        const rate = tr.targetS > tr.curS ? tr.fadeInRate : tr.fadeOutRate;
+        const k = 1 - Math.exp(-rate * dt);
+        tr.curS += (tr.targetS - tr.curS) * k;
+        if (tr.targetS <= 0.001 && tr.curS <= 0.008) {
+          tracks.splice(i, 1);
+        }
+      }
+
+      tracks.sort((a, b) => (b.priority - a.priority) || (b.curS - a.curS));
+      const count = Math.min(maxSlots, tracks.length);
+      for (let i = 0; i < count; i++) {
+        const tr = tracks[i];
+        slots[i].set(tr.ux, tr.uy, tr.ur, tr.curS);
+      }
+      u.uCutCount.value = count;
+      for (let i = count; i < maxSlots; i++) {
+        slots[i].w = 0.0;
+      }
+
+      // Треки линейных просветов (лучи) с плавным появлением и затуханием
+      const lineTracks = this._wallLineTracks;
+      for (const dl of desiredLines) {
+        let matched = null;
+        if (dl.ref) {
+          for (let i = 0; i < lineTracks.length; i++) {
+            const lt = lineTracks[i];
+            if (lt.seenFrame !== frame && lt.ref === dl.ref) {
+              matched = lt;
+              break;
+            }
+          }
+        }
+        if (matched) {
+          matched.seenFrame = frame;
+          matched.ax += (dl.ax - matched.ax) * posK;
+          matched.ay += (dl.ay - matched.ay) * posK;
+          matched.bx += (dl.bx - matched.bx) * posK;
+          matched.by += (dl.by - matched.by) * posK;
+          matched.ur += (dl.ur - matched.ur) * posK;
+          matched.targetS = dl.s;
+          matched.fadeInRate = dl.fadeInRate;
+          matched.fadeOutRate = dl.fadeOutRate;
+        } else if (lineTracks.length < maxLineSlots + 4) {
+          lineTracks.push({
+            ref: dl.ref,
+            ax: dl.ax,
+            ay: dl.ay,
+            bx: dl.bx,
+            by: dl.by,
+            ur: dl.ur,
+            curS: Math.min(dl.s, 0.35),
+            targetS: dl.s,
+            fadeInRate: dl.fadeInRate,
+            fadeOutRate: dl.fadeOutRate,
+            seenFrame: frame,
+          });
+        }
+      }
+      for (let i = lineTracks.length - 1; i >= 0; i--) {
+        const lt = lineTracks[i];
+        if (lt.seenFrame !== frame) {
+          lt.targetS = 0;
+          lt.ur = Math.max(0.02, lt.ur * (1 - 0.25 * dt));
+        }
+        const rate = lt.targetS > lt.curS ? lt.fadeInRate : lt.fadeOutRate;
+        const k = 1 - Math.exp(-rate * dt);
+        lt.curS += (lt.targetS - lt.curS) * k;
+        if (lt.targetS <= 0.001 && lt.curS <= 0.008) {
+          lineTracks.splice(i, 1);
+        }
+      }
+      const lineCount = Math.min(maxLineSlots, lineTracks.length);
+      for (let i = 0; i < lineCount; i++) {
+        const lt = lineTracks[i];
+        lineSlotsA[i].set(lt.ax, lt.ay, lt.bx, lt.by);
+        lineSlotsB[i].set(lt.ur, lt.curS, 0, 0);
+      }
+      u.uLineCutCount.value = lineCount;
+      for (let i = lineCount; i < maxLineSlots; i++) {
+        lineSlotsB[i].y = 0.0;
       }
     }
 
@@ -12559,7 +14856,10 @@
     }
 
     updateAbyssFog(timeSec, fogColorHex, fogDeepHex, density = 1.0) {
-      if (!this.abyssFogMats || !this.abyssFogMats.length) return;
+      if (this.abyssFogGroup) {
+        this.abyssFogGroup.visible = !!gameSettings.gfxFog;
+      }
+      if (!gameSettings.gfxFog || !this.abyssFogMats || !this.abyssFogMats.length) return;
       for (let i = 0; i < this.abyssFogMats.length; i++) {
         const u = this.abyssFogMats[i].uniforms;
         u.uTime.value = timeSec;
@@ -12629,7 +14929,7 @@
 
             void main() {
               vec2 toCenter = vUv - 0.5;
-              vec2 abOff = toCenter * uHitPulse * 0.01;
+              vec2 abOff = toCenter * uHitPulse * 0.0032;
               vec3 base;
               base.r = texture2D(tDiffuse, clamp(vUv + abOff, 0.001, 0.999)).r;
               base.g = texture2D(tDiffuse, vUv).g;
@@ -12708,34 +15008,80 @@
       }
     }
 
+    applyGraphicsSettings() {
+      const shOn = !!gameSettings.gfxShadows;
+      const targetRes = gameSettings.gfxShadowRes === 512 ? 512 : 1024;
+      const shChanged = this._appliedShadows !== shOn;
+      const resChanged = this._appliedShadowRes !== targetRes;
+
+      if (shChanged || resChanged) {
+        this._appliedShadows = shOn;
+        this._appliedShadowRes = targetRes;
+        this.renderer.shadowMap.enabled = shOn;
+        if (this.dirLight) {
+          this.dirLight.castShadow = shOn;
+          if (resChanged && this.dirLight.shadow) {
+            this.dirLight.shadow.mapSize.set(targetRes, targetRes);
+            if (this.dirLight.shadow.map) {
+              this.dirLight.shadow.map.dispose();
+              this.dirLight.shadow.map = null;
+            }
+          }
+        }
+        this.renderer.shadowMap.needsUpdate = true;
+        if (shChanged && this.scene) {
+          this.scene.traverse((obj) => {
+            if (!obj || !obj.material) return;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (let i = 0; i < mats.length; i++) {
+              if (mats[i]) mats[i].needsUpdate = true;
+            }
+          });
+        }
+      }
+
+      if (this.abyssFogGroup) {
+        this.abyssFogGroup.visible = !!gameSettings.gfxFog;
+      }
+
+      if (this._appliedScale !== gameSettings.gfxScale) {
+        this._appliedScale = gameSettings.gfxScale;
+        this.resize();
+      }
+    }
+
     resize() {
       const w = window.innerWidth;
       const h = window.innerHeight;
       const maxDpr = w <= 920 ? 1.25 : 1.5;
-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-      this.dpr = dpr;
+      const dpr2d = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const scaleMul = clamp((gameSettings.gfxScale || 100) / 100, 0.6, 1.0);
+      const dpr3d = Math.max(0.55, dpr2d * scaleMul);
+      this.dpr = dpr2d;
       const aspect = w / Math.max(1, h);
 
       this.camZoom = aspect < 1.38 ? clamp(1.44 / aspect, 1, 2.55) : 1;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
-      this.renderer.setPixelRatio(dpr);
+      this.renderer.setPixelRatio(dpr3d);
       this.renderer.setSize(w, h, false);
 
-      // Чёткий 2D-холст и рендер-таргет шейдера в оптимизированном разрешении экрана
-      const cw = Math.max(1, Math.floor(w * dpr));
-      const ch = Math.max(1, Math.floor(h * dpr));
+      // 3D рендер-таргет масштабируется по настройке графики, а 2D-интерфейс всегда остаётся чётким
+      const rw = Math.max(1, Math.floor(w * dpr3d));
+      const rh = Math.max(1, Math.floor(h * dpr3d));
       if (this.rt) {
-        this.rt.setSize(cw, ch);
+        this.rt.setSize(rw, rh);
         if (this.postMat && this.postMat.uniforms && this.postMat.uniforms.uTexel) {
-          this.postMat.uniforms.uTexel.value.set(1 / cw, 1 / ch);
+          this.postMat.uniforms.uTexel.value.set(1 / rw, 1 / rh);
         }
       }
+      const cw = Math.max(1, Math.floor(w * dpr2d));
+      const ch = Math.max(1, Math.floor(h * dpr2d));
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr2d, 0, 0, dpr2d, 0, 0);
     }
 
     to3D(x, y, h = 0) {
@@ -13855,9 +16201,10 @@
           : Math.round(clamp(opts.opacity, 0.1, 1) * 10) / 10;
       const side = opts.side || THREE.FrontSide;
       const clip = !!(opts.clipArena || this._clipArenaActive);
+      const pitMask = !!(opts.maskPits || this._pitMaskActive);
       const clipPlanes = clip ? this.arenaClipPlanes : null;
       if (opts.unlit) {
-        const key = `u_${color}_${op}_${side}_${clip ? 1 : 0}`;
+        const key = `u_${color}_${op}_${side}_${clip ? 1 : 0}_${pitMask ? 1 : 0}`;
         let mat = this.matCache.get(key);
         if (!mat) {
           mat = new THREE.MeshBasicMaterial({
@@ -13867,6 +16214,7 @@
             side,
             ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
           });
+          if (pitMask) this._applyPitMaskToMat(mat, `u_${clip ? 1 : 0}`);
           this.matCache.set(key, mat);
         }
         return mat;
@@ -13958,7 +16306,7 @@
       const useGrain = !opts.flat && op >= 0.95 && emInt < 1.15;
       if (metal <= 0.18) {
         const rough = Math.round(clamp(opts.rough ?? 0.88, 0.62, 0.98) * 10) / 10;
-        const key = `m_${color}_${em}_${emInt}_${op}_${rough}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}`;
+        const key = `m_${color}_${em}_${emInt}_${op}_${rough}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}_${pitMask ? 1 : 0}`;
         let mat = this.matCache.get(key);
         if (!mat) {
           mat = useGrain
@@ -13985,12 +16333,13 @@
                 side,
                 ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
               });
+          if (pitMask) this._applyPitMaskToMat(mat, `m_${useGrain ? 1 : 0}_${clip ? 1 : 0}`);
           this.matCache.set(key, mat);
         }
         return mat;
       }
       const rough = Math.round(clamp(opts.rough ?? 0.48, 0.24, 0.82) * 10) / 10;
-      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}`;
+      const key = `s_${color}_${em}_${emInt}_${op}_${rough}_${metal}_${side}_${useGrain ? 1 : 0}_${clip ? 1 : 0}_${pitMask ? 1 : 0}`;
       let mat = this.matCache.get(key);
       if (!mat) {
         mat = new THREE.MeshStandardMaterial({
@@ -14007,6 +16356,7 @@
           side,
           ...(clipPlanes ? { clippingPlanes: clipPlanes } : {}),
         });
+        if (pitMask) this._applyPitMaskToMat(mat, `s_${useGrain ? 1 : 0}_${clip ? 1 : 0}`);
         this.matCache.set(key, mat);
       }
       return mat;
@@ -14042,8 +16392,12 @@
       });
     }
 
-    // Реалистичный 256px разлом в каменной кладке для секретных стен (органично вписывается в антураж)
-    createCrackMaterial() {
+    // Органичный ступенчатый разлом кладки в тон стен текущего биома (освещаемый PBR + bump, без «паука» и засвета)
+    getCrackMat(wallCol = "#4a352a", wallDark = "#2d1f18") {
+      const key = `cr_${wallCol}_${wallDark}`;
+      let mat = this.crackMatCache.get(key);
+      if (mat) return mat;
+
       const S = 256;
       const c = document.createElement("canvas");
       c.width = S;
@@ -14051,82 +16405,144 @@
       const g = c.getContext("2d");
       g.clearRect(0, 0, S, S);
 
-      const shadow = g.createRadialGradient(128, 128, 8, 128, 128, 96);
-      shadow.addColorStop(0, "rgba(10, 7, 9, 0.62)");
-      shadow.addColorStop(0.55, "rgba(14, 10, 12, 0.24)");
-      shadow.addColorStop(1, "rgba(10, 7, 9, 0)");
-      g.fillStyle = shadow;
-      g.beginPath();
-      g.arc(128, 128, 96, 0, Math.PI * 2);
-      g.fill();
+      const bc = document.createElement("canvas");
+      bc.width = S;
+      bc.height = S;
+      const bg = bc.getContext("2d");
+      bg.fillStyle = "#808080";
+      bg.fillRect(0, 0, S, S);
 
-      // Тёмный выбитый пролом в кладке
-      g.fillStyle = "rgba(9, 6, 8, 0.92)";
-      g.beginPath();
-      g.moveTo(124, 52);
-      g.lineTo(138, 76);
-      g.lineTo(132, 106);
-      g.lineTo(150, 132);
-      g.lineTo(136, 168);
-      g.lineTo(124, 206);
-      g.lineTo(116, 174);
-      g.lineTo(124, 142);
-      g.lineTo(108, 112);
-      g.lineTo(119, 82);
-      g.closePath();
-      g.fill();
+      const chipLight = this._shadeHex(wallCol, 22);
+      const chipMid = this._shadeHex(wallCol, -18);
+      const mortarDeep = this._shadeHex(wallDark || wallCol, -28);
 
-      const branches = [
-        { w: 6.5, pts: [[126, 36], [122, 68], [134, 96], [118, 128], [140, 158], [126, 218]] },
-        { w: 4.5, pts: [[122, 74], [92, 74], [84, 58], [58, 58]] },
-        { w: 4.5, pts: [[134, 104], [166, 104], [178, 88], [206, 88]] },
-        { w: 4.0, pts: [[118, 134], [86, 134], [74, 154], [48, 156]] },
-        { w: 3.8, pts: [[138, 156], [170, 156], [184, 174], [208, 178]] },
-        { w: 2.6, pts: [[126, 184], [102, 198], [84, 198]] },
+      // Мягкое затемнение швов и обветренной кладки вокруг разлома (вписывается в кирпич)
+      const ao = g.createRadialGradient(128, 130, 12, 128, 130, 108);
+      ao.addColorStop(0, "rgba(8, 5, 7, 0.42)");
+      ao.addColorStop(0.55, "rgba(10, 7, 9, 0.16)");
+      ao.addColorStop(1, "rgba(10, 7, 9, 0)");
+      g.fillStyle = ao;
+      g.fillRect(0, 0, S, S);
+
+      // Два выщербленных/просевших кирпича вдоль вертикального разлома (ступеньки по рядам кладки)
+      const cavities = [
+        [102, 74, 48, 22],
+        [116, 126, 44, 24],
+        [98, 168, 36, 18],
+      ];
+      for (const [cx, cy, cw, ch] of cavities) {
+        // Тёмная полость внутри кладки
+        g.fillStyle = "rgba(7, 5, 7, 0.88)";
+        g.beginPath();
+        g.moveTo(cx + 3, cy);
+        g.lineTo(cx + cw - 2, cy + 2);
+        g.lineTo(cx + cw, cy + ch - 3);
+        g.lineTo(cx + cw - 5, cy + ch);
+        g.lineTo(cx + 2, cy + ch - 1);
+        g.lineTo(cx, cy + 4);
+        g.closePath();
+        g.fill();
+
+        // Едва заметная нижняя сколотая грань кирпича в тон стены
+        g.strokeStyle = chipLight;
+        g.globalAlpha = 0.28;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(cx + 2, cy + ch + 1);
+        g.lineTo(cx + cw - 3, cy + ch + 1);
+        g.stroke();
+        g.globalAlpha = 1;
+
+        bg.fillStyle = "#181818";
+        bg.fillRect(cx, cy, cw, ch);
+      }
+
+      // Ступенчатые трещины строго по кирпичным швам + короткие диагональные расколы камня
+      const cracks = [
+        // Главный ступенчатый вертикальный разлом по швам кладки
+        { w: 5.5, pts: [[124, 22], [124, 52], [104, 52], [104, 96], [136, 96], [136, 126], [116, 126], [116, 168], [134, 168], [134, 212], [122, 236]] },
+        // Горизонтальные разошедшиеся швы раствора
+        { w: 3.4, pts: [[104, 52], [68, 52], [62, 62]] },
+        { w: 3.6, pts: [[136, 96], [178, 96], [186, 86], [202, 86]] },
+        { w: 3.4, pts: [[116, 126], [72, 126], [64, 140], [46, 140]] },
+        { w: 3.2, pts: [[136, 150], [174, 150], [184, 166], [204, 166]] },
+        { w: 2.6, pts: [[116, 168], [82, 168], [76, 184]] },
+        // Тонкие сколы внутри отдельных кирпичей
+        { w: 2.2, pts: [[124, 52], [142, 66], [146, 78]] },
+        { w: 2.0, pts: [[104, 96], [90, 108], [86, 122]] },
+        { w: 2.0, pts: [[134, 186], [156, 198], [168, 212]] },
       ];
 
-      g.lineCap = "round";
+      g.lineCap = "square";
       g.lineJoin = "miter";
-      for (const br of branches) {
-        g.strokeStyle = "rgba(235, 214, 188, 0.28)";
-        g.lineWidth = br.w + 2.5;
+      bg.lineCap = "square";
+      bg.lineJoin = "miter";
+
+      // Тонкая световая фаска в цвет камня стены (1.4px, естественный скол, а не белая обводка)
+      for (const cr of cracks) {
+        g.strokeStyle = chipLight;
+        g.globalAlpha = 0.24;
+        g.lineWidth = cr.w + 1.2;
         g.beginPath();
-        br.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x + 2.5, y + 2.5) : g.lineTo(x + 2.5, y + 2.5)));
+        cr.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x + 1.4, y + 1.4) : g.lineTo(x + 1.4, y + 1.4)));
         g.stroke();
       }
-      for (const br of branches) {
-        g.strokeStyle = "rgba(12, 8, 9, 0.94)";
-        g.lineWidth = br.w;
+      g.globalAlpha = 1;
+
+      // Ореол осыпавшегося раствора вокруг трещины
+      for (const cr of cracks) {
+        g.strokeStyle = mortarDeep;
+        g.globalAlpha = 0.72;
+        g.lineWidth = cr.w + 2.4;
         g.beginPath();
-        br.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
+        cr.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
         g.stroke();
+      }
+      g.globalAlpha = 1;
+
+      // Глубокая чёрная щель разлома
+      for (const cr of cracks) {
+        g.strokeStyle = "rgba(6, 4, 6, 0.96)";
+        g.lineWidth = cr.w * 0.84;
+        g.beginPath();
+        cr.pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
+        g.stroke();
+
+        bg.strokeStyle = "#101010";
+        bg.lineWidth = cr.w + 1.5;
+        bg.beginPath();
+        cr.pts.forEach(([x, y], i) => (i === 0 ? bg.moveTo(x, y) : bg.lineTo(x, y)));
+        bg.stroke();
       }
 
-      for (let i = 0; i < 28; i++) {
+      // Мелкая крошка раствора и сколы на прилегающих кирпичах (в палитре биома)
+      for (let i = 0; i < 34; i++) {
         const a = this._hash2D(i, 3, 613) * Math.PI * 2;
-        const d = 16 + this._hash2D(i, 7, 617) * 68;
+        const d = 14 + this._hash2D(i, 7, 617) * 76;
         const rx = 128 + Math.cos(a) * d;
         const ry = 128 + Math.sin(a) * d;
-        const rs = 2 + this._hash2D(i, 11, 619) * 3.8;
-        g.fillStyle = i % 3 === 0 ? "rgba(220, 196, 168, 0.34)" : "rgba(18, 12, 13, 0.55)";
-        g.fillRect(rx, ry, rs, rs * 0.8);
+        const rw = 2 + this._hash2D(i, 11, 619) * 4.5;
+        const rh = 1.6 + this._hash2D(i, 17, 631) * 3.2;
+        g.fillStyle = i % 3 === 0 ? chipMid : "rgba(10, 7, 9, 0.62)";
+        g.fillRect(rx, ry, rw, rh);
       }
 
-      const glint = g.createRadialGradient(128, 126, 1, 128, 126, 26);
-      glint.addColorStop(0, "rgba(245, 198, 108, 0.36)");
-      glint.addColorStop(1, "rgba(245, 198, 108, 0)");
-      g.fillStyle = glint;
-      g.beginPath();
-      g.arc(128, 126, 26, 0, Math.PI * 2);
-      g.fill();
-
       const tex = this._prepTex(c, false);
-      return new THREE.MeshBasicMaterial({
+      const bump = this._prepTex(bc, false);
+      mat = new THREE.MeshStandardMaterial({
         map: tex,
+        bumpMap: bump,
+        bumpScale: 0.14,
+        roughness: 0.95,
+        metalness: 0.02,
         transparent: true,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
+      this.crackMatCache.set(key, mat);
+      return mat;
     }
 
     // Спрайт любой иконки предмета из 2D drawItemIcon
@@ -14225,6 +16641,7 @@
         });
 
         const tex = new THREE.CanvasTexture(c);
+        tex.generateMipmaps = false;
         tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
         entry = {
@@ -14232,6 +16649,8 @@
             map: tex,
             transparent: true,
             depthTest: false,
+            depthWrite: false,
+            fog: false,
           }),
           aspect: c.width / Math.max(1, c.height),
           linesCount: lines.length,
@@ -14245,6 +16664,7 @@
       const worldH = lineWorldH * entry.linesCount;
       const worldW = worldH * entry.aspect;
       sp.scale.set(worldW, worldH, 1);
+      sp.renderOrder = 60;
       return sp;
     }
 
@@ -14257,6 +16677,7 @@
       }
       this._groupPoolIdx++;
       g.position.set(0, 0, 0);
+      g.rotation.order = "XYZ";
       g.rotation.set(0, 0, 0);
       g.scale.set(1, 1, 1);
       g.visible = true;
@@ -14276,6 +16697,7 @@
       this._spritePoolIdx++;
       sp.position.set(0, 0, 0);
       sp.visible = true;
+      sp.renderOrder = 0;
       sp.parent = null;
       return sp;
     }
@@ -14329,9 +16751,10 @@
           m.material = mat;
         }
         this._meshPoolIdx++;
-        m.rotation.set(0, 0, 0);
+        m.rotation.set(0, 0, 0, "XYZ");
         m.visible = true;
         m.receiveShadow = false;
+        m.renderOrder = 0;
         m.parent = null;
       } else {
         m = new THREE.Mesh(geo, mat);
@@ -14346,7 +16769,9 @@
 
     // --- 3D-МОДЕЛЬ ГЕРОЯ (8 УНИКАЛЬНЫХ ОБРАЗОВ + IDLE / КУВЫРОК / ВЫПИВАНИЕ / ВЫСТРЕЛ / СМЕРТЬ / ПОБЕДА) ---
     buildHero3D(charId, p, t) {
+      const root = this.allocGroup();
       const g = this.allocGroup();
+      root.add(g);
       const hMat = (col, o = {}) => this.getMat(col, { ...o, hero: true });
       const speedLen = Math.hypot(p.vx || 0, p.vy || 0);
       const isMoving = speedLen > 18 && !(p.drinkTimer > 0);
@@ -14367,9 +16792,9 @@
       const walk = walkCycle * 0.16;
       const stepHop = isMoving && !p.flying && !p.isGhost && !isDead ? Math.abs(Math.sin(t * 10.5)) * 0.085 : 0;
       const bobY = p.isGhost
-        ? 0.85 + Math.sin(t * 3.2) * 0.16
+        ? (isMenu ? 0.68 : 1.34) + Math.sin(t * 3.2) * 0.14
         : p.flying
-          ? 0.78 + Math.sin(t * 2.15) * 0.12
+          ? (isMenu ? 0.62 : 1.28) + Math.sin(t * 2.15) * 0.1
           : isMenu && charId === "stargazer"
             ? 0.18 + Math.sin(t * 1.9) * 0.08
             : isMenu && charId === "chronomancer"
@@ -14383,7 +16808,9 @@
       const faceYVal = useRollDir ? p.rollDy : (p.faceY === undefined ? 1 : p.faceY);
       const faceAngle = Math.atan2(faceXVal, faceYVal);
 
-      g.position.set(0, 0.55 + bobY + stepHop, 0);
+      const baseY = 0.55 + bobY;
+      root.position.set(0, baseY, 0);
+      g.position.set(0, stepHop, 0);
       g.rotation.order = "YXZ";
       g.rotation.y = faceAngle;
 
@@ -14396,7 +16823,7 @@
         const ease = 1 - Math.pow(1 - fall, 3);
         g.rotation.z = ease * 1.48;
         g.rotation.x = ease * 0.22;
-        g.position.y = Math.max(0.24, g.position.y * (1 - ease * 0.62));
+        g.position.y = Math.max(0.24, baseY * (1 - ease * 0.62)) - baseY;
       } else if (isWin) {
         g.position.y += Math.abs(Math.sin(t * 3.8)) * 0.26;
         g.rotation.z = Math.sin(t * 1.9) * 0.09;
@@ -14535,7 +16962,7 @@
 
         // Латы, профилированная кираса, горжет и набедренные щитки
         this.addPart(g, this.geo.cyl, iron, 0.39, 0.56, 0.34, 0, -0.15, 0);
-        this.addPart(g, this.geo.octa, bronze, 0.42, 0.32, 0.34, 0, -0.02, 0.04);
+        this.addPart(g, this.geo.octa, bronze, 0.4, 0.22, 0.32, 0, -0.04, 0.04);
         const chestGem = 0.09 + (isDead ? 0 : Math.sin(t * 3.4) * 0.012);
         this.addPart(g, this.geo.octa, glow, chestGem, chestGem * 1.4, chestGem * 0.65, 0, 0.0, 0.36, false);
         const gorget = this.addPart(g, this.geo.torusThin, gold, 0.42, 0.42, 0.42, 0, 0.16, 0, false);
@@ -14557,8 +16984,8 @@
         helmRim.rotation.x = Math.PI / 2;
         this.addPart(g, this.geo.cyl, bronze, 0.45, 0.12, 0.45, 0, 0.27, 0);
         this.addPart(g, this.geo.cone, bronze, 0.94, 0.68, 0.94, 0, 0.56, 0);
-        const helmRidge = this.addPart(g, this.geo.box, gold, 0.055, 0.36, 0.075, 0, 0.6, 0.26, false);
-        helmRidge.rotation.x = -0.52;
+        const helmRidge = this.addPart(g, this.geo.box, gold, 0.055, 0.34, 0.065, 0, 0.61, 0.22, false);
+        helmRidge.rotation.x = -0.6;
         this.addPart(g, this.geo.cyl, darkBronze, 0.2, 0.12, 0.2, 0, 0.88, 0);
         this.addPart(g, this.geo.torus, gold, 0.15, 0.15, 0.15, 0, 0.99, 0, false);
         const topGemS = 0.095 + (isDead ? 0 : Math.sin(t * 3.1) * 0.014);
@@ -14647,21 +17074,27 @@
           this.addPart(g, this.geo.cyl, brass, 0.105, 0.06, 0.105, s * 0.41, -0.26, armZ, false);
         }
 
-        // Капюшон часовщика с золотой окантовкой, выразительными глазами и 3D-моноклем
-        this.addPart(g, this.geo.sphere, coal, 0.41, 0.42, 0.39, 0, 0.4, 0.01);
-        const hood = this.addPart(g, this.geo.cone, coat, 0.92, 0.72, 0.92, 0, 0.56, -0.1);
-        hood.rotation.x = -0.34;
-        const hoodRim = this.addPart(g, this.geo.torusThin, brass, 0.42, 0.42, 0.42, 0, 0.42, 0.16, false);
-        hoodRim.rotation.x = -0.18;
+        // Гладкий скруглённый капюшон часовщика без острых выступов, с латунным ободком проёма и 3D-моноклем
+        this.addPart(g, this.geo.sphere, coat, 0.44, 0.45, 0.44, 0, 0.42, -0.04);
+        this.addPart(g, this.geo.sphere, coat, 0.33, 0.3, 0.33, 0, 0.35, -0.19);
+        this.addPart(g, this.geo.sphere, coal, 0.35, 0.35, 0.34, 0, 0.4, 0.09);
+        const hoodRim = this.addPart(g, this.geo.torusThin, brass, 0.33, 0.33, 0.33, 0, 0.38, 0.27, false);
+        hoodRim.rotation.x = -0.15;
         for (const s of [-1, 1]) {
-          const eye = this.addPart(g, this.geo.octa, cyan, 0.088, 0.058, 0.055, s * 0.15, 0.41, 0.41, false);
+          const eye = this.addPart(g, this.geo.octa, cyan, 0.082, 0.052, 0.05, s * 0.135, 0.4, 0.398, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.42;
           eye.rotation.z = -s * 0.14;
         }
-        const mono = this.addPart(g, this.geo.torus, brass, 0.16, 0.16, 0.16, 0.15, 0.41, 0.45, false);
+        const mono = this.addPart(g, this.geo.torus, brass, 0.145, 0.145, 0.145, 0.135, 0.4, 0.412, false);
+        mono.rotation.order = "YXZ";
+        mono.rotation.y = 0.4;
         mono.rotation.z = t * 1.2;
         for (let k = 0; k < 3; k++) {
           const ma = t * 1.2 + (k * Math.PI * 2) / 3;
-          this.addPart(g, this.geo.box, darkBrass, 0.032, 0.032, 0.032, 0.15 + Math.cos(ma) * 0.17, 0.41 + Math.sin(ma) * 0.17, 0.45, false);
+          const lx = Math.cos(ma) * 0.155;
+          const ly = Math.sin(ma) * 0.155;
+          this.addPart(g, this.geo.box, darkBrass, 0.03, 0.03, 0.03, 0.135 + lx * Math.cos(0.4), 0.4 + ly, 0.412 - lx * Math.sin(0.4), false);
         }
 
         // Двойной объёмный часовой циферблат за спиной с 8 часовыми делениями и стрелками
@@ -14705,28 +17138,53 @@
         const trimGold = hMat("#c98a38", { metal: 0.72, rough: 0.32 });
         const magma = hMat("#ff6b00", { emissive: "#ff4d1a", emissiveInt: 1.45, smooth: true });
         const amber = hMat("#ffe066", { emissive: "#ff9f1c", emissiveInt: 1.35, smooth: true });
-        const coal = hMat("#120c10", { smooth: true, rough: 0.5 });
+        const coal = hMat("#120c10", { smooth: true, rough: 0.92 });
 
         this.addPart(g, this.geo.cone, mantle, 0.88, 0.86, 0.86, 0, -0.18, 0);
         this.addPart(g, this.geo.cyl, obs, 0.34, 0.48, 0.32, 0, -0.12, 0);
-        this.addPart(g, this.geo.cyl, trimGold, 0.44, 0.08, 0.44, 0, 0.12, 0);
-        this.addPart(g, this.geo.cyl, trimGold, 0.39, 0.07, 0.39, 0, -0.25, 0);
+        const neckTrimP = this.addPart(g, this.geo.torusThin, trimGold, 0.4, 0.4, 0.4, 0, 0.115, 0, false);
+        neckTrimP.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.cyl, trimGold, 0.365, 0.06, 0.365, 0, -0.25, 0);
         const coreS = isDead ? 0.13 : 0.13 + Math.sin(t * 4.2) * 0.018;
         this.addPart(g, this.geo.octa, amber, coreS, coreS * 1.35, coreS * 0.7, 0, -0.02, 0.34, false);
 
-        this.addPart(g, this.geo.sphere, coal, 0.4, 0.42, 0.38, 0, 0.4, 0.02);
-        const cowl = this.addPart(g, this.geo.cone, mantle, 0.94, 0.74, 0.94, 0, 0.54, -0.1);
-        cowl.rotation.x = -0.34;
-        this.addPart(g, this.geo.octa, obs, 0.33, 0.42, 0.24, 0, 0.4, 0.28);
-        this.addPart(g, this.geo.box, trimGold, 0.055, 0.42, 0.07, 0, 0.44, 0.47, false);
+        // Без капюшона: скульптурная обсидиановая голова-маска, золотой венец и тройная корона из витражного пламени
+        this.addPart(g, this.geo.cyl, obs, 0.165, 0.16, 0.165, 0, 0.17, 0);
+        this.addPart(g, this.geo.sphere, obs, 0.35, 0.37, 0.35, 0, 0.42, 0);
+        this.addPart(g, this.geo.sphere, coal, 0.29, 0.27, 0.21, 0, 0.4, 0.17);
+        this.addPart(g, this.geo.octa, obs, 0.21, 0.24, 0.1, 0, 0.38, 0.29);
+        this.addPart(g, this.geo.box, trimGold, 0.042, 0.27, 0.045, 0, 0.42, 0.38, false);
+        const browP = this.addPart(g, this.geo.torusThin, trimGold, 0.365, 0.365, 0.365, 0, 0.56, 0, false);
+        browP.rotation.x = Math.PI / 2;
+        // Красные детали на голове в цвет низа (mantle): обод над венцом, гребень и височные вставки
+        const redCapRim = this.addPart(g, this.geo.torusThin, mantle, 0.345, 0.345, 0.345, 0, 0.615, 0, false);
+        redCapRim.rotation.x = Math.PI / 2;
+        const redCrest = this.addPart(g, this.geo.octa, mantle, 0.135, 0.2, 0.06, 0, 0.72, 0.03);
+        redCrest.rotation.x = -0.14;
+        const crownMid = this.addPart(g, this.geo.octa, amber, 0.085, 0.28, 0.06, 0, 0.84, 0.1, false);
+        crownMid.rotation.x = -0.18;
+        this.addPart(g, this.geo.octa, obs, 0.115, 0.22, 0.05, 0, 0.78, 0.06);
         for (const s of [-1, 1]) {
-          const eye = this.addPart(g, this.geo.octa, amber, 0.095, 0.055, 0.06, s * 0.15, 0.41, 0.44, false);
-          eye.rotation.z = -s * 0.25;
+          const redSide = this.addPart(g, this.geo.octa, mantle, 0.09, 0.18, 0.07, s * 0.255, 0.57, 0.12);
+          redSide.rotation.z = -s * 0.58;
+          const redFlank = this.addPart(g, this.geo.octa, mantle, 0.085, 0.19, 0.055, s * 0.16, 0.7, 0.05);
+          redFlank.rotation.z = -s * 0.38;
+          const cSp = this.addPart(g, this.geo.octa, magma, 0.065, 0.22, 0.05, s * 0.2, 0.76, 0.06, false);
+          cSp.rotation.z = -s * 0.42;
+          cSp.rotation.x = -0.12;
+          const cBack = this.addPart(g, this.geo.octa, obs, 0.09, 0.22, 0.06, s * 0.25, 0.64, -0.08);
+          cBack.rotation.z = -s * 0.65;
+          const eye = this.addPart(g, this.geo.octa, amber, 0.086, 0.045, 0.048, s * 0.125, 0.43, 0.346, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.38;
+          eye.rotation.z = -s * 0.24;
           const sh = this.addPart(g, this.geo.cone, obs, 0.28, 0.34, 0.28, s * 0.44, 0.08, 0);
           sh.rotation.z = -s * 0.95;
           const armZ = isMenu ? Math.sin(t * 2.2 + s) * 0.06 : -walk * s;
           this.addPart(g, this.geo.cyl, mantle, 0.095, 0.3, 0.095, s * 0.41, -0.15, armZ);
           this.addPart(g, this.geo.cyl, trimGold, 0.105, 0.06, 0.105, s * 0.41, -0.26, armZ, false);
+          const handShard = this.addPart(g, this.geo.octa, s > 0 ? amber : magma, 0.075, 0.13, 0.075, s * 0.46, -0.22 + Math.sin(t * 3.4 + s) * 0.03, armZ + 0.18, false);
+          handShard.rotation.y = t * 2.8 * s;
         }
 
         // Парящие витражные перья-осколки за спиной
@@ -14752,10 +17210,12 @@
 
         const halo = this.addPart(g, this.geo.torus, trimGold, 0.44, 0.44, 0.44, 0, 0.62, -0.36, false);
         halo.rotation.z = t * 1.4;
-        const levR = 0.46 + plumeWave * 0.04;
-        const levRing = this.addPart(g, this.geo.torusThin, magma, levR, levR, levR, 0, -0.62, 0, false);
-        levRing.rotation.x = Math.PI / 2;
-        levRing.rotation.z = -t * 1.8;
+        if (!isDead) {
+          const levR = 0.46 + plumeWave * 0.04;
+          const levRing = this.addPart(root, this.geo.torusThin, magma, levR, levR, levR, 0, -0.62, 0, false);
+          levRing.rotation.x = Math.PI / 2;
+          levRing.rotation.z = -t * 1.8;
+        }
       } else if (charId === "thornweaver") {
         // Вереск — лесной друид в листовой мантии с резной деревянной маской, оленьими рогами и венцом спор
         const moss = hMat("#223f2b", { rough: 0.94 });
@@ -14792,15 +17252,19 @@
           petal.rotation.x = 0.52;
         }
 
-        // Капюшон из мха, резная маска из коры и скошенные споровые глаза
-        this.addPart(g, this.geo.sphere, coal, 0.39, 0.41, 0.37, 0, 0.4, 0.01);
-        const cowl = this.addPart(g, this.geo.cone, moss, 0.92, 0.68, 0.92, 0, 0.55, -0.1);
-        cowl.rotation.x = -0.32;
-        this.addPart(g, this.geo.octa, bark, 0.34, 0.4, 0.24, 0, 0.4, 0.27);
-        this.addPart(g, this.geo.box, darkBark, 0.055, 0.38, 0.07, 0, 0.42, 0.45, false);
+        // Гладкий скруглённый капюшон из мха, резная маска из коры и скошенные споровые глаза
+        this.addPart(g, this.geo.sphere, moss, 0.43, 0.44, 0.43, 0, 0.41, -0.04);
+        this.addPart(g, this.geo.sphere, moss, 0.32, 0.3, 0.32, 0, 0.35, -0.18);
+        this.addPart(g, this.geo.sphere, coal, 0.34, 0.34, 0.33, 0, 0.4, 0.09);
+        const cowlRimT = this.addPart(g, this.geo.torusThin, leaf, 0.32, 0.32, 0.32, 0, 0.38, 0.265, false);
+        cowlRimT.rotation.x = -0.15;
+        this.addPart(g, this.geo.octa, bark, 0.24, 0.25, 0.12, 0, 0.38, 0.31);
+        this.addPart(g, this.geo.box, darkBark, 0.048, 0.27, 0.055, 0, 0.39, 0.415, false);
 
         for (const s of [-1, 1]) {
-          const eye = this.addPart(g, this.geo.octa, spore, 0.095, 0.055, 0.055, s * 0.15, 0.41, 0.43, false);
+          const eye = this.addPart(g, this.geo.octa, spore, 0.086, 0.048, 0.05, s * 0.13, 0.4, 0.388, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.42;
           eye.rotation.z = -s * 0.24;
           // Ветвистые оленьи рога из 3 сегментов с листьями и светящимися споровыми бутонами
           const antBase = this.addPart(g, this.geo.cyl, bark, 0.048, 0.42, 0.048, s * 0.26, 0.74, 0);
@@ -14893,7 +17357,7 @@
           tTip.rotation.x = tail.rotation.x;
         }
 
-        // Капюшон ассасина, гранёная зеркальная маска, скошенные глаза и боковые плавники
+        // Фирменный гранёный капюшон ассасина, кристальная маска, скошенные глаза и боковые плавники
         this.addPart(g, this.geo.octa, cloth, 0.45, 0.46, 0.43, 0, 0.4, -0.02);
         const hood = this.addPart(g, this.geo.cone, cloth, 0.84, 0.58, 0.84, 0, 0.56, -0.14);
         hood.rotation.x = -0.42;
@@ -14901,8 +17365,10 @@
         this.addPart(g, this.geo.box, obsidian, 0.05, 0.4, 0.07, 0, 0.41, 0.46, false);
 
         for (const s of [-1, 1]) {
-          const eye = this.addPart(g, this.geo.octa, emerald, 0.105, 0.045, 0.055, s * 0.145, 0.41, 0.43, false);
-          eye.rotation.z = -s * 0.28;
+          const eye = this.addPart(g, this.geo.octa, emerald, 0.092, 0.042, 0.05, s * 0.135, 0.41, 0.388, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.62;
+          eye.rotation.z = -s * 0.26;
           const earFin = this.addPart(g, this.geo.octa, glass, 0.055, 0.28, 0.09, s * 0.37, 0.52, -0.06, false);
           earFin.rotation.z = -s * 0.52;
           earFin.rotation.x = -0.35;
@@ -14971,7 +17437,7 @@
         const neckSeal = this.addPart(g, this.geo.torus, darkCopper, 0.41, 0.41, 0.41, 0, 0.12, 0, false);
         neckSeal.rotation.x = Math.PI / 2;
         this.addPart(g, this.geo.sphere, copper, 0.45, 0.45, 0.44, 0, 0.4, 0);
-        this.addPart(g, this.geo.box, brass, 0.08, 0.18, 0.46, 0, 0.79, -0.02, false);
+        this.addPart(g, this.geo.box, brass, 0.075, 0.14, 0.36, 0, 0.79, -0.01, false);
         this.addPart(g, this.geo.box, leather, 0.54, 0.075, 0.2, 0, 0.52, 0.37);
         this.addPart(g, this.geo.box, darkCopper, 0.52, 0.18, 0.14, 0, 0.4, 0.38, false);
         this.addPart(g, this.geo.box, volt, 0.43, 0.11, 0.08, 0, 0.4, 0.44, false);
@@ -15063,19 +17529,21 @@
           this.addPart(g, this.geo.cyl, gold, 0.102, 0.055, 0.102, s * 0.41, -0.25, armZ, false);
         }
 
-        // Звёздный капюшон, корона, парящая диадема-кольцо со звездой и сияющие глаза
-        this.addPart(g, this.geo.sphere, voidM, 0.42, 0.42, 0.4, 0, 0.4, 0.01);
-        const cowl = this.addPart(g, this.geo.cone, robe, 0.94, 0.72, 0.94, 0, 0.57, -0.1);
-        cowl.rotation.x = -0.32;
-        const crownBand = this.addPart(g, this.geo.torusThin, gold, 0.38, 0.38, 0.38, 0, 0.73, 0.03, false);
-        crownBand.rotation.x = Math.PI / 2 - 0.16;
-        const cresY = 0.85 + Math.sin(t * 2.6) * 0.025;
-        const cres = this.addPart(g, this.geo.torus, gold, 0.21, 0.21, 0.21, 0, cresY, 0.25, false);
+        // Гладкий звёздный капюшон, золотая корона, парящая диадема-кольцо со звездой и сияющие глаза
+        this.addPart(g, this.geo.sphere, robe, 0.44, 0.45, 0.44, 0, 0.42, -0.04);
+        this.addPart(g, this.geo.sphere, robe, 0.33, 0.3, 0.33, 0, 0.35, -0.19);
+        this.addPart(g, this.geo.sphere, voidM, 0.35, 0.35, 0.34, 0, 0.4, 0.09);
+        const crownBand = this.addPart(g, this.geo.torusThin, gold, 0.37, 0.37, 0.37, 0, 0.67, -0.01, false);
+        crownBand.rotation.x = Math.PI / 2 - 0.12;
+        const cresY = 0.84 + Math.sin(t * 2.6) * 0.025;
+        const cres = this.addPart(g, this.geo.torus, gold, 0.2, 0.2, 0.2, 0, cresY, 0.22, false);
         cres.rotation.z = 0.2 + Math.sin(t * 1.8) * 0.16;
-        const browStar = this.addPart(g, this.geo.octa, starWhite, 0.075, 0.1, 0.075, 0, cresY, 0.25, false);
+        const browStar = this.addPart(g, this.geo.octa, starWhite, 0.075, 0.1, 0.075, 0, cresY, 0.22, false);
         browStar.rotation.y = t * 2.8;
         for (const s of [-1, 1]) {
-          const eye = this.addPart(g, this.geo.octa, star, 0.095, 0.058, 0.055, s * 0.15, 0.41, 0.42, false);
+          const eye = this.addPart(g, this.geo.octa, star, 0.086, 0.052, 0.05, s * 0.135, 0.4, 0.398, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.42;
           eye.rotation.z = -s * 0.18;
         }
 
@@ -15114,9 +17582,11 @@
           Math.sin(orbA + Math.PI) * 0.54,
           false,
         );
-        const levStar = this.addPart(g, this.geo.torusThin, star, 0.46, 0.46, 0.46, 0, -0.62, 0, false);
-        levStar.rotation.x = Math.PI / 2;
-        levStar.rotation.z = t * 1.4;
+        if (!isDead) {
+          const levStar = this.addPart(root, this.geo.torusThin, star, 0.46, 0.46, 0.46, 0, -0.62, 0, false);
+          levStar.rotation.x = Math.PI / 2;
+          levStar.rotation.z = t * 1.4;
+        }
 
         // Астральный скипетр в правой руке с кольцом и парящим кристаллом
         const scepY = isWin ? 0.16 : 0.02 + Math.sin(t * 1.9) * 0.03;
@@ -15126,146 +17596,293 @@
         const sGem = this.addPart(g, this.geo.octa, starWhite, 0.095, 0.14, 0.095, 0.52, scepY + 0.58, 0.18, false);
         sGem.rotation.y = -t * 3.0;
       } else if (charId === "frost_knight") {
-        // Вьюга (frost_knight) — ледяной рыцарь в стальной синей кирасе с короной кристаллов и ледяным копьём
+        // Вьюга (frost_knight) — ледяной рыцарь в стальной кирасе с горжетом, короной кристаллов, резным щитом и копьём
         const steel = hMat("#3a6d8c", { metal: 0.72, rough: 0.3 });
         const darkBlue = hMat("#1a2f4a", { metal: 0.58, rough: 0.44 });
+        const silver = hMat("#cbdce6", { metal: 0.78, rough: 0.24 });
         const cloak = hMat("#142238", { rough: 0.9 });
-        const ice = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.35, smooth: true });
-        const crystal = hMat("#caf0f8", { emissive: "#90e0ef", emissiveInt: 1.1, metal: 0.35, rough: 0.2 });
+        const ice = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.4, smooth: true });
+        const crystal = hMat("#caf0f8", { emissive: "#90e0ef", emissiveInt: 1.15, metal: 0.35, rough: 0.2 });
         const visor = hMat("#0a1424", { smooth: true, rough: 0.35 });
+        const guardBob = isDead ? 0 : Math.sin(t * 1.8) * 0.035;
 
-        this.addPart(g, this.geo.cone, cloak, 0.92, 0.9, 0.88, 0, -0.18, -0.05);
-        this.addPart(g, this.geo.cyl, steel, 0.38, 0.56, 0.34, 0, -0.05, 0);
-        this.addPart(g, this.geo.octa, ice, 0.13, 0.19, 0.1, 0, -0.02, 0.34, false);
-        this.addPart(g, this.geo.cyl, darkBlue, 0.4, 0.1, 0.38, 0, -0.24, 0);
+        // Плащ с серебряной каймой, профилированная кираса, горжет и пояс с ледяной пряжкой
+        this.addPart(g, this.geo.cone, cloak, 0.92, 0.88, 0.86, 0, -0.17, -0.04);
+        const hemF = this.addPart(g, this.geo.torusThin, silver, 0.45, 0.45, 0.45, 0, -0.57, -0.04, false);
+        hemF.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.cyl, darkBlue, 0.38, 0.54, 0.34, 0, -0.12, 0);
+        this.addPart(g, this.geo.octa, steel, 0.4, 0.23, 0.31, 0, -0.03, 0.05);
+        const cGem = 0.09 + (isDead ? 0 : Math.sin(t * 3.4) * 0.012);
+        this.addPart(g, this.geo.octa, ice, cGem, cGem * 1.45, cGem * 0.7, 0, -0.01, 0.35, false);
+        this.addPart(g, this.geo.cyl, darkBlue, 0.41, 0.095, 0.38, 0, -0.25, 0);
+        this.addPart(g, this.geo.box, silver, 0.16, 0.11, 0.08, 0, -0.25, 0.38, false);
+        this.addPart(g, this.geo.octa, ice, 0.05, 0.05, 0.05, 0, -0.25, 0.425, false);
+        const gorgetF = this.addPart(g, this.geo.torusThin, silver, 0.42, 0.42, 0.42, 0, 0.16, 0, false);
+        gorgetF.rotation.x = Math.PI / 2;
 
-        this.addPart(g, this.geo.sphere, steel, 0.4, 0.43, 0.4, 0, 0.42, 0);
-        this.addPart(g, this.geo.box, visor, 0.46, 0.11, 0.12, 0, 0.43, 0.35, false);
+        // Рыцарский шлем с серебряным ободом, гребнем, ледяной короной и скошенными глазами-ромбами
+        const hRimF = this.addPart(g, this.geo.torusThin, silver, 0.43, 0.43, 0.43, 0, 0.24, 0, false);
+        hRimF.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.sphere, steel, 0.42, 0.43, 0.41, 0, 0.42, 0);
+        this.addPart(g, this.geo.box, silver, 0.06, 0.14, 0.34, 0, 0.8, -0.02, false);
+        this.addPart(g, this.geo.box, visor, 0.5, 0.13, 0.14, 0, 0.42, 0.35, false);
+        this.addPart(g, this.geo.cone, crystal, 0.15, 0.42, 0.15, 0, 0.93, 0.06, false);
+
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, ice, 0.11, 0.055, 0.05, s * 0.12, 0.43, 0.42, false);
-          const sp = this.addPart(g, this.geo.cone, crystal, 0.14, 0.34, 0.14, s * 0.22, 0.86, 0.04, false);
+          const eye = this.addPart(g, this.geo.octa, ice, 0.095, 0.048, 0.052, s * 0.135, 0.42, 0.422, false);
+          eye.rotation.z = -s * 0.2;
+          const sp = this.addPart(g, this.geo.cone, crystal, 0.125, 0.32, 0.125, s * 0.21, 0.85, 0.04, false);
           sp.rotation.z = -s * 0.28;
-          this.addPart(g, this.geo.octa, steel, 0.24, 0.22, 0.24, s * 0.46, 0.08, 0);
-          const shSp = this.addPart(g, this.geo.cone, crystal, 0.13, 0.36, 0.13, s * 0.52, 0.24, 0, false);
+          // Многослойные стальные наплечники с ледяным шипом, наручами и сабатонами
+          this.addPart(g, this.geo.sphere, steel, 0.22, 0.18, 0.22, s * 0.46, 0.08 + guardBob * 0.3, 0);
+          const pRimF = this.addPart(g, this.geo.torusThin, silver, 0.2, 0.2, 0.2, s * 0.46, 0.0 + guardBob * 0.3, 0, false);
+          pRimF.rotation.x = Math.PI / 2;
+          const shSp = this.addPart(g, this.geo.cone, crystal, 0.12, 0.34, 0.12, s * 0.52, 0.23 + guardBob * 0.3, 0, false);
           shSp.rotation.z = -s * 0.52;
           const armZ = isMenu ? Math.sin(t * 2 + s) * 0.04 : -walk * s;
-          this.addPart(g, this.geo.cyl, darkBlue, 0.1, 0.3, 0.1, s * 0.42, -0.14, armZ);
-          this.addPart(g, this.geo.cyl, darkBlue, 0.12, 0.26, 0.12, s * 0.16, -0.45, walk * s);
-          this.addPart(g, this.geo.box, steel, 0.16, 0.1, 0.24, s * 0.16, -0.55, 0.04 + walk * s);
+          this.addPart(g, this.geo.cyl, darkBlue, 0.1, 0.3, 0.1, s * 0.43, -0.15, armZ);
+          this.addPart(g, this.geo.cyl, silver, 0.115, 0.07, 0.115, s * 0.43, -0.26, armZ, false);
+          this.addPart(g, this.geo.cyl, darkBlue, 0.125, 0.26, 0.125, s * 0.16, -0.45, walk * s);
+          this.addPart(g, this.geo.box, steel, 0.17, 0.1, 0.25, s * 0.16, -0.55, 0.04 + walk * s);
         }
-        this.addPart(g, this.geo.cone, crystal, 0.16, 0.44, 0.16, 0, 0.94, 0.06, false);
 
-        const shield = this.addPart(g, this.geo.octa, crystal, 0.12, 0.42, 0.34, -0.54, -0.06, 0.18, false);
-        shield.rotation.y = 0.25;
+        // Резной ледяной щит в стальной оправе слева
+        const shY = -0.09 + guardBob;
+        const shF = this.addPart(g, this.geo.octa, darkBlue, 0.1, 0.44, 0.34, -0.55, shY, 0.18);
+        shF.rotation.y = 0.28;
+        const shCoreF = this.addPart(g, this.geo.octa, crystal, 0.115, 0.34, 0.25, -0.57, shY, 0.19, false);
+        shCoreF.rotation.y = 0.28;
+        const shGemF = this.addPart(g, this.geo.octa, ice, 0.07, 0.14, 0.1, -0.6, shY, 0.21, false);
+        shGemF.rotation.y = 0.28;
+
+        // Ледяное копьё с серебряной гардой справа
         const lanceY = isWin ? 0.18 : 0.02 + Math.sin(t * 2.1) * 0.03;
-        const lance = this.addPart(g, this.geo.cyl, darkBlue, 0.04, 1.05, 0.04, 0.52, lanceY, 0.2);
+        const lance = this.addPart(g, this.geo.cyl, darkBlue, 0.042, 1.04, 0.042, 0.53, lanceY, 0.2);
         lance.rotation.x = 0.22;
-        const tip = this.addPart(g, this.geo.cone, ice, 0.18, 0.46, 0.18, 0.52, lanceY + 0.64, 0.32, false);
+        const lGuard = this.addPart(g, this.geo.box, silver, 0.24, 0.055, 0.08, 0.53, lanceY + 0.44, 0.29, false);
+        lGuard.rotation.x = 0.22;
+        const tip = this.addPart(g, this.geo.cone, ice, 0.18, 0.46, 0.18, 0.53, lanceY + 0.66, 0.33, false);
         tip.rotation.x = 0.22;
 
-        const halo = this.addPart(g, this.geo.torusThin, ice, 0.56, 0.56, 0.56, 0, 0.36, -0.34, false);
-        halo.rotation.z = t * 1.4;
+        // Шестилучевой снежный нимб-кристалл за спиной
+        const halo = this.addPart(g, this.geo.torusThin, ice, 0.56, 0.56, 0.56, 0, 0.44, -0.36, false);
+        halo.rotation.z = t * 1.15;
+        for (let k = 0; k < 6; k++) {
+          const sa = t * 1.15 + (k * Math.PI) / 3;
+          const spk = this.addPart(g, this.geo.octa, k % 2 === 0 ? crystal : ice, 0.055, 0.12, 0.04, Math.cos(sa) * 0.56, 0.44 + Math.sin(sa) * 0.56, -0.36, false);
+          spk.rotation.z = sa - Math.PI / 2;
+        }
       } else if (charId === "blood_reaper") {
-        // Сангвин (blood_reaper) — жнец крови в багровом плаще с костяной полумаской и длинной алой косой
+        // Сангвин (blood_reaper) — жнец крови в багровом камзоле с золотым кантом, костяной полумаской и косой
         const cloak = hMat("#2b0a14", { rough: 0.92 });
         const crimson = hMat("#7a1026", { rough: 0.85 });
         const bone = hMat("#eadfd5", { rough: 0.78 });
         const iron = hMat("#1f1b24", { metal: 0.64, rough: 0.38 });
+        const gold = hMat("#d9a145", { metal: 0.76, rough: 0.28 });
         const bloodGlow = hMat("#ff2a5f", { emissive: "#e63946", emissiveInt: 1.55, smooth: true });
-        const shadow = hMat("#0d0408", { smooth: true, rough: 0.4 });
+        const shadow = hMat("#0d0408", { smooth: true, rough: 0.92 });
 
-        this.addPart(g, this.geo.cone, cloak, 0.9, 0.92, 0.86, 0, -0.18, -0.04);
-        this.addPart(g, this.geo.cyl, crimson, 0.36, 0.52, 0.32, 0, -0.08, 0);
-        const colL = this.addPart(g, this.geo.box, crimson, 0.08, 0.36, 0.36, -0.36, 0.26, -0.06);
-        colL.rotation.z = 0.34;
-        const colR = this.addPart(g, this.geo.box, crimson, 0.08, 0.36, 0.36, 0.36, 0.26, -0.06);
-        colR.rotation.z = -0.34;
+        // Камзол с золотым подолом, корсет-кираса, пояс с рубиновой пряжкой и высокий двойной воротник
+        this.addPart(g, this.geo.cone, cloak, 0.92, 0.9, 0.86, 0, -0.17, -0.03);
+        const hemB = this.addPart(g, this.geo.torusThin, gold, 0.45, 0.45, 0.45, 0, -0.58, -0.03, false);
+        hemB.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.cyl, crimson, 0.36, 0.5, 0.32, 0, -0.09, 0);
+        this.addPart(g, this.geo.cyl, iron, 0.39, 0.09, 0.36, 0, -0.24, 0);
+        this.addPart(g, this.geo.box, gold, 0.15, 0.1, 0.08, 0, -0.24, 0.36, false);
+        const bCore = 0.085 + (isDead ? 0 : Math.sin(t * 3.8) * 0.012);
+        this.addPart(g, this.geo.octa, bloodGlow, bCore, bCore * 1.4, bCore * 0.7, 0, 0.04, 0.35, false);
+        const colRimB = this.addPart(g, this.geo.torusThin, gold, 0.42, 0.42, 0.42, 0, 0.16, 0, false);
+        colRimB.rotation.x = Math.PI / 2;
+        const colL = this.addPart(g, this.geo.box, crimson, 0.075, 0.26, 0.28, -0.365, 0.29, -0.04);
+        colL.rotation.z = 0.3;
+        const colR = this.addPart(g, this.geo.box, crimson, 0.075, 0.26, 0.28, 0.365, 0.29, -0.04);
+        colR.rotation.z = -0.3;
 
-        this.addPart(g, this.geo.sphere, shadow, 0.38, 0.4, 0.38, 0, 0.42, 0.01);
-        const hood = this.addPart(g, this.geo.cone, cloak, 0.92, 0.68, 0.92, 0, 0.58, -0.08);
-        hood.rotation.x = -0.32;
-        this.addPart(g, this.geo.octa, bone, 0.28, 0.24, 0.22, 0, 0.31, 0.29);
-        this.addPart(g, this.geo.octa, bloodGlow, 0.1, 0.14, 0.08, 0, 0.06, 0.34, false);
+        // Голова жнеца: ровная симметричная готическая шляпа-шапка строго над золотым обручем + фирменная морда
+        const faceDark = hMat("#22121a", { smooth: true, rough: 0.72 });
+        this.addPart(g, this.geo.cyl, cloak, 0.165, 0.18, 0.165, 0, 0.2, 0);
+        this.addPart(g, this.geo.sphere, faceDark, 0.345, 0.355, 0.345, 0, 0.43, 0);
+        // Ровный центрированный купол шляпы (строго больше черепа над y=0.57, без просвечивания и пятен) + симметричный острый пик
+        this.addPart(g, this.geo.sphere, cloak, 0.366, 0.255, 0.366, 0, 0.57, 0);
+        const capPeak = this.addPart(g, this.geo.cone, cloak, 0.6, 0.44, 0.6, 0, 0.88, -0.015);
+        capPeak.rotation.x = -0.06;
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, bloodGlow, 0.11, 0.05, 0.05, s * 0.13, 0.46, 0.38, false);
+          const capFin = this.addPart(g, this.geo.cone, crimson, 0.13, 0.28, 0.13, s * 0.275, 0.72, -0.02);
+          capFin.rotation.z = -s * 0.34;
+        }
+        // Золотой обруч с рубином на лбу строго по кромке шляпы
+        const circletB = this.addPart(g, this.geo.torusThin, gold, 0.376, 0.376, 0.376, 0, 0.57, 0, false);
+        circletB.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.octa, bloodGlow, 0.056, 0.088, 0.045, 0, 0.58, 0.348, false);
+        // Фирменная готическая морда: острый костяной ромб-оскал с железным гребнем и парные щёчные клыки
+        this.addPart(g, this.geo.octa, bone, 0.112, 0.062, 0.052, 0, 0.305, 0.315, false);
+        this.addPart(g, this.geo.box, iron, 0.036, 0.135, 0.044, 0, 0.31, 0.36, false);
+
+        for (const s of [-1, 1]) {
+          const cheekFang = this.addPart(g, this.geo.octa, bone, 0.038, 0.022, 0.032, s * 0.215, 0.345, 0.268, false);
+          cheekFang.rotation.y = s * 0.62;
+          const eye = this.addPart(g, this.geo.octa, bloodGlow, 0.084, 0.044, 0.048, s * 0.122, 0.455, 0.322, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.38;
+          eye.rotation.z = -s * 0.26;
+          // Заострённые латные наплечники, рукава с золотыми наручами и сапоги
+          const pauldB = this.addPart(g, this.geo.octa, iron, 0.19, 0.24, 0.17, s * 0.44, 0.07, 0);
+          pauldB.rotation.z = -s * 0.9;
           const armZ = isMenu ? Math.sin(t * 2.4 + s) * 0.05 : -walk * s;
-          this.addPart(g, this.geo.cyl, cloak, 0.095, 0.28, 0.095, s * 0.4, -0.14, armZ);
-          this.addPart(g, this.geo.cyl, iron, 0.11, 0.26, 0.11, s * 0.15, -0.45, walk * s);
+          this.addPart(g, this.geo.cyl, cloak, 0.095, 0.28, 0.095, s * 0.41, -0.14, armZ);
+          this.addPart(g, this.geo.cyl, gold, 0.105, 0.06, 0.105, s * 0.41, -0.25, armZ, false);
+          this.addPart(g, this.geo.cyl, iron, 0.115, 0.25, 0.115, s * 0.15, -0.45, walk * s);
+          this.addPart(g, this.geo.box, cloak, 0.15, 0.09, 0.23, s * 0.15, -0.55, 0.04 + walk * s);
         }
 
-        const scY = isWin ? 0.16 : 0.06 + Math.sin(t * 2.2) * 0.035;
-        const shaft = this.addPart(g, this.geo.cyl, iron, 0.04, 1.38, 0.04, 0.5, scY, 0.14);
-        shaft.rotation.z = -0.14;
-        const blade = this.addPart(g, this.geo.box, bloodGlow, 0.68, 0.13, 0.05, 0.26, scY + 0.64, 0.18, false);
-        blade.rotation.z = 0.28;
-        const tip = this.addPart(g, this.geo.cone, bloodGlow, 0.14, 0.32, 0.05, -0.06, scY + 0.52, 0.18, false);
-        tip.rotation.z = 1.95;
+        // Цельная изогнутая коса Жнеца в единой группе (без стыков, ступенек и артефактов)
+        const scY = isWin ? 0.3 : 0.2 + Math.sin(t * 2.2) * 0.03;
+        const scytheG = this.allocGroup();
+        scytheG.position.set(0.57, scY, 0.16);
+        scytheG.rotation.z = -0.08;
+        this.addPart(scytheG, this.geo.cyl, iron, 0.04, 1.38, 0.04, 0, 0, 0);
+        this.addPart(scytheG, this.geo.sphere, iron, 0.048, 0.048, 0.048, 0, 0.71, 0, false);
+        this.addPart(scytheG, this.geo.cyl, gold, 0.064, 0.095, 0.064, 0, 0.61, 0, false);
+        this.addPart(scytheG, this.geo.octa, bloodGlow, 0.068, 0.1, 0.068, 0, -0.71, 0, false);
+        this.addPart(scytheG, this.geo.scytheBlade, bloodGlow, 1, 1, 1, 0, 0.66, 0, false);
+        this.addPart(scytheG, this.geo.scytheSpine, iron, 1, 1, 1, 0, 0.66, 0);
+        g.add(scytheG);
 
+        // Багровый ореол и 2 орбитальных нетопыря за спиной
+        const bHalo = this.addPart(g, this.geo.torusThin, bloodGlow, 0.52, 0.52, 0.52, 0, 0.44, -0.36, false);
+        bHalo.rotation.z = -t * 1.1;
         for (let k = 0; k < 2; k++) {
           const a = t * 2.4 + k * Math.PI;
-          this.addPart(g, this.geo.octa, bloodGlow, 0.1, 0.06, 0.14, Math.cos(a) * 0.56, 0.52 + Math.sin(t * 4 + k) * 0.08, -0.26 + Math.sin(a) * 0.2, false);
+          const bat = this.addPart(g, this.geo.octa, bloodGlow, 0.11, 0.06, 0.15, Math.cos(a) * 0.56, 0.48 + Math.sin(t * 4 + k) * 0.08, -0.3 + Math.sin(a) * 0.18, false);
+          bat.rotation.y = -a;
         }
       } else if (charId === "rune_golem") {
-        // Монолит (rune_golem) — массивный рунный голем с парящими каменными наплечниками и ядром-руной
-        const stone = hMat("#505863", { rough: 0.88, metal: 0.26 });
-        const darkStone = hMat("#2c313a", { rough: 0.92, metal: 0.22 });
+        // Монолит (rune_golem) — скульптурный рунный страж в едином стиле игры: каменная кираса с бронзой, купольный шлем, парящие наплечники и тотем-молот
+        const stone = hMat("#505863", { rough: 0.86, metal: 0.28 });
+        const darkStone = hMat("#2c313a", { rough: 0.9, metal: 0.24 });
+        const bronze = hMat("#b58656", { metal: 0.72, rough: 0.34 });
+        const gold = hMat("#e6b84c", { metal: 0.78, rough: 0.26 });
+        const visor = hMat("#151920", { smooth: true, rough: 0.35 });
         const runeGlow = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.5, smooth: true });
-        const hov = Math.sin(t * 2.4) * 0.045;
+        const hov = isDead ? 0 : Math.sin(t * 2.4) * 0.04;
 
-        this.addPart(g, this.geo.box, stone, 0.86, 0.72, 0.62, 0, -0.04, 0);
-        this.addPart(g, this.geo.octa, runeGlow, 0.22, 0.28, 0.18, 0, 0.0, 0.3, false);
-        this.addPart(g, this.geo.box, darkStone, 0.72, 0.18, 0.52, 0, -0.36, 0);
+        // Скульптурная каменная кираса, бронзовый пояс с рунической пряжкой и золотой горжет
+        this.addPart(g, this.geo.cyl, darkStone, 0.41, 0.56, 0.36, 0, -0.14, 0);
+        this.addPart(g, this.geo.octa, stone, 0.45, 0.28, 0.36, 0, -0.02, 0.04);
+        const rGem = 0.115 + (isDead ? 0 : Math.sin(t * 3.2) * 0.014);
+        this.addPart(g, this.geo.octa, runeGlow, rGem, rGem * 1.4, rGem * 0.7, 0, -0.01, 0.37, false);
+        this.addPart(g, this.geo.cyl, bronze, 0.44, 0.11, 0.4, 0, -0.27, 0);
+        this.addPart(g, this.geo.box, gold, 0.18, 0.12, 0.09, 0, -0.27, 0.4, false);
+        const gorgetG = this.addPart(g, this.geo.torusThin, gold, 0.44, 0.44, 0.44, 0, 0.17, 0, false);
+        gorgetG.rotation.x = Math.PI / 2;
 
-        this.addPart(g, this.geo.box, stone, 0.56, 0.48, 0.52, 0, 0.52, 0);
-        this.addPart(g, this.geo.box, runeGlow, 0.07, 0.24, 0.06, 0, 0.6, 0.26, false);
+        // Гранёно-купольный рунный шлем-монолит с золотым лбом, тёмным визором и скошенными янтарными глазами-ромбами
+        this.addPart(g, this.geo.cyl, stone, 0.4, 0.4, 0.39, 0, 0.4, 0);
+        this.addPart(g, this.geo.sphere, stone, 0.41, 0.26, 0.4, 0, 0.58, 0);
+        const browBand = this.addPart(g, this.geo.torusThin, bronze, 0.43, 0.43, 0.43, 0, 0.56, 0, false);
+        browBand.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.box, gold, 0.075, 0.24, 0.07, 0, 0.62, 0.39, false);
+        this.addPart(g, this.geo.box, visor, 0.52, 0.13, 0.14, 0, 0.42, 0.35, false);
+
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, runeGlow, 0.12, 0.07, 0.06, s * 0.14, 0.48, 0.26, false);
-          const pauldron = this.addPart(g, this.geo.octa, stone, 0.28, 0.32, 0.28, s * 0.64, 0.24 + hov * s, 0);
+          const eye = this.addPart(g, this.geo.octa, runeGlow, 0.095, 0.052, 0.052, s * 0.14, 0.42, 0.425, false);
+          eye.rotation.z = -s * 0.16;
+          // Парящие гранёные каменные наплечники в золотых ободах
+          const py = 0.17 + hov * s;
+          const pauldron = this.addPart(g, this.geo.octa, stone, 0.24, 0.27, 0.24, s * 0.55, py, 0);
           pauldron.rotation.y = t * 1.1 * s;
-          this.addPart(g, this.geo.octa, runeGlow, 0.12, 0.12, 0.12, s * 0.64, 0.24 + hov * s, 0.2, false);
+          const pRing = this.addPart(g, this.geo.torusThin, gold, 0.24, 0.24, 0.24, s * 0.55, py, 0, false);
+          pRing.rotation.x = Math.PI / 2;
+          this.addPart(g, this.geo.octa, runeGlow, 0.085, 0.1, 0.085, s * 0.55, py, 0.2, false);
+          // Массивные руки с латунными наручами, кулаками и тяжёлые каменные сабатоны
           const armZ = isMenu ? Math.sin(t * 1.8 + s) * 0.04 : -walk * s;
-          this.addPart(g, this.geo.box, darkStone, 0.24, 0.44, 0.24, s * 0.56, -0.14, armZ);
-          this.addPart(g, this.geo.box, stone, 0.28, 0.24, 0.28, s * 0.56, -0.36, armZ + 0.05);
-          this.addPart(g, this.geo.box, darkStone, 0.24, 0.34, 0.26, s * 0.22, -0.48, walk * s);
+          this.addPart(g, this.geo.cyl, darkStone, 0.13, 0.32, 0.13, s * 0.49, -0.15, armZ);
+          this.addPart(g, this.geo.cyl, bronze, 0.145, 0.08, 0.145, s * 0.49, -0.27, armZ, false);
+          this.addPart(g, this.geo.octa, stone, 0.16, 0.15, 0.16, s * 0.49, -0.35, armZ + 0.04);
+          this.addPart(g, this.geo.cyl, darkStone, 0.145, 0.28, 0.145, s * 0.19, -0.45, walk * s);
+          this.addPart(g, this.geo.box, stone, 0.2, 0.11, 0.27, s * 0.19, -0.56, 0.05 + walk * s);
         }
-        const rHalo = this.addPart(g, this.geo.torusThin, runeGlow, 0.66, 0.66, 0.66, 0, 0.28, -0.38, false);
+
+        // Каменный рунический молот-тотем в правой руке
+        const mSwing = isDead ? 0 : Math.sin(t * 2.0) * 0.06;
+        const mY = isWin ? 0.14 : -0.02;
+        const mHaft = this.addPart(g, this.geo.cyl, bronze, 0.048, 0.88, 0.048, 0.57, mY, 0.22);
+        mHaft.rotation.x = 0.2 + mSwing;
+        this.addPart(g, this.geo.box, stone, 0.32, 0.22, 0.24, 0.57, mY + 0.42, 0.3 + mSwing * 0.3);
+        this.addPart(g, this.geo.box, runeGlow, 0.34, 0.065, 0.26, 0.57, mY + 0.42, 0.3 + mSwing * 0.3, false);
+
+        // Вращающийся золотой рунический нимб с 4 рунами-кристаллами за спиной
+        const rHalo = this.addPart(g, this.geo.torusThin, runeGlow, 0.62, 0.62, 0.62, 0, 0.4, -0.38, false);
         rHalo.rotation.z = -t * 0.9;
+        for (let k = 0; k < 4; k++) {
+          const ra = -t * 0.9 + (k * Math.PI) / 2;
+          this.addPart(g, this.geo.octa, gold, 0.075, 0.11, 0.05, Math.cos(ra) * 0.62, 0.4 + Math.sin(ra) * 0.62, -0.38, false);
+        }
       } else if (charId === "void_harbinger") {
-        // Нуль (void_harbinger) — парящий вестник Бездны с обсидиановой короной, третьим глазом и порталом за спиной
+        // Нуль (void_harbinger) — парящий вестник Бездны в мантии с золотой окантовкой, рогами в кольцах, третьим глазом и порталом
         const voidRobe = hMat("#140924", { rough: 0.88 });
         const violet = hMat("#3c096c", { rough: 0.78, emissive: "#5a189a", emissiveInt: 0.3 });
+        const gold = hMat("#d9a145", { metal: 0.76, rough: 0.28 });
         const glow = hMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.65, smooth: true });
         const crimson = hMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.75, smooth: true });
-        const pitch = hMat("#05020a", { smooth: true, rough: 0.25 });
+        const pitch = hMat("#05020a", { smooth: true, rough: 0.92 });
 
-        this.addPart(g, this.geo.cone, voidRobe, 0.88, 0.98, 0.88, 0, -0.18, 0);
-        this.addPart(g, this.geo.cyl, violet, 0.36, 0.48, 0.34, 0, -0.05, 0);
-        this.addPart(g, this.geo.sphere, pitch, 0.39, 0.42, 0.39, 0, 0.44, 0);
-        const hood = this.addPart(g, this.geo.cone, voidRobe, 0.9, 0.66, 0.9, 0, 0.6, -0.08);
-        hood.rotation.x = -0.3;
+        // Мантия с аметистовым кантом подола, корсет, пояс с пустотной пряжкой и золотой горжет
+        this.addPart(g, this.geo.cone, voidRobe, 0.9, 0.94, 0.88, 0, -0.17, 0);
+        const hemV = this.addPart(g, this.geo.torusThin, glow, 0.45, 0.45, 0.45, 0, -0.6, 0, false);
+        hemV.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.cyl, violet, 0.35, 0.48, 0.33, 0, -0.07, 0);
+        this.addPart(g, this.geo.cyl, voidRobe, 0.38, 0.085, 0.36, 0, -0.23, 0);
+        this.addPart(g, this.geo.octa, crimson, 0.085, 0.125, 0.07, 0, -0.02, 0.35, false);
+        const gorgetV = this.addPart(g, this.geo.torusThin, gold, 0.42, 0.42, 0.42, 0, 0.16, 0, false);
+        gorgetV.rotation.x = Math.PI / 2;
 
-        this.addPart(g, this.geo.octa, crimson, 0.08, 0.13, 0.06, 0, 0.56, 0.39, false);
+        // Остроконечный рваный капюшон Бездны — плотнее придвинут к лицу, чётко обрамляет все 3 глаза
+        this.addPart(g, this.geo.hoodCowl, voidRobe, 0.81, 0.82, 0.83, 0, 0.515, 0.03);
+        this.addPart(g, this.geo.sphere, pitch, 0.22, 0.31, 0.205, 0, 0.31, 0.015);
+
+        const thirdEye = this.addPart(g, this.geo.octa, crimson, 0.054, 0.082, 0.042, 0, 0.44, 0.205, false);
+        thirdEye.rotation.order = "YXZ";
+        thirdEye.rotation.x = -0.26;
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, glow, 0.11, 0.05, 0.05, s * 0.13, 0.4, 0.38, false);
-          const horn = this.addPart(g, this.geo.cone, violet, 0.12, 0.44, 0.12, s * 0.32, 0.82, -0.04);
-          horn.rotation.z = -s * 0.44;
-          const handY = -0.04 + Math.sin(t * 2.8 + s) * 0.06;
-          this.addPart(g, this.geo.octa, glow, 0.13, 0.16, 0.13, s * 0.54, handY, 0.22, false);
+          const eye = this.addPart(g, this.geo.octa, glow, 0.072, 0.042, 0.045, s * 0.092, 0.34, 0.205, false);
+          eye.rotation.order = "YXZ";
+          eye.rotation.y = s * 0.42;
+          eye.rotation.x = -0.05;
+          eye.rotation.z = -s * 0.22;
+          // Обсидиановые рога с золотыми кольцами-оковами, выходящие из граней капюшона
+          const horn = this.addPart(g, this.geo.cone, violet, 0.122, 0.41, 0.122, s * 0.22, 0.7, -0.01);
+          horn.rotation.z = -s * 0.48;
+          const hRing = this.addPart(g, this.geo.torusThin, gold, 0.068, 0.068, 0.068, s * 0.21, 0.682, -0.01, false);
+          hRing.rotation.x = Math.PI / 2;
+          hRing.rotation.y = s * 0.48;
+          // Заострённые пустотные наплечники, рукава с золотыми манжетами и парящие сферы Бездны в ладонях
+          const shV = this.addPart(g, this.geo.octa, violet, 0.18, 0.28, 0.14, s * 0.44, 0.08, 0);
+          shV.rotation.z = -s * 0.94;
+          this.addPart(g, this.geo.cyl, voidRobe, 0.09, 0.26, 0.09, s * 0.4, -0.14, 0);
+          this.addPart(g, this.geo.cyl, gold, 0.1, 0.055, 0.1, s * 0.4, -0.24, 0, false);
+          const handY = -0.12 + Math.sin(t * 2.8 + s) * 0.055;
+          const orbV = this.addPart(g, this.geo.octa, s > 0 ? glow : crimson, 0.11, 0.14, 0.11, s * 0.52, handY, 0.22, false);
+          orbV.rotation.y = t * 3.0 * s;
         }
 
-        const portalCore = this.addPart(g, this.geo.sphere, pitch, 0.42, 0.42, 0.08, 0, 0.36, -0.38, false);
+        // Двойной портал Бездны за спиной и кольцо левитации
+        const portalCore = this.addPart(g, this.geo.sphere, pitch, 0.42, 0.42, 0.08, 0, 0.42, -0.38, false);
         portalCore.rotation.z = t;
-        const pRing = this.addPart(g, this.geo.torus, glow, 0.62, 0.62, 0.62, 0, 0.36, -0.38, false);
+        const pRing = this.addPart(g, this.geo.torus, glow, 0.6, 0.6, 0.6, 0, 0.42, -0.38, false);
         pRing.rotation.z = t * 1.6;
-        const pRing2 = this.addPart(g, this.geo.torusThin, crimson, 0.78, 0.78, 0.78, 0, 0.36, -0.4, false);
+        const pRing2 = this.addPart(g, this.geo.torusThin, crimson, 0.76, 0.76, 0.76, 0, 0.42, -0.4, false);
         pRing2.rotation.z = -t * 1.1;
         pRing2.rotation.y = Math.sin(t * 1.8) * 0.32;
-        const levRing = this.addPart(g, this.geo.torusThin, glow, 0.48, 0.48, 0.48, 0, -0.62, 0, false);
-        levRing.rotation.x = Math.PI / 2;
-        levRing.rotation.z = -t * 2.2;
+        if (!isDead) {
+          const levRing = this.addPart(root, this.geo.torusThin, glow, 0.48, 0.48, 0.48, 0, -0.62, 0, false);
+          levRing.rotation.x = Math.PI / 2;
+          levRing.rotation.z = -t * 2.2;
+        }
       } else {
-        // Сольвер (alchemist) — мастер алхимии с респиратором, 3D-очками, портупеей зелий и алембиком за спиной
+        // Сольвер (alchemist) — мастер алхимии в фирменной зелёной каске с отогнутыми полями, 3D-очками, респиратором и алембиком
         const coat = hMat("#243329", { rough: 0.91 });
+        const helmet = hMat("#283b2f", { metal: 0.38, rough: 0.52 });
         const leather = hMat("#4b301d", { rough: 0.92 });
         const iron = hMat("#1d2228", { metal: 0.56, rough: 0.44 });
         const brass = hMat("#e6b84c", { metal: 0.74, rough: 0.3 });
@@ -15288,25 +17905,34 @@
         this.addPart(g, this.geo.sphere, amber, 0.082, 0.115, 0.082, 0.29, -0.24 - vialBob, 0.25, false);
         this.addPart(g, this.geo.cyl, brass, 0.036, 0.05, 0.036, 0.29, -0.13 - vialBob, 0.25, false);
 
-        // Кожаный воротник, скульптурный капюшон, алхимический респиратор и 3D-латунные очки
+        // Кожаный воротник, фирменная алхимическая КАСКА с гладким куполом и отогнутыми полями, респиратор и 3D-латунные очки
         this.addPart(g, this.geo.cyl, leather, 0.42, 0.14, 0.4, 0, 0.11, 0);
         const colB = this.addPart(g, this.geo.torusThin, brass, 0.43, 0.43, 0.43, 0, 0.18, 0, false);
         colB.rotation.x = Math.PI / 2;
-        this.addPart(g, this.geo.sphere, coal, 0.41, 0.42, 0.39, 0, 0.4, 0.01);
-        const hood = this.addPart(g, this.geo.cone, coat, 0.9, 0.64, 0.9, 0, 0.56, -0.1);
-        hood.rotation.x = -0.34;
+        this.addPart(g, this.geo.sphere, coal, 0.38, 0.38, 0.37, 0, 0.38, 0.04);
+        // Гладкий купол каски (без острого торчка сверху!) + отогнутые поля-козырёк и латунный кант
+        this.addPart(g, this.geo.sphere, helmet, 0.44, 0.39, 0.44, 0, 0.48, -0.02);
+        const helmBrim = this.addPart(g, this.geo.cyl, helmet, 0.495, 0.055, 0.495, 0, 0.43, -0.03);
+        helmBrim.rotation.x = -0.16;
+        const helmEdge = this.addPart(g, this.geo.torusThin, brass, 0.515, 0.515, 0.515, 0, 0.43, -0.03, false);
+        helmEdge.rotation.x = Math.PI / 2 - 0.16;
+        // Маленькая латунная клёпка-эмблема на лбу каски
+        this.addPart(g, this.geo.octa, brass, 0.055, 0.065, 0.04, 0, 0.63, 0.39, false);
+
         // Маска-респиратор с двумя боковыми латунными фильтрами
-        this.addPart(g, this.geo.octa, leather, 0.29, 0.24, 0.24, 0, 0.3, 0.29);
-        this.addPart(g, this.geo.box, iron, 0.14, 0.13, 0.08, 0, 0.29, 0.44, false);
-        this.addPart(g, this.geo.box, leather, 0.54, 0.13, 0.12, 0, 0.43, 0.39, false);
-        this.addPart(g, this.geo.box, brass, 0.1, 0.045, 0.06, 0, 0.43, 0.46, false);
+        this.addPart(g, this.geo.octa, leather, 0.26, 0.21, 0.18, 0, 0.28, 0.31);
+        this.addPart(g, this.geo.box, iron, 0.13, 0.12, 0.08, 0, 0.28, 0.43, false);
+        this.addPart(g, this.geo.box, leather, 0.46, 0.11, 0.1, 0, 0.41, 0.39, false);
+        this.addPart(g, this.geo.box, brass, 0.1, 0.045, 0.06, 0, 0.41, 0.455, false);
 
         for (const s of [-1, 1]) {
-          // Латунные 3D-ободки очков + изумрудные линзы
-          this.addPart(g, this.geo.torus, brass, 0.135, 0.135, 0.135, s * 0.155, 0.43, 0.445, false);
-          this.addPart(g, this.geo.sphere, lens, 0.095, 0.095, 0.055, s * 0.155, 0.43, 0.455, false);
+          // Латунные 3D-ободки очков + изумрудные линзы (изогнуты по дуге лица)
+          const gRim = this.addPart(g, this.geo.torus, brass, 0.125, 0.125, 0.125, s * 0.135, 0.41, 0.415, false);
+          gRim.rotation.y = s * 0.36;
+          const gLens = this.addPart(g, this.geo.sphere, lens, 0.088, 0.088, 0.05, s * 0.135, 0.41, 0.422, false);
+          gLens.rotation.y = s * 0.36;
           // Боковые фильтры респиратора
-          const filt = this.addPart(g, this.geo.cyl, brass, 0.075, 0.11, 0.075, s * 0.2, 0.29, 0.38, false);
+          const filt = this.addPart(g, this.geo.cyl, brass, 0.075, 0.11, 0.075, s * 0.2, 0.28, 0.38, false);
           filt.rotation.z = s * 0.68;
           filt.rotation.x = 0.35;
           // Кожаные наплечники, руки с латунными наручами и сапоги
@@ -15392,7 +18018,7 @@
         neck.rotation.x = -lift * 1.15;
         const hr = 0.42 + drinkProg * 0.52;
         const healRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           this.getMat("#ffd166", {
             unlit: true,
@@ -15411,29 +18037,7 @@
 
       // 3D-анимация выстрела героя (короткая вспышка заряда)
       if (shootFrac > 0.08 && !isMenu) {
-        const flashCol = p.pyro
-          ? "#ff9f1c"
-          : p.poison
-            ? "#80ed99"
-            : p.skadi
-              ? "#72efdd"
-              : p.homing
-                ? "#e0aaff"
-                : charId === "warden"
-                  ? "#ffd166"
-                  : charId === "volt_smith"
-                    ? "#38bdf8"
-                    : charId === "mirage"
-                      ? "#6ee7b7"
-                      : charId === "alchemist"
-                        ? "#80ed99"
-                        : charId === "blood_reaper"
-                          ? "#ff2a5f"
-                          : charId === "rune_golem"
-                            ? "#f4a261"
-                            : charId === "void_harbinger"
-                              ? "#c77dff"
-                              : "#90e0ef";
+        const flashCol = getActorBoltColor({ ...p, charId });
         const flScale = shootFrac * 0.28;
         const muzzle = this.addPart(
           g,
@@ -15467,20 +18071,20 @@
         } else if (castId === "mercury_dash") {
           const mCol = hMat("#d8f3ff", { emissive: "#80ed99", emissiveInt: 1.2, opacity: cFade, smooth: true });
           for (let ri = 0; ri < 2; ri++) {
-            const mr = this.addPart(g, this.geo.torusThin, mCol, 0.65 + ri * 0.22, 0.65 + ri * 0.22, 0.65 + ri * 0.22, 0, -0.1 + ri * 0.45, 0, false);
+            const mr = this.addPart(root, this.geo.torusThin, mCol, 0.65 + ri * 0.22, 0.65 + ri * 0.22, 0.65 + ri * 0.22, 0, -0.1 + ri * 0.45, 0, false);
             mr.rotation.x = Math.PI / 2 + (ri ? 0.35 : -0.35);
             mr.rotation.z = t * 14 * (ri ? -1 : 1);
           }
         } else if (castId === "philosopher_transmute") {
           const gMat = hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.5, opacity: cFade, smooth: true });
-          const ring = this.addPart(g, this.geo.torusThin, gMat, 0.78 * (0.7 + cPulse * 0.4), 0.78 * (0.7 + cPulse * 0.4), 0.78, 0, 1.05 + cPulse * 0.15, 0, false);
+          const ring = this.addPart(root, this.geo.torusThin, gMat, 0.78 * (0.7 + cPulse * 0.4), 0.78 * (0.7 + cPulse * 0.4), 0.78, 0, 1.05 + cPulse * 0.15, 0, false);
           ring.rotation.x = Math.PI / 2;
-          const tri = this.addPart(g, this.geo.octa, gMat, 0.28 * cPulse, 0.08, 0.28 * cPulse, 0, 1.08 + cPulse * 0.15, 0, false);
+          const tri = this.addPart(root, this.geo.octa, gMat, 0.28 * cPulse, 0.08, 0.28 * cPulse, 0, 1.08 + cPulse * 0.15, 0, false);
           tri.rotation.y = t * 8;
         } else if (castId === "bell_aegis") {
           const bMat = hMat("#e9c46a", { emissive: "#ffd166", emissiveInt: 1.1, opacity: 0.32 * cFade, smooth: true });
-          this.addPart(g, this.geo.cone, bMat, 2.2, 1.75, 2.2, 0, 0.55 - castProg * 0.2, 0, false);
-          const rim = this.addPart(g, this.geo.torus, hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.4, opacity: cFade }), 1.12, 1.12, 1.12, 0, -0.3, 0, false);
+          this.addPart(root, this.geo.cone, bMat, 2.2, 1.75, 2.2, 0, 0.55 - castProg * 0.2, 0, false);
+          const rim = this.addPart(root, this.geo.torus, hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.4, opacity: cFade }), 1.12, 1.12, 1.12, 0, -0.3, 0, false);
           rim.rotation.x = Math.PI / 2;
         } else if (castId === "iron_toll") {
           const bMat = hMat("#f4a261", { emissive: "#ffd166", emissiveInt: 1.3, opacity: 0.85 * cFade, metal: 0.65, rough: 0.28 });
@@ -15512,7 +18116,7 @@
         } else if (castId === "clock_rewind") {
           const rMat = hMat("#90e0ef", { emissive: "#4cc9f0", emissiveInt: 1.5, opacity: cFade, smooth: true });
           for (let ri = 0; ri < 2; ri++) {
-            const tr = this.addPart(g, this.geo.torusThin, rMat, 0.85, 0.85, 0.85, 0, -0.1 + castProg * 0.8 + ri * 0.28, 0, false);
+            const tr = this.addPart(root, this.geo.torusThin, rMat, 0.85, 0.85, 0.85, 0, -0.1 + castProg * 0.8 + ri * 0.28, 0, false);
             tr.rotation.x = Math.PI / 2 + (ri ? 0.45 : -0.45);
             tr.rotation.y = -castProg * Math.PI * 4;
           }
@@ -15592,7 +18196,7 @@
           const mMat = hMat("#60a5fa", { emissive: "#38bdf8", emissiveInt: 1.5, opacity: cFade, smooth: true });
           for (let ri = 0; ri < 2; ri++) {
             const rSz = 1.45 - castProg * 0.75 + ri * 0.25;
-            const ring = this.addPart(g, this.geo.torusThin, mMat, rSz, rSz, rSz, 0, 0.15 + ri * 0.35, 0, false);
+            const ring = this.addPart(root, this.geo.torusThin, mMat, rSz, rSz, rSz, 0, 0.15 + ri * 0.35, 0, false);
             ring.rotation.x = Math.PI / 2;
           }
         } else if (castId === "overcharge_coil") {
@@ -15618,73 +18222,88 @@
           const cor = this.addPart(g, this.geo.torus, hMat("#f5c451", { emissive: "#e0aaff", emissiveInt: 1.8, opacity: cFade }), 0.58 * cPulse + 0.22, 0.58 * cPulse + 0.22, 0.58, 0, 0.82, -0.45, false);
           cor.rotation.z = t * 7;
         } else if (castId === "glacier_lance") {
-          const iMat = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.8, opacity: cFade, smooth: true });
-          const sp = this.addPart(g, this.geo.cone, iMat, 0.22, 1.35, 0.22, 0.34, 0.28, 0.58 + castProg * 0.45, false);
-          sp.rotation.x = Math.PI / 2;
-        } else if (castId === "blizzard_ward") {
-          const bMat = hMat("#90e0ef", { emissive: "#4cc9f0", emissiveInt: 1.5, opacity: 0.36 * cFade, smooth: true });
-          this.addPart(g, this.geo.sphere, bMat, 1.15, 1.15, 1.15, 0, 0.22, 0, false);
-          const swirl = this.addPart(g, this.geo.torusThin, hMat("#72efdd", { unlit: true, opacity: cFade }), 1.25, 1.25, 1.25, 0, 0.1 + castProg * 0.6, 0, false);
-          swirl.rotation.x = Math.PI / 2;
-          swirl.rotation.z = t * 12;
-        } else if (castId === "permafrost_fall") {
-          const ic = hMat("#caf0f8", { emissive: "#4cc9f0", emissiveInt: 1.7, opacity: cFade });
+          // Удар рукоятью копья в пол -> иней у ног
+          const iMat = hMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.7, opacity: cFade });
           for (let k = 0; k < 3; k++) {
-            const a = (Math.PI * 2 * k) / 3 + t * 5;
-            this.addPart(g, this.geo.octa, ic, 0.18, 0.34, 0.18, Math.cos(a) * 0.62, 1.18 + cPulse * 0.25, Math.sin(a) * 0.62, false);
+            const sp = this.addPart(g, this.geo.cone, iMat, 0.16, 0.55 + k * 0.14, 0.16, (k - 1) * 0.24, -0.1 + cPulse * 0.18, 0.55 + k * 0.22, false);
+            sp.rotation.x = 0.25;
+          }
+        } else if (castId === "blizzard_ward") {
+          // Вращающиеся наклонные ленты снежной метели
+          const swMat = hMat("#72efdd", { unlit: true, opacity: 0.85 * cFade });
+          for (let ri = 0; ri < 2; ri++) {
+            const swirl = this.addPart(root, this.geo.torusThin, swMat, 0.95 + ri * 0.24, 0.95 + ri * 0.24, 0.95, 0, 0.08 + ri * 0.42, 0, false);
+            swirl.rotation.x = Math.PI / 2 + (ri ? -0.28 : 0.28);
+            swirl.rotation.z = t * (ri ? -11 : 13);
+          }
+        } else if (castId === "permafrost_fall") {
+          const ic = hMat("#caf0f8", { emissive: "#4cc9f0", emissiveInt: 1.8, opacity: cFade });
+          for (let k = 0; k < 4; k++) {
+            const a = (Math.PI * k) / 2 + t * 4;
+            this.addPart(g, this.geo.cone, ic, 0.12, 0.42, 0.12, Math.cos(a) * 0.52, 1.05 + cPulse * 0.2, Math.sin(a) * 0.52, false);
           }
         } else if (castId === "crimson_scythe") {
-          const sMat = hMat("#ff2a5f", { emissive: "#e63946", emissiveInt: 1.9, opacity: cFade });
-          const arc = this.addPart(g, this.geo.torus, sMat, 0.95, 0.95, 0.32, 0, 0.16, 0.28, false);
-          arc.rotation.x = Math.PI / 2;
-          arc.rotation.z = -1.2 + castProg * 3.2;
+          // Широкий дуговой размах косы вокруг корпуса
+          const sMat = hMat("#ff2a5f", { emissive: "#ff4d6d", emissiveInt: 1.9, opacity: cFade });
+          const swA = -1.6 + castProg * 4.4;
+          const bld = this.addPart(g, this.geo.box, sMat, 0.92, 0.08, 0.24, Math.cos(swA) * 0.72, 0.16, Math.sin(swA) * 0.72, false);
+          bld.rotation.y = -swA + 0.5;
         } else if (castId === "sanguine_call") {
-          const rMat = hMat("#e63946", { emissive: "#ff2a5f", emissiveInt: 1.6, opacity: cFade, smooth: true });
-          for (let ri = 0; ri < 2; ri++) {
-            const rSz = 1.4 - castProg * 0.72 + ri * 0.25;
-            const ring = this.addPart(g, this.geo.torusThin, rMat, rSz, rSz, rSz, 0, 0.15 + ri * 0.36, 0, false);
-            ring.rotation.x = Math.PI / 2;
+          // Алые капли-кристаллы в ладонях без дубля сферы
+          const rMat = hMat("#ff2a5f", { emissive: "#ff4d6d", emissiveInt: 1.8, opacity: cFade });
+          for (const s of [-1, 1]) {
+            const dr = this.addPart(g, this.geo.octa, rMat, 0.14, 0.26, 0.14, s * 0.62, 0.42 + cPulse * 0.28, 0.32, false);
+            dr.rotation.y = t * 8;
           }
         } else if (castId === "bat_swarm") {
-          const bMat = hMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.7, opacity: cFade });
-          for (let k = 0; k < 5; k++) {
-            const a = (Math.PI * 2 * k) / 5 + castProg * 6;
-            this.addPart(g, this.geo.octa, bMat, 0.18, 0.08, 0.22, Math.cos(a) * (0.45 + castProg * 0.7), 0.35 + Math.sin(a * 2) * 0.2, Math.sin(a) * (0.45 + castProg * 0.7), false);
+          // Взлетающие крылатые силуэты нетопырей вокруг плеч
+          const bMat = hMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.6, opacity: cFade });
+          for (let k = 0; k < 4; k++) {
+            const a = (Math.PI * 2 * k) / 4 + castProg * 5.2;
+            const bx = Math.cos(a) * (0.55 + castProg * 0.5);
+            const bz = Math.sin(a) * (0.55 + castProg * 0.5);
+            const by = 0.25 + castProg * 0.6 + Math.sin(t * 16 + k) * 0.12;
+            const wing = this.addPart(g, this.geo.box, bMat, 0.34, 0.04, 0.12, bx, by, bz, false);
+            wing.rotation.y = -a;
+            wing.rotation.z = Math.sin(t * 22 + k) * 0.55;
           }
         } else if (castId === "seismic_slam") {
           const gMat = hMat("#f4a261", { emissive: "#ffd166", emissiveInt: 1.6, opacity: cFade });
-          for (let k = 0; k < 6; k++) {
-            const a = (Math.PI * 2 * k) / 6;
-            const r = 0.55 + castProg * 0.85;
-            this.addPart(g, this.geo.box, gMat, 0.18, 0.28 * cPulse + 0.08, 0.18, Math.cos(a) * r, -0.32, Math.sin(a) * r, false);
+          for (let k = -1; k <= 1; k++) {
+            this.addPart(g, this.geo.box, gMat, 0.16, 0.22 * cPulse + 0.08, 0.36, k * 0.36, -0.32, 0.52 + castProg * 0.45, false);
           }
         } else if (castId === "rune_bastion") {
-          const rMat = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.5, opacity: 0.8 * cFade });
-          const sh = this.addPart(g, this.geo.box, rMat, 0.96, 1.05, 0.1, 0, 0.18, 0.72 + castProg * 0.24, false);
-          sh.rotation.z = Math.sin(castProg * Math.PI) * 0.12;
+          // Поднятые руки с парящей золотой руной
+          const rMat = hMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.8, opacity: cFade });
+          const rn = this.addPart(g, this.geo.octa, rMat, 0.22, 0.44, 0.14, 0, 1.18 + cPulse * 0.22, 0.35, false);
+          rn.rotation.y = t * 7;
         } else if (castId === "titan_shell") {
-          const tMat = hMat("#e9c46a", { emissive: "#ffd166", emissiveInt: 1.2, opacity: 0.34 * cFade, smooth: true });
-          this.addPart(g, this.geo.octa, tMat, 1.28, 1.38, 1.28, 0, 0.2, 0, false);
+          // Массивный каменный клин-щит перед големом для тарана
+          const tMat = hMat("#8d99ae", { emissive: "#f4a261", emissiveInt: 0.9, opacity: 0.92 * cFade });
+          const ram = this.addPart(g, this.geo.box, tMat, 1.15, 1.05, 0.26, 0, 0.16, 0.78, false);
+          ram.rotation.y = 0;
+          this.addPart(g, this.geo.octa, hMat("#ffd166", { unlit: true, opacity: cFade }), 0.24, 0.42, 0.14, 0, 0.18, 0.96, false);
         } else if (castId === "void_rift") {
-          this.addPart(g, this.geo.sphere, hMat("#090214", { rough: 0.15 }), 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0, 1.28, 0, false);
-          const vr = this.addPart(g, this.geo.torus, hMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.9, opacity: cFade }), 0.58 * cPulse + 0.22, 0.58 * cPulse + 0.22, 0.58, 0, 1.28, 0, false);
-          vr.rotation.x = Math.PI / 2 + 0.35;
-          vr.rotation.z = t * 11;
+          // Резкий вертикальный разрез перед героем
+          const sl = this.addPart(g, this.geo.octa, hMat("#ffffff", { unlit: true, opacity: cFade }), 0.08, 1.05 * cPulse + 0.2, 0.14, 0, 0.52, 0.65, false);
+          sl.rotation.z = 0.22;
         } else if (castId === "null_step") {
-          const nMat = hMat("#e0aaff", { emissive: "#9d4edd", emissiveInt: 1.7, opacity: cFade, smooth: true });
-          for (let ri = 0; ri < 2; ri++) {
-            const nr = this.addPart(g, this.geo.torusThin, nMat, 0.7 + ri * 0.26, 0.7 + ri * 0.26, 0.7, 0, -0.05 + ri * 0.45, 0, false);
-            nr.rotation.x = Math.PI / 2 + (ri ? 0.4 : -0.4);
-            nr.rotation.z = t * 14 * (ri ? -1 : 1);
-          }
+          // Вертикальная портальная арка вокруг героя
+          const nMat = hMat("#e0aaff", { emissive: "#ff4d6d", emissiveInt: 1.6, opacity: cFade, smooth: true });
+          const portal = this.addPart(g, this.geo.torusThin, nMat, 0.72, 1.05, 0.72, 0, 0.38, 0.2, false);
+          portal.rotation.z = t * 6;
         } else if (castId === "oblivion_ray") {
-          const oMat = hMat("#c77dff", { emissive: "#ff4d6d", emissiveInt: 1.9, opacity: cFade, smooth: true });
-          this.addPart(g, this.geo.sphere, oMat, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0.26 * cPulse + 0.1, 0, 0.26, 0.72, false);
+          // Вращающийся малый крест пустоты перед руками
+          const oMat = hMat("#c77dff", { emissive: "#ff4d6d", emissiveInt: 1.9, opacity: cFade });
+          const b1 = this.addPart(g, this.geo.box, oMat, 0.85, 0.08, 0.14, 0, 0.34, 0.76, false);
+          const b2 = this.addPart(g, this.geo.box, oMat, 0.14, 0.08, 0.85, 0, 0.34, 0.76, false);
+          b1.rotation.y = t * 12;
+          b2.rotation.y = t * 12;
         }
 
-        // Общее мягкое руническое кольцо каста у ног героя
+        // Общее мягкое руническое кольцо каста у ног героя (на root — не наклоняется вместе с корпусом)
         const castRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat(abCol, { emissive: abCol, emissiveInt: 1.35, opacity: 0.72 * cFade, smooth: true }),
           0.65 + castProg * 0.68,
@@ -15698,9 +18317,9 @@
         castRing.rotation.x = Math.PI / 2;
       }
 
-      if (p.aegis) {
+      if (p.aegis && !isDead) {
         const halo = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat("#ffd166", {
             emissive: "#ffd166",
@@ -15717,9 +18336,9 @@
         halo.rotation.x = Math.PI / 2;
       }
 
-      if (p.bkbTimer > 0) {
+      if (p.bkbTimer > 0 && !isDead) {
         this.addPart(
-          g,
+          root,
           this.geo.sphere,
           hMat("#e9c46a", { emissive: "#ffd166", opacity: 0.24 }),
           1.18,
@@ -15731,7 +18350,7 @@
           false,
         );
         const bkbRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.3, opacity: 0.72, smooth: true }),
           1.16,
@@ -15745,9 +18364,9 @@
         bkbRing.rotation.x = Math.PI / 2;
       }
 
-      if (p.refractTimer > 0 && !p.isGhost) {
+      if (p.refractTimer > 0 && !p.isGhost && !isDead) {
         const refRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat("#6ee7b7", {
             emissive: "#34d399",
@@ -15766,14 +18385,14 @@
         const mShardMat = hMat("#a7f3d0", { emissive: "#34d399", emissiveInt: 1.2, opacity: 0.55 });
         for (let k = 0; k < 3; k++) {
           const a = t * 3.8 + (Math.PI * 2 * k) / 3;
-          const sh = this.addPart(g, this.geo.octa, mShardMat, 0.14, 0.34, 0.08, Math.cos(a) * 0.96, 0.25 + Math.sin(t * 5 + k) * 0.1, Math.sin(a) * 0.96, false);
+          const sh = this.addPart(root, this.geo.octa, mShardMat, 0.14, 0.34, 0.08, Math.cos(a) * 0.96, 0.25 + Math.sin(t * 5 + k) * 0.1, Math.sin(a) * 0.96, false);
           sh.rotation.y = -a;
         }
       }
 
-      if (p.mantleActive && !p.isGhost) {
+      if (p.mantleActive && !p.isGhost && !isDead) {
         const mRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat("#90e0ef", {
             emissive: "#4cc9f0",
@@ -15791,9 +18410,9 @@
         mRing.rotation.x = -Math.PI / 2;
       }
 
-      if (p.counterTimer > 0 && !p.isGhost) {
+      if (p.counterTimer > 0 && !p.isGhost && !isDead) {
         const cRing = this.addPart(
-          g,
+          root,
           this.geo.torusThin,
           hMat("#72efdd", {
             emissive: "#ffd166",
@@ -15813,13 +18432,7 @@
       }
 
       if (p.brimCharging && p.brimCharge > 0) {
-        const bCol = p.homing
-          ? "#9d4edd"
-          : p.skadi
-            ? "#4cc9f0"
-            : p.pyro || charId === "pyro_glass"
-              ? "#ff7b00"
-              : "#c90024";
+        const bCol = getActorBeamPalette({ ...p, charId }).mid;
         const sz = 0.06 + p.brimCharge * 0.1;
         this.addPart(
           g,
@@ -15846,14 +18459,14 @@
           opacity: 0.48,
           rough: 0.25,
         });
-        g.traverse((obj) => {
+        root.traverse((obj) => {
           if (obj.isMesh) {
             obj.material = ghostMat;
             obj.castShadow = false;
           }
         });
       }
-      return g;
+      return root;
     }
 
     // --- 3D-МОДЕЛИ ВРАГОВ, БОССОВ ЭТАЖЕЙ И ФИНАЛЬНЫХ БОССОВ ---
@@ -15886,9 +18499,15 @@
         moveSpdSq > 320 &&
         e.kind !== "gaper" &&
         e.kind !== "void_eye";
-      const faceA = followMoveDir
+      let faceA = followMoveDir
         ? Math.atan2(e.vx, e.vy)
         : Math.atan2(p.x - e.x, p.y - e.y);
+      if (e._frozenT !== undefined) {
+        if (e._frozenFaceA === undefined) e._frozenFaceA = faceA;
+        faceA = e._frozenFaceA;
+      } else if (e._frozenFaceA !== undefined) {
+        delete e._frozenFaceA;
+      }
       g.rotation.y = faceA;
 
       const eyeDark = this.getMat("#110a0d", { rough: 0.3 });
@@ -15918,249 +18537,757 @@
         return g;
       }
 
-      if (e.isFinalBoss) {
-        if (e.bossStyle === "mother") {
-          // ФИНАЛ I: МАТРИАРХ КОКОНА — гигантская королева-шелкопряд в подвешенном коконе
-          const cocoon = this.getMat(col("#6b1d33"), { rough: 0.65, emissive: e.phase2 ? "#ff2a5f" : null, emissiveInt: 0.35 });
-          const silk = this.getMat("#f3d5e0", { rough: 0.45, opacity: 0.85 });
-          const chitin = this.getMat(col("#2d0a16"), { metal: 0.4, rough: 0.35 });
-          const hov = Math.sin(t * 2.4) * 0.14;
-          this.addPart(g, this.geo.sphere, cocoon, rad * 0.92, rad * 1.22, rad * 0.88, 0, rad * 1.15 + hov, 0);
-          for (let k = 0; k < 4; k++) {
-            const bR = rad * (0.98 - k * 0.06);
-            const band = this.addPart(g, this.geo.torusThin, silk, bR, bR, bR, 0, rad * (0.75 + k * 0.26) + hov, 0, false);
-            band.rotation.x = Math.PI / 2 + (k % 2 ? 0.2 : -0.2);
-          }
-          for (let k = 0; k < 6; k++) {
-            const a = (k * Math.PI * 2) / 6 + Math.sin(t * 2 + k) * 0.15;
-            const claw = this.addPart(g, this.geo.cone, chitin, 0.26, rad * 1.25, 0.16, Math.cos(a) * rad * 0.95, rad * 0.9 + hov, Math.sin(a) * rad * 0.95);
-            claw.rotation.z = Math.cos(a) * 0.9;
-            claw.rotation.x = Math.sin(a) * 0.9;
-          }
-          for (const [ex, ey, er] of [[-0.4, 0.3, 0.2], [0.4, 0.3, 0.2], [0, 0.56, 0.24], [-0.22, 0.02, 0.13], [0.22, 0.02, 0.13]]) {
-            this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), er, er, 0.14, ex, rad * 1.15 + ey + hov, rad * 0.86, false);
-          }
-        } else if (e.bossStyle === "gwyn") {
-          // ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА — венценосный монарх с солнечным двуручником
-          const cloak = this.getMat(col("#2b1512"), { rough: 0.88 });
-          const armor = this.getMat(col("#4d2c1e"), { metal: 0.65, rough: 0.35 });
-          const solar = this.getMat("#ffb703", { emissive: "#ff7b00", emissiveInt: 1.15, metal: 0.6, rough: 0.2 });
-          this.addPart(g, this.geo.cone, cloak, rad * 1.35, rad * 1.85, rad * 1.35, 0, rad * 0.92, 0);
-          this.addPart(g, this.geo.box, armor, rad * 0.92, rad * 0.9, rad * 0.62, 0, rad * 1.25, 0);
-          this.addPart(g, this.geo.sphere, this.getMat(col("#3a221c"), { metal: 0.5 }), rad * 0.44, rad * 0.48, rad * 0.44, 0, rad * 1.98, 0);
-          const halo = this.addPart(g, this.geo.torus, solar, rad * 1.05, rad * 1.05, rad * 1.05, 0, rad * 2.02, -0.35, false);
-          halo.rotation.z = t * 1.3;
-          for (let k = 0; k < 8; k++) {
-            const a = t * 1.3 + (k * Math.PI * 2) / 8;
-            const ray = this.addPart(g, this.geo.cone, solar, 0.14, 0.48, 0.14, Math.cos(a) * rad * 1.12, rad * 2.02 + Math.sin(a) * rad * 1.12, -0.35, false);
-            ray.rotation.z = a - Math.PI / 2;
-          }
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.12, 0.09, 0.09, s * 0.18, rad * 2.0, rad * 0.4, false);
-          }
-          const blade = this.addPart(g, this.geo.box, eyeGlow("#ff7b00"), 0.2, rad * 2.65, 0.28, rad * 0.85, rad * 1.38, 0.38);
-          blade.rotation.x = e.dashTimer > 0 ? 1.4 : 0.45 + Math.sin(t * 2.5) * 0.12;
-          this.addPart(g, this.geo.box, solar, 0.72, 0.14, 0.16, rad * 0.85, rad * 0.75, 0.22);
-        } else if (e.bossStyle === "ancient") {
-          // ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА — небесная обсерватория с тройным гироскопом
-          const stone = this.getMat(col("#16324f"), { metal: 0.55, rough: 0.28, emissive: "#4cc9f0", emissiveInt: 0.45 });
-          const gold = this.getMat("#ffd166", { metal: 0.78, rough: 0.22 });
-          const core = this.addPart(g, this.geo.octa, eyeGlow("#4cc9f0"), rad * 0.78, rad * 1.35, rad * 0.78, 0, rad * 1.45 + Math.sin(t * 2.2) * 0.18, 0);
-          core.rotation.y = t * 1.1;
-          const g1 = this.addPart(g, this.geo.torus, gold, rad * 1.25, rad * 1.25, rad * 1.25, 0, rad * 1.45, 0, false);
-          g1.rotation.x = t * 0.9;
-          g1.rotation.y = t * 0.7;
-          const g2 = this.addPart(g, this.geo.torusThin, this.getMat("#72efdd", { emissive: "#72efdd", opacity: 0.78 }), rad * 1.5, rad * 1.5, rad * 1.5, 0, rad * 1.45, 0, false);
-          g2.rotation.x = -t * 0.8 + 0.8;
-          g2.rotation.z = t * 0.6;
-          for (let k = 0; k < 4; k++) {
-            const a = t * 0.9 + (k * Math.PI) / 2;
-            this.addPart(g, this.geo.box, stone, 0.34, 1.35, 0.34, Math.cos(a) * (rad + 0.65), rad * 0.95 + Math.sin(t * 2.6 + k) * 0.16, Math.sin(a) * (rad + 0.65));
-          }
-          this.addPart(g, this.geo.cyl, this.getMat("#0e1b29", { metal: 0.5 }), rad * 1.15, 0.38, rad * 1.15, 0, 0.19, 0);
-        } else {
-          // ФИНАЛ IV: АРХИВ БЕЗУМИЯ — искажённый куб-архив с парящими страницами и 3 глазами-разломами
-          const body = this.getMat(col("#2d1344"), { emissive: "#9d4edd", emissiveInt: 0.6, rough: 0.35 });
-          const page = this.getMat("#f3e8ff", { emissive: "#c77dff", emissiveInt: 0.45, opacity: 0.88 });
-          const jx = Math.sin(t * 17) * 0.06;
-          const cube = this.addPart(g, this.geo.box, body, rad * 1.15, rad * 1.15, rad * 1.15, jx, rad * 1.25 + Math.sin(t * 2.8) * 0.18, 0);
-          cube.rotation.y = t * 0.9;
-          cube.rotation.x = Math.sin(t * 1.4) * 0.35;
-          for (let k = 0; k < 6; k++) {
-            const a = t * 1.7 + (k * Math.PI * 2) / 6;
-            const pMesh = this.addPart(g, this.geo.box, page, 0.46, 0.62, 0.06, Math.cos(a) * (rad + 0.55), rad * 1.2 + Math.sin(t * 3.2 + k) * 0.34, Math.sin(a) * (rad + 0.55), false);
-            pMesh.rotation.y = -a + Math.PI / 2;
-            pMesh.rotation.z = Math.sin(t * 2 + k) * 0.28;
-          }
-          const eyeCols = ["#ff4d6d", "#ffd166", "#4cc9f0"];
-          for (let k = 0; k < 3; k++) {
-            const a = t * 2.4 + (k * Math.PI * 2) / 3;
-            this.addPart(g, this.geo.sphere, eyeGlow(eyeCols[k]), 0.22, 0.22, 0.22, Math.cos(a) * 0.55, rad * 1.28 + Math.sin(a) * 0.42, rad * 0.72, false);
-          }
-        }
-      } else if (e.isBoss) {
-        const tier = e.floorTier || 0;
-        if (tier === 0) {
-          // ЭТАЖ I: МАТКА РЖАВЧИНЫ — хитиново-ржавый паук-улей с кислотным брюшком и 6 лапами
-          const rust = this.getMat(col("#8c3b20"), { rough: 0.78, metal: 0.3, emissive: e.phase2 ? "#b5e48c" : null, emissiveInt: 0.25 });
-          const acid = this.getMat("#80ed99", { emissive: "#70e000", emissiveInt: 0.85, rough: 0.3 });
-          const legM = this.getMat("#3d2218", { metal: 0.35, rough: 0.7 });
-          const pulse = 1 + Math.sin(t * 4) * 0.07;
-          this.addPart(g, this.geo.sphere, rust, rad * 0.86, rad * 0.68, rad * 0.92, 0, rad * 0.66, 0.14);
-          this.addPart(g, this.geo.sphere, acid, rad * 0.72 * pulse, rad * 0.62, rad * 0.78 * pulse, 0, rad * 0.78, -rad * 0.62);
-          for (const s of [-1, 1]) {
-            for (let l = -1; l <= 1; l++) {
-              const leg = this.addPart(g, this.geo.box, legM, rad * 0.95, 0.14, 0.14, s * rad * 1.02, rad * 0.42 + Math.sin(t * 8 + l * 1.6) * 0.1, l * 0.44);
-              leg.rotation.z = -s * 0.52;
+      if (e.isFinalBoss || e.isBoss) {
+        // Фактурные PBR-материалы уровня героев (трипланарная ткань/хитин и сатинированный металл)
+        const bMat = (c, o = {}) => this.getMat(col(c), { ...o, hero: true });
+        const bFix = (c, o = {}) => this.getMat(c, { ...o, hero: true });
+        const bGlow = (c, em = c, emInt = 1.45, op = 1) =>
+          this.getMat(c, { emissive: em, emissiveInt: emInt, opacity: op, hero: true, smooth: true });
+        const breathB = Math.sin(t * 2.15 + (e.animOffset || 0));
+        const p2Boost = e.phase2 ? 1.4 : 1.0;
+
+        if (e.isFinalBoss) {
+          if (e.bossStyle === "mother") {
+            // ФИНАЛ I: МАТРИАРХ КОКОНА — императрица Улья в золочёном багровом коконе с бронёй, вуалью и 6 трёхсегментными лапами
+            const cocoon = bMat("#6b1830", { rough: 0.74, emissive: e.phase2 ? "#ff2a5f" : "#3a0918", emissiveInt: e.phase2 ? 0.42 : 0.16 });
+            const velvet = bMat("#3b0c1b", { rough: 0.88 });
+            const chitin = bMat("#240914", { metal: 0.48, rough: 0.38 });
+            const silk = bFix("#f3dce5", { rough: 0.72, opacity: 0.9 });
+            const gold = bFix("#e6b84c", { metal: 0.78, rough: 0.26 });
+            const darkGold = bFix("#8c6626", { metal: 0.66, rough: 0.38 });
+            const eyeM = bGlow("#ff4d6d", "#ff2a5f", 1.6 * p2Boost);
+            const coreM = bGlow("#ffccd5", "#ff4d6d", 1.4 * p2Boost);
+            const hov = 1.26 + Math.sin(t * 2.3) * 0.13;
+            const cy = rad * 1.18 + hov;
+            const pulse = 1 + breathB * 0.035;
+
+            // Многослойный царственный кокон с нижней хитиновой чашей и золотыми рёбрами
+            this.addPart(g, this.geo.sphere, cocoon, rad * 0.84 * pulse, rad * 1.12, rad * 0.8 * pulse, 0, cy, 0);
+            this.addPart(g, this.geo.cone, chitin, rad * 0.82, rad * 0.68, rad * 0.82, 0, cy - rad * 1.08, 0).rotation.x = Math.PI;
+            this.addPart(g, this.geo.octa, eyeM, 0.24, 0.42, 0.24, 0, cy - rad * 1.42, 0, false);
+            for (let k = 0; k < 4; k++) {
+              const frac = (k - 1.5) * 0.32;
+              const bR = rad * (0.88 - Math.abs(frac) * 0.24);
+              const band = this.addPart(g, this.geo.torusThin, k % 2 === 0 ? gold : silk, bR, bR, bR, 0, cy + frac * rad, 0, false);
+              band.rotation.x = Math.PI / 2 + (k % 2 ? 0.15 : -0.15);
             }
-            const pincer = this.addPart(g, this.geo.cone, legM, 0.24, 0.68, 0.24, s * 0.44, rad * 0.56, rad * 0.92);
-            pincer.rotation.x = Math.PI / 2;
-            pincer.rotation.z = s * 0.35;
-            this.addPart(g, this.geo.sphere, eyeGlow("#ccff33"), 0.16, 0.16, 0.12, s * 0.26, rad * 0.86, rad * 0.9, false);
-          }
-          this.addPart(g, this.geo.sphere, eyeGlow("#ccff33"), 0.12, 0.12, 0.1, 0, rad * 0.98, rad * 0.92, false);
-        } else if (tier === 1) {
-          // ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК — бронированный крот-машина с вращающимся буром
-          const obs = this.getMat(col("#232730"), { metal: 0.55, rough: 0.42 });
-          const lava = this.getMat("#ff7b00", { emissive: "#ff595e", emissiveInt: 1.15 });
-          const steel = this.getMat("#adb5bd", { metal: 0.8, rough: 0.25 });
-          this.addPart(g, this.geo.cyl, obs, rad * 0.86, rad * 1.1, rad * 0.95, 0, rad * 0.72, 0);
-          for (let k = 0; k < 3; k++) {
-            this.addPart(g, this.geo.box, lava, rad * 1.18, 0.1, rad * 0.22, 0, rad * (0.45 + k * 0.3), -0.15 + k * 0.12, false);
-          }
-          const drill = this.addPart(g, this.geo.cone, steel, rad * 1.15, rad * 1.3, rad * 1.15, 0, rad * 0.76, rad * 0.95);
-          drill.rotation.x = Math.PI / 2;
-          drill.rotation.y = t * 10;
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.box, obs, 0.38, 0.56, 0.78, s * rad * 0.88, rad * 0.45, 0.1);
-            this.addPart(g, this.geo.sphere, eyeGlow("#ff9f1c"), 0.16, 0.12, 0.1, s * 0.34, rad * 1.12, rad * 0.55, false);
-          }
-        } else if (tier === 2) {
-          // ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА — призрачный звонарь с колоколом и косой
-          const shroud = this.getMat(col("#25362c"), { rough: 0.9, opacity: 0.92 });
-          const ghost = this.getMat("#72efdd", { emissive: "#34d399", emissiveInt: 1.2 });
-          const bronze = this.getMat("#b08968", { metal: 0.65, rough: 0.38 });
-          const hov = 0.28 + Math.sin(t * 2.6) * 0.16;
-          this.addPart(g, this.geo.cone, shroud, rad * 1.2, rad * 1.75, rad * 1.2, 0, rad * 0.95 + hov, 0);
-          this.addPart(g, this.geo.sphere, this.getMat("#0e1712"), rad * 0.46, rad * 0.46, rad * 0.46, 0, rad * 1.85 + hov, 0);
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.sphere, ghost, 0.13, 0.16, 0.1, s * 0.18, rad * 1.86 + hov, rad * 0.4, false);
-          }
-          const bell = this.addPart(g, this.geo.cone, bronze, 0.62, 0.65, 0.62, -rad * 0.95, rad * 1.0 + hov, 0.3);
-          bell.rotation.z = Math.sin(t * 4) * 0.25;
-          this.addPart(g, this.geo.cyl, this.getMat("#3d2a22"), 0.08, rad * 2.1, 0.08, rad * 0.9, rad * 1.15 + hov, 0.22);
-          const scy = this.addPart(g, this.geo.box, ghost, 0.85, 0.18, 0.08, rad * 0.62, rad * 2.08 + hov, 0.28, false);
-          scy.rotation.z = 0.28;
-        } else if (tier === 3) {
-          // ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ — конструкт с гигантским вращающимся циферблатом и стрелками
-          const body = this.getMat(col("#231c3d"), { metal: 0.45, rough: 0.4 });
-          const brass = this.getMat("#f5c451", { metal: 0.78, rough: 0.24 });
-          const cyan = this.getMat("#72efdd", { emissive: "#72efdd", emissiveInt: 1.3 });
-          this.addPart(g, this.geo.cyl, body, rad * 0.62, rad * 1.35, rad * 0.56, 0, rad * 0.85, 0);
-          this.addPart(g, this.geo.sphere, brass, rad * 0.42, rad * 0.42, rad * 0.42, 0, rad * 1.82, 0);
-          const dial = this.addPart(g, this.geo.torus, brass, rad * 1.38, rad * 1.38, rad * 1.38, 0, rad * 1.35, -0.45, false);
-          dial.rotation.z = t * 0.7;
-          const hand1 = this.addPart(g, this.geo.box, cyan, 0.12, rad * 1.25, 0.08, 0, rad * 1.35, -0.42, false);
-          hand1.rotation.z = t * 1.8;
-          const hand2 = this.addPart(g, this.geo.box, brass, 0.14, rad * 0.85, 0.08, 0, rad * 1.35, -0.4, false);
-          hand2.rotation.z = -t * 0.45;
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.box, brass, 0.14, rad * 1.45, 0.1, s * rad * 0.82, rad * 0.95, 0.26);
-            this.addPart(g, this.geo.sphere, cyan, 0.13, 0.13, 0.1, s * 0.16, rad * 1.84, rad * 0.38, false);
-          }
-        } else if (tier === 4) {
-          // ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА — ледяная арахнида с короной сосулек
-          const ice = this.getMat(col("#48cae4"), { emissive: "#00b4d8", emissiveInt: 0.55, metal: 0.6, rough: 0.15 });
-          const crystal = this.getMat("#caf0f8", { emissive: "#72efdd", emissiveInt: 0.8, rough: 0.12 });
-          this.addPart(g, this.geo.octa, ice, rad * 0.88, rad * 0.72, rad * 0.95, 0, rad * 0.78, 0);
-          this.addPart(g, this.geo.octa, crystal, rad * 0.58, rad * 0.88, rad * 0.58, 0, rad * 1.28, -rad * 0.45);
-          for (const s of [-1, 1]) {
-            for (let l = -1; l <= 1; l++) {
-              const leg = this.addPart(g, this.geo.cone, crystal, 0.2, rad * 1.22, 0.2, s * rad * 1.05, rad * 0.48 + Math.sin(t * 7 + l) * 0.1, l * 0.44);
-              leg.rotation.z = -s * 0.95;
+            // Вертикальные шёлковые нити-вуали, струящиеся вниз
+            for (let k = 0; k < 6; k++) {
+              const va = (k * Math.PI * 2) / 6 + Math.sin(t * 1.8 + k) * 0.08;
+              const vStrip = this.addPart(g, this.geo.box, silk, 0.09, rad * 0.92, 0.04, Math.cos(va) * rad * 0.56, cy - rad * 1.18, Math.sin(va) * rad * 0.56, false);
+              vStrip.rotation.y = -va;
+              vStrip.rotation.z = Math.sin(t * 2.6 + k) * 0.12;
             }
-            this.addPart(g, this.geo.sphere, eyeGlow("#ffffff"), 0.15, 0.15, 0.12, s * 0.24, rad * 0.92, rad * 0.82, false);
-          }
-          for (let k = 0; k < 5; k++) {
-            const a = (k * Math.PI * 2) / 5;
-            this.addPart(g, this.geo.cone, crystal, 0.18, 0.58, 0.18, Math.cos(a) * 0.36, rad * 1.56, Math.sin(a) * 0.36);
-          }
-        } else if (tier === 5) {
-          // ЭТАЖ VI: КУЗНЕЦ ШЛАКА — великан с пылающей печью в груди и молотом-наковальней
-          const iron = this.getMat(col("#382320"), { metal: 0.65, rough: 0.45 });
-          const magma = this.getMat("#ff6b00", { emissive: "#ff4d00", emissiveInt: 1.4 });
-          const walk = Math.hypot(e.vx, e.vy) > 15 ? Math.sin(t * 6) * 0.18 : 0;
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.box, iron, 0.44, 0.68, 0.48, s * rad * 0.45, 0.34, s * walk);
-          }
-          this.addPart(g, this.geo.box, iron, rad * 1.42, rad * 1.35, rad * 1.1, 0, rad * 1.08, 0);
-          this.addPart(g, this.geo.sphere, magma, rad * 0.54, rad * 0.54, 0.38, 0, rad * 1.05, rad * 0.48, false);
-          this.addPart(g, this.geo.box, iron, rad * 0.85, 0.12, 0.12, 0, rad * 1.18, rad * 0.62, false);
-          this.addPart(g, this.geo.box, iron, rad * 0.85, 0.12, 0.12, 0, rad * 0.92, rad * 0.62, false);
-          this.addPart(g, this.geo.cyl, iron, rad * 0.46, 0.52, rad * 0.46, 0, rad * 1.92, 0);
-          for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.16, 0.1, 0.1, s * 0.22, rad * 1.94, rad * 0.42, false);
-          }
-          const hammer = this.allocGroup();
-          hammer.position.set(rad * 0.95, rad * 1.25, 0.18);
-          hammer.rotation.x = e.slamWindup > 0 ? -1.3 : 0.2 + Math.sin(t * 2.5) * 0.14;
-          this.addPart(hammer, this.geo.cyl, this.getMat("#5c3b23"), 0.14, rad * 1.9, 0.14, 0, 0.2, 0.18);
-          this.addPart(hammer, this.geo.box, magma, 0.86, 0.58, 0.58, 0, rad * 1.08, 0.18);
-          g.add(hammer);
-        } else if (tier === 6) {
-          // ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ — парящий судья с чёрным солнцем и 4 клинками
-          const robe = this.getMat(col("#24123b"), { rough: 0.78 });
-          const gold = this.getMat("#f5c451", { emissive: "#ff9f1c", emissiveInt: 0.75, metal: 0.7 });
-          const voidM = this.getMat("#0b0612", { rough: 0.3 });
-          const hov = 0.35 + Math.sin(t * 2.4) * 0.15;
-          this.addPart(g, this.geo.cone, robe, rad * 1.15, rad * 1.8, rad * 1.15, 0, rad * 0.9 + hov, 0);
-          this.addPart(g, this.geo.sphere, voidM, rad * 0.48, rad * 0.48, rad * 0.48, 0, rad * 1.95 + hov, 0);
-          const eclipse = this.addPart(g, this.geo.torus, gold, rad * 0.85, rad * 0.85, rad * 0.85, 0, rad * 1.95 + hov, -0.25, false);
-          eclipse.rotation.z = t * 1.4;
-          for (const s of [-1, 1]) {
-            const wing = this.addPart(g, this.geo.box, this.getMat("#4c2c85", { emissive: "#9d4edd", emissiveInt: 0.45 }), rad * 1.45, 0.14, 0.52, s * rad * 1.15, rad * 1.35 + hov, -0.3);
-            wing.rotation.z = s * (0.35 + Math.sin(t * 3.4) * 0.18);
-          }
-          for (let k = 0; k < 4; k++) {
-            const a = t * 1.9 + (k * Math.PI) / 2;
-            const bld = this.addPart(g, this.geo.box, gold, 0.14, 0.92, 0.08, Math.cos(a) * (rad + 0.55), rad * 1.3 + hov + Math.sin(t * 3 + k) * 0.14, Math.sin(a) * (rad + 0.55), false);
-            bld.rotation.y = -a;
+            // Бронированный царский бюст, горжет и наплечники над коконом
+            this.addPart(g, this.geo.cyl, velvet, rad * 0.54, rad * 0.56, rad * 0.48, 0, cy + rad * 0.88, 0.06);
+            this.addPart(g, this.geo.octa, gold, rad * 0.26, rad * 0.34, 0.16, 0, cy + rad * 0.92, rad * 0.48, false);
+            this.addPart(g, this.geo.octa, coreM, 0.15, 0.22, 0.1, 0, cy + rad * 0.92, rad * 0.56, false);
+            const collar = this.addPart(g, this.geo.torus, gold, rad * 0.54, rad * 0.54, rad * 0.54, 0, cy + rad * 1.14, 0.04, false);
+            collar.rotation.x = Math.PI / 2;
+            // Скульптурная голова королевы, 5 глаз и зубчатая корона
+            this.addPart(g, this.geo.sphere, chitin, rad * 0.38, rad * 0.42, rad * 0.38, 0, cy + rad * 1.46, 0.08);
+            const crownBase = this.addPart(g, this.geo.torusThin, gold, rad * 0.42, rad * 0.42, rad * 0.42, 0, cy + rad * 1.72, 0.06, false);
+            crownBase.rotation.x = Math.PI / 2;
+            for (let k = 0; k < 5; k++) {
+              const ca = ((k - 2) / 2) * 0.85;
+              const hSp = k === 2 ? 0.54 : 0.38;
+              const sp = this.addPart(g, this.geo.cone, gold, 0.11, hSp, 0.11, Math.sin(ca) * 0.42, cy + rad * 1.88 + (k === 2 ? 0.08 : 0), Math.cos(ca) * 0.34 + 0.06);
+              sp.rotation.z = -ca * 0.32;
+            }
+            for (const [ex, ey, er] of [[-0.26, 0.04, 0.12], [0.26, 0.04, 0.12], [0, 0.2, 0.15], [-0.14, -0.1, 0.08], [0.14, -0.1, 0.08]]) {
+              this.addPart(g, this.geo.octa, eyeM, er, er * 0.72, 0.09, ex, cy + rad * 1.46 + ey, rad * 0.44, false);
+            }
+            // Золотой ореол-паутина и 2 парящих веретена за спиной
+            const webHalo = this.addPart(g, this.geo.torusThin, darkGold, rad * 1.05, rad * 1.05, rad * 1.05, 0, cy + rad * 1.25, -0.52, false);
+            webHalo.rotation.z = t * 0.65;
+            for (const s of [-1, 1]) {
+              const spY = cy + rad * 0.95 + Math.sin(t * 3.1 + s) * 0.18;
+              const spin = this.addPart(g, this.geo.octa, gold, 0.18, 0.52, 0.18, s * rad * 1.18, spY, -0.34, false);
+              spin.rotation.y = t * 3.2 * s;
+              this.addPart(g, this.geo.sphere, silk, 0.16, 0.22, 0.16, s * rad * 1.18, spY, -0.34, false);
+              // Многослойные наплечники
+              this.addPart(g, this.geo.sphere, chitin, 0.3, 0.24, 0.3, s * rad * 0.62, cy + rad * 1.06, 0.02);
+              const shCrest = this.addPart(g, this.geo.cone, gold, 0.2, 0.42, 0.2, s * rad * 0.78, cy + rad * 1.2, 0.02, false);
+              shCrest.rotation.z = -s * 0.72;
+              // 3 сочленённых трёхсегментных лапы с золотыми суставами на каждую сторону
+              for (let l = -1; l <= 1; l++) {
+                const sw = Math.sin(t * 4.4 + l * 1.5 + s) * 0.14;
+                const jx = s * rad * 0.76;
+                const jy = cy + 0.12 + l * 0.12;
+                const jz = l * 0.46;
+                this.addPart(g, this.geo.sphere, gold, 0.15, 0.15, 0.15, jx, jy, jz);
+                const fem = this.addPart(g, this.geo.cyl, chitin, 0.1, rad * 0.74, 0.1, jx + s * 0.32, jy + 0.24 + sw, jz);
+                fem.rotation.z = -s * 0.96;
+                this.addPart(g, this.geo.sphere, darkGold, 0.13, 0.13, 0.13, jx + s * 0.64, jy + 0.42 + sw, jz + 0.04);
+                const tib = this.addPart(g, this.geo.cone, chitin, 0.16, rad * 1.05, 0.16, jx + s * 0.84, jy - 0.16 + sw * 0.6, jz + 0.1);
+                tib.rotation.z = s * 0.24;
+                tib.rotation.x = Math.PI;
+                this.addPart(g, this.geo.cone, gold, 0.09, 0.26, 0.09, jx + s * 0.96, jy - 0.68 + sw * 0.6, jz + 0.12, false).rotation.x = Math.PI;
+              }
+            }
+          } else if (e.bossStyle === "gwyn") {
+            // ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА — венценосный монарх в рифлёных латах, царской мантии, с солнечной короной и пылающим двуручником
+            const cloak = bMat("#301313", { rough: 0.9 });
+            const tabard = bMat("#5c181d", { rough: 0.88 });
+            const armor = bMat("#4a2d1f", { metal: 0.72, rough: 0.34 });
+            const darkIron = bMat("#201a1e", { metal: 0.64, rough: 0.42 });
+            const gold = bFix("#e6b84c", { metal: 0.8, rough: 0.24 });
+            const solar = bGlow("#ffb703", "#ff7b00", 1.55 * p2Boost);
+            const ember = bGlow("#ffe066", "#ff9f1c", 1.75 * p2Boost);
+            const walk = Math.hypot(e.vx || 0, e.vy || 0) > 12 ? Math.sin(t * 7.2) * 0.16 : 0;
+
+            // Сабатоны, поножи и царский пояс с расщеплённым табардом и мантией
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.cyl, darkIron, 0.2, 0.64, 0.2, s * rad * 0.3, 0.36, s * walk);
+              this.addPart(g, this.geo.box, armor, 0.26, 0.16, 0.36, s * rad * 0.3, 0.08, 0.08 + s * walk);
+              this.addPart(g, this.geo.octa, gold, 0.14, 0.16, 0.12, s * rad * 0.3, 0.52, 0.18 + s * walk, false);
+              // Набедренные латные щитки
+              const tas = this.addPart(g, this.geo.box, armor, 0.14, 0.56, 0.42, s * rad * 0.62, rad * 0.68, 0.04);
+              tas.rotation.z = s * 0.24;
+            }
+            const cape = this.addPart(g, this.geo.cone, cloak, rad * 1.42, rad * 1.62, rad * 1.18, 0, rad * 0.84, -0.22);
+            cape.rotation.x = 0.08;
+            this.addPart(g, this.geo.box, tabard, rad * 0.56, rad * 0.92, 0.1, 0, rad * 0.56, rad * 0.44);
+            this.addPart(g, this.geo.box, gold, rad * 0.58, 0.09, 0.12, 0, rad * 0.16, rad * 0.46, false);
+            // Профилированная кираса, ремень с солнечной пряжкой и золотой горжет
+            this.addPart(g, this.geo.cyl, darkIron, rad * 0.6, rad * 0.86, rad * 0.5, 0, rad * 1.18, 0);
+            this.addPart(g, this.geo.octa, armor, rad * 0.68, rad * 0.52, rad * 0.52, 0, rad * 1.32, 0.06);
+            this.addPart(g, this.geo.cyl, armor, rad * 0.64, 0.18, rad * 0.56, 0, rad * 0.88, 0);
+            this.addPart(g, this.geo.box, gold, 0.32, 0.22, 0.12, 0, rad * 0.88, rad * 0.54, false);
+            this.addPart(g, this.geo.octa, solar, 0.26, 0.34, 0.14, 0, rad * 1.34, rad * 0.54, false);
+            this.addPart(g, this.geo.octa, ember, 0.12, 0.18, 0.09, 0, rad * 1.34, rad * 0.6, false);
+            const gorget = this.addPart(g, this.geo.torus, gold, rad * 0.58, rad * 0.58, rad * 0.58, 0, rad * 1.66, 0, false);
+            gorget.rotation.x = Math.PI / 2;
+            // Многослойные королевские наплечники, руки и наручи
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.sphere, armor, 0.38, 0.3, 0.38, s * rad * 0.74, rad * 1.56, 0);
+              const pRim = this.addPart(g, this.geo.torusThin, gold, 0.36, 0.36, 0.36, s * rad * 0.74, rad * 1.44, 0, false);
+              pRim.rotation.x = Math.PI / 2;
+              const pFin = this.addPart(g, this.geo.cone, gold, 0.22, 0.52, 0.22, s * rad * 0.88, rad * 1.8, 0, false);
+              pFin.rotation.z = -s * 0.54;
+              this.addPart(g, this.geo.cyl, darkIron, 0.16, 0.56, 0.16, s * rad * 0.78, rad * 1.18, s * 0.06);
+              this.addPart(g, this.geo.cyl, gold, 0.18, 0.18, 0.18, s * rad * 0.78, rad * 0.96, s * 0.08, false);
+            }
+            // Величественный шлем с прорезью, тлеющими глазами и 7-зубцовой короной зари
+            this.addPart(g, this.geo.cyl, armor, rad * 0.38, rad * 0.44, rad * 0.38, 0, rad * 1.98, 0);
+            this.addPart(g, this.geo.sphere, armor, rad * 0.4, rad * 0.36, rad * 0.4, 0, rad * 2.18, 0);
+            this.addPart(g, this.geo.box, darkIron, rad * 0.64, 0.16, 0.14, 0, rad * 2.02, rad * 0.34, false);
+            this.addPart(g, this.geo.box, gold, 0.08, 0.48, 0.1, 0, rad * 2.14, rad * 0.4, false);
+            for (const s of [-1, 1]) {
+              const eye = this.addPart(g, this.geo.octa, ember, 0.13, 0.065, 0.07, s * 0.18, rad * 2.02, rad * 0.42, false);
+              eye.rotation.z = -s * 0.2;
+            }
+            const cBand = this.addPart(g, this.geo.torusThin, gold, rad * 0.44, rad * 0.44, rad * 0.44, 0, rad * 2.28, 0, false);
+            cBand.rotation.x = Math.PI / 2;
+            for (let k = 0; k < 7; k++) {
+              const ca = ((k - 3) / 3) * 1.18;
+              const hSp = k === 3 ? 0.52 : k === 2 || k === 4 ? 0.4 : 0.3;
+              const sp = this.addPart(g, this.geo.cone, k === 3 ? ember : gold, 0.11, hSp, 0.11, Math.sin(ca) * 0.46, rad * 2.46 + (k === 3 ? 0.08 : 0), Math.cos(ca) * 0.44, false);
+              sp.rotation.z = -ca * 0.32;
+            }
+            // Двойной солнечный нимб с 12 лучами позади плеч
+            const haloO = this.addPart(g, this.geo.torusThin, solar, rad * 1.14, rad * 1.14, rad * 1.14, 0, rad * 2.04, -0.52, false);
+            haloO.rotation.z = t * 1.1;
+            const haloI = this.addPart(g, this.geo.torusThin, gold, rad * 0.84, rad * 0.84, rad * 0.84, 0, rad * 2.04, -0.5, false);
+            haloI.rotation.z = -t * 0.8;
+            for (let k = 0; k < 12; k++) {
+              const a = t * 1.1 + (k * Math.PI * 2) / 12;
+              const rayL = k % 2 === 0 ? 0.52 : 0.32;
+              const ray = this.addPart(g, this.geo.cone, k % 2 === 0 ? ember : solar, 0.11, rayL, 0.11, Math.cos(a) * rad * 1.22, rad * 2.04 + Math.sin(a) * rad * 1.22, -0.52, false);
+              ray.rotation.z = a - Math.PI / 2;
+            }
+            // Пылающий королевский двуручник с гардой, рукоятью, навершием и раскалённой кромкой
+            const swordG = this.allocGroup();
+            swordG.position.set(rad * 0.86, rad * 1.05, 0.24);
+            swordG.rotation.x = e.dashTimer > 0 ? 1.38 : 0.44 + Math.sin(t * 2.4) * 0.12;
+            this.addPart(swordG, this.geo.cyl, darkIron, 0.09, 0.62, 0.09, 0, -0.32, 0);
+            this.addPart(swordG, this.geo.octa, gold, 0.18, 0.18, 0.18, 0, -0.66, 0, false);
+            this.addPart(swordG, this.geo.box, gold, 0.82, 0.14, 0.18, 0, 0.02, 0);
+            for (const s of [-1, 1]) {
+              const cg = this.addPart(swordG, this.geo.cone, gold, 0.14, 0.34, 0.14, s * 0.44, 0.1, 0, false);
+              cg.rotation.z = -s * 0.9;
+            }
+            this.addPart(swordG, this.geo.box, armor, 0.12, rad * 2.15, 0.16, 0, rad * 1.12, 0);
+            this.addPart(swordG, this.geo.box, solar, 0.24, rad * 2.22, 0.09, 0, rad * 1.15, 0, false);
+            this.addPart(swordG, this.geo.cone, ember, 0.26, 0.56, 0.12, 0, rad * 2.52, 0, false);
+            g.add(swordG);
+          } else if (e.bossStyle === "ancient") {
+            // ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА — небесная обсерватория со ступенчатым алтарём, 3 гироскопами и 4 рунными пилонами
+            const slate = bMat("#102133", { metal: 0.56, rough: 0.38 });
+            const sapphire = bMat("#1c3f63", { metal: 0.62, rough: 0.28, emissive: "#0077b6", emissiveInt: 0.3 });
+            const gold = bFix("#f5c451", { metal: 0.82, rough: 0.22 });
+            const darkGold = bFix("#997324", { metal: 0.72, rough: 0.34 });
+            const cyan = bGlow("#72efdd", "#4cc9f0", 1.55 * p2Boost);
+            const starM = bGlow("#e0fbfc", "#ffffff", 1.8 * p2Boost);
+            const hov = Math.sin(t * 2.1) * 0.16;
+
+            // 3-ступенчатый астрономический постамент с золотым ободом и светящейся рунической канавкой
+            this.addPart(g, this.geo.cyl, slate, rad * 1.26, 0.22, rad * 1.26, 0, 0.11, 0);
+            const dRim1 = this.addPart(g, this.geo.torusThin, darkGold, rad * 1.28, rad * 1.28, rad * 1.28, 0, 0.22, 0, false);
+            dRim1.rotation.x = Math.PI / 2;
+            this.addPart(g, this.geo.cyl, sapphire, rad * 0.96, 0.22, rad * 0.96, 0, 0.32, 0);
+            const dRim2 = this.addPart(g, this.geo.torusThin, cyan, rad * 0.98, rad * 0.98, rad * 0.98, 0, 0.43, 0, false);
+            dRim2.rotation.x = Math.PI / 2;
+            this.addPart(g, this.geo.cyl, slate, rad * 0.66, 0.16, rad * 0.66, 0, 0.5, 0);
+            // Парящее кристаллическое ядро обсерватории в золотой оправе
+            const coreY = rad * 1.62 + hov;
+            const core = this.addPart(g, this.geo.octa, cyan, rad * 0.56, rad * 1.14, rad * 0.56, 0, coreY, 0);
+            core.rotation.y = t * 1.1;
+            const innerStar = this.addPart(g, this.geo.octa, starM, rad * 0.28, rad * 0.58, rad * 0.28, 0, coreY, 0, false);
+            innerStar.rotation.y = -t * 2.4;
+            // Верхняя и нижняя короны-иглы над и под ядром
+            this.addPart(g, this.geo.cone, gold, 0.32, 0.56, 0.32, 0, coreY + rad * 1.38, 0, false);
+            this.addPart(g, this.geo.cone, gold, 0.32, 0.52, 0.32, 0, coreY - rad * 1.32, 0, false).rotation.x = Math.PI;
+            // 3 вложенных прецизионных кольца гироскопа с кардинальными узлами
+            const g1 = this.addPart(g, this.geo.torus, gold, rad * 1.16, rad * 1.16, rad * 1.16, 0, coreY, 0, false);
+            g1.rotation.set(t * 0.85, t * 0.65, 0);
+            const g2 = this.addPart(g, this.geo.torusThin, cyan, rad * 1.46, rad * 1.46, rad * 1.46, 0, coreY, 0, false);
+            g2.rotation.set(-t * 0.75 + 0.8, 0, t * 0.6);
+            const g3 = this.addPart(g, this.geo.torusThin, darkGold, rad * 0.9, rad * 0.9, rad * 0.9, 0, coreY, 0, false);
+            g3.rotation.set(Math.PI / 2 + Math.sin(t) * 0.3, -t * 1.2, 0.4);
+            for (let k = 0; k < 4; k++) {
+              const na = t * 1.4 + (k * Math.PI) / 2;
+              this.addPart(g, this.geo.octa, gold, 0.16, 0.16, 0.16, Math.cos(na) * rad * 1.46, coreY + Math.sin(na) * rad * 0.55, Math.sin(na) * rad * 1.46, false);
+            }
+            // 4 орбитальных скульптурных пилона с золотыми навершиями, рунной полосой и эмиттером
+            for (let k = 0; k < 4; k++) {
+              const a = t * 0.82 + (k * Math.PI) / 2;
+              const px = Math.cos(a) * (rad + 0.74);
+              const pz = Math.sin(a) * (rad + 0.74);
+              const py = rad * 1.05 + Math.sin(t * 2.5 + k) * 0.16;
+              const pil = this.allocGroup();
+              pil.position.set(px, py, pz);
+              pil.rotation.y = -a;
+              this.addPart(pil, this.geo.box, slate, 0.36, 1.22, 0.36, 0, 0, 0);
+              this.addPart(pil, this.geo.box, gold, 0.42, 0.12, 0.42, 0, 0.62, 0);
+              this.addPart(pil, this.geo.box, gold, 0.42, 0.12, 0.42, 0, -0.62, 0);
+              this.addPart(pil, this.geo.box, cyan, 0.1, 0.92, 0.4, 0, 0, 0, false);
+              const em = this.addPart(pil, this.geo.octa, starM, 0.18, 0.32, 0.18, 0, 0.92, 0, false);
+              em.rotation.y = t * 3 + k;
+              g.add(pil);
+            }
+          } else {
+            // ФИНАЛ IV: АРХИВ БЕЗУМИЯ — реликвийный тессеракт в золотой оправе с 8 иллюминированными страницами и 3 глазами разлома
+            const cubeM = bMat("#26103d", { metal: 0.46, rough: 0.34, emissive: "#7b2cbf", emissiveInt: 0.48 * p2Boost });
+            const gold = bFix("#ecc04d", { metal: 0.8, rough: 0.24 });
+            const cageM = bGlow("#e0aaff", "#c77dff", 1.25 * p2Boost, 0.65);
+            const pageM = bFix("#f8edff", { rough: 0.72, emissive: "#c77dff", emissiveInt: 0.32, opacity: 0.94 });
+            const hov = 0.64 + Math.sin(t * 2.7) * 0.16;
+            const cy = rad * 1.28 + hov;
+            const jx = Math.sin(t * 17) * 0.045;
+
+            // Вращающийся куб-реликварий с золотыми рёбрами-скобами и внутренним ядром
+            const cubeG = this.allocGroup();
+            cubeG.position.set(jx, cy, 0);
+            cubeG.rotation.set(Math.sin(t * 1.3) * 0.35, t * 0.85, Math.cos(t * 0.9) * 0.18);
+            const cs = rad * 0.94;
+            this.addPart(cubeG, this.geo.box, cubeM, cs, cs, cs, 0, 0, 0);
+            this.addPart(cubeG, this.geo.box, gold, cs * 1.06, 0.12, cs * 1.06, 0, cs * 0.46, 0, false);
+            this.addPart(cubeG, this.geo.box, gold, cs * 1.06, 0.12, cs * 1.06, 0, -cs * 0.46, 0, false);
+            this.addPart(cubeG, this.geo.box, bGlow("#ff4d6d", "#ff2a5f", 1.5), 0.14, cs * 1.04, cs * 1.04, 0, 0, 0, false);
+            g.add(cubeG);
+
+            // Внешний вращающийся октаэдр-каркас и двойное искажённое кольцо
+            const outer = this.addPart(g, this.geo.octa, cageM, rad * 1.26, rad * 1.26, rad * 1.26, 0, cy, 0, false);
+            outer.rotation.set(-t * 0.6, -t * 1.1, 0.3);
+            const ringV = this.addPart(g, this.geo.torusThin, gold, rad * 1.54, rad * 1.54, rad * 1.54, 0, cy, 0, false);
+            ringV.rotation.set(Math.PI / 2 + Math.sin(t * 1.4) * 0.45, t * 1.2, 0);
+
+            // 8 парящих иллюминированных страниц гримуара с золотой строкой
+            for (let k = 0; k < 8; k++) {
+              const a = t * 1.55 + (k * Math.PI * 2) / 8;
+              const pG = this.allocGroup();
+              pG.position.set(Math.cos(a) * (rad + 0.68), cy + Math.sin(t * 3.0 + k) * 0.32, Math.sin(a) * (rad + 0.68));
+              pG.rotation.y = -a + Math.PI / 2;
+              pG.rotation.z = Math.sin(t * 2.1 + k) * 0.24;
+              this.addPart(pG, this.geo.box, pageM, 0.44, 0.6, 0.045, 0, 0, 0, false);
+              this.addPart(pG, this.geo.box, gold, 0.32, 0.06, 0.055, 0, 0.14, 0, false);
+              this.addPart(pG, this.geo.box, bGlow("#c77dff"), 0.28, 0.05, 0.055, 0, -0.06, 0, false);
+              g.add(pG);
+            }
+            // 3 всевидящих ока безумия в золотых оправах со зрачками
+            const eyeCols = ["#ff4d6d", "#ffd166", "#4cc9f0"];
+            for (let k = 0; k < 3; k++) {
+              const a = t * 2.1 + (k * Math.PI * 2) / 3;
+              const ex = Math.cos(a) * 0.66;
+              const ey = cy + Math.sin(a) * 0.48;
+              const ez = rad * 0.84;
+              this.addPart(g, this.geo.torusThin, gold, 0.24, 0.24, 0.24, ex, ey, ez - 0.02, false);
+              this.addPart(g, this.geo.sphere, bGlow(eyeCols[k], eyeCols[k], 1.7), 0.18, 0.18, 0.12, ex, ey, ez, false);
+              this.addPart(g, this.geo.box, eyeDark, 0.055, 0.2, 0.08, ex, ey, ez + 0.09, false);
+            }
           }
         } else {
-          // ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ — многоглазая сущность бездны с кольцами разлома
-          const abyss = this.getMat(col("#1a0b24"), { emissive: "#7209b7", emissiveInt: 0.65, rough: 0.35 });
-          const rift = this.getMat("#c77dff", { emissive: "#f72585", emissiveInt: 1.25 });
-          const hov = 0.25 + Math.sin(t * 2.8) * 0.16;
-          this.addPart(g, this.geo.sphere, abyss, rad * 1.05, rad * 0.92, rad * 1.15, 0, rad * 1.05 + hov, 0);
-          const r1 = this.addPart(g, this.geo.torus, rift, rad * 1.48, rad * 1.48, rad * 1.48, 0, rad * 1.05 + hov, 0, false);
-          r1.rotation.x = Math.PI / 2 + Math.sin(t * 1.5) * 0.35;
-          r1.rotation.y = t * 1.4;
-          for (let k = 0; k < 5; k++) {
-            const a = (k - 2) * 0.38;
-            this.addPart(g, this.geo.sphere, eyeGlow(k % 2 ? "#ff2a5f" : "#4cc9f0"), 0.17, 0.17, 0.12, Math.sin(a) * rad * 0.92, rad * 1.18 + Math.cos(a) * 0.18 + hov, Math.cos(a) * rad * 1.02, false);
-          }
-          for (let k = 0; k < 4; k++) {
-            const a = (k * Math.PI) / 2 + t * 1.1;
-            const tend = this.addPart(g, this.geo.cone, abyss, 0.26, rad * 1.3, 0.26, Math.cos(a) * rad * 0.85, rad * 0.45 + hov, Math.sin(a) * rad * 0.85);
-            tend.rotation.z = Math.cos(a) * 0.6;
+          const tier = e.floorTier || 0;
+          if (tier === 0) {
+            // ЭТАЖ I: МАТКА РЖАВЧИНЫ — бронированная королева-арахнид с латунными щитками, 5 кислотными железами и 6 трёхсегментными лапами
+            const rust = bMat("#8c381c", { metal: 0.38, rough: 0.62, emissive: e.phase2 ? "#70e000" : null, emissiveInt: 0.22 });
+            const plate = bMat("#4f1d0e", { metal: 0.56, rough: 0.44 });
+            const brass = bFix("#d49b42", { metal: 0.76, rough: 0.28 });
+            const legM = bMat("#2f1710", { metal: 0.42, rough: 0.58 });
+            const acid = bGlow("#80ed99", "#70e000", 1.25 * p2Boost);
+            const acidBright = bGlow("#ccff33", "#9ef01a", 1.65 * p2Boost);
+            const pulse = 1 + Math.sin(t * 4.2) * 0.06;
+
+            // Многослойная головогрудь с трёмя ступенчатыми хитиновыми щитками и латунными заклёпками
+            this.addPart(g, this.geo.sphere, rust, rad * 0.78, rad * 0.58, rad * 0.84, 0, rad * 0.64, 0.26);
+            this.addPart(g, this.geo.octa, plate, rad * 0.66, 0.28, rad * 0.74, 0, rad * 1.02, 0.22);
+            this.addPart(g, this.geo.box, brass, 0.14, 0.22, rad * 0.72, 0, rad * 1.14, 0.2, false);
+            // Кислотное брюшко-улей, стянутое 3 железными обручами с 5 светящимися железами
+            this.addPart(g, this.geo.sphere, acid, rad * 0.74 * pulse, rad * 0.64, rad * 0.86 * pulse, 0, rad * 0.82, -rad * 0.66);
+            for (const rz of [-0.36, -0.66, -0.96]) {
+              const rib = this.addPart(g, this.geo.torusThin, plate, rad * 0.72 * pulse, rad * 0.62, rad * 0.68, 0, rad * 0.82, rad * rz);
+              rib.rotation.y = 0;
+            }
+            for (const [px, py, pz, ps] of [
+              [-0.42, 1.08, -0.64, 0.16],
+              [0.42, 1.08, -0.64, 0.16],
+              [-0.28, 1.22, -0.96, 0.14],
+              [0.28, 1.22, -0.96, 0.14],
+              [0, 1.32, -0.78, 0.19],
+            ]) {
+              this.addPart(g, this.geo.sphere, acidBright, ps * pulse, ps * pulse, ps * pulse, px, rad * py, pz, false);
+            }
+            // Голова-шлем, 6 кластерных глаз, изогнутые хелицеры и передние косы-педипальпы
+            this.addPart(g, this.geo.sphere, plate, rad * 0.42, rad * 0.36, rad * 0.42, 0, rad * 0.72, rad * 0.86);
+            this.addPart(g, this.geo.sphere, acidBright, 0.13, 0.13, 0.1, 0, rad * 0.92, rad * 1.18, false);
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.sphere, acidBright, 0.16, 0.16, 0.11, s * 0.22, rad * 0.8, rad * 1.14, false);
+              this.addPart(g, this.geo.sphere, acidBright, 0.09, 0.09, 0.08, s * 0.36, rad * 0.72, rad * 1.04, false);
+              // Зазубренные жвалы с кислотными клыками
+              const jaw = this.addPart(g, this.geo.cone, plate, 0.22, 0.62, 0.22, s * 0.34, rad * 0.46, rad * 1.16);
+              jaw.rotation.x = Math.PI * 0.56;
+              jaw.rotation.z = s * 0.34;
+              this.addPart(g, this.geo.cone, acidBright, 0.1, 0.28, 0.1, s * 0.24, rad * 0.4, rad * 1.44, false).rotation.x = Math.PI * 0.65;
+              // 3 трёхсегментных паучьих лапы с латунными коленями на каждую сторону
+              for (let l = -1; l <= 1; l++) {
+                const lift = Math.sin(t * 8.5 + l * 1.7 + (s > 0 ? Math.PI : 0)) * 0.12;
+                const jx = s * rad * 0.68;
+                const jy = rad * 0.66;
+                const jz = l * 0.42 + 0.12;
+                this.addPart(g, this.geo.sphere, brass, 0.14, 0.14, 0.14, jx, jy, jz);
+                const fem = this.addPart(g, this.geo.cyl, legM, 0.1, rad * 0.72, 0.1, jx + s * 0.34, jy + 0.22 + lift, jz);
+                fem.rotation.z = -s * 0.95;
+                this.addPart(g, this.geo.sphere, brass, 0.13, 0.13, 0.13, jx + s * 0.66, jy + 0.42 + lift, jz + 0.04);
+                const tib = this.addPart(g, this.geo.cone, legM, 0.16, rad * 0.98, 0.16, jx + s * 0.86, jy - 0.1 + lift * 0.5, jz + 0.08);
+                tib.rotation.z = s * 0.2;
+                tib.rotation.x = Math.PI;
+              }
+            }
+          } else if (tier === 1) {
+            // ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК — осадный крот-танк с клёпаной бронёй, гусеницами на катках, башней-печью и 4-ступенчатым буром
+            const obs = bMat("#222630", { metal: 0.66, rough: 0.38 });
+            const gunmetal = bMat("#444c5c", { metal: 0.74, rough: 0.3 });
+            const brass = bFix("#d9a145", { metal: 0.78, rough: 0.26 });
+            const steel = bFix("#d8e0e8", { metal: 0.82, rough: 0.22 });
+            const lava = bGlow("#ff7b00", "#ff4d00", 1.5 * p2Boost);
+            const ember = bGlow("#ffe066", "#ff9f1c", 1.7 * p2Boost);
+
+            // Скошенный бронированный корпус, верхняя башня с маячком и задний реактор магмы
+            this.addPart(g, this.geo.box, obs, rad * 1.24, rad * 0.86, rad * 1.38, 0, rad * 0.74, -0.06);
+            this.addPart(g, this.geo.box, gunmetal, rad * 1.08, 0.22, rad * 1.18, 0, rad * 1.2, -0.1);
+            this.addPart(g, this.geo.cyl, obs, rad * 0.56, 0.34, rad * 0.56, 0, rad * 1.44, -0.18);
+            const hatchRim = this.addPart(g, this.geo.torusThin, brass, rad * 0.56, rad * 0.56, rad * 0.56, 0, rad * 1.6, -0.18, false);
+            hatchRim.rotation.x = Math.PI / 2;
+            const beacon = this.addPart(g, this.geo.octa, ember, 0.22, 0.26, 0.22, 0, rad * 1.76, -0.18, false);
+            beacon.rotation.y = t * 4.5;
+            // Заднее сопло-реактор и 3 светящихся ребра охлаждения
+            this.addPart(g, this.geo.cyl, lava, rad * 0.44, 0.22, rad * 0.44, 0, rad * 0.78, -rad * 0.76, false).rotation.x = Math.PI / 2;
+            for (let k = -1; k <= 1; k++) {
+              this.addPart(g, this.geo.box, lava, rad * 1.3, 0.08, 0.12, 0, rad * 0.84, k * 0.38 - 0.06, false);
+              this.addPart(g, this.geo.box, brass, rad * 1.32, 0.05, 0.06, 0, rad * 0.96, k * 0.38 - 0.06, false);
+            }
+            // Две бронированные гусеницы с 3 катками, щитками и парными выхлопными трубами
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.box, gunmetal, 0.38, 0.52, rad * 1.64, s * rad * 0.84, 0.32, -0.06);
+              this.addPart(g, this.geo.box, obs, 0.44, 0.14, rad * 1.72, s * rad * 0.84, 0.6, -0.06);
+              for (const wz of [-0.56, 0, 0.56]) {
+                const wh = this.addPart(g, this.geo.cyl, brass, 0.19, 0.42, 0.19, s * rad * 0.84, 0.24, wz - 0.06);
+                wh.rotation.z = Math.PI / 2;
+              }
+              // Наклонные выхлопные трубы печи с тлеющим верхом
+              const pipe = this.addPart(g, this.geo.cyl, gunmetal, 0.13, 0.68, 0.13, s * rad * 0.58, rad * 1.38, -0.58);
+              pipe.rotation.x = -0.26;
+              this.addPart(g, this.geo.sphere, lava, 0.12, 0.12, 0.12, s * rad * 0.58, rad * 1.72, -0.66, false);
+              // Бронированный визор-фара
+              this.addPart(g, this.geo.box, obs, 0.28, 0.16, 0.12, s * 0.34, rad * 1.12, rad * 0.62);
+              this.addPart(g, this.geo.box, ember, 0.22, 0.09, 0.08, s * 0.34, rad * 1.12, rad * 0.67, false);
+            }
+            // 4-ступенчатый вращающийся бур-таран с латунной муфтой и спиральными рёбрами
+            const drillG = this.allocGroup();
+            drillG.position.set(0, rad * 0.66, rad * 0.64);
+            drillG.rotation.z = t * (10 + (e.phase2 ? 6 : 0));
+            const collarD = this.addPart(drillG, this.geo.cyl, brass, rad * 0.56, 0.24, rad * 0.56, 0, 0, 0.1);
+            collarD.rotation.x = Math.PI / 2;
+            const coneD = this.addPart(drillG, this.geo.cone, steel, rad * 1.02, rad * 1.32, rad * 1.02, 0, 0, 0.82);
+            coneD.rotation.x = Math.PI / 2;
+            for (let f = 0; f < 4; f++) {
+              const flR = rad * (0.48 - f * 0.095);
+              this.addPart(drillG, this.geo.torusThin, f % 2 === 0 ? lava : gunmetal, flR, flR, rad * 0.25, 0, 0, 0.3 + f * 0.24, false);
+            }
+            g.add(drillG);
+          } else if (tier === 2) {
+            // ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА — призрачный соборный звонарь в рваном саване с костяной маской, колоколом и косой
+            const shroud = bMat("#1f3329", { rough: 0.92, opacity: 0.95 });
+            const drape = bMat("#2f4a3c", { rough: 0.9, opacity: 0.86 });
+            const bronze = bFix("#b58656", { metal: 0.72, rough: 0.34 });
+            const gold = bFix("#e6b84c", { metal: 0.78, rough: 0.26 });
+            const bone = bFix("#e6dfd0", { rough: 0.78 });
+            const ghost = bGlow("#72efdd", "#34d399", 1.55 * p2Boost);
+            const hov = 1.2 + Math.sin(t * 2.5) * 0.14;
+
+            // Многослойный саван с 4 развевающимися лентами и золотой столой
+            this.addPart(g, this.geo.cone, shroud, rad * 1.14, rad * 1.66, rad * 1.08, 0, rad * 0.92 + hov, 0);
+            this.addPart(g, this.geo.box, gold, 0.24, rad * 1.28, 0.08, 0, rad * 0.98 + hov, rad * 0.42, false);
+            for (let k = 0; k < 4; k++) {
+              const da = (k * Math.PI) / 2 + 0.78;
+              const dr = this.addPart(g, this.geo.box, drape, 0.26, rad * 0.95, 0.08, Math.cos(da) * rad * 0.52, rad * 0.36 + hov, Math.sin(da) * rad * 0.52);
+              dr.rotation.y = -da;
+              dr.rotation.x = Math.sin(t * 3.1 + k) * 0.16;
+            }
+            // Золотой ворот-горжет, бронзовые соборные наплечники с шипами
+            const yoke = this.addPart(g, this.geo.torus, gold, rad * 0.6, rad * 0.6, rad * 0.6, 0, rad * 1.62 + hov, 0, false);
+            yoke.rotation.x = Math.PI / 2;
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.sphere, bronze, 0.34, 0.28, 0.34, s * rad * 0.68, rad * 1.58 + hov, 0);
+              const sp = this.addPart(g, this.geo.cone, gold, 0.18, 0.44, 0.18, s * rad * 0.84, rad * 1.76 + hov, 0, false);
+              sp.rotation.z = -s * 0.58;
+              this.addPart(g, this.geo.cyl, shroud, 0.14, 0.52, 0.14, s * rad * 0.78, rad * 1.28 + hov, 0.12);
+            }
+            // Глубокий остроконечный капюшон, бледная погребальная маска и слёзы душ
+            this.addPart(g, this.geo.sphere, this.getMat("#0b120e", { rough: 0.4 }), rad * 0.42, rad * 0.46, rad * 0.42, 0, rad * 1.92 + hov, 0.04);
+            const hood = this.addPart(g, this.geo.cone, shroud, rad * 0.92, rad * 0.84, rad * 0.92, 0, rad * 2.16 + hov, -0.1);
+            hood.rotation.x = -0.26;
+            this.addPart(g, this.geo.octa, bone, rad * 0.32, rad * 0.38, 0.12, 0, rad * 1.92 + hov, rad * 0.4, false);
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.octa, ghost, 0.12, 0.08, 0.07, s * 0.15, rad * 1.98 + hov, rad * 0.48, false);
+              this.addPart(g, this.geo.box, ghost, 0.045, 0.24, 0.045, s * 0.15, rad * 1.76 + hov, rad * 0.46, false);
+            }
+            // Расколотый готический нимб с 3 блуждающими огоньками душ
+            const halo = this.addPart(g, this.geo.torusThin, bronze, rad * 0.88, rad * 0.88, rad * 0.88, 0, rad * 2.02 + hov, -0.38, false);
+            halo.rotation.z = t * 0.8;
+            for (let k = 0; k < 3; k++) {
+              const wa = t * 1.9 + (k * Math.PI * 2) / 3;
+              this.addPart(g, this.geo.sphere, ghost, 0.13, 0.16, 0.13, Math.cos(wa) * rad * 0.95, rad * 2.02 + hov + Math.sin(wa) * rad * 0.95, -0.38, false);
+            }
+            // Левая рука: детализированный соборный бронзовый колокол с короной, ободами и светящимся языком
+            const bellG = this.allocGroup();
+            bellG.position.set(-rad * 0.94, rad * 1.2 + hov, 0.24);
+            bellG.rotation.z = Math.sin(t * 4.2) * 0.26;
+            this.addPart(bellG, this.geo.torusThin, gold, 0.16, 0.16, 0.16, 0, 0.08, 0, false);
+            this.addPart(bellG, this.geo.cyl, bronze, 0.22, 0.16, 0.22, 0, -0.06, 0);
+            this.addPart(bellG, this.geo.cone, bronze, 0.72, 0.66, 0.72, 0, -0.34, 0);
+            const bBand = this.addPart(bellG, this.geo.torusThin, gold, 0.36, 0.36, 0.36, 0, -0.64, 0, false);
+            bBand.rotation.x = Math.PI / 2;
+            this.addPart(bellG, this.geo.sphere, ghost, 0.15, 0.15, 0.15, 0, -0.72, 0, false);
+            g.add(bellG);
+            // Правая рука: призрачная коса-реликвия с фонарём на навершии и двуслойным лезвием
+            const scyG = this.allocGroup();
+            scyG.position.set(rad * 0.92, rad * 1.12 + hov, 0.22);
+            scyG.rotation.x = 0.24 + Math.sin(t * 2.5) * 0.1;
+            this.addPart(scyG, this.geo.cyl, bFix("#3b281e", { rough: 0.85 }), 0.075, rad * 2.15, 0.075, 0, 0, 0);
+            this.addPart(scyG, this.geo.octa, ghost, 0.14, 0.2, 0.14, 0, -rad * 1.08, 0, false);
+            this.addPart(scyG, this.geo.cyl, gold, 0.14, 0.22, 0.14, 0, rad * 0.98, 0);
+            const bl1 = this.addPart(scyG, this.geo.octa, bronze, 0.98, 0.22, 0.09, -0.44, rad * 0.96, 0.05);
+            bl1.rotation.z = 0.24;
+            const bl2 = this.addPart(scyG, this.geo.octa, ghost, 1.12, 0.16, 0.06, -0.54, rad * 0.9, 0.09, false);
+            bl2.rotation.z = 0.28;
+            g.add(scyG);
+          } else if (tier === 3) {
+            // ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ — латунный владыка времени с 12-часовым циферблатом, шестернёй в груди, моноклем и клинками-маятниками
+            const coat = bMat("#1d1736", { rough: 0.88 });
+            const vest = bMat("#2e2454", { rough: 0.82 });
+            const brass = bFix("#f0be4a", { metal: 0.8, rough: 0.24 });
+            const darkBrass = bFix("#8c6420", { metal: 0.72, rough: 0.36 });
+            const cyan = bGlow("#72efdd", "#4cc9f0", 1.55 * p2Boost);
+            const whiteC = bGlow("#e0fbfc", "#ffffff", 1.7);
+
+            // Сюртук часовщика с золотым подолом, латунным корсетом и открытым часовым сердцем
+            this.addPart(g, this.geo.cone, coat, rad * 1.12, rad * 1.24, rad * 1.04, 0, rad * 0.64, 0);
+            const hem = this.addPart(g, this.geo.torusThin, brass, rad * 0.56, rad * 0.56, rad * 0.56, 0, 0.14, 0, false);
+            hem.rotation.x = Math.PI / 2;
+            this.addPart(g, this.geo.cyl, vest, rad * 0.54, rad * 0.86, rad * 0.48, 0, rad * 1.12, 0);
+            this.addPart(g, this.geo.cyl, darkBrass, rad * 0.58, 0.14, rad * 0.52, 0, rad * 0.86, 0);
+            // Светящееся часовое сердце-шестерня в груди
+            const heartG = this.addPart(g, this.geo.torus, brass, 0.28, 0.28, 0.28, 0, rad * 1.2, rad * 0.48, false);
+            heartG.rotation.z = -t * 3.2;
+            this.addPart(g, this.geo.octa, cyan, 0.16, 0.2, 0.12, 0, rad * 1.2, rad * 0.5, false);
+            // Воротник, латунные наплечники с ключами завода и голова в часовой маске с моноклем и короной-шестернёй
+            const colC = this.addPart(g, this.geo.torus, brass, rad * 0.52, rad * 0.52, rad * 0.52, 0, rad * 1.56, 0, false);
+            colC.rotation.x = Math.PI / 2;
+            this.addPart(g, this.geo.sphere, coat, rad * 0.4, rad * 0.44, rad * 0.4, 0, rad * 1.9, 0);
+            this.addPart(g, this.geo.octa, brass, rad * 0.34, rad * 0.36, 0.14, 0, rad * 1.9, rad * 0.36, false);
+            this.addPart(g, this.geo.cyl, coat, rad * 0.42, 0.38, rad * 0.42, 0, rad * 2.34, 0);
+            const hatRim = this.addPart(g, this.geo.torusThin, brass, rad * 0.52, rad * 0.52, rad * 0.52, 0, rad * 2.18, 0, false);
+            hatRim.rotation.x = Math.PI / 2;
+            this.addPart(g, this.geo.octa, cyan, 0.13, 0.09, 0.08, -0.15, rad * 1.92, rad * 0.44, false);
+            this.addPart(g, this.geo.torusThin, brass, 0.16, 0.16, 0.16, 0.16, rad * 1.92, rad * 0.46, false);
+            this.addPart(g, this.geo.sphere, whiteC, 0.1, 0.1, 0.06, 0.16, rad * 1.92, rad * 0.46, false);
+            // Гигантский астрономический циферблат за спиной с 12 делениями, 2 кольцами и стрелками
+            const dial = this.addPart(g, this.geo.torus, brass, rad * 1.44, rad * 1.44, rad * 1.44, 0, rad * 1.42, -0.5, false);
+            dial.rotation.z = t * 0.45;
+            const dialIn = this.addPart(g, this.geo.torusThin, darkBrass, rad * 1.12, rad * 1.12, rad * 1.12, 0, rad * 1.42, -0.48, false);
+            dialIn.rotation.z = -t * 0.85;
+            for (let k = 0; k < 12; k++) {
+              const a = t * 0.45 + (k * Math.PI * 2) / 12;
+              const isCard = k % 3 === 0;
+              const tk = this.addPart(g, this.geo.box, isCard ? cyan : darkBrass, isCard ? 0.11 : 0.07, isCard ? 0.28 : 0.16, 0.08, Math.cos(a) * rad * 1.26, rad * 1.42 + Math.sin(a) * rad * 1.26, -0.48, false);
+              tk.rotation.z = a + Math.PI / 2;
+            }
+            const hand1 = this.addPart(g, this.geo.box, cyan, 0.1, rad * 1.22, 0.08, 0, rad * 1.42, -0.44, false);
+            hand1.rotation.z = t * 1.9;
+            const hand2 = this.addPart(g, this.geo.box, brass, 0.14, rad * 0.82, 0.08, 0, rad * 1.42, -0.4, false);
+            hand2.rotation.z = -t * 0.5;
+            // Две руки с наплечниками и качающимися маятниками-клинками
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.sphere, brass, 0.3, 0.24, 0.3, s * rad * 0.68, rad * 1.46, 0);
+              const sw = Math.sin(t * 4.5 + s) * 0.24;
+              const armG = this.allocGroup();
+              armG.position.set(s * rad * 0.84, rad * 1.36, 0.16);
+              armG.rotation.z = sw;
+              this.addPart(armG, this.geo.cyl, brass, 0.075, rad * 1.18, 0.075, 0, -rad * 0.56, 0);
+              this.addPart(armG, this.geo.torusThin, brass, 0.26, 0.26, 0.26, 0, -rad * 1.18, 0, false);
+              this.addPart(armG, this.geo.octa, cyan, 0.2, 0.24, 0.12, 0, -rad * 1.18, 0, false);
+              g.add(armG);
+            }
+          } else if (tier === 4) {
+            // ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА — ледяная императрица-арахнид с кристальным шпилем-брюшком, тиарой, снежинкой и 6 трёхсегментными лапами
+            const ice = bMat("#3aaed8", { metal: 0.6, rough: 0.2, emissive: "#0096c7", emissiveInt: 0.42 });
+            const deepIce = bMat("#184263", { metal: 0.58, rough: 0.28 });
+            const silver = bFix("#d6edf7", { metal: 0.78, rough: 0.22 });
+            const crystal = bGlow("#caf0f8", "#72efdd", 1.15 * p2Boost);
+            const starW = bGlow("#ffffff", "#caf0f8", 1.75 * p2Boost);
+
+            // Гранёная головогрудь с серебряной окантовкой и утопленным ледяным сердцем
+            this.addPart(g, this.geo.octa, ice, rad * 0.82, rad * 0.64, rad * 0.88, 0, rad * 0.78, 0.22);
+            this.addPart(g, this.geo.octa, deepIce, rad * 0.64, 0.28, rad * 0.68, 0, rad * 1.14, 0.18);
+            this.addPart(g, this.geo.octa, starW, 0.22, 0.28, 0.16, 0, rad * 0.86, rad * 0.84, false);
+            // Высокий кристальный кластер-брюшко из главного шпиля и 4 боковых граней
+            this.addPart(g, this.geo.octa, crystal, rad * 0.64, rad * 0.92, rad * 0.74, 0, rad * 1.14, -rad * 0.62);
+            this.addPart(g, this.geo.octa, starW, rad * 0.3, rad * 0.48, rad * 0.3, 0, rad * 1.14, -rad * 0.62, false);
+            for (let k = 0; k < 4; k++) {
+              const ca = (k * Math.PI) / 2 + 0.78;
+              const sh = this.addPart(g, this.geo.cone, ice, 0.28, rad * 0.92, 0.28, Math.cos(ca) * 0.46, rad * 1.28, -rad * 0.62 + Math.sin(ca) * 0.46);
+              sh.rotation.z = -Math.cos(ca) * 0.42;
+              sh.rotation.x = Math.sin(ca) * 0.42;
+            }
+            // 7-зубцовая корона-тиара и вращающаяся снежинка-нимб позади
+            for (let k = 0; k < 7; k++) {
+              const a = (k * Math.PI * 2) / 7;
+              const sp = this.addPart(g, this.geo.cone, k % 2 === 0 ? crystal : silver, 0.15, 0.52 + (k % 2 === 0 ? 0.14 : 0), 0.15, Math.cos(a) * 0.38, rad * 1.54, Math.sin(a) * 0.38 + 0.18);
+              sp.rotation.z = -Math.cos(a) * 0.24;
+              sp.rotation.x = Math.sin(a) * 0.24;
+            }
+            const snowHalo = this.addPart(g, this.geo.torusThin, crystal, rad * 0.92, rad * 0.92, rad * 0.92, 0, rad * 1.62, -0.32, false);
+            snowHalo.rotation.z = t * 1.2;
+            // 6 звёздных глаз, ледяные хелицеры и 6 трёхсегментных лап с серебряными суставами
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.octa, starW, 0.15, 0.11, 0.09, s * 0.22, rad * 0.94, rad * 0.92, false);
+              this.addPart(g, this.geo.octa, crystal, 0.09, 0.08, 0.07, s * 0.38, rad * 0.86, rad * 0.82, false);
+              const fang = this.addPart(g, this.geo.cone, silver, 0.14, 0.46, 0.14, s * 0.24, rad * 0.56, rad * 1.06);
+              fang.rotation.x = Math.PI * 0.62;
+              fang.rotation.z = s * 0.26;
+              for (let l = -1; l <= 1; l++) {
+                const lift = Math.sin(t * 7.2 + l * 1.6 + (s > 0 ? Math.PI : 0)) * 0.12;
+                const jx = s * rad * 0.68;
+                const jy = rad * 0.74;
+                const jz = l * 0.42 + 0.08;
+                this.addPart(g, this.geo.octa, silver, 0.15, 0.15, 0.15, jx, jy, jz);
+                const up = this.addPart(g, this.geo.cyl, deepIce, 0.09, rad * 0.76, 0.09, jx + s * 0.34, jy + 0.22 + lift, jz);
+                up.rotation.z = -s * 0.94;
+                this.addPart(g, this.geo.octa, crystal, 0.15, 0.15, 0.15, jx + s * 0.66, jy + 0.44 + lift, jz + 0.04, false);
+                const lo = this.addPart(g, this.geo.cone, crystal, 0.17, rad * 1.04, 0.17, jx + s * 0.86, jy - 0.12 + lift * 0.5, jz + 0.08);
+                lo.rotation.z = s * 0.18;
+                lo.rotation.x = Math.PI;
+              }
+            }
+          } else if (tier === 5) {
+            // ЭТАЖ VI: КУЗНЕЦ ШЛАКА — великан-горн в клёпаных латах с дымящимися трубами-наплечниками, решёткой-топкой, щитом и молотом-наковальней
+            const iron = bMat("#362220", { metal: 0.7, rough: 0.42 });
+            const steel = bFix("#78818c", { metal: 0.8, rough: 0.28 });
+            const darkMetal = bMat("#1d1619", { metal: 0.62, rough: 0.48 });
+            const magma = bGlow("#ff6b00", "#ff4500", 1.6 * p2Boost);
+            const hotCore = bGlow("#ffe066", "#ff9f1c", 1.8 * p2Boost);
+            const walk = Math.hypot(e.vx || 0, e.vy || 0) > 15 ? Math.sin(t * 6.2) * 0.18 : 0;
+
+            // Сабатоны, поножи, кольчужный фартук и пояс кузнеца
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.box, iron, 0.44, 0.66, 0.48, s * rad * 0.44, 0.34, s * walk);
+              this.addPart(g, this.geo.box, steel, 0.48, 0.16, 0.58, s * rad * 0.44, 0.1, 0.06 + s * walk);
+              this.addPart(g, this.geo.box, steel, 0.28, 0.22, 0.12, s * rad * 0.44, 0.5, 0.26 + s * walk, false);
+            }
+            this.addPart(g, this.geo.box, darkMetal, rad * 0.92, 0.54, 0.12, 0, rad * 0.46, rad * 0.52);
+            this.addPart(g, this.geo.box, steel, rad * 1.44, 0.16, rad * 1.12, 0, rad * 0.66, 0);
+            // Массивная печь-грудь с утопленной раскалённой топкой и кованой решёткой
+            this.addPart(g, this.geo.box, iron, rad * 1.38, rad * 1.18, rad * 1.04, 0, rad * 1.24, 0);
+            this.addPart(g, this.geo.box, magma, rad * 0.86, rad * 0.68, 0.14, 0, rad * 1.22, rad * 0.5, false);
+            this.addPart(g, this.geo.box, hotCore, rad * 0.56, rad * 0.36, 0.12, 0, rad * 1.22, rad * 0.54, false);
+            for (const bx of [-0.3, -0.1, 0.1, 0.3]) {
+              this.addPart(g, this.geo.box, steel, 0.08, rad * 0.72, 0.12, bx, rad * 1.22, rad * 0.58, false);
+            }
+            for (const by of [-0.18, 0.18]) {
+              this.addPart(g, this.geo.box, steel, rad * 0.92, 0.09, 0.12, 0, rad * 1.22 + by, rad * 0.6, false);
+            }
+            // Наплечники-дымоходы с рогами и пылающими трубами
+            for (const s of [-1, 1]) {
+              this.addPart(g, this.geo.sphere, iron, 0.44, 0.36, 0.44, s * rad * 0.88, rad * 1.66, 0);
+              const pipe = this.addPart(g, this.geo.cyl, darkMetal, 0.16, 0.62, 0.16, s * rad * 0.96, rad * 2.02, -0.22);
+              pipe.rotation.z = -s * 0.24;
+              this.addPart(g, this.geo.sphere, magma, 0.16, 0.16, 0.16, s * rad * 1.02, rad * 2.34, -0.22, false);
+              const horn = this.addPart(g, this.geo.cone, steel, 0.16, 0.46, 0.16, s * rad * 0.46, rad * 2.32, 0.04);
+              horn.rotation.z = -s * 0.46;
+            }
+            // Клёпаный литейный шлем с прорезью, рогами и раскалённой бородой-решёткой
+            this.addPart(g, this.geo.cyl, iron, rad * 0.46, 0.58, rad * 0.46, 0, rad * 2.06, 0);
+            this.addPart(g, this.geo.box, steel, rad * 0.66, 0.12, 0.16, 0, rad * 2.22, rad * 0.38, false);
+            this.addPart(g, this.geo.box, hotCore, 0.52, 0.1, 0.1, 0, rad * 2.08, rad * 0.44, false);
+            this.addPart(g, this.geo.box, magma, 0.38, 0.2, 0.12, 0, rad * 1.86, rad * 0.44, false);
+            // Левая рука: кузнечный щит-заслонка горна
+            this.addPart(g, this.geo.cyl, darkMetal, 0.18, 0.68, 0.18, -rad * 0.96, rad * 1.24, 0.12);
+            this.addPart(g, this.geo.box, iron, 0.18, 0.96, 0.72, -rad * 1.08, rad * 1.12, 0.26);
+            this.addPart(g, this.geo.box, steel, 0.22, 0.14, 0.76, -rad * 1.09, rad * 1.12, 0.26, false);
+            this.addPart(g, this.geo.octa, magma, 0.14, 0.28, 0.28, -rad * 1.16, rad * 1.12, 0.26, false);
+            // Правая рука: гигантский молот-наковальня в отдельной анимируемой группе
+            const hammer = this.allocGroup();
+            hammer.position.set(rad * 1.0, rad * 1.32, 0.18);
+            hammer.rotation.x = e.slamWindup > 0 ? -1.32 : 0.22 + Math.sin(t * 2.5) * 0.14;
+            this.addPart(hammer, this.geo.cyl, bFix("#5c3b23", { rough: 0.88 }), 0.13, rad * 2.05, 0.13, 0, 0.2, 0.18);
+            this.addPart(hammer, this.geo.octa, steel, 0.22, 0.22, 0.22, 0, -rad * 0.84, 0.18);
+            this.addPart(hammer, this.geo.box, steel, 0.96, 0.56, 0.6, 0, rad * 1.16, 0.18);
+            this.addPart(hammer, this.geo.box, magma, 1.02, 0.22, 0.64, 0, rad * 1.16, 0.18, false);
+            this.addPart(hammer, this.geo.box, hotCore, 1.05, 0.08, 0.44, 0, rad * 1.16, 0.18, false);
+            g.add(hammer);
+          } else if (tier === 6) {
+            // ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ — парящий судья с митрой, чёрным солнцем, 3-ярусными крыльями серафима и 4 мечами
+            const robe = bMat("#221038", { rough: 0.88 });
+            const mantle = bMat("#3b1c63", { rough: 0.82 });
+            const voidM = bFix("#08040e", { rough: 0.24, smooth: true });
+            const gold = bFix("#f5c451", { metal: 0.8, rough: 0.24 });
+            const wingM = bMat("#4c2885", { emissive: "#7b2cbf", emissiveInt: 0.45 });
+            const goldGlow = bGlow("#ffd166", "#ff9f1c", 1.55 * p2Boost);
+            const hov = 1.24 + Math.sin(t * 2.4) * 0.14;
+
+            // Многослойные соборные облачения с золотой столой, поясом и оплечьем
+            this.addPart(g, this.geo.cone, robe, rad * 1.12, rad * 1.74, rad * 1.08, 0, rad * 0.9 + hov, 0);
+            this.addPart(g, this.geo.cone, mantle, rad * 1.18, rad * 0.62, rad * 1.14, 0, rad * 1.48 + hov, 0);
+            this.addPart(g, this.geo.box, gold, 0.24, rad * 1.44, 0.09, 0, rad * 0.92 + hov, rad * 0.44, false);
+            const sash = this.addPart(g, this.geo.torusThin, gold, rad * 0.56, rad * 0.56, rad * 0.56, 0, rad * 1.16 + hov, 0, false);
+            sash.rotation.x = Math.PI / 2;
+            // Чёрное солнце-голова, золотая маска инквизитора и соборная митра
+            this.addPart(g, this.geo.sphere, voidM, rad * 0.46, rad * 0.48, rad * 0.46, 0, rad * 2.0 + hov, 0);
+            this.addPart(g, this.geo.octa, gold, rad * 0.34, rad * 0.42, 0.12, 0, rad * 2.0 + hov, rad * 0.44, false);
+            this.addPart(g, this.geo.box, goldGlow, 0.36, 0.08, 0.08, 0, rad * 2.04 + hov, rad * 0.51, false);
+            this.addPart(g, this.geo.cone, mantle, rad * 0.58, rad * 0.64, rad * 0.44, 0, rad * 2.54 + hov, 0);
+            this.addPart(g, this.geo.box, gold, 0.1, 0.58, 0.08, 0, rad * 2.54 + hov, rad * 0.22, false);
+            // Нимб Затмения с 12 чередующимися лучами
+            const eclipse = this.addPart(g, this.geo.torus, goldGlow, rad * 0.94, rad * 0.94, rad * 0.94, 0, rad * 2.02 + hov, -0.34, false);
+            eclipse.rotation.z = t * 1.3;
+            for (let k = 0; k < 12; k++) {
+              const a = t * 1.3 + (k * Math.PI * 2) / 12;
+              const rL = k % 2 === 0 ? 0.44 : 0.24;
+              const ray = this.addPart(g, this.geo.cone, goldGlow, 0.09, rL, 0.09, Math.cos(a) * rad * 1.02, rad * 2.02 + hov + Math.sin(a) * rad * 1.02, -0.34, false);
+              ray.rotation.z = a - Math.PI / 2;
+            }
+            // 3-ярусные крылья серафима с золотыми осями
+            for (const s of [-1, 1]) {
+              const fl = Math.sin(t * 3.4) * 0.16;
+              this.addPart(g, this.geo.sphere, gold, 0.28, 0.24, 0.28, s * rad * 0.64, rad * 1.56 + hov, 0);
+              for (let f = 0; f < 3; f++) {
+                const wLen = rad * (1.58 - f * 0.26);
+                const wY = rad * (1.56 - f * 0.28) + hov;
+                const w = this.addPart(g, this.geo.box, f === 1 ? gold : wingM, wLen, 0.08, 0.34 - f * 0.04, s * (rad * 0.64 + wLen * 0.46), wY, -0.34 - f * 0.04);
+                w.rotation.z = s * (0.48 - f * 0.24 + fl * (1 - f * 0.18));
+              }
+            }
+            // 4 парящих освящённых меча с полными рукоятями, навершиями и гардами
+            for (let k = 0; k < 4; k++) {
+              const a = t * 1.85 + (k * Math.PI) / 2;
+              const sw = this.allocGroup();
+              sw.position.set(Math.cos(a) * (rad + 0.64), rad * 1.32 + hov + Math.sin(t * 3 + k) * 0.14, Math.sin(a) * (rad + 0.64));
+              sw.rotation.y = -a;
+              this.addPart(sw, this.geo.cyl, robe, 0.055, 0.32, 0.055, 0, -0.44, 0, false);
+              this.addPart(sw, this.geo.octa, gold, 0.11, 0.11, 0.11, 0, -0.62, 0, false);
+              this.addPart(sw, this.geo.box, gold, 0.42, 0.09, 0.1, 0, -0.26, 0, false);
+              this.addPart(sw, this.geo.box, goldGlow, 0.13, 0.96, 0.06, 0, 0.24, 0, false);
+              this.addPart(sw, this.geo.cone, bGlow("#fff3b0"), 0.16, 0.28, 0.07, 0, 0.84, 0, false);
+              g.add(sw);
+            }
+          } else {
+            // ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ — древняя сущность бездны с рогатым панцирем, веками, пастью, 2 кольцами и 6 сочленёнными щупальцами
+            const abyss = bMat("#170a24", { metal: 0.46, rough: 0.34, emissive: "#5a189a", emissiveInt: 0.42 });
+            const carapace = bMat("#2d1247", { metal: 0.58, rough: 0.28 });
+            const gold = bFix("#c9a24b", { metal: 0.74, rough: 0.28 });
+            const rift = bGlow("#c77dff", "#f72585", 1.45 * p2Boost);
+            const crimsonE = bGlow("#ff2a5f", "#ff4d6d", 1.65 * p2Boost);
+            const cyanE = bGlow("#4cc9f0", "#72efdd", 1.55 * p2Boost);
+            const hov = 1.4 + Math.sin(t * 2.7) * 0.14;
+            const cy = rad * 1.08 + hov;
+
+            // Основной купол тела, сегментированный верхний панцирь и 6 рогов короны
+            this.addPart(g, this.geo.sphere, abyss, rad * 0.98, rad * 0.88, rad * 1.08, 0, cy, 0);
+            this.addPart(g, this.geo.sphere, carapace, rad * 0.88, rad * 0.58, rad * 0.94, 0, cy + rad * 0.44, -0.08);
+            for (let k = 0; k < 6; k++) {
+              const ha = ((k - 2.5) / 2.5) * 1.25;
+              const horn = this.addPart(g, this.geo.cone, carapace, 0.18, 0.68, 0.18, Math.sin(ha) * rad * 0.74, cy + rad * 0.96, Math.cos(ha) * rad * 0.32 - 0.18);
+              horn.rotation.z = -ha * 0.45;
+              horn.rotation.x = -0.22;
+            }
+            // Центральное гигантское око с золотой оправой, веками и вертикальным зрачком + 4 боковых ока
+            this.addPart(g, this.geo.torusThin, gold, 0.36, 0.36, 0.36, 0, cy + 0.14, rad * 1.02, false);
+            this.addPart(g, this.geo.sphere, crimsonE, 0.3, 0.3, 0.16, 0, cy + 0.14, rad * 1.02, false);
+            this.addPart(g, this.geo.box, eyeDark, 0.085, 0.36, 0.1, 0, cy + 0.14, rad * 1.14, false);
+            for (const [ox, oy, colE] of [[-0.6, 0.28, cyanE], [0.6, 0.28, cyanE], [-0.46, -0.16, crimsonE], [0.46, -0.16, crimsonE]]) {
+              this.addPart(g, this.geo.torusThin, gold, 0.19, 0.19, 0.19, ox, cy + oy, rad * 0.88, false);
+              this.addPart(g, this.geo.sphere, colE, 0.14, 0.14, 0.11, ox, cy + oy, rad * 0.9, false);
+            }
+            // Нижняя челюсть-пасть с 6 пустотными клыками
+            for (let k = 0; k < 6; k++) {
+              const fa = ((k - 2.5) / 2.5) * 0.75;
+              const fang = this.addPart(g, this.geo.cone, bFix("#e8d6ff", { rough: 0.5 }), 0.1, 0.32, 0.1, Math.sin(fa) * 0.48, cy - rad * 0.56, Math.cos(fa) * 0.56 + 0.22);
+              fang.rotation.x = Math.PI + 0.25;
+            }
+            // Двойные кольца разлома с 6 орбитальными кристаллами пустоты
+            const r1 = this.addPart(g, this.geo.torusThin, rift, rad * 1.5, rad * 1.5, rad * 1.5, 0, cy, 0, false);
+            r1.rotation.set(Math.PI / 2 + Math.sin(t * 1.5) * 0.32, t * 1.35, 0);
+            const r2 = this.addPart(g, this.geo.torusThin, cyanE, rad * 1.24, rad * 1.24, rad * 1.24, 0, cy, 0, false);
+            r2.rotation.set(Math.PI / 2 - Math.cos(t * 1.3) * 0.36, -t * 1.05, 0.4);
+            for (let k = 0; k < 6; k++) {
+              const ca = t * 1.6 + (k * Math.PI * 2) / 6;
+              this.addPart(g, this.geo.octa, k % 2 ? rift : cyanE, 0.14, 0.24, 0.14, Math.cos(ca) * rad * 1.5, cy + Math.sin(ca * 2) * 0.28, Math.sin(ca) * rad * 1.5, false);
+            }
+            // 6 двусегментных извивающихся щупалец бездны со светящимися кончиками
+            for (let k = 0; k < 6; k++) {
+              const a = (k * Math.PI * 2) / 6 + t * 0.95;
+              const sway = Math.sin(t * 3.6 + k * 1.2) * 0.24;
+              const tx = Math.cos(a) * rad * 0.72;
+              const tz = Math.sin(a) * rad * 0.72;
+              const seg1 = this.addPart(g, this.geo.cyl, abyss, 0.14, rad * 0.72, 0.14, tx, cy - rad * 0.64, tz);
+              seg1.rotation.z = Math.cos(a) * (0.35 + sway);
+              seg1.rotation.x = Math.sin(a) * (0.35 + sway);
+              const seg2 = this.addPart(g, this.geo.cone, carapace, 0.2, rad * 0.78, 0.2, tx * 1.22, cy - rad * 1.22, tz * 1.22);
+              seg2.rotation.x = Math.PI + Math.sin(a) * 0.28;
+              seg2.rotation.z = Math.cos(a) * (0.25 - sway);
+              this.addPart(g, this.geo.octa, k % 2 ? rift : cyanE, 0.12, 0.18, 0.12, tx * 1.3, cy - rad * 1.56, tz * 1.3, false);
+            }
           }
         }
       } else if (e.kind === "fly") {
-        // Муха: сегментированное брюшко, 4 крыла, усики и фасеточные глаза
+        // Муха: сегментированное брюшко, 4 крыла, усики и фасеточные глаза (летит выше блоков)
         const flap = Math.sin(t * 26) * 0.5;
+        const fy = 1.72 + Math.sin(t * 6.5 + (e.animOffset || 0)) * 0.1;
         const bodyMat = this.getMat(col("#1e2030"), { rough: 0.72 });
         const thoraxMat = this.getMat(col("#32354d"), { rough: 0.78 });
         const wingMat = this.getMat("#dceeff", { opacity: 0.62, rough: 0.25 });
-        this.addPart(g, this.geo.sphere, bodyMat, rad * 0.84, rad * 0.76, rad * 0.9, 0, 1.4, 0.05);
-        this.addPart(g, this.geo.sphere, thoraxMat, rad * 0.66, rad * 0.56, rad * 0.72, 0, 1.3, -rad * 0.72);
-        this.addPart(g, this.geo.cyl, this.getMat("#4b4f6e"), rad * 0.52, 0.08, rad * 0.52, 0, 1.3, -rad * 0.55, false);
+        this.addPart(g, this.geo.sphere, bodyMat, rad * 0.84, rad * 0.76, rad * 0.9, 0, fy, 0.05);
+        this.addPart(g, this.geo.sphere, thoraxMat, rad * 0.66, rad * 0.56, rad * 0.72, 0, fy - 0.1, -rad * 0.72);
+        this.addPart(g, this.geo.cyl, this.getMat("#4b4f6e"), rad * 0.52, 0.08, rad * 0.52, 0, fy - 0.1, -rad * 0.55, false);
         for (const s of [-1, 1]) {
-          const w1 = this.addPart(g, this.geo.box, wingMat, 0.72, 0.035, 0.3, s * 0.58, 1.54, 0.04, false);
+          const w1 = this.addPart(g, this.geo.box, wingMat, 0.72, 0.035, 0.3, s * 0.58, fy + 0.14, 0.04, false);
           w1.rotation.z = s * (0.28 + flap);
-          const w2 = this.addPart(g, this.geo.box, wingMat, 0.52, 0.03, 0.22, s * 0.48, 1.48, -0.24, false);
+          const w2 = this.addPart(g, this.geo.box, wingMat, 0.52, 0.03, 0.22, s * 0.48, fy + 0.08, -0.24, false);
           w2.rotation.z = s * (0.18 - flap * 0.7);
-          this.addPart(g, this.geo.sphere, eyeGlow("#ff2a5f"), 0.16, 0.16, 0.13, s * 0.17, 1.46, rad * 0.78, false);
-          const ant = this.addPart(g, this.geo.cyl, bodyMat, 0.025, 0.26, 0.025, s * 0.12, 1.66, rad * 0.68, false);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ff2a5f"), 0.16, 0.16, 0.13, s * 0.17, fy + 0.06, rad * 0.78, false);
+          const ant = this.addPart(g, this.geo.cyl, bodyMat, 0.025, 0.26, 0.025, s * 0.12, fy + 0.26, rad * 0.68, false);
           ant.rotation.x = 0.55;
           ant.rotation.z = -s * 0.35;
         }
@@ -16341,7 +19468,7 @@
       } else if (e.kind === "cave_bat") {
         // Пещерная мышь: кожистые крылья с частыми взмахами, острые уши и ультразвуковая пасть
         const flap = Math.sin(t * 20 + (e.animOffset || 0)) * 0.65;
-        const hov = 1.05 + Math.sin(t * 5.5 + (e.animOffset || 0)) * 0.14;
+        const hov = 1.66 + Math.sin(t * 5.5 + (e.animOffset || 0)) * 0.14;
         const fur = this.getMat(col("#3a2f42"), { rough: 0.88 });
         const wingM = this.getMat(col("#5c4469"), { rough: 0.82 });
         this.addPart(g, this.geo.sphere, fur, rad * 0.72, rad * 0.62, rad * 0.86, 0, hov, 0);
@@ -16389,24 +19516,43 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#9ef01a"), 0.09, 0.09, 0.06, s * 0.15, 0.44 * sq, rad * 0.54, false);
         }
       } else if (e.kind === "bone_archer") {
-        // Костяной лучник: скелет в капюшоне склепа с натянутым луком и костяной стрелой
+        // Костяной лучник: обнажённая грудная клетка, череп с челюстью, колчан за спиной и изогнутый лук
         const wind = e.shootTimer < 0.5 ? clamp((0.5 - e.shootTimer) / 0.5, 0, 1) : 0;
-        const bone = this.getMat(col("#dfd6c7"), { rough: 0.82 });
-        const cloak = this.getMat(col("#2c332d"), { rough: 0.92 });
-        const bowM = this.getMat("#8a5a32", { rough: 0.8 });
-        this.addPart(g, this.geo.cone, cloak, 0.78, 0.92, 0.78, 0, 0.46, 0);
-        this.addPart(g, this.geo.sphere, bone, 0.35, 0.38, 0.35, 0, 1.06, 0.02);
-        this.addPart(g, this.geo.cone, cloak, 0.58, 0.46, 0.58, 0, 1.28, -0.06);
+        const bone = this.getMat(col("#e6ded0"), { rough: 0.78 });
+        const rag = this.getMat(col("#2c362e"), { rough: 0.92 });
+        const bowM = this.getMat("#8a5a32", { rough: 0.78 });
+        const walk = Math.hypot(e.vx, e.vy) > 12 ? Math.sin(t * 9) * 0.12 : 0;
+        // Костяные ноги, позвоночник и 3 пары рёбер
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, eyeGlow("#72efdd"), 0.08, 0.08, 0.06, s * 0.12, 1.08, 0.33, false);
+          this.addPart(g, this.geo.cyl, bone, 0.075, 0.42, 0.075, s * 0.15, 0.21, s * walk);
         }
-        const bow = this.addPart(g, this.geo.torusThin, bowM, 0.46, 0.46, 0.46, 0.34, 0.78, 0.36);
-        bow.rotation.y = Math.PI / 2;
-        const arr = this.addPart(g, this.geo.box, eyeGlow("#e0fbfc"), 0.06, 0.06, 0.85, 0.34, 0.78, 0.45 - wind * 0.24, false);
-        arr.rotation.y = 0;
+        this.addPart(g, this.geo.cyl, bone, 0.08, 0.52, 0.08, 0, 0.64, 0);
+        for (const ry of [0.54, 0.66, 0.78]) {
+          this.addPart(g, this.geo.box, bone, 0.42, 0.06, 0.24, 0, ry, 0.02);
+        }
+        // Рваный наплечник и колчан со стрелами за спиной
+        this.addPart(g, this.geo.box, rag, 0.58, 0.18, 0.34, 0, 0.86, -0.04);
+        const quiv = this.addPart(g, this.geo.cyl, bowM, 0.11, 0.54, 0.11, -0.18, 0.84, -0.24);
+        quiv.rotation.z = 0.32;
+        // Череп с челюстью и утопленными бирюзовыми глазницами
+        this.addPart(g, this.geo.sphere, bone, 0.31, 0.32, 0.31, 0, 1.15, 0.02);
+        this.addPart(g, this.geo.box, bone, 0.24, 0.14, 0.22, 0, 0.98, 0.1);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeDark, 0.09, 0.09, 0.06, s * 0.11, 1.16, 0.27, false);
+          this.addPart(g, this.geo.sphere, eyeGlow("#72efdd"), 0.055, 0.055, 0.05, s * 0.11, 1.16, 0.3, false);
+        }
+        // Составной лук (два изогнутых плеча + тетива + светящаяся стрела)
+        const bowG = this.allocGroup();
+        bowG.position.set(0.36, 0.78, 0.34);
+        const limbUp = this.addPart(bowG, this.geo.cyl, bowM, 0.045, 0.46, 0.045, 0, 0.2, 0.08);
+        limbUp.rotation.x = -0.45;
+        const limbDn = this.addPart(bowG, this.geo.cyl, bowM, 0.045, 0.46, 0.045, 0, -0.2, 0.08);
+        limbDn.rotation.x = 0.45;
+        this.addPart(bowG, this.geo.box, eyeGlow("#e0fbfc"), 0.05, 0.05, 0.82, 0, 0, 0.16 - wind * 0.22, false);
+        g.add(bowG);
       } else if (e.kind === "crypt_wraith") {
         // Призрак склепа: парящий полупрозрачный саван, цепи и бледно-бирюзовое ядро
-        const hov = 0.85 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.16;
+        const hov = 1.88 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.14;
         const phase = e.aiMode === "phase";
         const op = phase ? 0.45 : 0.84;
         const shroud = this.getMat(col("#3a5a6e"), { opacity: op, emissive: "#4cc9f0", emissiveInt: phase ? 0.85 : 0.35 });
@@ -16450,7 +19596,7 @@
         }
       } else if (e.kind === "frost_wisp") {
         // Ледяной огонёк: парящий хрустальный кристалл в ледяном ореоле
-        const hov = 0.95 + Math.sin(t * 4.5 + (e.animOffset || 0)) * 0.16;
+        const hov = 1.84 + Math.sin(t * 4.5 + (e.animOffset || 0)) * 0.14;
         const iceM = this.getMat(col("#48cae4"), { emissive: "#00b4d8", emissiveInt: 0.95, metal: 0.3, rough: 0.18 });
         const core = this.addPart(g, this.geo.octa, iceM, rad * 0.74, rad * 1.18, rad * 0.74, 0, hov, 0);
         core.rotation.y = t * 2.6;
@@ -16461,45 +19607,85 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#ffffff"), 0.09, 0.09, 0.07, s * 0.14, hov + 0.06, rad * 0.56, false);
         }
       } else if (e.kind === "ice_golem") {
-        // Ледяной голем: массивные кристаллические плечи, ледяная корона и светящаяся грудь
+        // Ледяной голем: гранёный ледниковый колосс с раздельными ногами, кристаллической короной и ледяными кулаками
         const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
-        const iceBody = this.getMat(col("#3a6d8c"), { metal: 0.32, rough: 0.38 });
-        const frostTrim = this.getMat("#90e0ef", { emissive: "#48cae4", emissiveInt: 0.75 + wind * 0.9 });
-        this.addPart(g, this.geo.box, iceBody, rad * 1.15, 1.05, rad * 0.85, 0, 0.62, 0);
-        this.addPart(g, this.geo.octa, frostTrim, 0.26, 0.32, 0.18, 0, 0.76, rad * 0.42, false);
-        this.addPart(g, this.geo.box, iceBody, rad * 0.62, 0.44, rad * 0.58, 0, 1.32, 0);
+        const walk = Math.hypot(e.vx, e.vy) > 10 ? Math.sin(t * 6) * 0.12 : 0;
+        const iceBody = this.getMat(col("#326482"), { metal: 0.38, rough: 0.32 });
+        const iceDark = this.getMat(col("#1c3f57"), { metal: 0.42, rough: 0.42 });
+        const frostTrim = this.getMat("#90e0ef", { emissive: "#48cae4", emissiveInt: 0.8 + wind * 0.9 });
+        // Мощные гранёные ноги и пояс
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.octa, frostTrim, 0.32, 0.44, 0.32, s * rad * 0.85, 1.06 + wind * 0.22, 0);
-          this.addPart(g, this.geo.box, iceBody, 0.28, 0.72, 0.28, s * rad * 0.88, 0.56 + wind * 0.26, 0.14);
-          this.addPart(g, this.geo.sphere, eyeGlow("#caf0f8"), 0.09, 0.07, 0.06, s * 0.16, 1.34, rad * 0.3, false);
+          this.addPart(g, this.geo.box, iceDark, 0.28, 0.44, 0.3, s * 0.26, 0.22, s * walk);
+        }
+        this.addPart(g, this.geo.cyl, iceDark, rad * 0.62, 0.2, rad * 0.56, 0, 0.46, 0);
+        // Широкая кристаллическая грудь с утопленным ледяным сердцем
+        this.addPart(g, this.geo.octa, iceBody, rad * 0.92, 0.58, rad * 0.72, 0, 0.88, 0);
+        this.addPart(g, this.geo.octa, frostTrim, 0.22, 0.3, 0.14, 0, 0.88, rad * 0.56, false);
+        // Голова с ледяным шлемом-короной и утопленным визором
+        this.addPart(g, this.geo.octa, iceBody, rad * 0.44, 0.38, rad * 0.44, 0, 1.44, 0.04);
+        this.addPart(g, this.geo.cone, frostTrim, 0.18, 0.36, 0.18, 0, 1.78, 0.02, false);
+        this.addPart(g, this.geo.box, eyeDark, 0.36, 0.09, 0.08, 0, 1.45, rad * 0.38, false);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.sphere, eyeGlow("#caf0f8"), 0.07, 0.06, 0.05, s * 0.11, 1.45, rad * 0.43, false);
+          // Кристаллические наплечники и массивные ледяные кулаки
+          const pSh = this.addPart(g, this.geo.cone, frostTrim, 0.34, 0.52, 0.34, s * rad * 0.92, 1.18 + wind * 0.16, 0);
+          pSh.rotation.z = -s * 0.55;
+          this.addPart(g, this.geo.box, iceDark, 0.22, 0.46, 0.22, s * rad * 0.96, 0.78 + wind * 0.24, 0.08);
+          this.addPart(g, this.geo.octa, frostTrim, 0.26, 0.26, 0.28, s * rad * 0.96, 0.46 + wind * 0.32, 0.16);
         }
       } else if (e.kind === "glacier_turret") {
-        // Ледяной шпиль (вышка): гранёная сосулька-обелиск с вращающимся кристаллом сверху
+        // Ледяной шпиль (вышка): ступенчатый постамент, 3 гранёных кристалла и парящая снежинка-призма
         const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
-        const baseM = this.getMat(col("#224963"), { metal: 0.35, rough: 0.4 });
-        const crysM = this.getMat("#72efdd", { emissive: "#4cc9f0", emissiveInt: 1.1 + wind * 0.9 });
-        this.addPart(g, this.geo.cyl, baseM, rad * 0.92, 0.28, rad * 0.92, 0, 0.14, 0);
-        this.addPart(g, this.geo.cone, baseM, rad * 1.1, 1.48, rad * 1.1, 0, 0.94, 0);
-        const top = this.addPart(g, this.geo.octa, crysM, 0.34, 0.56, 0.34, 0, 1.92 + wind * 0.25 + Math.sin(t * 3.5) * 0.08, 0, false);
+        const baseM = this.getMat(col("#1d4059"), { metal: 0.4, rough: 0.36 });
+        const iceM = this.getMat(col("#48cae4"), { metal: 0.45, rough: 0.2 });
+        const crysM = this.getMat("#90e0ef", { emissive: "#4cc9f0", emissiveInt: 1.15 + wind * 0.9 });
+        this.addPart(g, this.geo.cyl, baseM, rad * 0.96, 0.24, rad * 0.96, 0, 0.12, 0);
+        this.addPart(g, this.geo.cyl, iceM, rad * 0.72, 0.16, rad * 0.72, 0, 0.3, 0);
+        this.addPart(g, this.geo.cone, baseM, rad * 0.9, 1.32, rad * 0.9, 0, 0.98, 0);
+        for (let k = 0; k < 3; k++) {
+          const a = (k * Math.PI * 2) / 3;
+          const sub = this.addPart(g, this.geo.cone, iceM, 0.28, 0.76, 0.28, Math.cos(a) * 0.36, 0.64, Math.sin(a) * 0.36);
+          sub.rotation.z = -Math.cos(a) * 0.25;
+          sub.rotation.x = Math.sin(a) * 0.25;
+        }
+        const topY = 1.94 + wind * 0.24 + Math.sin(t * 3.5) * 0.08;
+        const top = this.addPart(g, this.geo.octa, crysM, 0.32, 0.52, 0.32, 0, topY, 0, false);
         top.rotation.y = t * (2.5 + wind * 6);
-        const r1 = this.addPart(g, this.geo.torusThin, crysM, 0.56 + wind * 0.2, 0.56 + wind * 0.2, 0.56 + wind * 0.2, 0, 1.88, 0, false);
+        const r1 = this.addPart(g, this.geo.torusThin, crysM, 0.56 + wind * 0.18, 0.56 + wind * 0.18, 0.56 + wind * 0.18, 0, topY, 0, false);
         r1.rotation.x = Math.PI / 2;
         r1.rotation.z = t * 3;
       } else if (e.kind === "snow_stalker") {
-        // Снежный хищник: приземистый белый зверь с ледяным гребнем на спине
-        const fur = this.getMat(col("#d8ecf5"), { rough: 0.8 });
-        const ice = this.getMat("#48cae4", { emissive: "#00b4d8", emissiveInt: 0.65 });
-        const wig = Math.sin(t * 13) * 0.12;
-        this.addPart(g, this.geo.box, fur, rad * 0.82, 0.46, rad * 1.38, 0, 0.44, 0);
-        this.addPart(g, this.geo.sphere, fur, 0.34, 0.3, 0.4, 0, 0.64, rad * 0.72);
-        for (let k = -1; k <= 1; k++) {
-          const sp = this.addPart(g, this.geo.cone, ice, 0.14, 0.34, 0.16, 0, 0.76, k * 0.3, false);
-          sp.rotation.x = -0.35;
+        // Снежный хищник: аккуратный арктический волк с чёткой мордой, стоячими ушами, ледяным гребнем и хвостом (без вылезаний!)
+        const fur = this.getMat(col("#dbeaf2"), { rough: 0.78 });
+        const furShade = this.getMat(col("#a8c4d4"), { rough: 0.84 });
+        const darkClaw = this.getMat("#243442", { rough: 0.65 });
+        const ice = this.getMat("#48cae4", { emissive: "#00b4d8", emissiveInt: 0.7 });
+        const wig = Math.sin(t * 14) * 0.12;
+        // Обтекаемое туловище (грудина + круп) ровно над лапами
+        this.addPart(g, this.geo.sphere, fur, rad * 0.56, 0.32, rad * 0.76, 0, 0.46, 0.12);
+        this.addPart(g, this.geo.sphere, furShade, rad * 0.48, 0.28, rad * 0.66, 0, 0.44, -0.26);
+        // Шея и аккуратно посаженная волчья голова с вытянутой мордой и носом
+        this.addPart(g, this.geo.sphere, fur, 0.27, 0.25, 0.28, 0, 0.64, rad * 0.58);
+        this.addPart(g, this.geo.box, fur, 0.2, 0.14, 0.24, 0, 0.58, rad * 0.86);
+        this.addPart(g, this.geo.sphere, darkClaw, 0.055, 0.045, 0.045, 0, 0.6, rad * 1.0, false);
+        // Ледяной гребень строго по позвоночнику + пушистый хвост
+        for (let k = 0; k < 3; k++) {
+          const sp = this.addPart(g, this.geo.cone, ice, 0.11, 0.28 - k * 0.03, 0.14, 0, 0.74 - k * 0.03, 0.16 - k * 0.26, false);
+          sp.rotation.x = -0.38;
         }
+        const tail = this.addPart(g, this.geo.cone, furShade, 0.16, 0.48, 0.16, Math.sin(t * 10) * 0.08, 0.52, -rad * 0.94);
+        tail.rotation.x = -1.15;
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.box, fur, 0.13, 0.34, 0.14, s * 0.28, 0.17, 0.38 + wig * s);
-          this.addPart(g, this.geo.box, fur, 0.13, 0.34, 0.14, s * 0.28, 0.17, -0.38 - wig * s);
-          this.addPart(g, this.geo.sphere, eyeGlow("#38bdf8"), 0.08, 0.07, 0.06, s * 0.14, 0.68, rad * 1.05, false);
+          // Стоячие уши на макушке
+          const ear = this.addPart(g, this.geo.cone, furShade, 0.1, 0.22, 0.09, s * 0.15, 0.88, rad * 0.52);
+          ear.rotation.z = -s * 0.18;
+          // Утопленные светящиеся глаза ровно на морде
+          this.addPart(g, this.geo.sphere, eyeGlow("#38bdf8"), 0.055, 0.05, 0.045, s * 0.13, 0.68, rad * 0.8, false);
+          // 4 лапы с тёмными когтями ровно под корпусом
+          this.addPart(g, this.geo.cyl, fur, 0.075, 0.34, 0.075, s * 0.24, 0.19, 0.3 + wig * s);
+          this.addPart(g, this.geo.box, darkClaw, 0.11, 0.07, 0.14, s * 0.24, 0.04, 0.34 + wig * s);
+          this.addPart(g, this.geo.cyl, furShade, 0.075, 0.34, 0.075, s * 0.22, 0.19, -0.32 - wig * s);
+          this.addPart(g, this.geo.box, darkClaw, 0.11, 0.07, 0.14, s * 0.22, 0.04, -0.28 - wig * s);
         }
       } else if (e.kind === "cinder_imp") {
         // Угольный бес: шустрый рогатый огненный чертёнок с пылающим хвостом
@@ -16515,18 +19701,37 @@
         }
         this.addPart(g, this.geo.cone, fireM, 0.2, 0.42, 0.2, 0, 0.54 + hop, -rad * 0.92, false);
       } else if (e.kind === "slag_brute") {
-        // Шлаковый громила: закованный в обсидиан великан с раскалённым молотом-наковальней
+        // Шлаковый громила: ходячий горн с решётчатым брюхом, рогатым кузнечным шлемом и тяжёлой булавой на рукояти
         const wind = e.shootTimer < 0.48 ? clamp((0.48 - e.shootTimer) / 0.48, 0, 1) : 0;
-        const slag = this.getMat(col("#36201c"), { rough: 0.85, metal: 0.45 });
-        const lava = this.getMat("#ff6b00", { emissive: "#ff7b00", emissiveInt: 1.0 + wind * 0.9 });
-        this.addPart(g, this.geo.box, slag, rad * 1.18, 1.06, rad * 0.88, 0, 0.62, 0);
-        this.addPart(g, this.geo.box, lava, rad * 0.5, 0.42, rad * 0.92, 0, 0.66, 0, false);
-        this.addPart(g, this.geo.sphere, slag, rad * 0.48, rad * 0.44, rad * 0.48, 0, 1.32, 0.04);
+        const walk = Math.hypot(e.vx, e.vy) > 10 ? Math.sin(t * 6.5) * 0.12 : 0;
+        const slag = this.getMat(col("#36201c"), { rough: 0.78, metal: 0.52 });
+        const iron = this.getMat("#524646", { metal: 0.72, rough: 0.35 });
+        const lava = this.getMat("#ff6b00", { emissive: "#ff7b00", emissiveInt: 1.05 + wind * 0.9 });
+        // Бронированные ноги + бочкообразный корпус-печь с решёткой
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, eyeGlow("#ffe066"), 0.1, 0.07, 0.07, s * 0.16, 1.34, rad * 0.44, false);
+          this.addPart(g, this.geo.cyl, iron, 0.16, 0.42, 0.16, s * 0.28, 0.21, s * walk);
         }
-        const ham = this.addPart(g, this.geo.box, lava, 0.42, 0.34, 0.68, rad * 0.92, 0.95 + wind * 0.48, 0.28);
-        ham.rotation.x = -wind * 0.9;
+        this.addPart(g, this.geo.cyl, slag, rad * 0.72, 0.86, rad * 0.66, 0, 0.82, 0);
+        this.addPart(g, this.geo.box, lava, rad * 0.56, 0.44, 0.14, 0, 0.82, rad * 0.56, false);
+        for (const gy of [-0.12, 0.12]) {
+          this.addPart(g, this.geo.box, iron, rad * 0.62, 0.07, 0.1, 0, 0.82 + gy, rad * 0.64, false);
+        }
+        // Рогатый железный шлем с дымоходом
+        this.addPart(g, this.geo.cyl, iron, rad * 0.42, 0.42, rad * 0.42, 0, 1.44, 0.02);
+        this.addPart(g, this.geo.cyl, slag, 0.12, 0.26, 0.12, 0, 1.72, -0.06);
+        for (const s of [-1, 1]) {
+          const horn = this.addPart(g, this.geo.cone, iron, 0.12, 0.36, 0.12, s * 0.32, 1.62, 0.02);
+          horn.rotation.z = -s * 0.58;
+          this.addPart(g, this.geo.box, eyeGlow("#ffe066"), 0.14, 0.06, 0.06, s * 0.14, 1.44, rad * 0.41, false);
+        }
+        // Молот-булава на рукояти в отдельной группе (замахивается ровно без отрыва)
+        const hamG = this.allocGroup();
+        hamG.position.set(rad * 0.86, 0.94, 0.14);
+        hamG.rotation.x = 0.25 - wind * 1.15;
+        this.addPart(hamG, this.geo.cyl, this.getMat("#4a2d1b"), 0.07, 0.96, 0.07, 0, 0.2, 0.12);
+        this.addPart(hamG, this.geo.box, iron, 0.44, 0.34, 0.58, 0, 0.68, 0.12);
+        this.addPart(hamG, this.geo.box, lava, 0.48, 0.14, 0.62, 0, 0.68, 0.12, false);
+        g.add(hamG);
       } else if (e.kind === "magma_slime") {
         // Магмовый слизень: булькающий купол лавы в треснувшей корке базальта
         const pulse = 1 + Math.sin(t * 7 + (e.animOffset || 0)) * 0.1;
@@ -16539,32 +19744,57 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#fff3b0"), 0.1, 0.1, 0.07, s * 0.22, rad * 0.68, rad * 0.92, false);
         }
       } else if (e.kind === "forge_brazier") {
-        // Жаровня горна (вышка): чугунная чаша на треноге с высоким столбом пламени
+        // Жаровня горна (вышка): кованая тренога из 3 ног, ребристая чаша с раскалёнными углями и двуслойное пламя
         const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
-        const iron = this.getMat(col("#2d272b"), { metal: 0.72, rough: 0.42 });
+        const iron = this.getMat(col("#2d272b"), { metal: 0.74, rough: 0.38 });
         const fire = this.getMat("#ff7b00", { emissive: "#ff9f1c", emissiveInt: 1.3 + wind * 0.9 });
-        this.addPart(g, this.geo.cyl, iron, rad * 0.88, 0.28, rad * 0.88, 0, 0.14, 0);
-        this.addPart(g, this.geo.cyl, iron, rad * 0.52, 0.95, rad * 0.52, 0, 0.72, 0);
-        this.addPart(g, this.geo.cyl, iron, rad * 1.05, 0.34, rad * 1.05, 0, 1.34, 0);
-        const flame = this.addPart(g, this.geo.cone, fire, rad * (0.85 + wind * 0.25), 0.95 + Math.sin(t * 9) * 0.14 + wind * 0.35, rad * (0.85 + wind * 0.25), 0, 1.92, 0, false);
+        const coreF = eyeGlow("#ffe066");
+        for (let k = 0; k < 3; k++) {
+          const a = (k * Math.PI * 2) / 3;
+          const leg = this.addPart(g, this.geo.cyl, iron, 0.11, 1.12, 0.11, Math.cos(a) * 0.36, 0.52, Math.sin(a) * 0.36);
+          leg.rotation.z = Math.cos(a) * 0.26;
+          leg.rotation.x = -Math.sin(a) * 0.26;
+        }
+        const bowl = this.addPart(g, this.geo.cyl, iron, rad * 0.98, 0.34, rad * 0.98, 0, 1.18, 0);
+        const rim = this.addPart(g, this.geo.torusThin, iron, rad * 1.02, rad * 1.02, rad * 1.02, 0, 1.35, 0, false);
+        rim.rotation.x = Math.PI / 2;
+        this.addPart(g, this.geo.cyl, fire, rad * 0.84, 0.08, rad * 0.84, 0, 1.36, 0, false);
+        const flH = 0.92 + Math.sin(t * 9) * 0.14 + wind * 0.35;
+        const flame = this.addPart(g, this.geo.cone, fire, rad * (0.8 + wind * 0.2), flH, rad * (0.8 + wind * 0.2), 0, 1.38 + flH * 0.46, 0, false);
         flame.rotation.y = t * 4;
+        this.addPart(g, this.geo.cone, coreF, rad * 0.42, flH * 0.68, rad * 0.42, 0, 1.38 + flH * 0.32, 0, false);
       } else if (e.kind === "shadow_acolyte") {
-        // Адепт теней: узкий тёмно-фиолетовый балахон, золотая маска и два теневых клинка
-        const robe = this.getMat(col("#1f1633"), { rough: 0.9 });
-        const gold = this.getMat("#e6b84c", { metal: 0.72, rough: 0.28 });
+        // Адепт теней: стремительный ассасин с раздвоенными фалдами плаща, высоким воротником, золотой полумаской и парными серпами
+        const wind = e.shootTimer < 0.4 ? clamp((0.4 - e.shootTimer) / 0.4, 0, 1) : 0;
+        const robe = this.getMat(col("#1c142e"), { rough: 0.86 });
+        const trim = this.getMat("#4a2d7a", { rough: 0.72 });
+        const gold = this.getMat("#e6b84c", { metal: 0.76, rough: 0.24 });
         const blade = eyeGlow("#c77dff");
-        this.addPart(g, this.geo.cone, robe, 0.88, 1.15, 0.88, 0, 0.58, 0);
-        this.addPart(g, this.geo.sphere, robe, 0.34, 0.38, 0.34, 0, 1.22, 0);
-        this.addPart(g, this.geo.box, gold, 0.28, 0.34, 0.08, 0, 1.2, 0.31);
+        // Стройный силуэт + раздвоенные фалды вместо конуса
+        this.addPart(g, this.geo.cyl, robe, 0.28, 0.74, 0.24, 0, 0.64, 0);
+        this.addPart(g, this.geo.box, trim, 0.32, 0.56, 0.07, 0, 0.34, -0.22).rotation.x = 0.22;
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, blade, 0.08, 0.06, 0.06, s * 0.1, 1.24, 0.36, false);
-          const dgr = this.addPart(g, this.geo.cone, blade, 0.12, 0.62, 0.08, s * 0.46, 0.74, 0.32, false);
-          dgr.rotation.x = Math.PI * 0.45;
+          this.addPart(g, this.geo.cyl, robe, 0.09, 0.36, 0.09, s * 0.13, 0.18, 0);
+          // Высокий заострённый воротник
+          const colP = this.addPart(g, this.geo.box, trim, 0.1, 0.42, 0.22, s * 0.32, 1.1, -0.06);
+          colP.rotation.z = -s * 0.26;
+        }
+        // Голова с рогатой золотой венецианской маской
+        this.addPart(g, this.geo.sphere, robe, 0.3, 0.34, 0.3, 0, 1.24, 0);
+        this.addPart(g, this.geo.octa, gold, 0.24, 0.28, 0.08, 0, 1.22, 0.27);
+        for (const s of [-1, 1]) {
+          const brow = this.addPart(g, this.geo.cone, gold, 0.07, 0.24, 0.07, s * 0.16, 1.44, 0.22);
+          brow.rotation.z = -s * 0.42;
+          this.addPart(g, this.geo.octa, blade, 0.08, 0.045, 0.05, s * 0.1, 1.25, 0.33, false);
+          // Парные теневые клинки обратным хватом
+          const dgr = this.addPart(g, this.geo.octa, blade, 0.1, 0.52, 0.06, s * (0.44 + wind * 0.1), 0.74 + wind * 0.14, 0.24, false);
+          dgr.rotation.x = Math.PI * 0.42 - wind * 0.35;
+          dgr.rotation.z = s * 0.24;
         }
       } else if (e.kind === "bell_gargoyle") {
         // Соборная горгулья: каменные крылья, рога и бронзовый колокол на груди
         const flap = Math.sin(t * 12 + (e.animOffset || 0)) * 0.48;
-        const hov = 0.92 + Math.sin(t * 4.2 + (e.animOffset || 0)) * 0.14;
+        const hov = 1.7 + Math.sin(t * 4.2 + (e.animOffset || 0)) * 0.14;
         const stone = this.getMat(col("#524e63"), { rough: 0.86, metal: 0.22 });
         const bronze = this.getMat("#d9a84e", { metal: 0.72, rough: 0.32 });
         this.addPart(g, this.geo.box, stone, rad * 0.88, 0.84, rad * 0.72, 0, hov, 0);
@@ -16576,30 +19806,47 @@
           this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.09, 0.08, 0.07, s * 0.14, hov + 0.58, 0.4, false);
         }
       } else if (e.kind === "censer_monk") {
-        // Монах с кадилом: ряса инквизитора и раскачивающееся золотое дымящееся кадило
-        const robe = this.getMat(col("#36264a"), { rough: 0.92 });
-        const gold = this.getMat("#f5c451", { metal: 0.74, rough: 0.26 });
-        const swing = Math.sin(t * 6.5 + (e.animOffset || 0)) * 0.42;
-        this.addPart(g, this.geo.cone, robe, 0.92, 1.05, 0.92, 0, 0.52, 0);
-        this.addPart(g, this.geo.sphere, robe, 0.38, 0.38, 0.38, 0, 1.18, 0);
-        this.addPart(g, this.geo.torusThin, gold, 0.44, 0.44, 0.44, 0, 1.46, -0.04, false);
+        // Монах с кадилом: соборная митра, золотая епитрахиль, кронштейн с цепью и качающееся кадило
+        const robe = this.getMat(col("#36264a"), { rough: 0.9 });
+        const cowl = this.getMat(col("#221633"), { rough: 0.92 });
+        const gold = this.getMat("#f5c451", { metal: 0.76, rough: 0.24 });
+        const swing = Math.sin(t * 5.8 + (e.animOffset || 0)) * 0.48;
+        this.addPart(g, this.geo.cyl, robe, 0.42, 0.92, 0.38, 0, 0.46, 0);
+        this.addPart(g, this.geo.box, gold, 0.16, 0.84, 0.06, 0, 0.46, 0.38, false);
+        // Митра-капюшон и утопленное лицо
+        this.addPart(g, this.geo.sphere, cowl, 0.34, 0.34, 0.34, 0, 1.12, 0);
+        this.addPart(g, this.geo.cone, gold, 0.44, 0.44, 0.34, 0, 1.46, 0);
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.08, 0.08, 0.06, s * 0.13, 1.18, 0.35, false);
+          this.addPart(g, this.geo.sphere, eyeGlow("#ffd166"), 0.075, 0.075, 0.055, s * 0.12, 1.14, 0.31, false);
         }
-        this.addPart(g, this.geo.sphere, eyeGlow("#ff9f1c"), 0.2, 0.22, 0.2, 0.48 + swing * 0.35, 0.68, 0.42 + Math.abs(swing) * 0.2, false);
+        // Стержень-кронштейн + качающаяся цепь и золотое кадило (в сгруппированном маятнике)
+        this.addPart(g, this.geo.cyl, gold, 0.045, 0.58, 0.045, 0.44, 0.96, 0.24).rotation.x = 1.25;
+        const censerG = this.allocGroup();
+        censerG.position.set(0.44, 1.04, 0.5);
+        censerG.rotation.z = swing;
+        this.addPart(censerG, this.geo.cyl, gold, 0.028, 0.46, 0.028, 0, -0.23, 0, false);
+        this.addPart(censerG, this.geo.octa, eyeGlow("#ff9f1c"), 0.18, 0.22, 0.18, 0, -0.5, 0, false);
+        g.add(censerG);
       } else if (e.kind === "stained_idol") {
-        // Витражный идол (вышка): готическая каменная арка с сияющим цветным стеклом
+        // Витражный идол (вышка): готическая арка из 2 колонн, мозаичный витраж из 3 стёкол и солнечный нимб
         const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
-        const stone = this.getMat(col("#39314d"), { rough: 0.85, metal: 0.24 });
-        const glass = this.getMat("#e0aaff", { emissive: "#ffd166", emissiveInt: 1.05 + wind * 0.9 });
-        this.addPart(g, this.geo.box, stone, rad * 1.12, 0.26, rad * 0.96, 0, 0.13, 0);
-        this.addPart(g, this.geo.box, stone, rad * 0.96, 1.45, rad * 0.44, 0, 0.96, 0);
-        this.addPart(g, this.geo.octa, glass, rad * 0.52, 0.72, 0.28, 0, 1.12, 0.18, false);
-        const halo = this.addPart(g, this.geo.torus, eyeGlow("#f5c451"), 0.52 + wind * 0.2, 0.52 + wind * 0.2, 0.52 + wind * 0.2, 0, 1.92, 0, false);
+        const stone = this.getMat(col("#39314d"), { rough: 0.82, metal: 0.26 });
+        const gold = this.getMat("#f5c451", { metal: 0.74, rough: 0.26 });
+        this.addPart(g, this.geo.box, stone, rad * 1.16, 0.22, rad * 0.92, 0, 0.11, 0);
+        for (const s of [-1, 1]) {
+          this.addPart(g, this.geo.box, stone, 0.24, 1.46, 0.34, s * rad * 0.48, 0.94, 0);
+          this.addPart(g, this.geo.box, gold, 0.28, 0.1, 0.38, s * rad * 0.48, 1.66, 0);
+        }
+        this.addPart(g, this.geo.box, stone, rad * 1.2, 0.2, 0.38, 0, 1.72, 0);
+        // 3 цветных витражных панели строго между колоннами (без наложений)
+        this.addPart(g, this.geo.box, this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 0.9 + wind * 0.9 }), 0.24, 1.24, 0.1, -0.22, 0.94, 0, false);
+        this.addPart(g, this.geo.box, this.getMat("#ffd166", { emissive: "#ff9f1c", emissiveInt: 1.0 + wind * 0.9 }), 0.22, 1.32, 0.12, 0, 0.94, 0, false);
+        this.addPart(g, this.geo.box, this.getMat("#4cc9f0", { emissive: "#38bdf8", emissiveInt: 0.9 + wind * 0.9 }), 0.24, 1.24, 0.1, 0.22, 0.94, 0, false);
+        const halo = this.addPart(g, this.geo.torusThin, eyeGlow("#f5c451"), 0.52 + wind * 0.18, 0.52 + wind * 0.18, 0.52 + wind * 0.18, 0, 2.08, 0, false);
         halo.rotation.y = t * 2.5;
       } else if (e.kind === "void_eye") {
         // Око пустоты: крупное парящее глазное яблоко Бездны в тёмном кольце рун
-        const hov = 1.02 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.16;
+        const hov = 1.82 + Math.sin(t * 3.8 + (e.animOffset || 0)) * 0.14;
         const orbM = this.getMat(col("#221233"), { rough: 0.35, metal: 0.35, emissive: "#7b2cbf", emissiveInt: 0.55 });
         this.addPart(g, this.geo.sphere, orbM, rad * 0.96, rad * 0.96, rad * 0.96, 0, hov, 0);
         this.addPart(g, this.geo.sphere, eyeGlow("#ff4d6d"), rad * 0.52, rad * 0.52, 0.2, 0, hov, rad * 0.82, false);
@@ -16608,40 +19855,71 @@
         r1.rotation.x = Math.PI / 2 + Math.sin(t * 2.5) * 0.4;
         r1.rotation.y = t * 2.8;
       } else if (e.kind === "rift_hound") {
-        // Гончая разлома: хищный пустотный зверь с раздвоенным хвостом и фиолетовой гривой
-        const hide = this.getMat(col("#1d1229"), { rough: 0.72, emissive: "#5a189a", emissiveInt: 0.45 });
+        // Гончая разлома: обсидиановый скелет-хищник со светящимся хребтом, рогатой маской-черепом и двумя хвостами-хлыстами
+        const hide = this.getMat(col("#170d24"), { rough: 0.62, metal: 0.36 });
+        const boneV = this.getMat(col("#3a2254"), { rough: 0.55, metal: 0.42 });
         const glow = eyeGlow("#e0aaff");
+        const crimson = eyeGlow("#ff4d6d");
         const wig = Math.sin(t * 16) * 0.14;
-        this.addPart(g, this.geo.box, hide, rad * 0.78, 0.48, rad * 1.38, 0, 0.48, 0);
-        this.addPart(g, this.geo.octa, hide, 0.36, 0.32, 0.44, 0, 0.72, rad * 0.74);
+        // Горбатое туловище с открытым светящимся позвоночником и 3 рёберными дугами
+        this.addPart(g, this.geo.cyl, glow, 0.12, rad * 1.32, 0.12, 0, 0.52, -0.02, false).rotation.x = Math.PI / 2;
+        for (const rz of [-0.24, 0.04, 0.3]) {
+          this.addPart(g, this.geo.torusThin, hide, 0.26, 0.26, 0.26, 0, 0.52, rz);
+        }
+        // Вытянутый рогатый череп без вылезающих глаз
+        this.addPart(g, this.geo.octa, boneV, 0.26, 0.24, 0.38, 0, 0.66, rad * 0.72);
         for (const s of [-1, 1]) {
-          this.addPart(g, this.geo.sphere, glow, 0.09, 0.07, 0.06, s * 0.14, 0.76, rad * 1.06, false);
-          this.addPart(g, this.geo.box, hide, 0.12, 0.38, 0.12, s * 0.28, 0.19, 0.38 + wig * s);
-          this.addPart(g, this.geo.box, hide, 0.12, 0.38, 0.12, s * 0.28, 0.19, -0.38 - wig * s);
-          const tail = this.addPart(g, this.geo.cone, glow, 0.1, 0.56, 0.1, s * 0.16, 0.72, -rad * 0.92, false);
-          tail.rotation.x = -0.8;
+          const horn = this.addPart(g, this.geo.cone, hide, 0.09, 0.34, 0.09, s * 0.18, 0.86, rad * 0.54);
+          horn.rotation.x = -0.58;
+          horn.rotation.z = -s * 0.28;
+          this.addPart(g, this.geo.octa, crimson, 0.075, 0.045, 0.05, s * 0.12, 0.69, rad * 0.96, false);
+          this.addPart(g, this.geo.cyl, hide, 0.07, 0.4, 0.07, s * 0.26, 0.21, 0.32 + wig * s);
+          this.addPart(g, this.geo.cyl, boneV, 0.07, 0.4, 0.07, s * 0.24, 0.21, -0.32 - wig * s);
+          const tail = this.addPart(g, this.geo.cone, glow, 0.08, 0.62, 0.08, s * 0.18, 0.66, -rad * 0.94, false);
+          tail.rotation.x = -0.92;
+          tail.rotation.z = -s * 0.24;
         }
       } else if (e.kind === "abyss_weaver") {
-        // Ткач бездны: парящий многорукий жрец с тремя вращающимися сферами пустоты
+        // Ткач бездны: парящий 4-рукий дух с тремя вертикальными глазами-разломами и кольцом рун-веретён
         const hov = 0.72 + Math.sin(t * 3.2 + (e.animOffset || 0)) * 0.12;
-        const robe = this.getMat(col("#1a0c26"), { rough: 0.85, emissive: "#7b2cbf", emissiveInt: 0.35 });
+        const robe = this.getMat(col("#190b26"), { rough: 0.82, emissive: "#5a189a", emissiveInt: 0.35 });
         const orb = eyeGlow("#c77dff");
-        this.addPart(g, this.geo.cone, robe, rad * 1.05, 1.25, rad * 1.05, 0, hov, 0);
-        this.addPart(g, this.geo.octa, orb, 0.32, 0.42, 0.32, 0, hov + 0.68, 0, false);
+        const eyeC = eyeGlow("#ff4d6d");
+        // Раздвоенная мантия и обсидиановая маска-ромб
+        this.addPart(g, this.geo.cyl, robe, 0.3, 0.82, 0.26, 0, hov + 0.12, 0);
+        this.addPart(g, this.geo.octa, robe, 0.34, 0.48, 0.26, 0, hov + 0.78, 0);
+        for (const ey of [-0.12, 0.02, 0.16]) {
+          this.addPart(g, this.geo.octa, eyeC, 0.08, 0.05, 0.05, 0, hov + 0.78 + ey, 0.25, false);
+        }
+        // 4 вытянутые руки ткача
+        for (const s of [-1, 1]) {
+          for (const ay of [0.22, 0.44]) {
+            const arm = this.addPart(g, this.geo.cyl, robe, 0.05, 0.56, 0.05, s * 0.44, hov + ay, 0.12);
+            arm.rotation.z = s * (ay > 0.3 ? 1.1 : 1.4);
+          }
+        }
+        // 3 орбитальных рунных веретена на тонком кольце
+        const rLoom = this.addPart(g, this.geo.torusThin, orb, 0.76, 0.76, 0.76, 0, hov + 0.26, 0, false);
+        rLoom.rotation.x = Math.PI / 2;
         for (let k = 0; k < 3; k++) {
           const a = t * 3.2 + (k * Math.PI * 2) / 3;
-          this.addPart(g, this.geo.sphere, orb, 0.14, 0.14, 0.14, Math.cos(a) * 0.72, hov + 0.24, Math.sin(a) * 0.72, false);
+          this.addPart(g, this.geo.octa, orb, 0.12, 0.24, 0.12, Math.cos(a) * 0.76, hov + 0.26, Math.sin(a) * 0.76, false);
         }
       } else if (e.kind === "void_obelisk") {
-        // Монолит бездны (вышка): расколотый парящий чёрный обелиск с фиолетовым разломом
+        // Монолит бездны (вышка): расколотый парящий обелиск с антигравитационным кольцом и ало-фиолетовым ядром
         const wind = e.shootTimer < 0.45 ? clamp((0.45 - e.shootTimer) / 0.45, 0, 1) : 0;
-        const obs = this.getMat(col("#140d1c"), { metal: 0.65, rough: 0.28 });
-        const rift = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.4 + wind * 0.9 });
-        this.addPart(g, this.geo.box, obs, rad * 0.92, 0.68, rad * 0.92, 0, 0.34, 0);
-        const top = this.addPart(g, this.geo.cone, obs, rad * 0.96, 1.05, rad * 0.96, 0, 1.62 + Math.sin(t * 3.5) * 0.1 + wind * 0.22, 0);
-        top.rotation.y = t * 1.4;
-        const core = this.addPart(g, this.geo.octa, rift, 0.32 + wind * 0.12, 0.42 + wind * 0.12, 0.32 + wind * 0.12, 0, 1.02, 0, false);
+        const obs = this.getMat(col("#140d1c"), { metal: 0.68, rough: 0.26 });
+        const rift = this.getMat("#c77dff", { emissive: "#9d4edd", emissiveInt: 1.45 + wind * 0.9 });
+        const edge = eyeGlow("#ff4d6d");
+        this.addPart(g, this.geo.box, obs, rad * 0.94, 0.2, rad * 0.94, 0, 0.1, 0);
+        this.addPart(g, this.geo.box, obs, rad * 0.68, 0.52, rad * 0.68, 0, 0.46, 0);
+        const coreY = 1.06 + wind * 0.08;
+        const core = this.addPart(g, this.geo.octa, rift, 0.28 + wind * 0.1, 0.38 + wind * 0.1, 0.28 + wind * 0.1, 0, coreY, 0, false);
         core.rotation.y = -t * 4;
+        const ring = this.addPart(g, this.geo.torusThin, edge, 0.54 + wind * 0.14, 0.54 + wind * 0.14, 0.54 + wind * 0.14, 0, coreY, 0, false);
+        ring.rotation.x = Math.PI / 2 + Math.sin(t * 2.4) * 0.25;
+        const top = this.addPart(g, this.geo.cone, obs, rad * 0.88, 0.96, rad * 0.88, 0, 1.78 + Math.sin(t * 3.5) * 0.08 + wind * 0.18, 0);
+        top.rotation.y = t * 1.4;
       } else {
         // Бродяга: обтрёпанный плащ, сгорбленная поза, впалые глаза и пепельные трещины
         const skin = this.getMat(col("#c78184"), { rough: 0.92 });
@@ -16659,6 +19937,7 @@
         this.addPart(g, this.geo.sphere, eyeDark, 0.15, 0.13, 0.06, 0, 0.72, 0.43, false);
       }
 
+      const groundLiftY = (e.jumpHeight || 0) * 1.45 * this.scale;
       if (e.isBoss && e.phase2) {
         const aura = this.addPart(
           g,
@@ -16672,7 +19951,7 @@
           rad + 0.4,
           1,
           0,
-          0.08,
+          0.08 - groundLiftY,
           0,
           false,
         );
@@ -16701,7 +19980,7 @@
           (rad + 0.28) * ringPulse,
           1,
           0,
-          0.07,
+          0.07 - groundLiftY,
           0,
           false,
         );
@@ -16871,7 +20150,7 @@
           rad + 0.22,
           rad + 0.22,
           0,
-          0.12,
+          0.12 - groundLiftY,
           0,
           false,
         );
@@ -16891,7 +20170,7 @@
           slamR,
           1,
           0,
-          0.12,
+          0.12 - groundLiftY,
           0,
           false,
         );
@@ -18235,6 +21514,7 @@
 
       this.clearGroup(this.roomGroup);
       this.torchFlames = [];
+      this.updatePitMask(room);
 
       const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
@@ -18380,7 +21660,10 @@
       const southBarMat = this.getWallCutoutMat(barMat, true);
       const openBaseMat = this.getMat("#060408", { unlit: true });
       const southOpenMat = this.getWallCutoutMat(openBaseMat, true);
-      const southCrackMat = this.getWallCutoutMat(this.crackMat, false);
+      const crackMat = this.getCrackMat(theme.wall, theme.wallDark);
+      const southCrackMat = this.getWallCutoutMat(crackMat, false);
+      const chipDarkMat = this.getMat(theme.wallDark || "#2d1f18", { rough: 0.94 });
+      const rockMat = this.getRockMat(theme.rock);
       for (const dir of ["N", "S", "E", "W"]) {
         const d = room.doors[dir];
         if (!d) continue;
@@ -18389,12 +21672,13 @@
         const isSouth = dir === "S";
 
         if (d.secret && !d.opened) {
+          // 1. Вписанный в швы кладки ступенчатый разлом с освещением биома
           const crack = new THREE.Mesh(
             this.geo.plane,
-            isSouth ? southCrackMat : this.crackMat,
+            isSouth ? southCrackMat : crackMat,
           );
-          crack.scale.set(1.65, 1.65, 1);
-          const inset = 0.04;
+          crack.scale.set(2.05, 1.95, 1);
+          const inset = 0.025;
           crack.position.set(
             dx + (dir === "W" ? inset : dir === "E" ? -inset : 0),
             1.18,
@@ -18403,6 +21687,58 @@
           crack.rotation.y = rotY;
           if (isSouth) crack.renderOrder = 24;
           this.roomGroup.add(crack);
+
+          // 2. Слегка сдвинутый 3D-кирпич в просевшей кладке (ловит свет и тень)
+          const looseMat = isSouth ? southWallMat : wallMat;
+          const bOffX = dir === "W" ? 0.04 : dir === "E" ? -0.04 : 0.24;
+          const bOffZ = isNS ? 0.04 : 0.24;
+          const looseBrick = this.addTiledBox(
+            this.roomGroup,
+            looseMat,
+            isNS ? 0.56 : 0.09,
+            0.27,
+            isNS ? 0.09 : 0.56,
+            dx + bOffX,
+            1.42,
+            dz + bOffZ,
+            1.2,
+            1.2,
+            false,
+            true,
+          );
+          looseBrick.rotation.z = isNS ? -0.065 : 0;
+          looseBrick.rotation.x = isNS ? 0 : 0.065;
+          if (isSouth) looseBrick.renderOrder = 24;
+
+          // 3. Мелкие осыпавшиеся камни и крошка кладки на полу прямо у секретной стены
+          const rubBaseX =
+            dir === "W" ? -innerW / 2 + 0.34 : dir === "E" ? innerW / 2 - 0.34 : 0;
+          const rubBaseZ =
+            dir === "N" ? -innerH / 2 + 0.34 : dir === "S" ? innerH / 2 - 0.34 : 0;
+          const rubbleLayout = [
+            [-0.46, 0.06, 0.16, 0.09, 0.14, 0.4],
+            [-0.12, 0.16, 0.12, 0.07, 0.11, 1.1],
+            [0.22, 0.04, 0.18, 0.1, 0.15, 2.2],
+            [0.52, 0.12, 0.11, 0.06, 0.1, 0.8],
+          ];
+          for (let ri = 0; ri < rubbleLayout.length; ri++) {
+            const [along, out, rx, ry, rz, rot] = rubbleLayout[ri];
+            const px = isNS ? rubBaseX + along : rubBaseX + (dir === "W" ? out : -out);
+            const pz = isNS ? rubBaseZ + (dir === "N" ? out : -out) : rubBaseZ + along;
+            const chip = this.addPart(
+              this.roomGroup,
+              this.geo.octa,
+              ri % 2 === 0 ? rockMat : chipDarkMat,
+              rx,
+              ry,
+              rz,
+              px,
+              ry * 0.55,
+              pz,
+              false,
+            );
+            chip.rotation.y = rot;
+          }
           continue;
         }
 
@@ -18530,7 +21866,6 @@
         }
       }
 
-      const rockMat = this.getRockMat(theme.rock);
       const rockTopMat = this.getMat(this._shadeHex(theme.rock, 14), { rough: 0.9 });
       const pitRimMat = this.getMat(theme.wallDark || "#1d1418", { rough: 0.95 });
       const pitMat = this.getMat("#050307", { rough: 1 });
@@ -18682,40 +22017,31 @@
             false,
           );
         } else if (o.kind === "pit") {
-          this.addPart(
-            this.roomGroup,
-            this.geo.box,
-            pitRimMat,
-            ow * 1.0,
-            0.08,
-            oh * 1.0,
-            p3.x,
-            0.01,
-            p3.z,
-            false,
-          );
-          this.addPart(
-            this.roomGroup,
-            this.geo.box,
-            pitMat,
-            ow * 0.86,
-            0.11,
-            oh * 0.86,
-            p3.x,
-            0.025,
-            p3.z,
-            false,
-          );
+          const pitVoidMat = this.getMat("#060409", { unlit: true });
+          const rimT = Math.max(0.11, ow * 0.08);
+          const rimH = 0.09;
+          const innerW = Math.max(0.2, ow - rimT * 2);
+          const innerH = Math.max(0.2, oh - rimT * 2);
+          // 4 отдельных бортика без пересечений с дном ямы (полностью убирает полосы Z-fighting на мобильных GPU)
+          this.addPart(this.roomGroup, this.geo.box, pitRimMat, ow, rimH, rimT, p3.x, rimH * 0.5, p3.z - (oh - rimT) * 0.5, false);
+          this.addPart(this.roomGroup, this.geo.box, pitRimMat, ow, rimH, rimT, p3.x, rimH * 0.5, p3.z + (oh - rimT) * 0.5, false);
+          this.addPart(this.roomGroup, this.geo.box, pitRimMat, rimT, rimH, innerH, p3.x - (ow - rimT) * 0.5, rimH * 0.5, p3.z, false);
+          this.addPart(this.roomGroup, this.geo.box, pitRimMat, rimT, rimH, innerH, p3.x + (ow - rimT) * 0.5, rimH * 0.5, p3.z, false);
+          // Чистое тёмное дно строго внутри рамки
+          this.addPart(this.roomGroup, this.geo.box, pitVoidMat, innerW, 0.04, innerH, p3.x, 0.02, p3.z, false);
         } else if (o.kind === "spikes") {
+          // Утопленная в уровень пола решётка-плита (высота 0.04), чтобы лужи/кольца ровно обтекали торчащие вверх шипы
+          const plateMat = this.getMat("#352e33", { metal: 0.42, rough: 0.58 });
+          const holeMat = this.getMat("#171316", { rough: 0.9 });
           this.addPart(
             this.roomGroup,
             this.geo.box,
-            this.getMat("#332c2f"),
+            plateMat,
             ow * 0.88,
-            0.14,
+            0.04,
             oh * 0.88,
             p3.x,
-            0.07,
+            0.02,
             p3.z,
             false,
           );
@@ -18723,13 +22049,25 @@
             for (const sz of [-0.36, 0.36]) {
               this.addPart(
                 this.roomGroup,
+                this.geo.cyl,
+                holeMat,
+                0.24,
+                0.014,
+                0.24,
+                p3.x + sx,
+                0.042,
+                p3.z + sz,
+                false,
+              );
+              this.addPart(
+                this.roomGroup,
                 this.geo.cone,
                 spikeMat,
-                0.45,
-                0.75,
-                0.45,
+                0.44,
+                0.74,
+                0.44,
                 p3.x + sx,
-                0.45,
+                0.4,
                 p3.z + sz,
                 false,
               );
@@ -18745,7 +22083,7 @@
       const baseTheme =
         FLOOR_THEMES[game.floorIndex % FLOOR_THEMES.length];
       const theme = game.inFinalArena
-        ? { ...baseTheme, ...ENDINGS[game.finalEndingId].arena }
+        ? { ...baseTheme, ...(ENDINGS[game.finalEndingId] || ENDINGS.mother).arena }
         : baseTheme;
 
       this._usePool = false;
@@ -18759,17 +22097,18 @@
       const camTarget = game.getLocalPlayer ? game.getLocalPlayer() : p;
       const cam3 = this.to3D(camTarget.x, camTarget.y, 0);
 
-      // Плавное слежение камеры + тряска
-      const shakeX =
-        game.shakeTimer > 0
-          ? randRange(-game.shakeMag, game.shakeMag) * 0.04
-          : 0;
-      const shakeZ =
-        game.shakeTimer > 0
-          ? randRange(-game.shakeMag, game.shakeMag) * 0.04
-          : 0;
+      // Плавное слежение камеры + мягкая затухающая тряска (отключаемая в настройках)
+      const shakeOn = !!gameSettings.screenShake && game.shakeTimer > 0;
+      const sDecay = shakeOn
+        ? clamp(game.shakeTimer / Math.max(0.08, game.shakeMaxDur || 0.2), 0, 1)
+        : 0;
+      const sEnv = sDecay * sDecay;
+      const sAmp = shakeOn ? game.shakeMag * sEnv * 0.022 : 0;
+      const sPhase = performance.now() * 0.042;
+      const shakeX = sAmp > 0 ? Math.sin(sPhase * 1.15) * sAmp : 0;
+      const shakeZ = sAmp > 0 ? Math.cos(sPhase * 1.47) * sAmp : 0;
       const zScale = this.camZoom || 1;
-      const kick = game.camKick || 0;
+      const kick = gameSettings.screenShake ? (game.camKick || 0) : 0;
       const endKind = game.endAnimKind;
       const endT = game.endAnimElapsed || 0;
 
@@ -18802,8 +22141,8 @@
           cam3.z * (0.12 + k * 0.88),
         );
       } else {
-        const targetCamY = (21.5 - kick * 1.15) * zScale;
-        const targetCamZ = (18.8 - kick * 0.75) * zScale + cam3.z * (0.18 / zScale);
+        const targetCamY = (21.5 - kick * 0.42) * zScale;
+        const targetCamZ = (18.8 - kick * 0.28) * zScale + cam3.z * (0.18 / zScale);
         this.camera.position.x +=
           (cam3.x * (0.22 / zScale) - this.camera.position.x) * 0.14;
         this.camera.position.y += (targetCamY - this.camera.position.y) * 0.18;
@@ -18834,6 +22173,21 @@
 
       // 1. Герой 1 (Хост — рендерим и в анимации падения при смерти)
       if (p.hp > 0 || p.soulHearts > 0 || p.isGhost || p.animState === "dead") {
+        if ((p.flying || p.isGhost) && p.animState !== "dead") {
+          const flSh = this.addPart(
+            this.dynamicGroup,
+            this.geo.cylSmooth,
+            this.getMat("#050308", { unlit: true, opacity: 0.28 }),
+            0.52,
+            0.012,
+            0.52,
+            p3.x,
+            0.035,
+            p3.z,
+            false,
+          );
+          flSh.renderOrder = 2;
+        }
         const hero = this.buildHero3D(game.charConfig.id, p, t);
         hero.position.x = p3.x;
         hero.position.z = p3.z;
@@ -18959,7 +22313,7 @@
               0.12,
               0.42,
               bx,
-              0.78,
+              pl.flying ? 1.56 : 0.78,
               bz,
               false,
             );
@@ -18972,8 +22326,30 @@
       for (const e of room.enemies) {
         const jumpVisual = (e.jumpHeight || 0) * 1.45;
         const ep = this.to3D(e.x, e.y, jumpVisual);
+        if (e.flying) {
+          const shR = Math.max(0.32, e.r * this.scale * 0.85);
+          const fSh = this.addPart(
+            this.dynamicGroup,
+            this.geo.cylSmooth,
+            this.getMat("#050308", { unlit: true, opacity: 0.26 }),
+            shR,
+            0.012,
+            shR,
+            ep.x,
+            0.032,
+            ep.z,
+            false,
+          );
+          fSh.renderOrder = 2;
+        }
         const targetP = game.getTargetPlayer(e.x, e.y);
-        const em = this.buildEnemy3D(e, targetP, t);
+        const isFrozen = (game.timeFreezeTimer || 0) > 0 || (e.freezeTimer || 0) > 0;
+        if (isFrozen) {
+          if (e._frozenT === undefined) e._frozenT = t;
+        } else if (e._frozenT !== undefined) {
+          delete e._frozenT;
+        }
+        const em = this.buildEnemy3D(e, targetP, isFrozen ? e._frozenT : t);
         em.position.set(ep.x, ep.y, ep.z);
         if (e.hitFlash > 0) {
           const sq = clamp(e.hitFlash / 0.1, 0, 1);
@@ -18996,9 +22372,10 @@
         this.dynamicGroup.add(dm);
       }
 
-      // 2.8. Индикатор радиуса способности на полу при наведении/удержании (жёстко обрезается по стенам арены!)
+      // 2.8. Индикатор радиуса способности на полу при наведении/удержании (тонкие чёткие линии, обрезка по стенам и ямам!)
       if (gameState === STATE.PLAYING && hoveredAbilityPreview && !game.endAnimKind) {
         this._clipArenaActive = true;
+        this._pitMaskActive = true;
         const meLoc = game.getLocalPlayer ? game.getLocalPlayer() : p;
         if (meLoc && !meLoc.isGhost) {
           const spec = getAbilityRangeSpec(
@@ -19007,11 +22384,11 @@
           );
           const mp = this.to3D(meLoc.x, meLoc.y, 0);
           const col = spec.color || "#ffd166";
-          const pulse = 0.985 + Math.sin(t * 7) * 0.015;
+          const pulse = 0.992 + Math.sin(t * 6) * 0.008;
           const isMoveDash =
             hoveredAbilityPreview.abId === "mercury_dash" ||
             hoveredAbilityPreview.abId === "prism_blink" ||
-            hoveredAbilityPreview.abId === "bat_swarm" ||
+            hoveredAbilityPreview.abId === "titan_shell" ||
             hoveredAbilityPreview.abId === "null_step";
           let aimX = Number.isFinite(meLoc.faceX) ? meLoc.faceX : 0;
           let aimY = Number.isFinite(meLoc.faceY) ? meLoc.faceY : 1;
@@ -19030,25 +22407,41 @@
           const aimLen = Math.hypot(aimX, aimY);
           const dirX = aimLen > 0.01 ? aimX / aimLen : 0;
           const dirY = aimLen > 0.01 ? aimY / aimLen : 1;
+          const baseA = Math.atan2(dirY, dirX);
 
-          const drawGroundRing = (wx, wz, rPx, opFill = 0.12, opRing = 0.78) => {
+          // Кеш тонких колец постоянной мировой толщины (не раздуваются на больших радиусах!)
+          const getThinRingGeo = (r3, thickness = 0.068) => {
+            const inner = clamp(1 - thickness / Math.max(0.18, r3), 0.72, 0.992);
+            const key = Math.round(inner * 500);
+            let g = this.thinRingGeoCache.get(key);
+            if (!g) {
+              g = new THREE.RingGeometry(key / 500, 1, 64);
+              this.thinRingGeoCache.set(key, g);
+            }
+            return g;
+          };
+
+          const drawGroundRing = (wx, wz, rPx, opFill = 0.08, opRing = 0.82, lineW = 0.068) => {
+            if (!rPx || rPx <= 2) return;
             const r3 = rPx * this.scale * pulse;
-            const fillDisk = this.addPart(
-              this.dynamicGroup,
-              this.geo.cylSmooth,
-              this.getMat(col, { unlit: true, opacity: opFill }),
-              r3,
-              0.012,
-              r3,
-              wx,
-              0.075,
-              wz,
-              false,
-            );
-            fillDisk.renderOrder = 3;
+            if (opFill > 0.005) {
+              const fillDisk = this.addPart(
+                this.dynamicGroup,
+                this.geo.cylSmooth,
+                this.getMat(col, { unlit: true, opacity: opFill }),
+                r3,
+                0.01,
+                r3,
+                wx,
+                0.072,
+                wz,
+                false,
+              );
+              fillDisk.renderOrder = 3;
+            }
             const outerRing = this.addPart(
               this.dynamicGroup,
-              this.geo.ringSmooth,
+              getThinRingGeo(r3, lineW),
               this.getMat(col, { unlit: true, opacity: opRing }),
               r3,
               r3,
@@ -19062,31 +22455,191 @@
             outerRing.renderOrder = 4;
           };
 
+          const drawBand = (x0, z0, ang, len3, width3, opFill = 0.14, opEdge = 0.78) => {
+            if (len3 <= 0.08) return;
+            const cx = x0 + Math.cos(ang) * (len3 * 0.5);
+            const cz = z0 + Math.sin(ang) * (len3 * 0.5);
+            if (opFill > 0.005 && width3 > 0.09) {
+              const bar = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: opFill }),
+                len3,
+                0.012,
+                width3,
+                cx,
+                0.076,
+                cz,
+                false,
+              );
+              bar.rotation.y = -ang;
+              bar.renderOrder = 3;
+            }
+            const railW = 0.058;
+            if (width3 <= 0.16) {
+              const rail = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: opEdge }),
+                len3,
+                0.016,
+                Math.max(railW, width3),
+                cx,
+                0.092,
+                cz,
+                false,
+              );
+              rail.rotation.y = -ang;
+              rail.renderOrder = 4;
+            } else {
+              const nx = -Math.sin(ang);
+              const nz = Math.cos(ang);
+              const half = width3 * 0.5;
+              for (const sgn of [-1, 1]) {
+                const rail = this.addPart(
+                  this.dynamicGroup,
+                  this.geo.box,
+                  this.getMat(col, { unlit: true, opacity: opEdge }),
+                  len3,
+                  0.016,
+                  railW,
+                  cx + nx * half * sgn,
+                  0.094,
+                  cz + nz * half * sgn,
+                  false,
+                );
+                rail.rotation.y = -ang;
+                rail.renderOrder = 4;
+              }
+              const cap = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: opEdge }),
+                railW,
+                0.016,
+                width3,
+                x0 + Math.cos(ang) * len3,
+                0.094,
+                z0 + Math.sin(ang) * len3,
+                false,
+              );
+              cap.rotation.y = -ang;
+              cap.renderOrder = 4;
+            }
+          };
+
+          const rayToWallDist = (ox, oy, ang, maxD) => {
+            const dx = Math.cos(ang), dy = Math.sin(ang);
+            let best = maxD;
+            if (dx > 1e-4) best = Math.min(best, (CANVAS_W - WALL_X - 6 - ox) / dx);
+            else if (dx < -1e-4) best = Math.min(best, (WALL_X + 6 - ox) / dx);
+            if (dy > 1e-4) best = Math.min(best, (CANVAS_H - WALL_Y - 6 - oy) / dy);
+            else if (dy < -1e-4) best = Math.min(best, (WALL_Y + 6 - oy) / dy);
+            return Math.max(20, best);
+          };
+
+          const drawArcOutline = (wx, wz, rPx, centerA, halfArc, opRing = 0.85) => {
+            const r3 = rPx * this.scale * pulse;
+            const segs = Math.max(10, Math.round((halfArc * 2) / 0.16));
+            const step = (halfArc * 2) / segs;
+            const chord = 2 * r3 * Math.sin(step * 0.5) + 0.04;
+            for (let si = 0; si < segs; si++) {
+              const a = centerA - halfArc + (si + 0.5) * step;
+              const seg = this.addPart(
+                this.dynamicGroup,
+                this.geo.box,
+                this.getMat(col, { unlit: true, opacity: opRing }),
+                0.066,
+                0.016,
+                chord,
+                wx + Math.cos(a) * r3,
+                0.095,
+                wz + Math.sin(a) * r3,
+                false,
+              );
+              seg.rotation.y = -a;
+              seg.renderOrder = 4;
+            }
+            for (const sgn of [-1, 1]) {
+              const ea = centerA + sgn * halfArc;
+              drawBand(wx, wz, ea, r3, 0.062, 0, opRing * 0.78);
+            }
+          };
+
           if (spec.kind === "circle") {
-            drawGroundRing(mp.x, mp.z, spec.radius, 0.11, 0.8);
-          } else if (spec.kind === "aoe_cast") {
-            drawGroundRing(mp.x, mp.z, spec.castRange, 0.05, 0.52);
-            let nearE = null;
-            let nearD = Infinity;
-            for (const en of room.enemies || []) {
-              if (!en || en.hp <= 0) continue;
-              const d = Math.hypot(en.x - meLoc.x, en.y - meLoc.y);
-              if (d < nearD) {
-                nearD = d;
-                nearE = en;
+            drawGroundRing(mp.x, mp.z, spec.radius, 0.08, 0.82);
+          } else if (spec.kind === "arc") {
+            if ((spec.halfArc || Math.PI) >= Math.PI - 0.05) {
+              drawGroundRing(mp.x, mp.z, spec.radius, 0.09, 0.84);
+            } else {
+              drawGroundRing(mp.x, mp.z, spec.radius, 0.04, 0.16, 0.045);
+              drawArcOutline(mp.x, mp.z, spec.radius, baseA, spec.halfArc, 0.88);
+            }
+          } else if (spec.kind === "room") {
+            const innerW = (CANVAS_W - WALL_X * 2 - 18) * this.scale;
+            const innerH = (CANVAS_H - WALL_Y * 2 - 18) * this.scale;
+            const rMid = this.to3D(CANVAS_W * 0.5, CANVAS_H * 0.5, 0);
+            const rw = 0.072;
+            for (const sgn of [-1, 1]) {
+              const hb = this.addPart(this.dynamicGroup, this.geo.box, this.getMat(col, { unlit: true, opacity: 0.72 }), innerW, 0.016, rw, rMid.x, 0.095, rMid.z + sgn * innerH * 0.5, false);
+              hb.renderOrder = 4;
+              const vb = this.addPart(this.dynamicGroup, this.geo.box, this.getMat(col, { unlit: true, opacity: 0.72 }), rw, 0.016, innerH, rMid.x + sgn * innerW * 0.5, 0.095, rMid.z, false);
+              vb.renderOrder = 4;
+            }
+            if (spec.radius > 0) {
+              const live = (room.enemies || []).filter((e) => e && e.hp > 0).slice(0, 3);
+              for (const en of live) {
+                const ep = this.to3D(en.x, en.y, 0);
+                drawGroundRing(ep.x, ep.z, spec.radius, 0.1, 0.78);
               }
             }
-            if (nearE) {
-              const ep = this.to3D(nearE.x, nearE.y, 0);
-              drawGroundRing(ep.x, ep.z, spec.radius, 0.18, 0.88);
+          } else if (spec.kind === "aoe_cast") {
+            if (spec.castRange > 0) {
+              drawGroundRing(mp.x, mp.z, spec.castRange, 0.03, 0.42, 0.055);
+            }
+            const sortedEnemies = (room.enemies || [])
+              .filter((e) => e && e.hp > 0)
+              .sort((a, b) => Math.hypot(a.x - meLoc.x, a.y - meLoc.y) - Math.hypot(b.x - meLoc.x, b.y - meLoc.y));
+            const maxT = spec.multiTargets || 1;
+            const targets = sortedEnemies.slice(0, maxT);
+            if (targets.length > 0) {
+              for (const en of targets) {
+                const ep = this.to3D(en.x, en.y, 0);
+                const d3 = Math.hypot(ep.x - mp.x, ep.z - mp.z);
+                if (d3 > 0.25) {
+                  drawBand(mp.x, mp.z, Math.atan2(ep.z - mp.z, ep.x - mp.x), d3, 0.055, 0, 0.42);
+                }
+                drawGroundRing(ep.x, ep.z, spec.radius, 0.12, 0.88);
+              }
             } else {
-              const tx = clamp(meLoc.x + dirX * Math.min(200, spec.castRange), WALL_X + 24, CANVAS_W - WALL_X - 24);
-              const ty = clamp(meLoc.y + dirY * Math.min(200, spec.castRange), WALL_Y + 24, CANVAS_H - WALL_Y - 24);
+              const fb = spec.fallbackDist || 180;
+              const tx = clamp(meLoc.x + dirX * fb, WALL_X + 24, CANVAS_W - WALL_X - 24);
+              const ty = clamp(meLoc.y + dirY * fb, WALL_Y + 24, CANVAS_H - WALL_Y - 24);
               const tp = this.to3D(tx, ty, 0);
-              drawGroundRing(tp.x, tp.z, spec.radius, 0.14, 0.72);
+              const d3 = Math.hypot(tp.x - mp.x, tp.z - mp.z);
+              if (d3 > 0.2) drawBand(mp.x, mp.z, Math.atan2(tp.z - mp.z, tp.x - mp.x), d3, 0.055, 0, 0.4);
+              drawGroundRing(tp.x, tp.z, spec.radius, 0.1, 0.78);
+            }
+          } else if (spec.kind === "place") {
+            const ox = clamp(meLoc.x + dirX * (spec.placeDist || 95), WALL_X + 32, CANVAS_W - WALL_X - 32);
+            const oy = clamp(meLoc.y + dirY * (spec.placeDist || 95), WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+            const op = this.to3D(ox, oy, 0);
+            const d3 = Math.hypot(op.x - mp.x, op.z - mp.z);
+            if (d3 > 0.15) drawBand(mp.x, mp.z, Math.atan2(op.z - mp.z, op.x - mp.x), d3, 0.06, 0, 0.55);
+            drawGroundRing(op.x, op.z, spec.radius, 0.09, 0.84);
+            drawGroundRing(op.x, op.z, 26, 0.18, 0.92, 0.06);
+          } else if (spec.kind === "rewind") {
+            drawGroundRing(mp.x, mp.z, spec.radius, 0.1, 0.84);
+            const hist = meLoc.posHistory || [];
+            if (hist.length > 0) {
+              const rx = clamp(hist[0].x, WALL_X + 20, CANVAS_W - WALL_X - 20);
+              const ry = clamp(hist[0].y, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
+              const rp = this.to3D(rx, ry, 0);
+              const d3 = Math.hypot(rp.x - mp.x, rp.z - mp.z);
+              if (d3 > 0.2) drawBand(mp.x, mp.z, Math.atan2(rp.z - mp.z, rp.x - mp.x), d3, 0.06, 0, 0.55);
+              drawGroundRing(rp.x, rp.z, spec.endRadius || 32, 0.08, 0.78);
             }
           } else if (spec.kind === "dash") {
-            drawGroundRing(mp.x, mp.z, spec.range, 0.06, 0.45);
             const tx = clamp(meLoc.x + dirX * spec.range, WALL_X + 20, CANVAS_W - WALL_X - 20);
             const ty = clamp(meLoc.y + dirY * spec.range, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
             const tp = this.to3D(tx, ty, 0);
@@ -19094,52 +22647,47 @@
             const dz3 = tp.z - mp.z;
             const len3 = Math.hypot(dx3, dz3);
             if (len3 > 0.1) {
-              const seg = this.addPart(
-                this.dynamicGroup,
-                this.geo.box,
-                this.getMat(col, { unlit: true, opacity: 0.48 }),
-                len3,
-                0.02,
-                0.24,
-                (mp.x + tp.x) / 2,
-                0.09,
-                (mp.z + tp.z) / 2,
-                false,
-              );
-              seg.rotation.y = -Math.atan2(dz3, dx3);
+              const lw3 = spec.laneWidth ? spec.laneWidth * this.scale : 0.12;
+              drawBand(mp.x, mp.z, Math.atan2(dz3, dx3), len3, lw3, spec.laneWidth ? 0.12 : 0.0, 0.78);
             }
-            drawGroundRing(tp.x, tp.z, spec.radius || 70, 0.16, 0.85);
-          } else if (spec.kind === "line" || spec.kind === "cone") {
-            const baseA = Math.atan2(dirY, dirX);
-            const angles =
-              spec.kind === "line"
-                ? spec.spread > 0
-                  ? [-spec.spread, 0, spec.spread]
-                  : [0]
-                : [-spec.spread, 0, spec.spread];
-            const len3 = (spec.range || 320) * this.scale;
-            const width3 = spec.width ? spec.width * this.scale : 0.22;
-            for (const off of angles) {
-              const a = baseA + off;
-              const cx = mp.x + Math.cos(a) * (len3 / 2);
-              const cz = mp.z + Math.sin(a) * (len3 / 2);
-              const bar = this.addPart(
-                this.dynamicGroup,
-                this.geo.box,
-                this.getMat(col, { unlit: true, opacity: off === 0 ? 0.44 : 0.28 }),
-                len3,
-                0.02,
-                width3,
-                cx,
-                0.09,
-                cz,
-                false,
-              );
-              bar.rotation.y = -a;
+            if (spec.startRadius > 0) drawGroundRing(mp.x, mp.z, spec.startRadius, 0.07, 0.68);
+            if (spec.endRadius > 0) drawGroundRing(tp.x, tp.z, spec.endRadius, 0.1, 0.86);
+            else drawGroundRing(tp.x, tp.z, 24, 0.16, 0.86, 0.06);
+          } else if (spec.kind === "line") {
+            const cnt = spec.rays || (spec.spread > 0 ? 3 : 1);
+            const width3 = (spec.width || 24) * this.scale;
+            for (let k = 0; k < cnt; k++) {
+              const frac = cnt === 1 ? 0 : k / (cnt - 1) - 0.5;
+              const a = baseA + frac * (spec.spread || 0) * 2;
+              const dPx = spec.toWall
+                ? rayToWallDist(meLoc.x, meLoc.y, a, spec.range || 600)
+                : Math.min(spec.range || 320, rayToWallDist(meLoc.x, meLoc.y, a, spec.range || 320));
+              const len3 = dPx * this.scale;
+              drawBand(mp.x, mp.z, a, len3, width3, k === Math.floor(cnt / 2) ? 0.13 : 0.08, k === Math.floor(cnt / 2) ? 0.82 : 0.58);
+              if (spec.endRadius > 0 && k === Math.floor(cnt / 2)) {
+                drawGroundRing(mp.x + Math.cos(a) * len3, mp.z + Math.sin(a) * len3, spec.endRadius, 0.1, 0.82);
+              }
             }
-            drawGroundRing(mp.x, mp.z, spec.range || 320, 0.04, 0.38);
+          } else if (spec.kind === "cone") {
+            const cnt = spec.rays || 3;
+            const spread = spec.spread || 0.35;
+            const rayW3 = (spec.rayWidth || 10) * this.scale;
+            for (let k = 0; k < cnt; k++) {
+              const frac = cnt === 1 ? 0 : k / (cnt - 1) - 0.5;
+              const a = baseA + frac * spread * 2;
+              const dPx = spec.toWall
+                ? rayToWallDist(meLoc.x, meLoc.y, a, spec.range || 360)
+                : Math.min(spec.range || 320, rayToWallDist(meLoc.x, meLoc.y, a, spec.range || 320));
+              const len3 = dPx * this.scale;
+              const isEdge = k === 0 || k === cnt - 1;
+              drawBand(mp.x, mp.z, a, len3, rayW3, spec.rayWidth ? 0.1 : 0, isEdge ? 0.78 : 0.52);
+            }
+            if (!spec.toWall) {
+              drawArcOutline(mp.x, mp.z, spec.range || 300, baseA, spread, 0.58);
+            }
           }
         }
+        this._pitMaskActive = false;
         this._clipArenaActive = false;
       }
 
@@ -19548,28 +23096,41 @@
         }
       }
 
-      // 6. Резной люк вниз с железной окантовкой и лестницей + рунические порталы
+      // 6. Резной люк вниз с раздельной рамкой, без пересечений (без Z-fighting на телефонах) + рунические порталы
       if (room.trapdoor) {
         const tp = this.to3D(room.trapdoor.x, room.trapdoor.y, 0);
-        const woodM = this.getMat("#5c4433", { rough: 0.9 });
-        const ironM = this.getMat("#383c4a", { metal: 0.68, rough: 0.42 });
-        this.addPart(this.dynamicGroup, this.geo.box, woodM, 1.88, 0.14, 1.88, tp.x, 0.07, tp.z, false);
-        this.addPart(this.dynamicGroup, this.geo.box, ironM, 1.94, 0.06, 1.94, tp.x, 0.13, tp.z, false);
-        this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#050307", { unlit: true }), 1.38, 0.16, 1.38, tp.x, 0.09, tp.z, false);
-        // Ступени лестницы, уходящей в подземелье
+        const woodM = this.getMat("#6b4c35", { rough: 0.88 });
+        const ironM = this.getMat("#3a3f4e", { metal: 0.65, rough: 0.42 });
+        const holeM = this.getMat("#060409", { unlit: true });
+        const outer = 1.96;
+        const barW = 0.26;
+        const inner = outer - barW * 2;
+        // 4 непересекающиеся стороны железной рамы
+        this.addPart(this.dynamicGroup, this.geo.box, ironM, outer, 0.14, barW, tp.x, 0.07, tp.z - (outer - barW) * 0.5, false);
+        this.addPart(this.dynamicGroup, this.geo.box, ironM, outer, 0.14, barW, tp.x, 0.07, tp.z + (outer - barW) * 0.5, false);
+        this.addPart(this.dynamicGroup, this.geo.box, ironM, barW, 0.14, inner, tp.x - (outer - barW) * 0.5, 0.07, tp.z, false);
+        this.addPart(this.dynamicGroup, this.geo.box, ironM, barW, 0.14, inner, tp.x + (outer - barW) * 0.5, 0.07, tp.z, false);
+        // Деревянные накладки поверх рамы (строго выше y=0.14)
+        this.addPart(this.dynamicGroup, this.geo.box, woodM, outer - 0.08, 0.04, 0.14, tp.x, 0.16, tp.z - (outer - barW) * 0.5, false);
+        this.addPart(this.dynamicGroup, this.geo.box, woodM, outer - 0.08, 0.04, 0.14, tp.x, 0.16, tp.z + (outer - barW) * 0.5, false);
+        this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.14, 0.04, inner - 0.02, tp.x - (outer - barW) * 0.5, 0.16, tp.z, false);
+        this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.14, 0.04, inner - 0.02, tp.x + (outer - barW) * 0.5, 0.16, tp.z, false);
+        // Чёрный проём строго внутри рамы (без пересечений)
+        this.addPart(this.dynamicGroup, this.geo.box, holeM, inner, 0.04, inner, tp.x, 0.02, tp.z, false);
+        // Лестница: направляющие и перекладины строго между ними без наложения
         for (const lx of [-0.36, 0.36]) {
-          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.08, 0.06, 1.24, tp.x + lx, 0.18, tp.z, false);
+          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.09, 0.05, inner - 0.1, tp.x + lx, 0.085, tp.z, false);
         }
-        for (let r = -0.38; r <= 0.38; r += 0.25) {
-          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.76, 0.05, 0.08, tp.x, 0.18, tp.z + r, false);
+        for (let r = -0.4; r <= 0.41; r += 0.265) {
+          this.addPart(this.dynamicGroup, this.geo.box, woodM, 0.62, 0.04, 0.08, tp.x, 0.085, tp.z + r, false);
         }
-        const lbl = this.getLabelSprite("ЛЮК ВНИЗ", "#ffd166", 2.4);
-        lbl.position.set(tp.x, 1.22, tp.z);
+        const lbl = this.getLabelSprite("ЛЮК ВНИЗ", "#ffd166", 2.55);
+        lbl.position.set(tp.x, 1.48, tp.z);
         this.dynamicGroup.add(lbl);
       }
 
       for (const pt of room.endingPortals) {
-        const end = ENDINGS[pt.endingId];
+        const end = ENDINGS[pt.endingId] || ENDINGS.mother;
         const pp = this.to3D(pt.x, pt.y, 0);
         const pCol = end.portalColor;
         this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#2d2636", { rough: 0.88 }), 1.28, 0.18, 1.28, pp.x, 0.09, pp.z, false);
@@ -19604,33 +23165,11 @@
       }
 
       // 7. Энергетические снаряды героев (светящееся ядро + ореол + шлейф), снаряды врагов, бомбы, лучи
-      const heroBoltColors = {
-        alchemist: "#80ed99",
-        warden: "#ffd166",
-        chronomancer: "#72efdd",
-        pyro_glass: "#ff8c24",
-        thornweaver: "#9ef01a",
-        mirage: "#5eead4",
-        volt_smith: "#38bdf8",
-        stargazer: "#c77dff",
-      };
       for (const tr of game.tears) {
         const tp = this.to3D(tr.x, tr.y, 0);
         const rad = tr.r * this.scale;
         const trOwner = game.getPlayerBySlot(tr.ownerSlot) || p;
-        const ownerCharId =
-          trOwner.slot === 0 ? game.charConfig.id : trOwner.charId || "warden";
-        const ownerBoltCol = trOwner.explosive
-          ? "#80b918"
-          : trOwner.poison
-            ? "#70e000"
-            : trOwner.pyro
-              ? "#ff7b00"
-              : trOwner.skadi
-                ? "#72efdd"
-                : trOwner.homing
-                  ? "#c77dff"
-                  : heroBoltColors[ownerCharId] || "#7dd3fc";
+        const ownerBoltCol = getActorBoltColor(trOwner, game);
         const c = tr.isGhostTear
           ? "#bde0fe"
           : tr.color
@@ -19764,6 +23303,27 @@
           const st2 = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#e0aaff", { unlit: true }), rad * 1.2, rad * 1.2, rad * 0.45, tp.x, 0.85, tp.z, false);
           st2.rotation.y = t * 9 + Math.PI / 4;
           this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#ffffff", { unlit: true }), rad * 0.48, rad * 0.48, rad * 0.48, tp.x, 0.85, tp.z, false);
+        } else if (tr.shape === "scythe") {
+          // Вращающаяся огромная алая коса-бумеранг
+          const spin = t * 18;
+          const shaft = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#c9b086", { rough: 0.55 }), rad * 0.16, rad * 2.4, rad * 0.16, tp.x, 0.84, tp.z, false);
+          shaft.rotation.z = Math.PI / 2;
+          shaft.rotation.y = spin;
+          const bld = this.addPart(this.dynamicGroup, this.geo.torus, this.getMat("#ff2a5f", { emissive: "#ff4d6d", emissiveInt: 1.8, unlit: true }), rad * 1.25, rad * 1.25, rad * 0.42, tp.x, 0.84, tp.z, false);
+          bld.rotation.x = Math.PI / 2;
+          bld.rotation.z = spin;
+          const edge = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#ffd6e0", { unlit: true }), rad * 1.9, rad * 0.14, rad * 0.55, tp.x + Math.cos(spin) * rad * 0.55, 0.85, tp.z - Math.sin(spin) * rad * 0.55, false);
+          edge.rotation.y = spin + 0.65;
+        } else if (tr.shape === "bat") {
+          // Объёмная 3D-летучая мышь с машущими треугольными крыльями
+          const flap = Math.sin(t * 28 + tp.x * 2) * 0.58;
+          const bCol = tr.color || "#ff4d6d";
+          this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#2b0a14", { emissive: bCol, emissiveInt: 0.7 }), rad * 0.65, rad * 0.48, rad * 0.95, tp.x, 0.92, tp.z, false).rotation.y = ang;
+          for (const s of [-1, 1]) {
+            const w = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat(bCol, { emissive: "#ff2a5f", emissiveInt: 1.2, unlit: true }), rad * 1.35, rad * 0.12, rad * 0.72, tp.x + Math.cos(ang) * s * rad * 0.9, 0.95 + Math.abs(flap) * 0.08, tp.z - Math.sin(ang) * s * rad * 0.9, false);
+            w.rotation.y = ang;
+            w.rotation.z = s * flap;
+          }
         } else {
           const outer = this.addPart(
             this.dynamicGroup,
@@ -19813,21 +23373,23 @@
               tp.z,
               false,
             );
-            const vLen = Math.hypot(tr.vx || 0, tr.vy || 0) || 1;
-            const tailX = tp.x - ((tr.vx || 0) / vLen) * rad * 1.55;
-            const tailZ = tp.z - ((tr.vy || 0) / vLen) * rad * 1.55;
-            this.addPart(
-              this.dynamicGroup,
-              this.geo.sphere,
-              this.getMat(c, { unlit: true, opacity: 0.5 }),
-              rad * 0.52,
-              rad * 0.52,
-              rad * 0.52,
-              tailX,
-              0.82,
-              tailZ,
-              false,
-            );
+            if (game.tears.length <= 36) {
+              const vLen = Math.hypot(tr.vx || 0, tr.vy || 0) || 1;
+              const tailX = tp.x - ((tr.vx || 0) / vLen) * rad * 1.55;
+              const tailZ = tp.z - ((tr.vy || 0) / vLen) * rad * 1.55;
+              this.addPart(
+                this.dynamicGroup,
+                this.geo.sphere,
+                this.getMat(c, { unlit: true, opacity: 0.5 }),
+                rad * 0.52,
+                rad * 0.52,
+                rad * 0.52,
+                tailX,
+                0.82,
+                tailZ,
+                false,
+              );
+            }
           }
         }
       }
@@ -19901,30 +23463,10 @@
         const baseR = b.width * 0.36 * this.scale * fade * pulse;
 
         const bOwner = game.getPlayerBySlot(b.ownerSlot) || p;
-        let outerCol = "#660011",
-          midCol = "#c90024",
-          coreCol = "#ffe5e9";
-        if (b.style === "pendulum") {
-          outerCol = "#8c6626";
-          midCol = "#f5c451";
-          coreCol = "#dff9ff";
-        } else if (b.style === "void") {
-          outerCol = "#240046";
-          midCol = "#9d4edd";
-          coreCol = "#ffd6ff";
-        } else if (bOwner.homing) {
-          outerCol = "#3c096c";
-          midCol = "#9d4edd";
-          coreCol = "#f3d5ff";
-        } else if (bOwner.skadi) {
-          outerCol = "#023e8a";
-          midCol = "#00b4d8";
-          coreCol = "#e0fbfc";
-        } else if (bOwner.pyro) {
-          outerCol = "#9d0208";
-          midCol = "#ff6b00";
-          coreCol = "#fff3b0";
-        }
+        const bPal = getActorBeamPalette(bOwner, b.style, game);
+        const outerCol = bPal.outer;
+        const midCol = bPal.mid;
+        const coreCol = bPal.core;
 
         const outerMat = this.getMat(midCol, {
           unlit: true,
@@ -20050,6 +23592,7 @@
             unlit: true,
             opacity: clamp(sw.life / sw.maxLife, 0, 1),
             side: THREE.DoubleSide,
+            maskPits: true,
           }),
           rad,
           rad,
@@ -20080,7 +23623,7 @@
             const outer = this.addPart(
               this.dynamicGroup,
               this.geo.ring,
-              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.85, side: THREE.DoubleSide }),
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.85, side: THREE.DoubleSide, maskPits: true }),
               rad,
               rad,
               1,
@@ -20093,7 +23636,7 @@
             this.addPart(
               this.dynamicGroup,
               this.geo.cyl,
-              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.25 }),
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: 0.25, maskPits: true }),
               rad * prog,
               0.04,
               rad * prog,
@@ -20108,13 +23651,13 @@
               : clamp((hz.active || 0.1) / Math.max(0.15, hz.maxActive || 0.35), 0.2, 0.9);
             this.addPart(
               this.dynamicGroup,
-              this.geo.cyl,
-              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: op }),
+              this.geo.cylSmooth,
+              this.getMat(hz.color || "#ff4d6d", { unlit: true, opacity: op, maskPits: true }),
               rad,
-              hz.puddle ? 0.08 : 0.45,
+              hz.puddle ? 0.036 : 0.45,
               rad,
               hp.x,
-              hz.puddle ? 0.05 : 0.24,
+              hz.puddle ? 0.068 : 0.24,
               hp.z,
               false,
             );
@@ -20186,7 +23729,7 @@
           const ring = this.addPart(
             this.dynamicGroup,
             this.geo.ring,
-            this.getMat(hz.color || "#c77dff", { unlit: true, opacity: 0.65, side: THREE.DoubleSide }),
+            this.getMat(hz.color || "#c77dff", { unlit: true, opacity: 0.65, side: THREE.DoubleSide, maskPits: true }),
             rNow,
             rNow,
             1,
@@ -20349,9 +23892,28 @@
       this._usePool = false;
       this.updateWallCutout(game);
 
-      if (this.rt && this.postMat && this.postScene && this.postCamera) {
+      const biomePalette = [
+        { tint: "#ffca8a", shadow: "#1b1014", fog: "#7d5c50", fogDeep: "#362321" }, // Подвал
+        { tint: "#a8cde8", shadow: "#0f1520", fog: "#54738f", fogDeep: "#213140" }, // Пещеры
+        { tint: "#a7ddb6", shadow: "#0e1a14", fog: "#51785d", fogDeep: "#203328" }, // Катакомбы
+        { tint: "#d0a8f5", shadow: "#1a1024", fog: "#74528c", fogDeep: "#2d1d3b" }, // Глубины
+        { tint: "#9cecf8", shadow: "#0a1726", fog: "#5892ad", fogDeep: "#1e3a4d" }, // Ледяной Чертог
+        { tint: "#ff9b5e", shadow: "#220c0c", fog: "#8c4a35", fogDeep: "#3d1a13" }, // Багровое Горнило
+        { tint: "#c29eff", shadow: "#160d26", fog: "#664d94", fogDeep: "#281c42" }, // Собор Теней
+        { tint: "#d99cff", shadow: "#14081c", fog: "#783f7d", fogDeep: "#2b1430" }, // Бездна
+      ];
+      const bCfg = biomePalette[game.floorIndex % biomePalette.length];
+      const tintHex = game.inFinalArena
+        ? (ENDINGS[game.finalEndingId]?.portalColor || bCfg.tint)
+        : bCfg.tint;
+      const fogCol = game.inFinalArena ? tintHex : bCfg.fog;
+      const fogDens = game.floorModId === "abyss_fog" ? 1.28 : 1.0;
+      const nowSec = performance.now() * 0.001;
+      this.updateAbyssFog(nowSec, fogCol, bCfg.fogDeep, fogDens);
+
+      if (gameSettings.gfxPostFx && this.rt && this.postMat && this.postScene && this.postCamera) {
         const u = this.postMat.uniforms;
-        u.uTime.value = performance.now() * 0.001;
+        u.uTime.value = nowSec;
 
         // Проецируем героя в экранные UV-координаты WebGL для динамического света факела
         const pv = this._tmpVec3.set(cam3.x, 0.8, cam3.z).project(this.camera);
@@ -20360,23 +23922,6 @@
           clamp(pv.y * 0.5 + 0.5, 0.05, 0.95),
         );
 
-        const biomePalette = [
-          { tint: "#ffca8a", shadow: "#1b1014", fog: "#7d5c50", fogDeep: "#362321" }, // Подвал
-          { tint: "#a8cde8", shadow: "#0f1520", fog: "#54738f", fogDeep: "#213140" }, // Пещеры
-          { tint: "#a7ddb6", shadow: "#0e1a14", fog: "#51785d", fogDeep: "#203328" }, // Катакомбы
-          { tint: "#d0a8f5", shadow: "#1a1024", fog: "#74528c", fogDeep: "#2d1d3b" }, // Глубины
-          { tint: "#9cecf8", shadow: "#0a1726", fog: "#5892ad", fogDeep: "#1e3a4d" }, // Ледяной Чертог
-          { tint: "#ff9b5e", shadow: "#220c0c", fog: "#8c4a35", fogDeep: "#3d1a13" }, // Багровое Горнило
-          { tint: "#c29eff", shadow: "#160d26", fog: "#664d94", fogDeep: "#281c42" }, // Собор Теней
-          { tint: "#d99cff", shadow: "#14081c", fog: "#783f7d", fogDeep: "#2b1430" }, // Бездна
-        ];
-        const bCfg = biomePalette[game.floorIndex % biomePalette.length];
-        const tintHex = game.inFinalArena
-          ? (ENDINGS[game.finalEndingId]?.portalColor || bCfg.tint)
-          : bCfg.tint;
-        const fogCol = game.inFinalArena ? tintHex : bCfg.fog;
-        const fogDens = game.floorModId === "abyss_fog" ? 1.28 : 1.0;
-        this.updateAbyssFog(u.uTime.value, fogCol, bCfg.fogDeep, fogDens);
         u.uBiomeTint.value.set(tintHex);
         u.uShadowTint.value.set(bCfg.shadow);
 
@@ -20393,20 +23938,16 @@
                 : totHp <= 2
                   ? 0.6
                   : 0.0;
-        u.uHitPulse.value =
-          game.shakeTimer > 0 ? clamp(game.shakeMag / 14, 0, 1) : 0.0;
+        u.uHitPulse.value = shakeOn
+          ? clamp((game.shakeMag * sEnv) / 14, 0, 0.75)
+          : 0.0;
 
         this.renderer.setRenderTarget(this.rt);
         this.renderer.render(this.scene, this.camera);
         this.renderer.setRenderTarget(null);
         this.renderer.render(this.postScene, this.postCamera);
       } else {
-        this.updateAbyssFog(
-          performance.now() * 0.001,
-          "#7d5c50",
-          "#362321",
-          game.floorModId === "abyss_fog" ? 1.28 : 1.0,
-        );
+        this.renderer.setRenderTarget(null);
         this.renderer.render(this.scene, this.camera);
       }
     }
@@ -20419,6 +23960,7 @@
 
       this.clearGroup(this.roomGroup);
       this.torchFlames = [];
+      this.updatePitMask(null);
 
       const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
       const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
@@ -20559,13 +24101,18 @@
         kiln_overdrive: 1.1,
         eclipse_nova: 1.1,
         refraction: 1.15,
-        blizzard_ward: 1.1,
-        permafrost_fall: 1.15,
-        sanguine_call: 1.1,
-        seismic_slam: 1.05,
-        titan_shell: 1.1,
-        void_rift: 1.2,
-        oblivion_ray: 1.05,
+        glacier_lance: 1.15,
+        blizzard_ward: 1.3,
+        permafrost_fall: 1.25,
+        crimson_scythe: 0.95,
+        sanguine_call: 1.15,
+        bat_swarm: 1.1,
+        seismic_slam: 1.1,
+        rune_bastion: 1.3,
+        titan_shell: 1.05,
+        void_rift: 1.25,
+        null_step: 1.1,
+        oblivion_ray: 1.2,
       };
       const maxT = durMap[abId] || 0.95;
       this.menuAbilityPreview = {
@@ -20574,6 +24121,9 @@
         timer: maxT,
         maxTimer: maxT,
       };
+      if (sfx && typeof sfx.ability === "function") {
+        sfx.ability(abId, 0.78, true);
+      }
     }
 
     renderAbilityVfx(vfxList, t, isMenuSpace = false) {
@@ -20584,6 +24134,35 @@
           : this.to3D(x, y, 0);
       const scR = (r) => (isMenuSpace ? r : r * this.scale);
       const yBase = isMenuSpace ? 0.28 : 0;
+      const inPit = (wx, wz, pad = 0.04) => !isMenuSpace && this.isWorldInPit(wx, wz, pad);
+      const fPit = !isMenuSpace;
+      const getFlatRingGeo = (r3, thickness = 0.14) => {
+        const inner = clamp(1 - thickness / Math.max(0.22, r3), 0.65, 0.985);
+        const key = Math.round(inner * 500);
+        let rg = this.thinRingGeoCache.get(key);
+        if (!rg) {
+          rg = new THREE.RingGeometry(key / 500, 1, 64);
+          this.thinRingGeoCache.set(key, rg);
+        }
+        return rg;
+      };
+      const addFloorRing = (r3, thickness, mat, wx, wy, wz) => {
+        if (!r3 || r3 <= 0.05) return null;
+        const m = this.addPart(
+          this.dynamicGroup,
+          getFlatRingGeo(r3, thickness),
+          mat,
+          r3,
+          r3,
+          1,
+          wx,
+          wy,
+          wz,
+          false,
+        );
+        m.rotation.x = -Math.PI / 2;
+        return m;
+      };
 
       for (const v of vfxList) {
         if (!v || v.life <= 0) continue;
@@ -20607,14 +24186,16 @@
           } else {
             const k = (prog - flyCut) / (1 - flyCut);
             const poolR = rad * (0.35 + Math.min(1, k * 2.4) * 0.65);
-            this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#38b000", { emissive: "#70e000", emissiveInt: 1.1, opacity: 0.56 * fade }), poolR, 0.08, poolR, p1.x, yBase + 0.06, p1.z, false);
-            const rim = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#ccff33", { unlit: true, opacity: 0.85 * fade }), poolR, poolR, poolR, p1.x, yBase + 0.1, p1.z, false);
-            rim.rotation.x = Math.PI / 2;
+            this.addPart(this.dynamicGroup, this.geo.cylSmooth, this.getMat("#38b000", { emissive: "#70e000", emissiveInt: 1.1, opacity: 0.54 * fade, maskPits: fPit }), poolR, 0.036, poolR, p1.x, yBase + 0.068, p1.z, false);
+            addFloorRing(poolR, 0.15, this.getMat("#ccff33", { unlit: true, opacity: 0.82 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.09, p1.z);
             for (let b = 0; b < 5; b++) {
               const ba = b * 1.256 + k * 2.4;
               const br = poolR * (0.28 + (b % 3) * 0.24);
+              const bx = p1.x + Math.cos(ba) * br;
+              const bz = p1.z + Math.sin(ba) * br;
+              if (inPit(bx, bz, 0.06)) continue;
               const bp = (k * 2.2 + b * 0.23) % 1;
-              this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#ccff33", { unlit: true, opacity: (1 - bp) * fade }), 0.14 * (1 - bp * 0.5), 0.14 * (1 - bp * 0.5), 0.14 * (1 - bp * 0.5), p1.x + Math.cos(ba) * br, yBase + 0.14 + bp * 0.9, p1.z + Math.sin(ba) * br, false);
+              this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#ccff33", { unlit: true, opacity: (1 - bp) * fade }), 0.14 * (1 - bp * 0.5), 0.14 * (1 - bp * 0.5), 0.14 * (1 - bp * 0.5), bx, yBase + 0.14 + bp * 0.9, bz, false);
             }
           }
         } else if (v.kind === "mercury_dash") {
@@ -20628,15 +24209,12 @@
             const sz = (0.18 + u * 0.14) * fade;
             this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#a8dadc", { unlit: true, opacity: 0.65 * fade }), sz, sz * 0.7, sz, tx, yBase + 0.45 + Math.sin(u * Math.PI) * 0.35, tz, false);
           }
-          const splash = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#80ed99", { unlit: true, opacity: 0.8 * fade }), 0.5 + prog * 1.4, 0.5 + prog * 1.4, 0.5, p1.x, yBase + 0.14, p1.z, false);
-          splash.rotation.x = Math.PI / 2;
+          addFloorRing(0.5 + prog * 1.4, 0.14, this.getMat("#80ed99", { unlit: true, opacity: 0.8 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.088, p1.z);
         } else if (v.kind === "philosopher_transmute") {
-          const gMat = this.getMat("#ffd166", { unlit: true, opacity: 0.85 * fade });
+          const gMat = this.getMat("#ffd166", { unlit: true, opacity: 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit });
           const rCur = rad * (0.45 + prog * 0.55);
-          const outerR = this.addPart(this.dynamicGroup, this.geo.torusThin, gMat, rCur, rCur, rCur, p1.x, yBase + 0.12, p1.z, false);
-          outerR.rotation.x = Math.PI / 2;
-          const innerR = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#fff3b0", { unlit: true, opacity: 0.7 * fade }), rCur * 0.66, rCur * 0.66, rCur * 0.66, p1.x, yBase + 0.15, p1.z, false);
-          innerR.rotation.x = Math.PI / 2;
+          addFloorRing(rCur, 0.16, gMat, p1.x, yBase + 0.085, p1.z);
+          addFloorRing(rCur * 0.66, 0.12, this.getMat("#fff3b0", { unlit: true, opacity: 0.7 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.092, p1.z);
           for (let k = 0; k < 3; k++) {
             const a = (Math.PI * 2 * k) / 3 + prog * 2.2;
             const bar = this.addPart(this.dynamicGroup, this.geo.box, gMat, rCur * 1.12, 0.05, 0.08, p1.x + Math.cos(a) * rCur * 0.33, yBase + 0.14, p1.z + Math.sin(a) * rCur * 0.33, false);
@@ -20672,8 +24250,7 @@
           for (let ri = 0; ri < 3; ri++) {
             const rp = clamp((prog - ri * 0.14) / 0.72, 0, 1);
             if (rp <= 0 || rp >= 1) continue;
-            const wr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#f4a261", { unlit: true, opacity: (1 - rp) * 0.9 }), 0.5 + rp * rad, 0.5 + rp * rad, 0.5, p1.x, yBase + 0.16 + ri * 0.14, p1.z, false);
-            wr.rotation.x = Math.PI / 2;
+            addFloorRing(0.5 + rp * rad, 0.16, this.getMat("#f4a261", { unlit: true, opacity: (1 - rp) * 0.9, side: THREE.DoubleSide, maskPits: fPit && ri === 0 }), p1.x, yBase + 0.09 + ri * 0.14, p1.z);
           }
         } else if (v.kind === "bastion_oath") {
           const ang = v.angle || 0;
@@ -20682,24 +24259,23 @@
           const sz = p1.z + Math.sin(ang) * d;
           const sh = this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#e9c46a", { emissive: "#ffd166", emissiveInt: 1.35, opacity: 0.75 * fade }), 0.14, 1.15 * (0.7 + prog * 0.4), 1.45 * (0.7 + prog * 0.4), sx, yBase + 0.72, sz, false);
           sh.rotation.y = -ang;
-          const wRing = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#ffd166", { unlit: true, opacity: 0.75 * fade }), 0.6 + prog * 1.4, 0.6 + prog * 1.4, 0.6, p1.x, yBase + 0.12, p1.z, false);
-          wRing.rotation.x = Math.PI / 2;
+          addFloorRing(0.6 + prog * 1.4, 0.14, this.getMat("#ffd166", { unlit: true, opacity: 0.75 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.088, p1.z);
         } else if (v.kind === "time_snare") {
           const dialR = rad * (0.35 + Math.min(1, prog * 2.4) * 0.65);
           const goldM = this.getMat("#e6b84c", { emissive: "#ffd166", emissiveInt: 1.0, opacity: 0.85 * fade });
           const cyanM = this.getMat("#72efdd", { unlit: true, opacity: 0.88 * fade });
-          const outer = this.addPart(this.dynamicGroup, this.geo.torusThin, goldM, dialR, dialR, dialR, p1.x, yBase + 0.14, p1.z, false);
-          outer.rotation.x = Math.PI / 2;
-          const inner = this.addPart(this.dynamicGroup, this.geo.torusThin, cyanM, dialR * 0.76, dialR * 0.76, dialR * 0.76, p1.x, yBase + 0.16, p1.z, false);
-          inner.rotation.x = Math.PI / 2;
+          const goldFloorM = this.getMat("#ffd166", { unlit: true, opacity: 0.88 * fade, side: THREE.DoubleSide, maskPits: fPit });
+          const cyanFloorM = this.getMat("#72efdd", { unlit: true, opacity: 0.82 * fade, side: THREE.DoubleSide, maskPits: fPit });
+          addFloorRing(dialR, 0.16, goldFloorM, p1.x, yBase + 0.085, p1.z);
+          addFloorRing(dialR * 0.76, 0.12, cyanFloorM, p1.x, yBase + 0.095, p1.z);
           for (let k = 0; k < 12; k++) {
             const a = (Math.PI * 2 * k) / 12;
-            const tk = this.addPart(this.dynamicGroup, this.geo.box, k % 3 === 0 ? cyanM : goldM, 0.08, 0.05, k % 3 === 0 ? 0.34 : 0.18, p1.x + Math.cos(a) * dialR * 0.88, yBase + 0.15, p1.z + Math.sin(a) * dialR * 0.88, false);
+            const tk = this.addPart(this.dynamicGroup, this.geo.box, k % 3 === 0 ? cyanFloorM : goldFloorM, 0.08, 0.05, k % 3 === 0 ? 0.34 : 0.18, p1.x + Math.cos(a) * dialR * 0.88, yBase + 0.15, p1.z + Math.sin(a) * dialR * 0.88, false);
             tk.rotation.y = -a + Math.PI / 2;
           }
-          const h1 = this.addPart(this.dynamicGroup, this.geo.box, cyanM, dialR * 0.75, 0.06, 0.1, p1.x, yBase + 0.19, p1.z, false);
+          const h1 = this.addPart(this.dynamicGroup, this.geo.box, cyanFloorM, dialR * 0.75, 0.06, 0.1, p1.x, yBase + 0.19, p1.z, false);
           h1.rotation.y = -prog * Math.PI * 2.5;
-          const h2 = this.addPart(this.dynamicGroup, this.geo.box, goldM, dialR * 0.48, 0.06, 0.12, p1.x, yBase + 0.21, p1.z, false);
+          const h2 = this.addPart(this.dynamicGroup, this.geo.box, goldFloorM, dialR * 0.48, 0.06, 0.12, p1.x, yBase + 0.21, p1.z, false);
           h2.rotation.y = prog * Math.PI * 1.2;
           for (let k = 0; k < 4; k++) {
             const a = (Math.PI * k) / 2 + prog * 1.6;
@@ -20724,8 +24300,9 @@
         } else if (v.kind === "clock_rewind") {
           const cMat = this.getMat("#90e0ef", { unlit: true, opacity: 0.85 * fade });
           const gMat = this.getMat("#ffd166", { unlit: true, opacity: 0.85 * fade });
+          const cFloorM = this.getMat("#90e0ef", { unlit: true, opacity: 0.85 * fade, maskPits: fPit });
           for (const pt of [p0, p1]) {
-            const r1 = this.addPart(this.dynamicGroup, this.geo.torusThin, cMat, 0.95 * (1 - prog * 0.35), 0.95 * (1 - prog * 0.35), 0.95, pt.x, yBase + 0.18, pt.z, false);
+            const r1 = this.addPart(this.dynamicGroup, this.geo.torusThin, cFloorM, 0.95 * (1 - prog * 0.35), 0.95 * (1 - prog * 0.35), 0.95, pt.x, yBase + 0.18, pt.z, false);
             r1.rotation.x = Math.PI / 2;
             const r2 = this.addPart(this.dynamicGroup, this.geo.torusThin, gMat, 0.65, 0.65, 0.65, pt.x, yBase + 0.45 + prog * 0.8, pt.z, false);
             r2.rotation.x = Math.PI / 2;
@@ -20757,17 +24334,19 @@
           const ringR = rad * (0.28 + prog * 0.72);
           for (let k = 0; k < 8; k++) {
             const a = (Math.PI * 2 * k) / 8 + prog * 0.8;
+            const fx = p1.x + Math.cos(a) * ringR;
+            const fz = p1.z + Math.sin(a) * ringR;
+            if (inPit(fx, fz, 0.04)) continue;
             const h = 0.45 + Math.sin(prog * Math.PI) * 1.45;
-            this.addPart(this.dynamicGroup, this.geo.cone, fMat, 0.42, h, 0.42, p1.x + Math.cos(a) * ringR, yBase + h * 0.5, p1.z + Math.sin(a) * ringR, false);
-            this.addPart(this.dynamicGroup, this.geo.octa, coreMat, 0.15, 0.26, 0.15, p1.x + Math.cos(a) * ringR, yBase + h * 0.85, p1.z + Math.sin(a) * ringR, false);
+            this.addPart(this.dynamicGroup, this.geo.cone, fMat, 0.42, h, 0.42, fx, yBase + h * 0.5, fz, false);
+            this.addPart(this.dynamicGroup, this.geo.octa, coreMat, 0.15, 0.26, 0.15, fx, yBase + h * 0.85, fz, false);
           }
         } else if (v.kind === "kiln_overdrive") {
           const pH = 2.8 * Math.sin(prog * Math.PI) + 0.4;
           const pR = 0.75 + prog * 0.95;
           this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#ff7b00", { unlit: true, opacity: 0.32 * fade }), pR, pH, pR, p1.x, yBase + pH * 0.5, p1.z, false);
           this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#ffe066", { unlit: true, opacity: 0.48 * fade }), pR * 0.46, pH * 1.1, pR * 0.46, p1.x, yBase + pH * 0.52, p1.z, false);
-          const ring = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#ffb703", { unlit: true, opacity: fade }), rad * prog + 0.5, rad * prog + 0.5, 0.5, p1.x, yBase + 0.18, p1.z, false);
-          ring.rotation.x = Math.PI / 2;
+          addFloorRing(rad * prog + 0.5, 0.16, this.getMat("#ffb703", { unlit: true, opacity: fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.09, p1.z);
         } else if (v.kind === "briar_volley") {
           const ang = v.angle || 0;
           const vMat = this.getMat("#70e000", { emissive: "#38b000", emissiveInt: 1.4, opacity: fade });
@@ -20782,12 +24361,13 @@
         } else if (v.kind === "spore_bloom") {
           const grow = Math.min(1, prog * 2.6);
           const stemH = 0.85 * grow;
-          this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#54351e", { rough: 0.85, opacity: fade }), 0.22 * grow, stemH, 0.22 * grow, p1.x, yBase + stemH * 0.5, p1.z, false);
-          const capR = (0.75 + prog * 0.45) * grow;
-          this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#38b000", { emissive: "#70e000", emissiveInt: 1.25, opacity: 0.85 * fade }), capR, capR * 0.52, capR, p1.x, yBase + stemH + 0.12, p1.z, false);
+          if (!inPit(p1.x, p1.z, 0.05)) {
+            this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#54351e", { rough: 0.85, opacity: fade }), 0.22 * grow, stemH, 0.22 * grow, p1.x, yBase + stemH * 0.5, p1.z, false);
+            const capR = (0.75 + prog * 0.45) * grow;
+            this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#38b000", { emissive: "#70e000", emissiveInt: 1.25, opacity: 0.85 * fade }), capR, capR * 0.52, capR, p1.x, yBase + stemH + 0.12, p1.z, false);
+          }
           const cloudR = rad * (0.3 + prog * 0.7);
-          const ring = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#b5e48c", { unlit: true, opacity: 0.8 * fade }), cloudR, cloudR, cloudR, p1.x, yBase + 0.16, p1.z, false);
-          ring.rotation.x = Math.PI / 2;
+          addFloorRing(cloudR, 0.16, this.getMat("#b5e48c", { unlit: true, opacity: 0.8 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.09, p1.z);
           for (let k = 0; k < 6; k++) {
             const a = (Math.PI * 2 * k) / 6 + prog * 2.2;
             this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat("#d9ed92", { unlit: true, opacity: fade }), 0.16 * fade, 0.16 * fade, 0.16 * fade, p1.x + Math.cos(a) * cloudR * 0.65, yBase + 0.55 + prog * 1.35 + (k % 2) * 0.25, p1.z + Math.sin(a) * cloudR * 0.65, false);
@@ -20798,14 +24378,16 @@
           const emerge = Math.sin(clamp(prog * 1.4, 0, 1) * Math.PI * 0.5);
           for (let k = 0; k < 6; k++) {
             const a = (Math.PI * 2 * k) / 6 + 0.25;
+            const rx = p1.x + Math.cos(a) * 1.25;
+            const rz = p1.z + Math.sin(a) * 1.25;
+            if (inPit(rx, rz, 0.04)) continue;
             const hR = 1.65 * emerge;
-            const rt = this.addPart(this.dynamicGroup, this.geo.cone, barkM, 0.34, hR, 0.34, p1.x + Math.cos(a) * 1.25, yBase + hR * 0.46, p1.z + Math.sin(a) * 1.25, false);
+            const rt = this.addPart(this.dynamicGroup, this.geo.cone, barkM, 0.34, hR, 0.34, rx, yBase + hR * 0.46, rz, false);
             rt.rotation.z = Math.cos(a) * 0.36;
             rt.rotation.x = -Math.sin(a) * 0.36;
             this.addPart(this.dynamicGroup, this.geo.octa, leafM, 0.16, 0.24, 0.12, p1.x + Math.cos(a) * 1.05, yBase + hR * 0.92, p1.z + Math.sin(a) * 1.05, false);
           }
-          const shRing = this.addPart(this.dynamicGroup, this.geo.torusThin, leafM, 1.3, 1.3, 1.3, p1.x, yBase + 0.18, p1.z, false);
-          shRing.rotation.x = Math.PI / 2;
+          addFloorRing(1.3, 0.14, this.getMat("#80ed99", { unlit: true, opacity: 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.09, p1.z);
         } else if (v.kind === "prism_blink") {
           const pMat = this.getMat("#34d399", { emissive: "#6ee7b7", emissiveInt: 1.5, opacity: 0.72 * fade });
           for (const pt of [p0, p1]) {
@@ -20837,7 +24419,7 @@
             const cz = p1.z + Math.sin(a) * spread;
             const body = this.addPart(this.dynamicGroup, this.geo.octa, dMat, 0.36, 0.82, 0.36, cx, yBase + 0.72, cz, false);
             body.rotation.y = -a;
-            const rr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#a7f3d0", { unlit: true, opacity: 0.7 * fade }), 0.5, 0.5, 0.5, cx, yBase + 0.14, cz, false);
+            const rr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#a7f3d0", { unlit: true, opacity: 0.7 * fade, maskPits: fPit }), 0.5, 0.5, 0.5, cx, yBase + 0.14, cz, false);
             rr.rotation.x = Math.PI / 2;
           }
         } else if (v.kind === "arc_pylon") {
@@ -20862,8 +24444,7 @@
           for (let ri = 0; ri < 3; ri++) {
             const rp = (prog * 1.6 + ri * 0.33) % 1;
             const rIn = rad * (1 - rp * 0.82);
-            const mr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#60a5fa", { unlit: true, opacity: (1 - rp) * 0.85 * fade }), rIn, rIn, rIn, p1.x, yBase + 0.16 + ri * 0.2, p1.z, false);
-            mr.rotation.x = Math.PI / 2;
+            addFloorRing(rIn, 0.14, this.getMat("#60a5fa", { unlit: true, opacity: (1 - rp) * 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit && ri === 0 }), p1.x, yBase + 0.09 + ri * 0.2, p1.z);
           }
         } else if (v.kind === "overcharge_coil") {
           const ring = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#7dd3fc", { unlit: true, opacity: 0.85 * fade }), 0.6 + prog * 1.9, 0.6 + prog * 1.9, 0.6, p1.x, yBase + 0.75, p1.z, false);
@@ -20882,8 +24463,7 @@
           for (let ri = 0; ri < 3; ri++) {
             const rp = (prog * 1.5 + ri * 0.33) % 1;
             const pullR = rad * (1 - rp * 0.82);
-            const gr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#9d4edd", { unlit: true, opacity: (1 - rp) * 0.85 * fade }), pullR, pullR, pullR, p1.x, yBase + 0.14 + rp * 0.65, p1.z, false);
-            gr.rotation.x = Math.PI / 2;
+            addFloorRing(pullR, 0.15, this.getMat("#9d4edd", { unlit: true, opacity: (1 - rp) * 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit && rp < 0.28 }), p1.x, yBase + 0.09 + rp * 0.65, p1.z);
           }
         } else if (v.kind === "comet_rain") {
           const hitCut = 0.42;
@@ -20896,13 +24476,11 @@
             const tail = this.addPart(this.dynamicGroup, this.geo.cone, this.getMat("#e0aaff", { unlit: true, opacity: 0.72 }), 0.65, 2.5, 0.65, cx + 0.48, cy + 1.15, cz - 0.32, false);
             tail.rotation.z = -0.34;
             tail.rotation.x = -0.22;
-            const warn = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#f5c451", { unlit: true, opacity: 0.75 }), rad * (0.4 + k * 0.6), rad * (0.4 + k * 0.6), 0.5, p1.x, yBase + 0.12, p1.z, false);
-            warn.rotation.x = Math.PI / 2;
+            addFloorRing(rad * (0.4 + k * 0.6), 0.13, this.getMat("#f5c451", { unlit: true, opacity: 0.75, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.088, p1.z);
           } else {
             const k = (prog - hitCut) / (1 - hitCut);
             const bR = rad * (0.3 + k * 0.75);
-            const imp = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#f5c451", { unlit: true, opacity: (1 - k) * 0.95 }), bR, bR, bR, p1.x, yBase + 0.18, p1.z, false);
-            imp.rotation.x = Math.PI / 2;
+            addFloorRing(bR, 0.16, this.getMat("#f5c451", { unlit: true, opacity: (1 - k) * 0.95, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.092, p1.z);
             const star = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#ffe066", { unlit: true, opacity: (1 - k) }), 0.65 * (1 - k) + 0.1, 1.45 * (1 - k) + 0.1, 0.65 * (1 - k) + 0.1, p1.x, yBase + 0.75, p1.z, false);
             star.rotation.y = k * 6;
           }
@@ -20912,8 +24490,7 @@
           const cor = this.addPart(this.dynamicGroup, this.geo.torus, this.getMat("#f5c451", { emissive: "#e0aaff", emissiveInt: 1.9, opacity: fade }), 0.92 * fade + 0.2, 0.92 * fade + 0.2, 0.92, p1.x, discH, p1.z, false);
           cor.rotation.x = Math.PI / 2;
           cor.rotation.y = Math.sin(t * 4) * 0.35;
-          const wave = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#e0aaff", { unlit: true, opacity: 0.85 * fade }), 0.6 + prog * rad, 0.6 + prog * rad, 0.6, p1.x, yBase + 0.16, p1.z, false);
-          wave.rotation.x = Math.PI / 2;
+          addFloorRing(0.6 + prog * rad, 0.16, this.getMat("#e0aaff", { unlit: true, opacity: 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.09, p1.z);
           if (isMenuSpace) {
             for (let k = 0; k < 8; k++) {
               const a = (Math.PI * 2 * k) / 8 + prog * 1.4;
@@ -20922,80 +24499,285 @@
               st.rotation.y = t * 9;
             }
           }
-        } else if (v.kind === "glacier_lance" || v.kind === "crimson_scythe" || v.kind === "rune_bastion") {
+        } else if (v.kind === "glacier_lance") {
+          // 9.1 ВЬЮГА — Ледяной хребет: последовательно вырастающая гряда ледяных шипов-сталагмитов
           const a = v.angle || 0;
-          const dist = 0.65 + prog * 3.0;
-          const colV = v.color || "#72efdd";
-          for (const off of [-0.28, 0, 0.28]) {
-            const bx = p1.x + Math.cos(a + off) * dist;
-            const bz = p1.z + Math.sin(a + off) * dist;
-            const part = this.addPart(
-              this.dynamicGroup,
-              v.kind === "rune_bastion" ? this.geo.box : this.geo.octa,
-              this.getMat(colV, { unlit: true, opacity: fade }),
-              0.24,
-              0.16,
-              0.58,
-              bx,
-              yBase + 0.78,
-              bz,
-              false,
-            );
-            part.rotation.y = -(a + off) + Math.PI / 2;
-          }
-        } else if (v.kind === "blizzard_ward" || v.kind === "titan_shell" || v.kind === "seismic_slam") {
-          const colV = v.color || "#72efdd";
-          const wR = 0.6 + prog * rad;
-          const ring = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: 0.9 * fade }), wR, wR, wR, p1.x, yBase + 0.18, p1.z, false);
-          ring.rotation.x = Math.PI / 2;
-          const domeR = 0.85 + Math.sin(prog * Math.PI) * 0.45;
-          this.addPart(this.dynamicGroup, v.kind === "titan_shell" ? this.geo.octa : this.geo.sphere, this.getMat(colV, { unlit: true, opacity: 0.22 * fade }), domeR, domeR, domeR, p1.x, yBase + 0.72, p1.z, false);
-        } else if (v.kind === "permafrost_fall") {
-          const hitCut = 0.4;
-          if (prog < hitCut) {
-            const k = prog / hitCut;
-            this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#90e0ef", { unlit: true }), 0.6, 1.15, 0.6, p1.x, yBase + 6.5 * (1 - k) + 0.55, p1.z, false);
-          } else {
-            const k = (prog - hitCut) / (1 - hitCut);
-            const bR = rad * (0.28 + k * 0.78);
-            const imp = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#72efdd", { unlit: true, opacity: (1 - k) * 0.95 }), bR, bR, bR, p1.x, yBase + 0.16, p1.z, false);
-            imp.rotation.x = Math.PI / 2;
-            for (let si = 0; si < 5; si++) {
-              const a = (Math.PI * 2 * si) / 5;
-              this.addPart(this.dynamicGroup, this.geo.cone, this.getMat("#caf0f8", { unlit: true, opacity: (1 - k) }), 0.24, 0.85 * (1 - k) + 0.12, 0.24, p1.x + Math.cos(a) * bR * 0.55, yBase + 0.42, p1.z + Math.sin(a) * bR * 0.55, false);
+          const cnt = v.count || 6;
+          const totalLen = isMenuSpace ? 3.4 : Math.max(2.6, scR(v.r || 320));
+          const iceM = this.getMat("#4cc9f0", { emissive: "#72efdd", emissiveInt: 1.35, opacity: 0.92 * fade });
+          const tipM = this.getMat("#e0fbfc", { unlit: true, opacity: fade });
+          const trailLen = totalLen * clamp(prog * 1.8, 0.08, 1);
+          const frost = this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#90e0ef", { unlit: true, opacity: 0.45 * fade, maskPits: fPit }), trailLen, 0.05, 0.46, p1.x + Math.cos(a) * (0.45 + trailLen * 0.5), yBase + 0.05, p1.z + Math.sin(a) * (0.45 + trailLen * 0.5), false);
+          frost.rotation.y = -a;
+          for (let k = 0; k < cnt; k++) {
+            const appear = clamp((prog - k * 0.075) * 4.5, 0, 1);
+            if (appear <= 0.02) continue;
+            const d = 0.55 + (k / Math.max(1, cnt - 1)) * (totalLen - 0.55);
+            const sx = p1.x + Math.cos(a) * d;
+            const sz = p1.z + Math.sin(a) * d;
+            if (inPit(sx, sz, 0.04)) continue;
+            const h = (0.72 + (k / Math.max(1, cnt - 1)) * 0.95) * appear * fade;
+            const w = (0.28 + (k === cnt - 1 ? 0.14 : 0)) * appear;
+            const sp = this.addPart(this.dynamicGroup, this.geo.cone, k === cnt - 1 ? tipM : iceM, w, h, w, sx, yBase + h * 0.48, sz, false);
+            sp.rotation.z = -Math.cos(a) * 0.22;
+            sp.rotation.x = Math.sin(a) * 0.22;
+            if (k % 2 === 1) {
+              const side = k % 4 === 1 ? 1 : -1;
+              const px = sx - Math.sin(a) * side * 0.28;
+              const pz = sz + Math.cos(a) * side * 0.28;
+              if (!inPit(px, pz, 0.03)) {
+                this.addPart(this.dynamicGroup, this.geo.cone, tipM, w * 0.65, h * 0.58, w * 0.65, px, yBase + h * 0.28, pz, false);
+              }
             }
           }
-        } else if (v.kind === "sanguine_call" || v.kind === "void_rift") {
-          const colV = v.kind === "void_rift" ? "#c77dff" : "#ff2a5f";
+        } else if (v.kind === "blizzard_ward") {
+          // 9.2 ВЬЮГА — Вихрь Бурана: снежный торнадо из 3 наклонных лент и 6 орбитальных ледяных кристаллов
+          const bR = isMenuSpace ? 1.85 : rad;
+          const swirlMat = this.getMat("#72efdd", { unlit: true, opacity: 0.72 * fade });
+          const snowMat = this.getMat("#e0fbfc", { unlit: true, opacity: 0.85 * fade });
           for (let ri = 0; ri < 3; ri++) {
-            const rp = (prog * 1.4 + ri * 0.33) % 1;
-            const pullR = rad * (1 - rp * 0.82);
-            const gr = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: (1 - rp) * 0.9 * fade }), pullR, pullR, pullR, p1.x, yBase + 0.16 + rp * 0.55, p1.z, false);
-            gr.rotation.x = Math.PI / 2;
+            const ringR = bR * (0.58 + ri * 0.2);
+            const band = this.addPart(this.dynamicGroup, this.geo.torusThin, ri === 1 ? snowMat : swirlMat, ringR, ringR, ringR, p1.x, yBase + 0.22 + ri * 0.42 + Math.sin(t * 6 + ri) * 0.08, p1.z, false);
+            band.rotation.x = Math.PI / 2 + (ri - 1) * 0.24;
+            band.rotation.z = t * (8 + ri * 3) * (ri % 2 === 0 ? 1 : -1);
           }
-          this.addPart(this.dynamicGroup, this.geo.sphere, this.getMat(v.kind === "void_rift" ? "#10002b" : "#590d22", { rough: 0.2 }), 0.52 * fade + 0.15, 0.52 * fade + 0.15, 0.52 * fade + 0.15, p1.x, yBase + 0.8, p1.z, false);
-        } else if (v.kind === "bat_swarm" || v.kind === "null_step") {
-          const p0 = pos3(v.sx ?? v.x, v.sy ?? v.y);
-          const colV = v.kind === "null_step" ? "#e0aaff" : "#ff4d6d";
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI * 2 * k) / 6 + t * 5.2;
+            const cr = bR * (0.68 + (k % 2) * 0.22);
+            const shard = this.addPart(this.dynamicGroup, this.geo.octa, k % 2 === 0 ? snowMat : this.getMat("#4cc9f0", { unlit: true, opacity: fade }), 0.16, 0.36, 0.16, p1.x + Math.cos(a) * cr, yBase + 0.45 + ((k % 3) * 0.32) + Math.sin(t * 7 + k) * 0.14, p1.z + Math.sin(a) * cr, false);
+            shard.rotation.y = -a;
+            shard.rotation.z = 0.35;
+          }
+        } else if (v.kind === "permafrost_fall") {
+          // 9.3 ВЬЮГА — Ледяная тюрьма: 6 наклонных ледяных колонн, смыкающихся клеткой вокруг цели
+          const cageR = isMenuSpace ? 1.22 : Math.max(0.85, rad * 0.85);
+          const emerge = clamp(prog * 4.5, 0.1, 1);
+          const colMat = this.getMat("#90e0ef", { emissive: "#4cc9f0", emissiveInt: 1.3, opacity: 0.9 * fade });
+          const rimMat = this.getMat("#caf0f8", { unlit: true, opacity: 0.88 * fade });
+          addFloorRing(cageR, 0.13, this.getMat("#caf0f8", { unlit: true, opacity: 0.88 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.088, p1.z);
+          const topRing = this.addPart(this.dynamicGroup, this.geo.torusThin, rimMat, cageR * 0.42, cageR * 0.42, cageR * 0.42, p1.x, yBase + 1.55 * emerge, p1.z, false);
+          topRing.rotation.x = Math.PI / 2;
+          topRing.rotation.z = t * 5;
+          let placedCols = 0;
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI * 2 * k) / 6 + 0.25;
+            const cx = p1.x + Math.cos(a) * cageR * 0.82;
+            const cz = p1.z + Math.sin(a) * cageR * 0.82;
+            if (inPit(cx, cz, 0.04)) continue;
+            placedCols++;
+            const h = 1.85 * emerge * fade;
+            const col = this.addPart(this.dynamicGroup, this.geo.cone, k % 2 === 0 ? colMat : rimMat, 0.24, h, 0.24, cx, yBase + h * 0.46, cz, false);
+            col.rotation.z = Math.cos(a) * 0.34;
+            col.rotation.x = -Math.sin(a) * 0.34;
+          }
+          if (placedCols === 0) {
+            const airCage = this.addPart(this.dynamicGroup, this.geo.octa, colMat, cageR * 0.65, 1.15 * emerge, cageR * 0.65, p1.x, yBase + 1.15, p1.z, false);
+            airCage.rotation.y = t * 2.5;
+          }
+        } else if (v.kind === "crimson_scythe") {
+          // 10.1 САНГВИН — Жатва Косы: широкий алый дуговой серп с кровавым шлейфом вокруг героя
+          const a0 = v.angle || 0;
+          const sweepR = isMenuSpace ? 1.9 : rad;
+          const span = (v.lvl || 1) >= 3 ? Math.PI * 2 : (v.lvl || 1) === 2 ? Math.PI * 1.65 : Math.PI * 1.2;
+          const curA = a0 - span * 0.5 + prog * span;
+          const slashMat = this.getMat("#ff2a5f", { emissive: "#ff4d6d", emissiveInt: 1.9, opacity: 0.88 * fade });
+          const edgeMat = this.getMat("#ffd6e0", { unlit: true, opacity: fade });
           for (let k = 0; k < 5; k++) {
-            const f = k / 4;
-            const lx = p0.x + (p1.x - p0.x) * f;
-            const lz = p0.z + (p1.z - p0.z) * f;
-            this.addPart(this.dynamicGroup, this.geo.octa, this.getMat(colV, { unlit: true, opacity: fade * (0.4 + f * 0.6) }), 0.22, 0.14, 0.22, lx, yBase + 0.72 + Math.sin(t * 10 + k) * 0.18, lz, false);
+            const ta = curA - k * 0.2;
+            const segOp = (1 - k * 0.18) * fade;
+            const seg = this.addPart(this.dynamicGroup, this.geo.box, this.getMat(k === 0 ? "#ffd6e0" : "#ff2a5f", { unlit: true, opacity: segOp }), sweepR * 0.62, 0.06, 0.36 - k * 0.05, p1.x + Math.cos(ta) * sweepR * 0.68, yBase + 0.72, p1.z + Math.sin(ta) * sweepR * 0.68, false);
+            seg.rotation.y = -ta + 0.28;
           }
-          const fin = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat(colV, { unlit: true, opacity: fade * 0.9 }), 0.55 + prog * 1.65, 0.55 + prog * 1.65, 0.55, p1.x, yBase + 0.18, p1.z, false);
-          fin.rotation.x = Math.PI / 2;
+          const handle = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#c9b086", { rough: 0.5, opacity: fade }), 0.08, sweepR * 0.9, 0.08, p1.x + Math.cos(curA) * sweepR * 0.45, yBase + 0.72, p1.z + Math.sin(curA) * sweepR * 0.45, false);
+          handle.rotation.z = Math.PI / 2;
+          handle.rotation.y = -curA;
+          const tip = this.addPart(this.dynamicGroup, this.geo.octa, edgeMat, 0.26, 0.09, 0.72, p1.x + Math.cos(curA + 0.22) * sweepR * 0.9, yBase + 0.74, p1.z + Math.sin(curA + 0.22) * sweepR * 0.9, false);
+          tip.rotation.y = -(curA + 0.22);
+          const arcRing = this.addPart(this.dynamicGroup, this.geo.torusThin, slashMat, sweepR * 0.92, sweepR * 0.92, sweepR * 0.92, p1.x, yBase + 0.7, p1.z, false);
+          arcRing.rotation.x = Math.PI / 2;
+        } else if (v.kind === "sanguine_call") {
+          // 10.2 САНГВИН — Кровавые узы: живые алые цепи-лучи от героя к целям с бегущими каплями крови
+          const tetherMat = this.getMat("#ff2a5f", { unlit: true, opacity: 0.88 * fade });
+          const dropMat = this.getMat("#ffccd5", { unlit: true, opacity: fade });
+          const pts =
+            Array.isArray(v.pts) && v.pts.length > 0
+              ? v.pts.map((pt) => pos3(pt.x, pt.y))
+              : [0, 1, 2, 3].map((k) => {
+                  const a = (Math.PI * 2 * k) / 4 + 0.4;
+                  const rr = isMenuSpace ? 2.15 : rad * 0.7;
+                  return { x: p1.x + Math.cos(a) * rr, z: p1.z + Math.sin(a) * rr };
+                });
+          for (let ti = 0; ti < pts.length; ti++) {
+            const tp = pts[ti];
+            const dx = tp.x - p1.x;
+            const dz = tp.z - p1.z;
+            const len = Math.hypot(dx, dz);
+            if (len < 0.12) continue;
+            const ang = Math.atan2(dz, dx);
+            const beam = this.addPart(this.dynamicGroup, this.geo.cyl, tetherMat, 0.08 * fade + 0.02, len, 0.08 * fade + 0.02, (p1.x + tp.x) * 0.5, yBase + 0.72, (p1.z + tp.z) * 0.5, false);
+            beam.rotation.z = Math.PI / 2;
+            beam.rotation.y = -ang;
+            // Бегущие капли крови от цели обратно к герою
+            for (let b = 0; b < 2; b++) {
+              const u = clamp(1 - ((prog * 2.2 + b * 0.5 + ti * 0.13) % 1), 0, 1);
+              const bx = p1.x + dx * u;
+              const bz = p1.z + dz * u;
+              const dr = this.addPart(this.dynamicGroup, this.geo.octa, b === 0 ? dropMat : tetherMat, 0.15, 0.22, 0.15, bx, yBase + 0.78 + Math.sin(u * Math.PI) * 0.22, bz, false);
+              dr.rotation.y = t * 9;
+            }
+            const tMark = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#ff2a5f", { unlit: true, opacity: 0.88 * fade, maskPits: fPit }), 0.42 * fade + 0.12, 0.42 * fade + 0.12, 0.42, tp.x, yBase + 0.18, tp.z, false);
+            tMark.rotation.x = Math.PI / 2;
+          }
+        } else if (v.kind === "bat_swarm") {
+          // 10.3 САНГВИН — Кровавый рой: стая 3D-летучих мышей с машущими треугольными крыльями
+          const batCount = isMenuSpace ? 7 : 6;
+          const bMat = this.getMat("#ff4d6d", { emissive: "#ff2a5f", emissiveInt: 1.4, opacity: fade });
+          const bodyMat = this.getMat("#2b0a14", { rough: 0.4, opacity: fade });
+          for (let k = 0; k < batCount; k++) {
+            const a = (Math.PI * 2 * k) / batCount + prog * 3.8;
+            const rr = 0.55 + prog * (isMenuSpace ? 2.15 : 1.9);
+            const bx = p1.x + Math.cos(a) * rr;
+            const bz = p1.z + Math.sin(a) * rr;
+            const by = yBase + 0.62 + prog * 0.95 + Math.sin(t * 14 + k * 1.4) * 0.22;
+            const flap = Math.sin(t * 26 + k * 1.7) * 0.62;
+            this.addPart(this.dynamicGroup, this.geo.sphere, bodyMat, 0.14, 0.1, 0.2, bx, by, bz, false).rotation.y = -a;
+            for (const s of [-1, 1]) {
+              const wing = this.addPart(this.dynamicGroup, this.geo.octa, bMat, 0.28, 0.04, 0.15, bx + Math.cos(a) * s * 0.18, by + 0.03, bz + Math.sin(a) * s * 0.18, false);
+              wing.rotation.y = -a + Math.PI / 2;
+              wing.rotation.z = s * flap;
+            }
+          }
+          const swirl = this.addPart(this.dynamicGroup, this.geo.torusThin, this.getMat("#ff2a5f", { unlit: true, opacity: 0.55 * fade, maskPits: fPit }), 0.6 + prog * 1.8, 0.6 + prog * 1.8, 0.6, p1.x, yBase + 0.2, p1.z, false);
+          swirl.rotation.x = Math.PI / 2;
+        } else if (v.kind === "seismic_slam") {
+          // 11.1 МОНОЛИТ — Тектонический разлом: расходящиеся трещины с вырывающимися каменными пиками
+          const baseA = v.angle || 0;
+          const cnt = v.count || 3;
+          const totalLen = isMenuSpace ? 3.2 : Math.max(2.6, scR(v.r || 295));
+          const span = 0.46 + (cnt - 3) * 0.12;
+          const crackM = this.getMat("#ff9f1c", { unlit: true, opacity: 0.88 * fade, maskPits: fPit });
+          const rockM = this.getMat("#5c636e", { emissive: "#f4a261", emissiveInt: 0.45, rough: 0.78, opacity: fade });
+          for (let fi = 0; fi < cnt; fi++) {
+            const frac = cnt === 1 ? 0 : fi / (cnt - 1) - 0.5;
+            const a = baseA + frac * span * 2;
+            const curL = totalLen * clamp(prog * 2.2, 0.12, 1);
+            const crack = this.addPart(this.dynamicGroup, this.geo.box, crackM, curL, 0.06, 0.22, p1.x + Math.cos(a) * (0.4 + curL * 0.5), yBase + 0.06, p1.z + Math.sin(a) * (0.4 + curL * 0.5), false);
+            crack.rotation.y = -a;
+            for (let si = 1; si <= 3; si++) {
+              const appear = clamp((prog - si * 0.08) * 4, 0, 1);
+              if (appear <= 0.02) continue;
+              const sd = 0.5 + (si / 3) * (totalLen - 0.45);
+              const rx = p1.x + Math.cos(a) * sd;
+              const rz = p1.z + Math.sin(a) * sd;
+              if (inPit(rx, rz, 0.05)) continue;
+              const sh = (0.42 + si * 0.22) * appear * fade;
+              const pk = this.addPart(this.dynamicGroup, this.geo.octa, rockM, 0.28 * appear, sh, 0.28 * appear, rx, yBase + sh * 0.42, rz, false);
+              pk.rotation.y = a + si;
+            }
+          }
+        } else if (v.kind === "rune_bastion") {
+          // 11.2 МОНОЛИТ — Рунный обелиск: высокая каменная стела-турель с парящей золотой руной
+          const rise = clamp(prog * 5.0, 0.15, 1);
+          const stoneM = this.getMat("#4b525c", { rough: 0.72, opacity: fade });
+          const trimM = this.getMat("#ffd166", { emissive: "#f4a261", emissiveInt: 1.5, opacity: fade });
+          const auraM = this.getMat("#ffd166", { unlit: true, opacity: 0.5 * fade, maskPits: fPit });
+          this.addPart(this.dynamicGroup, this.geo.box, stoneM, 0.92, 0.22, 0.92, p1.x, yBase + 0.11, p1.z, false);
+          this.addPart(this.dynamicGroup, this.geo.box, stoneM, 0.58, 1.55 * rise, 0.58, p1.x, yBase + 0.22 + 0.77 * rise, p1.z, false);
+          const cap = this.addPart(this.dynamicGroup, this.geo.cone, stoneM, 0.62, 0.48, 0.62, p1.x, yBase + 0.22 + 1.55 * rise + 0.24, p1.z, false);
+          cap.rotation.y = Math.PI / 4;
+          const gem = this.addPart(this.dynamicGroup, this.geo.octa, trimM, 0.26, 0.46, 0.26, p1.x, yBase + 1.2 + Math.sin(t * 5) * 0.12, p1.z, false);
+          gem.rotation.y = t * 5;
+          const halo = this.addPart(this.dynamicGroup, this.geo.torusThin, trimM, 0.74, 0.74, 0.74, p1.x, yBase + 1.2, p1.z, false);
+          halo.rotation.x = Math.PI / 2 + 0.35;
+          halo.rotation.z = t * 6;
+          const zoneR = isMenuSpace ? 1.8 : Math.min(3.0, rad * 0.45);
+          addFloorRing(zoneR, 0.12, this.getMat("#ffd166", { unlit: true, opacity: 0.5 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.086, p1.z);
+        } else if (v.kind === "titan_shell") {
+          // 11.3 МОНОЛИТ — Каменный таран: массивный рунный щит-клин впереди и борозда из обломков
+          const dx = p1.x - p0.x, dz = p1.z - p0.z;
+          const len = Math.hypot(dx, dz);
+          const a = len > 0.1 ? Math.atan2(dz, dx) : (v.angle || 0);
+          const stoneM = this.getMat("#6c757d", { emissive: "#f4a261", emissiveInt: 0.5, rough: 0.7, opacity: fade });
+          const runeM = this.getMat("#ffd166", { unlit: true, opacity: 0.9 * fade });
+          if (len > 0.15) {
+            const furrow = this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#f4a261", { unlit: true, opacity: 0.42 * fade, maskPits: fPit }), len, 0.06, 0.78, (p0.x + p1.x) * 0.5, yBase + 0.06, (p0.z + p1.z) * 0.5, false);
+            furrow.rotation.y = -a;
+            for (let k = 0; k < 5; k++) {
+              const u = k / 4;
+              const side = k % 2 === 0 ? 1 : -1;
+              const rx = p0.x + dx * u - Math.sin(a) * side * 0.48;
+              const rz = p0.z + dz * u + Math.cos(a) * side * 0.48;
+              if (inPit(rx, rz, 0.04)) continue;
+              this.addPart(this.dynamicGroup, this.geo.box, stoneM, 0.24 * fade, 0.22 * fade, 0.24 * fade, rx, yBase + 0.14, rz, false);
+            }
+          }
+          const plow = this.addPart(this.dynamicGroup, this.geo.box, stoneM, 0.26, 1.2, 1.55, p1.x + Math.cos(a) * 0.55, yBase + 0.7, p1.z + Math.sin(a) * 0.55, false);
+          plow.rotation.y = -a;
+          const crest = this.addPart(this.dynamicGroup, this.geo.octa, runeM, 0.22, 0.56, 0.22, p1.x + Math.cos(a) * 0.78, yBase + 0.72, p1.z + Math.sin(a) * 0.78, false);
+          crest.rotation.y = -a;
+        } else if (v.kind === "void_rift") {
+          // 12.1 НУЛЬ — Разрез Реальности: острый вертикальный разлом пространства с белым ядром и алой каймой (БЕЗ сферы!)
+          const open = clamp(prog * 5.0, 0.15, 1);
+          const slH = 2.45 * open * fade;
+          const slW = 0.28 * open * fade;
+          const outerM = this.getMat("#9d4edd", { emissive: "#c77dff", emissiveInt: 1.9, opacity: 0.85 * fade });
+          const edgeM = this.getMat("#ff4d6d", { unlit: true, opacity: 0.9 * fade });
+          const coreM = this.getMat("#ffffff", { unlit: true, opacity: fade });
+          const slash = this.addPart(this.dynamicGroup, this.geo.octa, outerM, slW * 1.9, slH, 0.14, p1.x, yBase + 1.15, p1.z, false);
+          slash.rotation.y = t * 1.4;
+          slash.rotation.z = 0.18;
+          const core = this.addPart(this.dynamicGroup, this.geo.octa, coreM, slW * 0.7, slH * 0.86, 0.16, p1.x, yBase + 1.15, p1.z, false);
+          core.rotation.y = t * 1.4;
+          core.rotation.z = 0.18;
+          const seam = this.addPart(this.dynamicGroup, this.geo.box, edgeM, 0.08, slH * 1.05, 0.08, p1.x, yBase + 1.15, p1.z, false);
+          seam.rotation.z = 0.18;
+          const cutFloor = this.addPart(this.dynamicGroup, this.geo.box, this.getMat("#ff4d6d", { unlit: true, opacity: 0.9 * fade, maskPits: fPit }), 1.85 * open, 0.05, 0.14, p1.x, yBase + 0.06, p1.z, false);
+          cutFloor.rotation.y = (v.angle || 0) + Math.PI / 2;
+          for (let k = 0; k < 4; k++) {
+            const a = (Math.PI * 2 * k) / 4 + t * 4.5;
+            const sr = 0.72 + Math.sin(t * 7 + k) * 0.18;
+            this.addPart(this.dynamicGroup, this.geo.octa, k % 2 === 0 ? edgeM : outerM, 0.12, 0.28, 0.12, p1.x + Math.cos(a) * sr, yBase + 0.65 + (k % 2) * 0.65, p1.z + Math.sin(a) * sr, false);
+          }
+        } else if (v.kind === "null_step") {
+          // 12.2 НУЛЬ — Инверсия Бездны: два вертикальных портала-арки + отражённые заряды
+          const arcM = this.getMat("#c77dff", { emissive: "#e0aaff", emissiveInt: 1.8, opacity: 0.9 * fade });
+          const rimM = this.getMat("#ff4d6d", { unlit: true, opacity: 0.85 * fade });
+          const dx = p1.x - p0.x, dz = p1.z - p0.z;
+          const ang = Math.hypot(dx, dz) > 0.1 ? Math.atan2(dz, dx) : (v.angle || 0);
+          for (const pt of [p0, p1]) {
+            const gate = this.addPart(this.dynamicGroup, this.geo.torusThin, arcM, 0.72 * fade + 0.15, 1.1 * fade + 0.2, 0.72, pt.x, yBase + 0.95, pt.z, false);
+            gate.rotation.y = -ang + Math.PI / 2;
+            const inner = this.addPart(this.dynamicGroup, this.geo.torusThin, rimM, 0.45 * fade + 0.1, 0.78 * fade + 0.15, 0.45, pt.x, yBase + 0.95, pt.z, false);
+            inner.rotation.y = -ang + Math.PI / 2;
+          }
+          const reflR = (isMenuSpace ? 1.7 : Math.min(2.6, rad * 0.65)) * (0.35 + prog * 0.65);
+          addFloorRing(reflR, 0.15, this.getMat("#ff4d6d", { unlit: true, opacity: 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.092, p1.z);
+        } else if (v.kind === "null_step_mine") {
+          // Отложенная мина Бездны на 3 ур. Инверсии
+          const pulse = 0.85 + Math.sin(t * 16) * 0.18;
+          addFloorRing(rad * 0.75 * pulse, 0.14, this.getMat("#ff4d6d", { unlit: true, opacity: 0.85 * fade, side: THREE.DoubleSide, maskPits: fPit }), p1.x, yBase + 0.088, p1.z);
+          const mine = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#e0aaff", { emissive: "#9d4edd", emissiveInt: 2.0 }), 0.32 * pulse, 0.52 * pulse, 0.32 * pulse, p1.x, yBase + 0.55, p1.z, false);
+          mine.rotation.y = t * 10;
         } else if (v.kind === "oblivion_ray") {
-          const a = v.angle || 0;
-          const len3 = isMenuSpace ? 4.4 : 18.0;
-          const cx = p1.x + Math.cos(a) * (len3 / 2);
-          const cz = p1.z + Math.sin(a) * (len3 / 2);
-          const seg = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#9d4edd", { unlit: true, opacity: 0.85 * fade }), 0.26 * fade + 0.06, len3, 0.26 * fade + 0.06, cx, yBase + 0.82, cz, false);
-          seg.rotation.z = Math.PI / 2;
-          seg.rotation.y = -a;
-          const core = this.addPart(this.dynamicGroup, this.geo.cyl, this.getMat("#ffd6ff", { unlit: true, opacity: fade }), 0.1 * fade + 0.03, len3, 0.1 * fade + 0.03, cx, yBase + 0.82, cz, false);
-          core.rotation.z = Math.PI / 2;
-          core.rotation.y = -a;
+          // 12.3 НУЛЬ — Коллапс Небытия: вращающийся крест из 2/3/4 лезвий пустоты с глазом Бездны
+          const blades = v.count || 3;
+          const armR = isMenuSpace ? 1.85 : rad;
+          const spin = isMenuSpace ? t * 7.5 : (v.angle || t * 7.5);
+          const cx = isMenuSpace ? p1.x + Math.cos(v.angle || 0) * (0.4 + prog * 1.45) : p1.x;
+          const cz = isMenuSpace ? p1.z + Math.sin(v.angle || 0) * (0.4 + prog * 1.45) : p1.z;
+          const bMat = this.getMat("#9d4edd", { emissive: "#c77dff", emissiveInt: 1.85, opacity: 0.9 * fade });
+          const edgeM = this.getMat("#ff4d6d", { unlit: true, opacity: fade });
+          for (let k = 0; k < blades; k++) {
+            const ba = spin + (Math.PI * k) / blades;
+            const arm = this.addPart(this.dynamicGroup, this.geo.box, bMat, armR * 1.9, 0.08, 0.24, cx, yBase + 0.8, cz, false);
+            arm.rotation.y = ba;
+            const hi = this.addPart(this.dynamicGroup, this.geo.box, edgeM, armR * 1.95, 0.04, 0.08, cx, yBase + 0.85, cz, false);
+            hi.rotation.y = ba;
+          }
+          const eye = this.addPart(this.dynamicGroup, this.geo.octa, this.getMat("#ffffff", { unlit: true, opacity: fade }), 0.24, 0.42, 0.24, cx, yBase + 0.85, cz, false);
+          eye.rotation.y = -spin;
+          const halo = this.addPart(this.dynamicGroup, this.geo.torusThin, edgeM, armR * 0.92, armR * 0.92, armR * 0.92, cx, yBase + 0.78, cz, false);
+          halo.rotation.x = Math.PI / 2;
         }
       }
     }
@@ -21062,7 +24844,7 @@
           activePrev.abId === "mercury_dash" ||
           activePrev.abId === "prism_blink" ||
           activePrev.abId === "clock_rewind" ||
-          activePrev.abId === "bat_swarm" ||
+          activePrev.abId === "titan_shell" ||
           activePrev.abId === "null_step";
         const isFwd =
           activePrev.abId === "acid_flask" ||
@@ -21071,6 +24853,7 @@
           activePrev.abId === "comet_rain" ||
           activePrev.abId === "magnetic_pulse" ||
           activePrev.abId === "permafrost_fall" ||
+          activePrev.abId === "rune_bastion" ||
           activePrev.abId === "void_rift";
         const demoVfx = {
           kind: activePrev.abId,
@@ -21080,6 +24863,8 @@
           sy: isDash ? -Math.sin(previewAngle) * 2.1 : 0,
           r: 2.35,
           angle: previewAngle,
+          count: activePrev.abId === "glacier_lance" ? 6 : activePrev.abId === "seismic_slam" ? 4 : activePrev.abId === "oblivion_ray" ? 3 : undefined,
+          lvl: 2,
           color: (abDef && abDef.color) || "#ffd166",
           life: activePrev.timer,
           maxLife: activePrev.maxTimer,
@@ -21134,7 +24919,7 @@
 
       this.updateWallCutout(null);
       this.updateAbyssFog(now * 0.001, "#6b4f4a", "#261a1e", 0.72);
-      if (this.rt && this.postMat) {
+      if (gameSettings.gfxPostFx && this.rt && this.postMat) {
         const u = this.postMat.uniforms;
         u.uTime.value = now * 0.001;
         const pv = this._tmpVec3.set(0, 1.1, -0.3).project(this.camera);
@@ -21185,6 +24970,7 @@
       this.kills = 0;
       this.secretsFound = 0;
       this.shakeTimer = 0;
+      this.shakeMaxDur = 0.2;
       this.shakeMag = 0;
       this.hitstopTimer = 0;
       this.camKick = 0;
@@ -22179,18 +25965,29 @@
     }
 
     pickFreeRoomPoint(room, r, flying = false, filterFn = null) {
+      const reachGrid = !flying ? computeReachableTiles(room) : null;
       let fallback = null;
-      for (let tries = 0; tries < 28; tries++) {
+      for (let tries = 0; tries < 36; tries++) {
         const c = randInt(1, GRID_COLS - 2);
         const row = randInt(1, GRID_ROWS - 2);
+        if (reachGrid && !reachGrid[row][c]) continue;
         const wp = tileToWorld(c, row);
-        const px = wp.x + randRange(-TILE_W * 0.25, TILE_W * 0.25);
-        const py = wp.y + randRange(-TILE_H * 0.25, TILE_H * 0.25);
+        const px = wp.x + randRange(-TILE_W * 0.22, TILE_W * 0.22);
+        const py = wp.y + randRange(-TILE_H * 0.22, TILE_H * 0.22);
         if (this.isPointBlockedForEnemy(room, px, py, r, flying)) continue;
+        if (reachGrid && !isTileReachableForGround(room, px, py, reachGrid)) continue;
         if (!fallback) fallback = { x: px, y: py };
         if (!filterFn || filterFn(px, py)) return { x: px, y: py };
       }
-      return fallback || { x: CANVAS_W / 2, y: CANVAS_H / 2 };
+      if (fallback) return fallback;
+      if (reachGrid) {
+        for (let row = 1; row < GRID_ROWS - 1; row++) {
+          for (let c = 1; c < GRID_COLS - 1; c++) {
+            if (reachGrid[row][c]) return tileToWorld(c, row);
+          }
+        }
+      }
+      return { x: CANVAS_W / 2, y: CANVAS_H / 2 };
     }
 
     pickClearDirection(room, e, candidates) {
@@ -22328,6 +26125,8 @@
           this.spawnParticles(rp.x, rp.y, "#d8c3a5", 8, 90);
         }
 
+        rp._moveInX = rpDrinking ? 0 : (rp.rollTimer > 0 ? rp.rollDx : (inp.mx || 0));
+        rp._moveInY = rpDrinking ? 0 : (rp.rollTimer > 0 ? rp.rollDy : (inp.my || 0));
         if (rpDrinking) {
           rp.vx = 0;
           rp.vy = 0;
@@ -22680,6 +26479,7 @@
           if (e.armorBroken) eo.armorBroken = true;
           if (e.poisonTimer > 0) eo.poisonTimer = r1(e.poisonTimer);
           if (e.burnTimer > 0) eo.burnTimer = r1(e.burnTimer);
+          if ((e.freezeTimer || 0) > 0) eo.freezeTimer = r1(e.freezeTimer);
           if (e.champion) {
             eo.champion = e.champion;
             if ((e.champWindup || 0) > 0) eo.champWindup = r2(e.champWindup);
@@ -22910,18 +26710,26 @@
         }));
       }
       if (this.abilityVfx.length > 0) {
-        out.abilityVfx = this.abilityVfx.map((av) => ({
-          kind: av.kind,
-          x: ri(av.x),
-          y: ri(av.y),
-          sx: av.sx !== undefined ? ri(av.sx) : undefined,
-          sy: av.sy !== undefined ? ri(av.sy) : undefined,
-          r: ri(av.r),
-          angle: r2(av.angle || 0),
-          color: av.color,
-          life: r2(av.life),
-          maxLife: r2(av.maxLife),
-        }));
+        out.abilityVfx = this.abilityVfx.map((av) => {
+          const item = {
+            kind: av.kind,
+            x: ri(av.x),
+            y: ri(av.y),
+            sx: av.sx !== undefined ? ri(av.sx) : undefined,
+            sy: av.sy !== undefined ? ri(av.sy) : undefined,
+            r: ri(av.r),
+            angle: r2(av.angle || 0),
+            color: av.color,
+            life: r2(av.life),
+            maxLife: r2(av.maxLife),
+          };
+          if (av.count) item.count = av.count;
+          if (av.lvl) item.lvl = av.lvl;
+          if (Array.isArray(av.pts) && av.pts.length > 0) {
+            item.pts = av.pts.map((pt) => ({ x: ri(pt.x), y: ri(pt.y) }));
+          }
+          return item;
+        });
       }
       if (this.hazards.length > 0) {
         out.hazards = this.hazards.map((hz) => ({
@@ -23017,7 +26825,12 @@
         this.roomTransition = 0.2;
       }
 
-      const oldP1 = { x: this.player.x, y: this.player.y };
+      const oldP1 = {
+        x: this.player.x,
+        y: this.player.y,
+        castAnim: this.player.castAnim || 0,
+        castAbilityId: this.player.castAbilityId || null,
+      };
       const prevRemotes = new Map();
       for (const rp of this.remotePlayers) {
         prevRemotes.set(rp.slot, {
@@ -23026,6 +26839,8 @@
           faceX: rp.faceX,
           faceY: rp.faceY,
           ownedItems: rp.ownedItems,
+          castAnim: rp.castAnim || 0,
+          castAbilityId: rp.castAbilityId || null,
         });
       }
 
@@ -23079,6 +26894,15 @@
         this.player.x = oldP1.x;
         this.player.y = oldP1.y;
       }
+      if (
+        !roomChanged &&
+        this.netRole === "client" &&
+        s.player &&
+        s.player.castAbilityId &&
+        (s.player.castAnim || 0) > (oldP1.castAnim || 0) + 0.08
+      ) {
+        sfx.ability(s.player.castAbilityId, 0.65, false);
+      }
 
       const nextRemotes = [];
       for (const srp of s.remotePlayers || []) {
@@ -23124,6 +26948,14 @@
               rp.faceY = prev.faceY;
             }
           }
+        }
+        if (
+          !roomChanged &&
+          !isMe &&
+          srp.castAbilityId &&
+          (srp.castAnim || 0) > ((prev && prev.castAnim) || 0) + 0.08
+        ) {
+          sfx.ability(srp.castAbilityId, 0.65, false);
         }
         nextRemotes.push(rp);
       }
@@ -24001,7 +27833,7 @@
       this.inFinalArena = true;
       this.finalEndingId = endingId;
       if (typeof music !== "undefined" && music) music.play("final");
-      const end = ENDINGS[endingId];
+      const end = ENDINGS[endingId] || ENDINGS.mother;
       let totalItems = this.ownedItems.size;
       for (const rp of this.remotePlayers)
         totalItems += rp.ownedItems ? rp.ownedItems.size : 0;
@@ -24103,7 +27935,7 @@
 
     getFloorTitle() {
       if (this.isTutorial) return "Обучение · Зал подготовки";
-      if (this.inFinalArena) return ENDINGS[this.finalEndingId].bossName;
+      if (this.inFinalArena) return (ENDINGS[this.finalEndingId] || ENDINGS.mother).bossName;
       const theme = FLOOR_THEMES[this.floorIndex % FLOOR_THEMES.length];
       return (
         theme.name +
@@ -24125,9 +27957,16 @@
     }
 
     shake(mag, dur) {
+      if (!gameSettings.screenShake) {
+        this.shakeTimer = 0;
+        this.shakeMag = 0;
+        this.camKick = 0;
+        return;
+      }
       this.shakeMag = Math.max(this.shakeMag, mag);
       this.shakeTimer = Math.max(this.shakeTimer, dur);
-      this.camKick = Math.max(this.camKick || 0, clamp(mag / 11, 0, 1.1));
+      this.shakeMaxDur = Math.max(this.shakeMaxDur || 0.1, dur);
+      this.camKick = Math.max(this.camKick || 0, clamp(mag / 24, 0, 0.32));
     }
 
     flashLight(color = "#ffd166", dur = 0.18) {
@@ -24141,13 +27980,15 @@
     }
 
     spawnParticles(x, y, color, count = 8, speed = 120) {
-      const MAX_PARTICLES = 140;
+      const pScale = clamp((gameSettings.gfxParticles || 100) / 100, 0.25, 1.0);
+      const scaledCount = count <= 0 ? 0 : Math.max(1, Math.round(count * pScale));
+      const MAX_PARTICLES = Math.max(45, Math.round(140 * pScale));
       const roomLeft = MAX_PARTICLES - this.particles.length;
-      if (roomLeft < count) {
-        const drop = Math.min(this.particles.length, count - roomLeft);
+      if (roomLeft < scaledCount) {
+        const drop = Math.min(this.particles.length, scaledCount - roomLeft);
         if (drop > 0) this.particles.splice(0, drop);
       }
-      const n = Math.min(count, 28);
+      const n = Math.min(scaledCount, 28);
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2;
         const s = (0.35 + Math.random() * 0.85) * speed;
@@ -24448,6 +28289,7 @@
         const reqMana = def ? Math.round(def.mana * (me.manaCostMult || 1)) : 0;
         if (!def || me.mana < reqMana) return;
         net.sendAction("cast", slotIdx);
+        sfx.ability(slot.id, 1.0, false);
         return;
       }
       this.castAbilityFor(this.player, slotIdx);
@@ -24469,7 +28311,7 @@
       const isMoveDash =
         slot.id === "mercury_dash" ||
         slot.id === "prism_blink" ||
-        slot.id === "bat_swarm" ||
+        slot.id === "titan_shell" ||
         slot.id === "null_step";
       let dirX = Number.isFinite(actor.faceX) ? actor.faceX : 0;
       let dirY = Number.isFinite(actor.faceY) ? actor.faceY : 1;
@@ -24581,8 +28423,6 @@
           maxLife: 0.4,
         });
         this.spawnParticles(tx, ty, "#70e000", 24, 180);
-        this.shake(7, 0.2);
-        sfx.bombExplode();
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
@@ -24660,7 +28500,6 @@
         });
         castDur = 0.44;
         this.spawnParticles(actor.x, actor.y, "#a8dadc", 16, 140);
-        sfx.roll();
         casted = true;
       } else if (slot.id === "philosopher_transmute") {
         const rad = 220 + (lvl - 1) * 75;
@@ -24705,7 +28544,6 @@
             else addSoulHearts(actor, 1);
           }
         }
-        sfx.coin();
         casted = true;
 
       // ================= 2. БАСТИОН (СТРАЖ КОЛОКОЛА) =================
@@ -24722,7 +28560,6 @@
           maxLife: 0.78,
         });
         castDur = 0.56;
-        sfx.bkb();
         this.spawnParticles(actor.x, actor.y, "#e9c46a", 24, 170);
         this.addFloatText(actor.x, actor.y - 26, `НАБАТ Ур.${lvl}!`, "#e9c46a");
         if (lvl >= 3) {
@@ -24782,8 +28619,7 @@
             this.damageEnemy(e, dmg, "#f4a261", false);
           }
         }
-        this.shake(8, 0.22);
-        sfx.bombExplode();
+        this.shake(4.4, 0.16);
         casted = true;
       } else if (slot.id === "bastion_oath") {
         const count = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
@@ -24822,8 +28658,6 @@
         });
         castDur = 0.46;
         if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer, 3.5);
-        this.shake(5, 0.14);
-        sfx.hit();
         casted = true;
 
       // ================= 3. ХРОНАР (ЧАСОВЩИК) =================
@@ -24858,7 +28692,6 @@
           if (dmg > 0) this.damageEnemy(e, dmg, "#72efdd", false);
         }
         this.addFloatText(actor.x, actor.y - 28, `СТАЗИС ${dur.toFixed(1)}с`, "#72efdd");
-        sfx.bkb();
         casted = true;
       } else if (slot.id === "pendulum_ray") {
         const angles = lvl >= 3 ? [-0.24, 0, 0.24] : [0];
@@ -24889,8 +28722,6 @@
         if (lvl >= 2) {
           for (const e of room.enemies) e.armorBroken = true;
         }
-        sfx.brimstone();
-        this.shake(7, 0.2);
         casted = true;
       } else if (slot.id === "clock_rewind") {
         const sx = actor.x,
@@ -24949,7 +28780,6 @@
         castDur = 0.52;
         this.spawnParticles(actor.x, actor.y, "#ffd166", 18, 150);
         this.addFloatText(actor.x, actor.y - 26, "ОТКАТ ВРЕМЕНИ!", "#90e0ef");
-        sfx.roll();
         casted = true;
 
       // ================= 4. ПИРИЯ (СТЕКЛОДУВ ПЕПЛА) =================
@@ -24989,7 +28819,6 @@
           maxLife: 0.48,
         });
         castDur = 0.46;
-        sfx.hit();
         casted = true;
       } else if (slot.id === "cinder_ring") {
         const count = lvl === 1 ? 8 : lvl === 2 ? 12 : 16;
@@ -25039,7 +28868,6 @@
             e.burnTimer = 4.0 + lvl;
           }
         }
-        sfx.bombExplode();
         casted = true;
       } else if (slot.id === "kiln_overdrive") {
         const dur = 4.5 + (lvl - 1) * 1.5;
@@ -25073,7 +28901,6 @@
           }
         }
         this.addFloatText(actor.x, actor.y - 28, `ПЕРЕКАЛ ${dur.toFixed(0)}с!`, "#ffb703");
-        sfx.bkb();
         casted = true;
 
       // ================= 5. ВЕРЕСК (ТКАЧ ТЕРНИЙ) =================
@@ -25114,7 +28941,6 @@
           maxLife: 0.45,
         });
         castDur = 0.44;
-        sfx.tear();
         casted = true;
       } else if (slot.id === "spore_bloom") {
         if (room.enemies.length === 0) return;
@@ -25161,7 +28987,6 @@
             }
           }
         }
-        sfx.bombExplode();
         casted = true;
       } else if (slot.id === "root_carapace") {
         actor.mantleActive = true;
@@ -25201,7 +29026,6 @@
             });
           }
         }
-        sfx.bkb();
         casted = true;
 
       // ================= 6. МИРАЖ (ЗЕРКАЛЬЩИК) =================
@@ -25267,7 +29091,6 @@
         });
         castDur = 0.44;
         this.spawnParticles(actor.x, actor.y, "#6ee7b7", 18, 160);
-        sfx.roll();
         casted = true;
       } else if (slot.id === "shard_fan") {
         const count = lvl === 1 ? 6 : lvl === 2 ? 9 : 12;
@@ -25304,7 +29127,6 @@
           maxLife: 0.46,
         });
         castDur = 0.46;
-        sfx.crit();
         casted = true;
       } else if (slot.id === "refraction") {
         const dur = 4.5 + (lvl - 1) * 1.5;
@@ -25335,7 +29157,6 @@
         });
         castDur = 0.54;
         this.addFloatText(actor.x, actor.y - 26, `ПРЕЛОМЛЕНИЕ ${dur.toFixed(0)}с!`, "#6ee7b7");
-        sfx.bkb();
         casted = true;
 
       // ================= 7. ГРОМОБОЙ (МЕХАНИК ИСКР) =================
@@ -25386,8 +29207,6 @@
           maxLife: 0.72,
         });
         castDur = 0.52;
-        this.shake(7, 0.2);
-        sfx.finger();
         casted = true;
       } else if (slot.id === "magnetic_pulse") {
         const tgt = findNearestEnemy(40);
@@ -25431,7 +29250,6 @@
             this.damageEnemy(e, dmg, "#60a5fa", lvl >= 3);
           }
         }
-        sfx.bkb();
         casted = true;
       } else if (slot.id === "overcharge_coil") {
         const count = lvl === 1 ? 4 : lvl === 2 ? 6 : 8;
@@ -25469,7 +29287,6 @@
         if (lvl >= 3) {
           actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.4);
         }
-        sfx.finger();
         casted = true;
 
       // ================= 8. АСТРА (ЗВЕЗДОЧЁТ) =================
@@ -25516,8 +29333,6 @@
             this.damageEnemy(e, dmg, "#c77dff", lvl >= 3);
           }
         }
-        this.shake(8, 0.22);
-        sfx.bombExplode();
         casted = true;
       } else if (slot.id === "comet_rain") {
         if (room.enemies.length === 0) return;
@@ -25557,8 +29372,7 @@
             }
           }
         }
-        this.shake(9, 0.25);
-        sfx.bombExplode();
+        this.shake(4.6, 0.18);
         casted = true;
       } else if (slot.id === "eclipse_nova") {
         const count = lvl === 1 ? 10 : lvl === 2 ? 14 : 18;
@@ -25605,146 +29419,186 @@
         castDur = 0.58;
         if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, 3.5);
         if (lvl >= 3) actor.mana = Math.min(actor.maxMana, actor.mana + 25);
-        sfx.bkb();
         casted = true;
       // ================= 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) =================
       } else if (slot.id === "glacier_lance") {
-        const dmg = (15 + actor.damage * 2.55) * (1 + (lvl - 1) * 0.32) * ddMult;
-        const spread = lvl === 1 ? [0] : lvl === 2 ? [-0.22, 0, 0.22] : [-0.36, -0.18, 0, 0.18, 0.36];
-        for (const off of spread) {
-          const a = baseA + off;
-          this.tears.push({
+        // Ледяной хребет: волна-домино из 5/7/9 шипов вдоль линии
+        const cnt = lvl === 1 ? 5 : lvl === 2 ? 7 : 9;
+        const range = 320 + (lvl - 1) * 75;
+        const dmg = (15 + actor.damage * 2.45) * (1 + (lvl - 1) * 0.38) * ddMult;
+        addVfx({
+          kind: "glacier_lance",
+          x: actor.x,
+          y: actor.y,
+          r: range,
+          angle: baseA,
+          count: cnt,
+          lvl,
+          color: "#72efdd",
+          life: 0.85 + cnt * 0.04,
+          maxLife: 0.85 + cnt * 0.04,
+          sim: {
+            type: "ice_ridge",
             ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 16,
-            y: actor.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 580,
-            vy: Math.sin(a) * 580,
-            r: 10.5,
-            life: 1.05,
-            bounces: 0,
+            step: 0,
+            maxSteps: cnt,
+            nextT: 0,
+            dmg,
+            lvl,
+            range,
+            angle: baseA,
             hitSet: new Set(),
-            isSoulSpear: true,
-            forceCrit: lvl >= 3,
-            slow: true,
-            color: "#72efdd",
-            shape: "lance",
-            bonusDmg: dmg,
-            useBonusDmg: true,
-          });
-        }
-        addVfx({ kind: "glacier_lance", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#72efdd", life: 0.45, maxLife: 0.45 });
-        castDur = 0.46;
-        sfx.finger();
+          },
+        });
+        castDur = 0.48;
         casted = true;
       } else if (slot.id === "blizzard_ward") {
-        const rad = 185 + (lvl - 1) * 45;
-        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.4) * ddMult;
-        clearShotsInRadius(actor.x, actor.y, rad + 30, "#90e0ef");
-        this.shockwaves.push({ x: actor.x, y: actor.y, r: 14, maxR: rad, color: "#4cc9f0", life: 0.38, maxLife: 0.38 });
-        this.spawnParticles(actor.x, actor.y, "#90e0ef", 24, 175);
-        for (let i = room.enemies.length - 1; i >= 0; i--) {
-          const e = room.enemies[i];
-          if (!e) continue;
-          const d = Math.hypot(e.x - actor.x, e.y - actor.y);
-          if (d < rad + e.r) {
-            e.slowTimer = Math.max(e.slowTimer || 0, 3.6 + lvl * 0.8);
-            this.damageEnemy(e, dmg, "#72efdd", lvl >= 3, actor);
-          }
-        }
+        // Вихрь Бурана: живая аура-торнадо вокруг героя на 3.2/4.2/5.2с
+        const rad = 145 + (lvl - 1) * 32;
+        const dur = 3.2 + (lvl - 1) * 1.0;
+        const tickDmg = (6 + actor.damage * 1.1) * (1 + (lvl - 1) * 0.34) * ddMult;
+        clearShotsInRadius(actor.x, actor.y, rad + 24, "#90e0ef");
         if (lvl >= 2) actor.mantleActive = true;
-        if (lvl >= 3) this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 2.2);
-        addVfx({ kind: "blizzard_ward", x: actor.x, y: actor.y, r: rad, color: "#72efdd", life: 0.72, maxLife: 0.72 });
-        castDur = 0.56;
-        sfx.bkb();
-        this.shake(6, 0.2);
+        this.spawnParticles(actor.x, actor.y, "#90e0ef", 18, 150);
+        addVfx({
+          kind: "blizzard_ward",
+          x: actor.x,
+          y: actor.y,
+          r: rad,
+          lvl,
+          color: "#72efdd",
+          life: dur,
+          maxLife: dur,
+          sim: {
+            type: "blizzard_aura",
+            ownerSlot: actor.slot || 0,
+            tickCd: 0.05,
+            rad,
+            dmg: tickDmg,
+            lvl,
+          },
+        });
+        castDur = 0.5;
         casted = true;
       } else if (slot.id === "permafrost_fall") {
+        // Ледяная тюрьма: запирает 1/2/3 врагов в ледяных клетках (стазис), затем раскалывает их!
         if (room.enemies.length === 0) return;
         const hits = lvl;
-        const rad = 105 + (lvl - 1) * 35;
-        const dmg = (20 + actor.damage * 3.1) * (1 + (lvl - 1) * 0.45) * ddMult;
-        const targets = room.enemies.slice().sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y));
+        const rad = 74 + (lvl - 1) * 18;
+        const cageDur = 1.45 + (lvl - 1) * 0.35;
+        const shatterDmg = (22 + actor.damage * 3.15) * (1 + (lvl - 1) * 0.42) * ddMult;
+        const targets = room.enemies
+          .slice()
+          .sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y));
         for (let k = 0; k < Math.min(hits, targets.length); k++) {
           const tgt = targets[k];
           if (!tgt) continue;
           const tx = tgt.x, ty = tgt.y;
-          addVfx({ kind: "permafrost_fall", x: tx, y: ty, r: rad, color: "#90e0ef", life: 0.78, maxLife: 0.78 });
-          this.shockwaves.push({ x: tx, y: ty, r: 10, maxR: rad, color: "#72efdd", life: 0.36, maxLife: 0.36 });
-          this.spawnParticles(tx, ty, "#caf0f8", 18, 160);
-          for (let i = room.enemies.length - 1; i >= 0; i--) {
-            const e = room.enemies[i];
-            if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
-              e.slowTimer = Math.max(e.slowTimer || 0, 4.2);
-              e.armorBroken = true;
-              this.damageEnemy(e, dmg, "#90e0ef", lvl >= 3, actor);
-            }
-          }
+          tgt.freezeTimer = Math.max(tgt.freezeTimer || 0, tgt.isBoss ? cageDur * 0.55 : cageDur);
+          tgt.slowTimer = Math.max(tgt.slowTimer || 0, cageDur + 2.5);
+          this.spawnParticles(tx, ty, "#caf0f8", 16, 130);
+          addVfx({
+            kind: "permafrost_fall",
+            x: tx,
+            y: ty,
+            r: rad,
+            lvl,
+            color: "#90e0ef",
+            life: cageDur,
+            maxLife: cageDur,
+            sim: {
+              type: "ice_prison",
+              ownerSlot: actor.slot || 0,
+              rad: rad + 26,
+              dmg: shatterDmg,
+              lvl,
+            },
+          });
         }
-        if (lvl >= 3) this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 1.5);
-        castDur = 0.58;
-        this.shake(9, 0.26);
-        sfx.bombExplode();
+        castDur = 0.54;
         casted = true;
       // ================= 10. САНГВИН (ЖНЕЦ КРОВИ) =================
       } else if (slot.id === "crimson_scythe") {
-        const count = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
-        const dmg = (14 + actor.damage * 2.3) * (1 + (lvl - 1) * 0.38) * ddMult;
-        const span = 0.42 + (lvl - 1) * 0.14;
-        for (let k = 0; k < count; k++) {
-          const frac = count === 1 ? 0 : k / (count - 1) - 0.5;
-          const a = baseA + frac * span * 2;
-          this.tears.push({
-            ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 16,
-            y: actor.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 470,
-            vy: Math.sin(a) * 470,
-            r: 10,
-            life: lvl >= 3 ? 1.05 : 0.78,
-            maxLife: lvl >= 3 ? 1.05 : 0.78,
-            bounces: 0,
-            hitSet: new Set(),
-            isSoulSpear: true,
-            boomerang: lvl >= 3,
-            color: "#ff2a5f",
-            shape: "blade",
-            bonusDmg: dmg,
-            useBonusDmg: true,
-          });
-        }
-        if (lvl >= 2) {
-          for (const e of room.enemies) {
-            if (Math.hypot(e.x - actor.x, e.y - actor.y) < 280) e.armorBroken = true;
-          }
-        }
-        addVfx({ kind: "crimson_scythe", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#ff2a5f", life: 0.44, maxLife: 0.44 });
-        castDur = 0.46;
-        sfx.roll();
-        casted = true;
-      } else if (slot.id === "sanguine_call") {
-        const rad = 195 + (lvl - 1) * 55;
-        const dmg = (17 + actor.damage * 2.75) * (1 + (lvl - 1) * 0.45) * ddMult;
-        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, rad * 0.85, "#ff2a5f");
-        this.shockwaves.push({ x: actor.x, y: actor.y, r: rad, maxR: 20, color: "#e63946", life: 0.36, maxLife: 0.36 });
-        let hitCount = 0;
-        let hitBoss = false;
+        // Жатва Косы: широкий ближний взмах (210°/300°/360°), крит по <40% HP + коса-бумеранг на 3 ур.
+        const rad = 138 + (lvl - 1) * 24;
+        const dmg = (19 + actor.damage * 2.95) * (1 + (lvl - 1) * 0.4) * ddMult;
+        const halfArc = lvl === 1 ? Math.PI * 0.6 : lvl === 2 ? Math.PI * 0.85 : Math.PI + 0.1;
+        clearShotsInRadius(actor.x, actor.y, rad, "#ff2a5f");
+        this.spawnParticles(actor.x + Math.cos(baseA) * 44, actor.y + Math.sin(baseA) * 44, "#ff2a5f", 20, 170);
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (!e) continue;
-          const d = Math.hypot(e.x - actor.x, e.y - actor.y);
+          const dx = e.x - actor.x, dy = e.y - actor.y;
+          const d = Math.hypot(dx, dy);
           if (d < rad + e.r) {
-            hitCount++;
-            if (e.isBoss) hitBoss = true;
-            if (lvl >= 2 && !e.isBoss && !e.immobile && d > 42) {
-              e.x += ((actor.x - e.x) / d) * 48;
-              e.y += ((actor.y - e.y) / d) * 48;
-              pushOutOfObstacles(e, room);
+            let diff = Math.atan2(dy, dx) - baseA;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            if (Math.abs(diff) <= halfArc || d < 46) {
+              const lowHpCrit = e.hp / Math.max(1, e.maxHp) < 0.4;
+              if (lvl >= 2) e.armorBroken = true;
+              this.damageEnemy(e, lowHpCrit ? dmg * 1.55 : dmg, "#ff2a5f", lowHpCrit, actor);
+              if (!e.isBoss && !e.immobile && d > 1) {
+                e.vx += (dx / d) * 165;
+                e.vy += (dy / d) * 165;
+              }
             }
-            if (lvl >= 3) e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#ff2a5f", lvl >= 3, actor);
           }
         }
-        if (hitCount >= 2 || hitBoss) {
+        if (lvl >= 3) {
+          this.tears.push({
+            ownerSlot: actor.slot || 0,
+            x: actor.x + Math.cos(baseA) * 20,
+            y: actor.y + Math.sin(baseA) * 20,
+            vx: Math.cos(baseA) * 520,
+            vy: Math.sin(baseA) * 520,
+            r: 15,
+            life: 1.25,
+            maxLife: 1.25,
+            bounces: 0,
+            hitSet: new Set(),
+            isSoulSpear: true,
+            boomerang: true,
+            forceBoomerang: true,
+            armorBreak: true,
+            color: "#ff2a5f",
+            shape: "scythe",
+            bonusDmg: dmg * 0.72,
+            useBonusDmg: true,
+          });
+        }
+        addVfx({ kind: "crimson_scythe", x: actor.x, y: actor.y, r: rad, angle: baseA, lvl, color: "#ff2a5f", life: 0.42, maxLife: 0.42 });
+        castDur = 0.44;
+        casted = true;
+      } else if (slot.id === "sanguine_call") {
+        // Кровавые узы: цепи-лучи к 3/5/7 ближайшим врагам
+        const rad = 250 + (lvl - 1) * 55;
+        const maxLinks = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
+        const dmg = (17 + actor.damage * 2.75) * (1 + (lvl - 1) * 0.45) * ddMult;
+        if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, rad * 0.75, "#ff2a5f");
+        const candidates = room.enemies
+          .filter((e) => e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r)
+          .sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y))
+          .slice(0, maxLinks);
+        const linkPts = [];
+        let hitBoss = false;
+        for (const e of candidates) {
+          linkPts.push({ x: e.x, y: e.y });
+          if (e.isBoss) hitBoss = true;
+          e.slowTimer = Math.max(e.slowTimer || 0, 3.2);
+          if (lvl >= 2) {
+            e.armorBroken = true;
+            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
+            if (!e.isBoss && !e.immobile && d > 52) {
+              e.x += ((actor.x - e.x) / d) * 52;
+              e.y += ((actor.y - e.y) / d) * 52;
+              pushOutOfObstacles(e, room);
+            }
+          }
+          this.spawnParticles(e.x, e.y, "#ff2a5f", 10, 110);
+          this.damageEnemy(e, dmg, "#ff2a5f", lvl >= 3, actor);
+        }
+        if (candidates.length >= 2 || hitBoss) {
           const heal = lvl >= 3 ? 2 : 1;
           if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
             actor.hp = Math.min(actor.maxHp, actor.hp + heal);
@@ -25753,262 +29607,315 @@
           }
           this.addFloatText(actor.x, actor.y - 30, "+КРОВЬ", "#ff4d6d");
         }
-        addVfx({ kind: "sanguine_call", x: actor.x, y: actor.y, r: rad, color: "#ff2a5f", life: 0.72, maxLife: 0.72 });
-        castDur = 0.56;
-        sfx.finger();
-        this.shake(7, 0.22);
+        addVfx({ kind: "sanguine_call", x: actor.x, y: actor.y, r: rad, pts: linkPts, lvl, color: "#ff2a5f", life: 0.68, maxLife: 0.68 });
+        castDur = 0.54;
         casted = true;
       } else if (slot.id === "bat_swarm") {
-        const sx = actor.x, sy = actor.y;
-        const dashDist = 165 + (lvl - 1) * 38;
-        const tx = clamp(actor.x + dirX * dashDist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
-        const ty = clamp(actor.y + dirY * dashDist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
-        actor.x = tx;
-        actor.y = ty;
-        pushOutOfObstacles(actor, room);
-        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.7 : 0.45);
-        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 130, "#ff4d6d");
-        if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.0);
+        // Кровавый рой: стая самонаводящихся нетопырей БЕЗ рывка — возвращают ману и ускоряют шаг
         const bats = lvl === 1 ? 5 : lvl === 2 ? 7 : 10;
-        const dmg = (10 + actor.damage * 1.75) * (1 + (lvl - 1) * 0.28) * ddMult;
+        const dmg = (11 + actor.damage * 1.85) * (1 + (lvl - 1) * 0.3) * ddMult;
+        actor.hasteTimer = Math.max(actor.hasteTimer || 0, 2.8 + lvl * 0.9);
+        if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 140, "#ff4d6d");
         for (let k = 0; k < bats; k++) {
           const a = (Math.PI * 2 * k) / bats + baseA;
           this.tears.push({
             ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 14,
-            y: actor.y + Math.sin(a) * 14,
-            vx: Math.cos(a) * 410,
-            vy: Math.sin(a) * 410,
-            r: 7.5,
-            life: 1.2,
+            x: actor.x + Math.cos(a) * 16,
+            y: actor.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * (390 + lvl * 28),
+            vy: Math.sin(a) * (390 + lvl * 28),
+            r: 8.5,
+            life: 1.55,
             bounces: 0,
             hitSet: new Set(),
-            isSoulSpear: lvl >= 2,
+            isSoulSpear: lvl >= 3,
             spearHoming: true,
+            poison: lvl >= 3,
+            manaOnHit: 4,
             color: "#ff4d6d",
-            shape: "blade",
+            shape: "bat",
             bonusDmg: dmg,
             useBonusDmg: true,
           });
         }
-        addVfx({ kind: "bat_swarm", sx, sy, x: actor.x, y: actor.y, r: 95, color: "#ff4d6d", life: 0.65, maxLife: 0.65 });
+        addVfx({ kind: "bat_swarm", x: actor.x, y: actor.y, r: 105, lvl, color: "#ff4d6d", life: 0.72, maxLife: 0.72 });
         castDur = 0.46;
-        sfx.roll();
         casted = true;
       // ================= 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) =================
       } else if (slot.id === "seismic_slam") {
-        const rad = 190 + (lvl - 1) * 50;
-        const dmg = (19 + actor.damage * 2.9) * (1 + (lvl - 1) * 0.42) * ddMult;
-        if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, rad + 40, "#f4a261");
-        this.shockwaves.push({ x: actor.x, y: actor.y, r: 16, maxR: rad, color: "#f4a261", life: 0.38, maxLife: 0.38 });
-        this.spawnParticles(actor.x, actor.y, "#f4a261", 26, 190);
+        // Тектонический разлом: 3/4/5 расходящихся трещин по полу, подбрасывают врагов вдоль линий
+        const fissures = lvl === 1 ? 3 : lvl === 2 ? 4 : 5;
+        const range = 295 + (lvl - 1) * 45;
+        const span = 0.48 + (lvl - 1) * 0.12;
+        const dmg = (20 + actor.damage * 3.0) * (1 + (lvl - 1) * 0.42) * ddMult;
+        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 175 + lvl * 30, "#f4a261");
+        const hitSet = new Set();
+        for (let fi = 0; fi < fissures; fi++) {
+          const frac = fissures === 1 ? 0 : fi / (fissures - 1) - 0.5;
+          const a = baseA + frac * span * 2;
+          const fx = Math.cos(a), fy = Math.sin(a);
+          for (let s = 1; s <= 4; s++) {
+            const px = actor.x + fx * (s * range * 0.24);
+            const py = actor.y + fy * (s * range * 0.24);
+            if (!this.isPointInPit(room, px, py, 2)) {
+              this.spawnParticles(px, py, "#f4a261", 4, 110);
+            }
+          }
+          for (let i = room.enemies.length - 1; i >= 0; i--) {
+            const e = room.enemies[i];
+            if (!e || hitSet.has(e)) continue;
+            if (e.flying && this.isPointInPit(room, e.x, e.y, 0)) continue;
+            const ex = e.x - actor.x, ey = e.y - actor.y;
+            const proj = ex * fx + ey * fy;
+            if (proj < -12 || proj > range + e.r) continue;
+            const perp = Math.abs(ex * (-fy) + ey * fx);
+            if (perp < 32 + e.r) {
+              hitSet.add(e);
+              if (!e.isBoss && !e.immobile) {
+                e.jumpHeight = Math.max(e.jumpHeight || 0, 12);
+                e.jumpVel = 155;
+                e.vx += fx * 240;
+                e.vy += fy * 240;
+              }
+              if (lvl >= 2) e.armorBroken = true;
+              this.damageEnemy(e, dmg, "#f4a261", lvl >= 3, actor);
+            }
+          }
+        }
+        addVfx({ kind: "seismic_slam", x: actor.x, y: actor.y, r: range, angle: baseA, count: fissures, lvl, color: "#f4a261", life: 0.78, maxLife: 0.78 });
+        castDur = 0.54;
+        this.shake(4.8, 0.18);
+        casted = true;
+      } else if (slot.id === "rune_bastion") {
+        // Рунный обелиск: призывает живую турель-обелиск на 4.5/6.0/7.5с (всегда на твёрдый пол, не в яму!)
+        const rawOx = clamp(actor.x + Math.cos(baseA) * 95, WALL_X + 32, CANVAS_W - WALL_X - 32);
+        const rawOy = clamp(actor.y + Math.sin(baseA) * 95, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+        const safeOb = findSafeDropPos(room, rawOx, rawOy, 20);
+        const ox = safeOb.x;
+        const oy = safeOb.y;
+        const dur = 4.5 + (lvl - 1) * 1.5;
+        const shotDmg = (11 + actor.damage * 1.95) * (1 + (lvl - 1) * 0.32) * ddMult;
+        const defRad = 125 + (lvl - 1) * 28;
+        clearShotsInRadius(ox, oy, defRad, "#ffd166");
+        this.spawnParticles(ox, oy, "#ffd166", 18, 130);
+        addVfx({
+          kind: "rune_bastion",
+          x: ox,
+          y: oy,
+          r: defRad,
+          lvl,
+          color: "#ffd166",
+          life: dur,
+          maxLife: dur,
+          sim: {
+            type: "rune_obelisk",
+            ownerSlot: actor.slot || 0,
+            fireCd: 0.15,
+            dmg: shotDmg,
+            defRad,
+            lvl,
+          },
+        });
+        castDur = 0.48;
+        casted = true;
+      } else if (slot.id === "titan_shell") {
+        // Каменный таран: бронированный рывок вперёд, сметает пули и оглушает врагов на пути!
+        const sx = actor.x, sy = actor.y;
+        const dist = 215 + (lvl - 1) * 45;
+        const tx = clamp(actor.x + dirX * dist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
+        const ty = clamp(actor.y + dirY * dist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
+        const dmg = (18 + actor.damage * 2.8) * (1 + (lvl - 1) * 0.4) * ddMult;
+        const laneW = 54 + (lvl - 1) * 12;
+        const segX = tx - sx, segY = ty - sy;
+        const segLen = Math.hypot(segX, segY) || 1;
+        const ux = segX / segLen, uy = segY / segLen;
+
+        // Сметаем снаряды вдоль всей полосы тарана
+        for (let i = this.enemyShots.length - 1; i >= 0; i--) {
+          const s = this.enemyShots[i];
+          const px = s.x - sx, py = s.y - sy;
+          const proj = clamp(px * ux + py * uy, 0, segLen);
+          const distS = Math.hypot(px - ux * proj, py - uy * proj);
+          if (distS < laneW + 22) {
+            this.spawnParticles(s.x, s.y, "#ffd166", 3, 80);
+            this.enemyShots.splice(i, 1);
+          }
+        }
+
+        // Протаскиваем и оглушаем врагов на пути
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (!e) continue;
-          const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
-          if (d < rad + e.r) {
+          const px = e.x - sx, py = e.y - sy;
+          const proj = clamp(px * ux + py * uy, 0, segLen);
+          const distE = Math.hypot(px - ux * proj, py - uy * proj);
+          if (distE < laneW + e.r) {
             if (!e.isBoss && !e.immobile) {
-              e.vx += ((e.x - actor.x) / d) * 340;
-              e.vy += ((e.y - actor.y) / d) * 340;
+              e.x = clamp(tx + ux * (e.r + 22), WALL_X + e.r + 4, CANVAS_W - WALL_X - e.r - 4);
+              e.y = clamp(ty + uy * (e.r + 22), WALL_Y + e.r + 4, CANVAS_H - WALL_Y - e.r - 4);
+              pushOutOfObstacles(e, room);
+              e.freezeTimer = Math.max(e.freezeTimer || 0, 1.2 + lvl * 0.3);
+            } else {
+              e.slowTimer = Math.max(e.slowTimer || 0, 3.0);
             }
             if (lvl >= 2) e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#f4a261", lvl >= 3, actor);
+            this.damageEnemy(e, dmg, "#e9c46a", lvl >= 3, actor);
           }
         }
-        const rocks = lvl === 1 ? 6 : lvl === 2 ? 8 : 12;
-        for (let k = 0; k < rocks; k++) {
-          const a = (Math.PI * 2 * k) / rocks;
-          this.tears.push({
-            ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 18,
-            y: actor.y + Math.sin(a) * 18,
-            vx: Math.cos(a) * 390,
-            vy: Math.sin(a) * 390,
-            r: 9.5,
-            life: 0.95,
-            bounces: lvl >= 2 ? 2 : 1,
-            hitSet: new Set(),
-            color: "#f4a261",
-            shape: "boulder",
-            bonusDmg: dmg * 0.55,
-            useBonusDmg: true,
-          });
-        }
-        addVfx({ kind: "seismic_slam", x: actor.x, y: actor.y, r: rad, color: "#f4a261", life: 0.7, maxLife: 0.7 });
-        castDur = 0.54;
-        this.shake(10, 0.28);
-        sfx.bombExplode();
-        casted = true;
-      } else if (slot.id === "rune_bastion") {
-        clearShotsInRadius(actor.x, actor.y, 170 + lvl * 35, "#ffd166");
-        const count = lvl === 1 ? 4 : lvl === 2 ? 6 : 8;
-        const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.35) * ddMult;
-        const span = 0.36 + (lvl - 1) * 0.12;
-        for (let k = 0; k < count; k++) {
-          const frac = k / (count - 1) - 0.5;
-          const a = baseA + frac * span * 2;
-          this.tears.push({
-            ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 16,
-            y: actor.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 460,
-            vy: Math.sin(a) * 460,
-            r: 9,
-            life: 1.15,
-            bounces: lvl >= 2 ? 2 : 1,
-            hitSet: new Set(),
-            isSoulSpear: lvl >= 2,
-            slow: lvl >= 2,
-            color: "#ffd166",
-            shape: "boulder",
-            bonusDmg: dmg,
-            useBonusDmg: true,
-          });
-        }
-        if (lvl >= 3) actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.25);
-        addVfx({ kind: "rune_bastion", x: actor.x, y: actor.y, r: 95, angle: baseA, color: "#ffd166", life: 0.48, maxLife: 0.48 });
-        castDur = 0.48;
-        sfx.bkb();
-        casted = true;
-      } else if (slot.id === "titan_shell") {
-        actor.bkbTimer = Math.max(actor.bkbTimer || 0, 4.2 + (lvl - 1) * 1.2);
-        actor.bkbSpeedBonus = lvl >= 2 ? 1.3 : 1.15;
-        actor.counterTimer = Math.max(actor.counterTimer || 0, 4.5);
-        if (lvl >= 2) {
-          const rad = 195;
-          for (const e of room.enemies) {
-            const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
-            if (d < rad + e.r && !e.isBoss && !e.immobile) {
-              e.vx += ((e.x - actor.x) / d) * 310;
-              e.vy += ((e.y - actor.y) / d) * 310;
+
+        actor.x = tx;
+        actor.y = ty;
+        pushOutOfObstacles(actor, room);
+        actor.invuln = Math.max(actor.invuln, 0.55 + lvl * 0.15);
+        if (lvl >= 2) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.5);
+        if (lvl >= 3) {
+          actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.3);
+          this.shockwaves.push({ x: actor.x, y: actor.y, r: 14, maxR: 155, color: "#ffd166", life: 0.34, maxLife: 0.34 });
+          for (let i = room.enemies.length - 1; i >= 0; i--) {
+            const e = room.enemies[i];
+            if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 155 + e.r) {
+              this.damageEnemy(e, dmg * 0.55, "#ffd166", true, actor);
             }
           }
         }
-        if (lvl >= 3) {
-          clearShotsInRadius(actor.x, actor.y, 1000, "#ffd166");
-          actor.ddTimer = Math.max(actor.ddTimer || 0, 4.0);
-        }
-        addVfx({ kind: "titan_shell", x: actor.x, y: actor.y, r: 165, color: "#e9c46a", life: 0.76, maxLife: 0.76 });
-        castDur = 0.56;
-        sfx.bkb();
-        this.shake(7, 0.22);
+        addVfx({ kind: "titan_shell", sx, sy, x: actor.x, y: actor.y, r: laneW, angle: baseA, lvl, color: "#e9c46a", life: 0.62, maxLife: 0.62 });
+        castDur = 0.5;
+        this.shake(4.2, 0.16);
         casted = true;
       // ================= 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) =================
       } else if (slot.id === "void_rift") {
+        // Разрез Реальности: живая вертикальная трещина пространства на 2.4/3.2/4.0с
         const tgt = findNearestEnemy(45);
         const cx = tgt ? tgt.x : clamp(actor.x + Math.cos(baseA) * 185, WALL_X + 36, CANVAS_W - WALL_X - 36);
         const cy = tgt ? tgt.y : clamp(actor.y + Math.sin(baseA) * 185, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
-        const rad = 140 + (lvl - 1) * 50;
-        const dmg = (18 + actor.damage * 2.95) * (1 + (lvl - 1) * 0.45) * ddMult;
-        if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#c77dff");
-        this.shockwaves.push({ x: cx, y: cy, r: rad, maxR: 16, color: "#9d4edd", life: 0.36, maxLife: 0.36 });
-        this.spawnParticles(cx, cy, "#c77dff", 24, 170);
-        for (let i = room.enemies.length - 1; i >= 0; i--) {
-          const e = room.enemies[i];
-          if (!e) continue;
-          const d = Math.hypot(e.x - cx, e.y - cy);
-          if (d < rad + e.r) {
-            if (!e.isBoss && !e.immobile && d > 18) {
-              e.x += ((cx - e.x) / d) * Math.min(d * 0.65, 80);
-              e.y += ((cy - e.y) / d) * Math.min(d * 0.65, 80);
-              pushOutOfObstacles(e, room);
-            }
-            e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#c77dff", lvl >= 3, actor);
-          }
-        }
-        if (lvl >= 3) {
-          this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 1.4);
-          for (let k = 0; k < 6; k++) {
-            const a = (Math.PI * 2 * k) / 6;
-            this.tears.push({
-              ownerSlot: actor.slot || 0,
-              x: cx,
-              y: cy,
-              vx: Math.cos(a) * 420,
-              vy: Math.sin(a) * 420,
-              r: 8,
-              life: 0.9,
-              bounces: 0,
-              hitSet: new Set(),
-              isSoulSpear: true,
-              spearHoming: true,
-              color: "#e0aaff",
-              shape: "star",
-              bonusDmg: dmg * 0.45,
-              useBonusDmg: true,
-            });
-          }
-        }
-        addVfx({ kind: "void_rift", x: cx, y: cy, r: rad, color: "#9d4edd", life: 0.82, maxLife: 0.82 });
-        castDur = 0.56;
-        this.shake(8, 0.24);
-        sfx.bombExplode();
+        const rad = 92 + (lvl - 1) * 22;
+        const dur = 2.4 + (lvl - 1) * 0.8;
+        const tickDmg = (9 + actor.damage * 1.45) * (1 + (lvl - 1) * 0.38) * ddMult;
+        this.spawnParticles(cx, cy, "#ff4d6d", 16, 150);
+        addVfx({
+          kind: "void_rift",
+          x: cx,
+          y: cy,
+          r: rad,
+          angle: baseA,
+          lvl,
+          color: "#9d4edd",
+          life: dur,
+          maxLife: dur,
+          sim: {
+            type: "reality_tear",
+            ownerSlot: actor.slot || 0,
+            tickCd: 0.04,
+            rad,
+            dmg: tickDmg,
+            lvl,
+          },
+        });
+        castDur = 0.52;
         casted = true;
       } else if (slot.id === "null_step") {
+        // Инверсия Бездны: скачок + отражает вражеские пули обратно во врагов + мина на 3 ур.
         const sx = actor.x, sy = actor.y;
         const dashDist = 210 + (lvl - 1) * 40;
         const tx = clamp(actor.x + dirX * dashDist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
         const ty = clamp(actor.y + dirY * dashDist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
-        if (lvl >= 2) clearShotsInRadius(sx, sy, 125, "#e0aaff");
+        const reflRad = 155 + (lvl - 1) * 30;
+        const reflDmg = (14 + actor.damage * 2.2) * (lvl >= 3 ? 1.8 : 1.0) * ddMult;
+        const reflectNear = (px, py) => {
+          let cnt = 0;
+          for (let i = this.enemyShots.length - 1; i >= 0; i--) {
+            const s = this.enemyShots[i];
+            if (Math.hypot(s.x - px, s.y - py) < reflRad) {
+              const spd = Math.max(380, Math.hypot(s.vx || 0, s.vy || 0) * 1.45);
+              let ang = Math.atan2(-(s.vy || 0), -(s.vx || 1));
+              const nearest = findNearestEnemy(45);
+              if (nearest) ang = Math.atan2(nearest.y - s.y, nearest.x - s.x);
+              this.tears.push({
+                ownerSlot: actor.slot || 0,
+                x: s.x,
+                y: s.y,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                r: 9,
+                life: 1.35,
+                bounces: 0,
+                hitSet: new Set(),
+                isSoulSpear: true,
+                spearHoming: true,
+                color: "#ff4d6d",
+                shape: "star",
+                bonusDmg: reflDmg,
+                useBonusDmg: true,
+              });
+              this.spawnParticles(s.x, s.y, "#e0aaff", 5, 95);
+              this.enemyShots.splice(i, 1);
+              cnt++;
+            }
+          }
+          return cnt;
+        };
+        const reflected = reflectNear(sx, sy) + reflectNear(tx, ty);
         actor.x = tx;
         actor.y = ty;
-        actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.75 : lvl >= 2 ? 0.5 : 0.32);
-        if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 135, "#e0aaff");
-        if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.0);
-        const sparks = lvl === 1 ? 6 : lvl === 2 ? 8 : 12;
-        const dmg = (11 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.3) * ddMult;
-        for (let k = 0; k < sparks; k++) {
-          const a = (Math.PI * 2 * k) / sparks;
-          this.tears.push({
-            ownerSlot: actor.slot || 0,
-            x: actor.x + Math.cos(a) * 14,
-            y: actor.y + Math.sin(a) * 14,
-            vx: Math.cos(a) * 450,
-            vy: Math.sin(a) * 450,
-            r: 8,
+        actor.invuln = Math.max(actor.invuln, lvl >= 2 ? 0.55 : 0.35);
+        if (reflected > 0) {
+          this.addFloatText(actor.x, actor.y - 30, `ИНВЕРСИЯ ×${reflected}`, "#ff4d6d");
+        }
+        if (lvl >= 3) {
+          addVfx({
+            kind: "null_step_mine",
+            x: sx,
+            y: sy,
+            r: 130,
+            lvl,
+            color: "#ff4d6d",
             life: 1.05,
-            bounces: 0,
-            hitSet: new Set(),
-            isSoulSpear: lvl >= 2,
-            spearHoming: lvl >= 3,
-            color: "#e0aaff",
-            shape: "star",
-            bonusDmg: dmg,
-            useBonusDmg: true,
+            maxLife: 1.05,
+            sim: {
+              type: "void_mine",
+              ownerSlot: actor.slot || 0,
+              rad: 135,
+              dmg: (20 + actor.damage * 2.9) * ddMult,
+            },
           });
         }
-        addVfx({ kind: "null_step", sx, sy, x: actor.x, y: actor.y, r: 110, color: "#e0aaff", life: 0.62, maxLife: 0.62 });
+        addVfx({ kind: "null_step", sx, sy, x: actor.x, y: actor.y, r: reflRad, angle: baseA, lvl, color: "#e0aaff", life: 0.65, maxLife: 0.65 });
         castDur = 0.44;
-        sfx.finger();
         casted = true;
       } else if (slot.id === "oblivion_ray") {
-        const angles = lvl >= 3 ? [-0.24, 0, 0.24] : [0];
-        for (const off of angles) {
-          this.beams.push({
+        // Коллапс Небытия: медленно летящий вращающийся крест из 2/3/4 лезвий пустоты
+        const blades = lvl === 1 ? 2 : lvl === 2 ? 3 : 4;
+        const rad = 82 + (lvl - 1) * 18;
+        const tickDmg = (11 + actor.damage * 1.85) * (1 + (lvl - 1) * 0.36) * ddMult;
+        const spd = 215;
+        addVfx({
+          kind: "oblivion_ray",
+          x: actor.x + Math.cos(baseA) * 34,
+          y: actor.y + Math.sin(baseA) * 34,
+          r: rad,
+          angle: baseA,
+          count: blades,
+          lvl,
+          color: "#c77dff",
+          life: 2.15 + lvl * 0.25,
+          maxLife: 2.15 + lvl * 0.25,
+          sim: {
+            type: "void_cross",
             ownerSlot: actor.slot || 0,
-            angle: baseA + off,
-            maxLen: 1150,
-            width: lvl >= 2 ? 34 : 24,
-            life: 0.52 + lvl * 0.08,
-            maxLife: 0.52 + lvl * 0.08,
-            tickTimer: 0,
-            points: null,
-            style: "void",
-          });
-        }
-        if (lvl >= 2) {
-          clearShotsInRadius(actor.x, actor.y, 170, "#c77dff");
-          for (const e of room.enemies) e.armorBroken = true;
-        }
-        addVfx({ kind: "oblivion_ray", x: actor.x, y: actor.y, r: 100, angle: baseA, color: "#c77dff", life: 0.6 + lvl * 0.06, maxLife: 0.6 + lvl * 0.06 });
-        castDur = 0.56;
-        sfx.brimstone();
-        this.shake(8, 0.22);
+            vx: Math.cos(baseA) * spd,
+            vy: Math.sin(baseA) * spd,
+            tickCd: 0.04,
+            rad,
+            dmg: tickDmg,
+            lvl,
+          },
+        });
+        castDur = 0.52;
         casted = true;
       }
 
       if (casted) {
+        sfx.ability(slot.id, actor.slot === 0 ? 1.0 : 0.68, false);
         if (this.isTutorial && this.tutorial && actor.slot === 0) {
           this.tutorial.castCount = (this.tutorial.castCount || 0) + 1;
         }
@@ -26098,7 +30005,7 @@
           maxLife: 0.45,
         });
         this.enemyShots = [];
-        this.shake(10, 0.25);
+        this.shake(5.0, 0.18);
         sfx.finger();
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           if (room.enemies[i])
@@ -26184,6 +30091,7 @@
         }
         if (this.shakeTimer > 0) {
           this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+          if (this.shakeTimer <= 0) this.shakeMag = 0;
         }
         if (this.camKick > 0) {
           this.camKick = Math.max(0, this.camKick - dt * 5.2);
@@ -26240,7 +30148,10 @@
         if (this.bannerTimer <= 0)
           document.getElementById("banner").classList.remove("show");
       }
-      if (this.shakeTimer > 0) this.shakeTimer -= dt;
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        if (this.shakeTimer <= 0) this.shakeMag = 0;
+      }
       if (this.camKick > 0) this.camKick = Math.max(0, this.camKick - dt * 5.2);
       if (this.lightFlashTimer > 0) this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
       if (this.hitstopTimer > 0) {
@@ -26311,9 +30222,13 @@
 
       const pDrinking = this.tickDrinkFor(p, dt);
       if (pDrinking) {
+        p._moveInX = 0;
+        p._moveInY = 0;
         p.vx = 0;
         p.vy = 0;
       } else if (p.rollTimer > 0) {
+        p._moveInX = p.rollDx || 0;
+        p._moveInY = p.rollDy || 0;
         p.rollTimer = Math.max(0, p.rollTimer - dt);
         p.vx = p.rollDx * p.speed * 2.15;
         p.vy = p.rollDy * p.speed * 2.15;
@@ -26324,6 +30239,8 @@
         }
       } else {
         const { mx, my } = getMoveInput();
+        p._moveInX = mx;
+        p._moveInY = my;
         const mlen = Math.hypot(mx, my);
         const cTierP = this.getComboTier();
         const comboSpdP = cTierP === 3 ? 1.18 : cTierP === 2 ? 1.12 : cTierP === 1 ? 1.06 : 1;
@@ -26469,7 +30386,7 @@
           this.spawnParticles(
             p.x + Math.cos(baseA) * 16,
             p.y + Math.sin(baseA) * 16,
-            dynamoReady ? "#38bdf8" : p.pyro ? "#ff9f1c" : p.poison ? "#80ed99" : "#a8e0ff",
+            dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : getActorBoltColor(p, this),
             3,
             75,
           );
@@ -26505,6 +30422,9 @@
         pt.life -= dt;
         if (pt.life <= 0) this.particles.splice(i, 1);
       }
+      if (this.lightningArcs.length > 16) {
+        this.lightningArcs.splice(0, this.lightningArcs.length - 16);
+      }
       for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
         this.lightningArcs[i].life -= dt;
         if (this.lightningArcs[i].life <= 0)
@@ -26516,17 +30436,16 @@
         de.hitFlash = Math.max(0, (de.life / Math.max(0.05, de.maxLife)) * 0.1);
         if (de.life <= 0) this.dyingEnemies.splice(i, 1);
       }
+      if (this.shockwaves.length > 18) {
+        this.shockwaves.splice(0, this.shockwaves.length - 18);
+      }
       for (let i = this.shockwaves.length - 1; i >= 0; i--) {
         const sw = this.shockwaves[i];
         sw.life -= dt;
         sw.r = sw.maxR * (1 - clamp(sw.life / sw.maxLife, 0, 1));
         if (sw.life <= 0) this.shockwaves.splice(i, 1);
       }
-      for (let i = this.abilityVfx.length - 1; i >= 0; i--) {
-        const av = this.abilityVfx[i];
-        av.life -= dt;
-        if (av.life <= 0) this.abilityVfx.splice(i, 1);
-      }
+      this.updateAbilityVfx(dt, room);
       for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
         const ft = this.floatingTexts[i];
         ft.y -= 34 * dt;
@@ -26541,32 +30460,197 @@
       this.updateHUD();
     }
 
+    isPointInPit(room, x, y, pad = 0) {
+      if (!room || !room.obstacles) return false;
+      for (let i = 0; i < room.obstacles.length; i++) {
+        const o = room.obstacles[i];
+        if (
+          o.kind === "pit" &&
+          x > o.x - pad &&
+          x < o.x + o.w + pad &&
+          y > o.y - pad &&
+          y < o.y + o.h + pad
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    getRoomSolidColliders(room) {
+      if (!room || !room.obstacles) return [];
+      let solidCount = 0;
+      for (const o of room.obstacles) {
+        if (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") solidCount++;
+      }
+      if (room._solidColliders && room._solidCollidersKey === `${room.obstacles.length}_${solidCount}`) {
+        return room._solidColliders;
+      }
+      const solids = room.obstacles.filter(
+        (o) => o.kind === "rock" || o.kind === "pit" || o.kind === "barrel",
+      );
+      const merged = [];
+      const usedInRun = new Set();
+
+      // Объединяем смежные вертикальные и горизонтальные блоки в цельные коллайдеры (без 8px стыков!)
+      const colGroups = new Map();
+      const rowGroups = new Map();
+      for (const o of solids) {
+        const cxKey = Math.round(o.x / 6);
+        const cyKey = Math.round(o.y / 6);
+        if (!colGroups.has(cxKey)) colGroups.set(cxKey, []);
+        colGroups.get(cxKey).push(o);
+        if (!rowGroups.has(cyKey)) rowGroups.set(cyKey, []);
+        rowGroups.get(cyKey).push(o);
+      }
+
+      for (const grp of colGroups.values()) {
+        if (grp.length < 2) continue;
+        grp.sort((a, b) => a.y - b.y);
+        let run = [grp[0]];
+        const flushRun = () => {
+          if (run.length >= 2) {
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const r of run) {
+              usedInRun.add(r);
+              if (r.x < x0) x0 = r.x;
+              if (r.y < y0) y0 = r.y;
+              if (r.x + r.w > x1) x1 = r.x + r.w;
+              if (r.y + r.h > y1) y1 = r.y + r.h;
+            }
+            merged.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+          }
+        };
+        for (let i = 1; i < grp.length; i++) {
+          const prev = run[run.length - 1];
+          const cur = grp[i];
+          if (
+            Math.abs(cur.x - prev.x) < 6 &&
+            Math.abs(cur.w - prev.w) < 6 &&
+            cur.y - (prev.y + prev.h) <= 18
+          ) {
+            run.push(cur);
+          } else {
+            flushRun();
+            run = [cur];
+          }
+        }
+        flushRun();
+      }
+
+      for (const grp of rowGroups.values()) {
+        if (grp.length < 2) continue;
+        grp.sort((a, b) => a.x - b.x);
+        let run = [grp[0]];
+        const flushRun = () => {
+          if (run.length >= 2) {
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const r of run) {
+              usedInRun.add(r);
+              if (r.x < x0) x0 = r.x;
+              if (r.y < y0) y0 = r.y;
+              if (r.x + r.w > x1) x1 = r.x + r.w;
+              if (r.y + r.h > y1) y1 = r.y + r.h;
+            }
+            merged.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+          }
+        };
+        for (let i = 1; i < grp.length; i++) {
+          const prev = run[run.length - 1];
+          const cur = grp[i];
+          if (
+            Math.abs(cur.y - prev.y) < 6 &&
+            Math.abs(cur.h - prev.h) < 6 &&
+            cur.x - (prev.x + prev.w) <= 18
+          ) {
+            run.push(cur);
+          } else {
+            flushRun();
+            run = [cur];
+          }
+        }
+        flushRun();
+      }
+
+      for (const o of solids) {
+        if (!usedInRun.has(o)) {
+          merged.push({ x: o.x, y: o.y, w: o.w, h: o.h });
+        }
+      }
+
+      room._solidColliders = merged;
+      room._solidCollidersKey = `${room.obstacles.length}_${solidCount}`;
+      return merged;
+    }
+
     moveEntityWithObstacles(ent, dt, canFly, room, avoidSpikes = false) {
-      const tryMove = (nx, ny) => {
-        const cx = clamp(nx, WALL_X + ent.r, CANVAS_W - WALL_X - ent.r);
-        const cy = clamp(ny, WALL_Y + ent.r, CANVAS_H - WALL_Y - ent.r);
-        if (!canFly) {
+      const startX = ent.x;
+      const startY = ent.y;
+      let nx = clamp(ent.x + ent.vx * dt, WALL_X + ent.r, CANVAS_W - WALL_X - ent.r);
+      let ny = clamp(ent.y + ent.vy * dt, WALL_Y + ent.r, CANVAS_H - WALL_Y - ent.r);
+
+      if (!canFly && room && room.obstacles && room.obstacles.length > 0) {
+        const colliders = this.getRoomSolidColliders(room);
+        let activeSpikes = null;
+        if (avoidSpikes) {
+          activeSpikes = [];
           for (const o of room.obstacles) {
-            const isSolid =
-              o.kind === "rock" || o.kind === "pit" || o.kind === "barrel";
-            const isSpikeBlock =
-              avoidSpikes &&
-              o.kind === "spikes" &&
-              !circleRectCollide(ent.x, ent.y, ent.r * 0.9, o.x, o.y, o.w, o.h);
             if (
-              (isSolid || isSpikeBlock) &&
-              circleRectCollide(cx, cy, ent.r, o.x, o.y, o.w, o.h)
+              o.kind === "spikes" &&
+              !circleRectCollide(startX, startY, ent.r * 0.9, o.x, o.y, o.w, o.h)
             ) {
-              return false;
+              activeSpikes.push(o);
             }
           }
         }
-        ent.x = cx;
-        ent.y = cy;
-        return true;
-      };
-      if (!tryMove(ent.x + ent.vx * dt, ent.y)) ent.vx = 0;
-      if (!tryMove(ent.x, ent.y + ent.vy * dt)) ent.vy = 0;
+
+        const resolveBox = (o) => {
+          const closestX = clamp(nx, o.x, o.x + o.w);
+          const closestY = clamp(ny, o.y, o.y + o.h);
+          const dx = nx - closestX;
+          const dy = ny - closestY;
+          const d2 = dx * dx + dy * dy;
+          const rr = ent.r * ent.r;
+          if (d2 >= rr) return false;
+          if (d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            const push = ent.r - d + 0.05;
+            nx += (dx / d) * push;
+            ny += (dy / d) * push;
+          } else {
+            const penL = nx + ent.r - o.x;
+            const penR = o.x + o.w - (nx - ent.r);
+            const penT = ny + ent.r - o.y;
+            const penB = o.y + o.h - (ny - ent.r);
+            const minP = Math.min(penL, penR, penT, penB);
+            if (minP === penL) nx = o.x - ent.r - 0.05;
+            else if (minP === penR) nx = o.x + o.w + ent.r + 0.05;
+            else if (minP === penT) ny = o.y - ent.r - 0.05;
+            else ny = o.y + o.h + ent.r + 0.05;
+          }
+          nx = clamp(nx, WALL_X + ent.r, CANVAS_W - WALL_X - ent.r);
+          ny = clamp(ny, WALL_Y + ent.r, CANVAS_H - WALL_Y - ent.r);
+          return true;
+        };
+
+        for (let pass = 0; pass < 4; pass++) {
+          let hitAny = false;
+          for (let i = 0; i < colliders.length; i++) {
+            if (resolveBox(colliders[i])) hitAny = true;
+          }
+          if (activeSpikes) {
+            for (let i = 0; i < activeSpikes.length; i++) {
+              if (resolveBox(activeSpikes[i])) hitAny = true;
+            }
+          }
+          if (!hitAny) break;
+        }
+      }
+
+      if (Math.abs(ent.vx * dt) > 0.2 && Math.abs(nx - startX) < 0.02) ent.vx = 0;
+      if (Math.abs(ent.vy * dt) > 0.2 && Math.abs(ny - startY) < 0.02) ent.vy = 0;
+      ent.x = nx;
+      ent.y = ny;
     }
 
     // --- ХЕЛПЕРЫ УРОНА, СИНЕРГИЙ, ОРБИТАЛЕЙ И ЭФФЕКТОВ ПРЕДМЕТОВ ---
@@ -26624,7 +30708,7 @@
       const R = 115;
       const dmg = 38 + this.floorIndex * 14;
       sfx.bombExplode();
-      this.shake(10, 0.25);
+      this.shake(4.8, 0.18);
       this.shockwaves.push({
         x: bx,
         y: by,
@@ -26724,7 +30808,6 @@
       room.cleared = false;
       this.roomDamageTaken = false;
       sfx.doorClose();
-      this.shake(9, 0.28);
       this.shockwaves.push({
         x: room.altar.x,
         y: room.altar.y,
@@ -27026,7 +31109,6 @@
       }
       p.shootAnim = 0.22;
       sfx.brimstone();
-      this.shake(isFull ? 7 : 4, 0.2);
     }
 
     getBeamEnd(originX, originY, angle, maxLen) {
@@ -27183,15 +31265,9 @@
         b.points = pts;
         const end = pts[pts.length - 1];
 
+        const beamPal = getActorBeamPalette(owner, b.style, this);
         if (Math.random() < dt * 28) {
-          const col = owner.homing
-            ? "#c77dff"
-            : owner.skadi
-              ? "#72efdd"
-              : owner.pyro
-                ? "#ff7b00"
-                : "#ff2a5f";
-          this.spawnParticles(end.x, end.y, col, 2, 110);
+          this.spawnParticles(end.x, end.y, beamPal.mid, 2, 110);
         }
 
         if (b.tickTimer <= 0) {
@@ -27297,7 +31373,7 @@
               this.damageEnemy(
                 e,
                 dmg,
-                isCrit ? "#ffbe0b" : "#ff2a5f",
+                isCrit ? "#ffbe0b" : beamPal.mid,
                 isCrit,
               );
               this.triggerThermalShock(e, owner, effDmg * 0.9, room);
@@ -27344,12 +31420,255 @@
       }
     }
 
+    updateAbilityVfx(dt, room) {
+      if (!this.abilityVfx || this.abilityVfx.length === 0) return;
+      const runSim = this.netRole !== "client" && !!room;
+      const clearShots = (cx, cy, rad, col) => {
+        for (let si = this.enemyShots.length - 1; si >= 0; si--) {
+          const s = this.enemyShots[si];
+          if (Math.hypot(s.x - cx, s.y - cy) < rad) {
+            this.spawnParticles(s.x, s.y, col, 2, 65);
+            this.enemyShots.splice(si, 1);
+          }
+        }
+      };
+
+      for (let i = this.abilityVfx.length - 1; i >= 0; i--) {
+        const av = this.abilityVfx[i];
+        av.life -= dt;
+        const sim = runSim ? av.sim : null;
+        if (sim) {
+          const owner =
+            (sim.ownerSlot || 0) === 0
+              ? this.player
+              : this.getPlayerBySlot(sim.ownerSlot) || this.player;
+
+          if (sim.type === "ice_ridge") {
+            sim.nextT -= dt;
+            while (sim.step < sim.maxSteps && sim.nextT <= 0) {
+              const frac = sim.maxSteps <= 1 ? 1 : sim.step / (sim.maxSteps - 1);
+              const d = 42 + frac * (sim.range - 42);
+              const sx = clamp(av.x + Math.cos(sim.angle) * d, WALL_X + 14, CANVAS_W - WALL_X - 14);
+              const sy = clamp(av.y + Math.sin(sim.angle) * d, WALL_Y + 14, CANVAS_H - WALL_Y - 14);
+              if (!this.isPointInPit(room, sx, sy, 2)) {
+                const hitR = 40 + (sim.step === sim.maxSteps - 1 && sim.lvl >= 3 ? 44 : 0);
+                clearShots(sx, sy, hitR + 12, "#72efdd");
+                this.spawnParticles(sx, sy, "#caf0f8", 7, 115);
+                if (sim.step === sim.maxSteps - 1 && sim.lvl >= 3) {
+                  this.shockwaves.push({ x: sx, y: sy, r: 10, maxR: 105, color: "#72efdd", life: 0.32, maxLife: 0.32 });
+                }
+                for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                  const e = room.enemies[ei];
+                  if (!e || sim.hitSet.has(e)) continue;
+                  if (Math.hypot(e.x - sx, e.y - sy) < hitR + e.r) {
+                    sim.hitSet.add(e);
+                    e.slowTimer = Math.max(e.slowTimer || 0, 3.6 + sim.lvl * 0.6);
+                    if (sim.lvl >= 2) e.armorBroken = true;
+                    const isTipBurst = sim.step === sim.maxSteps - 1 && sim.lvl >= 3;
+                    this.damageEnemy(e, isTipBurst ? sim.dmg * 1.4 : sim.dmg, "#72efdd", isTipBurst, owner);
+                  }
+                }
+              }
+              sim.step++;
+              sim.nextT += 0.068;
+            }
+          } else if (sim.type === "blizzard_aura") {
+            if (owner && owner.alive !== false && !owner.isGhost) {
+              av.x = owner.x;
+              av.y = owner.y;
+            }
+            clearShots(av.x, av.y, sim.rad + 14, "#90e0ef");
+            sim.tickCd -= dt;
+            if (sim.tickCd <= 0) {
+              sim.tickCd = 0.38;
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (!e) continue;
+                if (Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
+                  e.slowTimer = Math.max(e.slowTimer || 0, 2.8);
+                  this.damageEnemy(e, sim.dmg, "#72efdd", false, owner);
+                }
+              }
+            }
+            if (av.life <= 0 && sim.lvl >= 3) {
+              this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 35, color: "#72efdd", life: 0.34, maxLife: 0.34 });
+              for (let k = 0; k < 8; k++) {
+                const a = (Math.PI * 2 * k) / 8;
+                this.tears.push({
+                  ownerSlot: sim.ownerSlot || 0,
+                  x: av.x + Math.cos(a) * 16,
+                  y: av.y + Math.sin(a) * 16,
+                  vx: Math.cos(a) * 470,
+                  vy: Math.sin(a) * 470,
+                  r: 8.5,
+                  life: 0.95,
+                  bounces: 0,
+                  hitSet: new Set(),
+                  isSoulSpear: true,
+                  slow: true,
+                  color: "#72efdd",
+                  shape: "shard",
+                  bonusDmg: sim.dmg * 1.75,
+                  useBonusDmg: true,
+                });
+              }
+            }
+          } else if (sim.type === "ice_prison") {
+            if (av.life <= 0) {
+              this.shockwaves.push({ x: av.x, y: av.y, r: 10, maxR: sim.rad, color: "#90e0ef", life: 0.34, maxLife: 0.34 });
+              this.spawnParticles(av.x, av.y, "#caf0f8", 22, 175);
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
+                  if (sim.lvl >= 2) e.armorBroken = true;
+                  e.slowTimer = Math.max(e.slowTimer || 0, 3.6);
+                  this.damageEnemy(e, sim.dmg, "#90e0ef", sim.lvl >= 3, owner);
+                }
+              }
+            }
+          } else if (sim.type === "rune_obelisk") {
+            clearShots(av.x, av.y, sim.defRad, "#ffd166");
+            sim.fireCd -= dt;
+            if (sim.fireCd <= 0 && room.enemies.length > 0) {
+              sim.fireCd = sim.lvl >= 2 ? 0.46 : 0.6;
+              let best = null, bestD = Infinity;
+              for (const e of room.enemies) {
+                if (!e || e.jumpHeight > 30) continue;
+                const d = Math.hypot(e.x - av.x, e.y - av.y);
+                if (d < bestD) {
+                  bestD = d;
+                  best = e;
+                }
+              }
+              if (best && bestD < 520) {
+                const a = Math.atan2(best.y - av.y, best.x - av.x);
+                this.tears.push({
+                  ownerSlot: sim.ownerSlot || 0,
+                  x: av.x + Math.cos(a) * 16,
+                  y: av.y + Math.sin(a) * 16,
+                  vx: Math.cos(a) * 510,
+                  vy: Math.sin(a) * 510,
+                  r: 8.5,
+                  life: 1.15,
+                  bounces: sim.lvl >= 3 ? 2 : 0,
+                  hitSet: new Set(),
+                  isSoulSpear: sim.lvl === 2,
+                  piercing: sim.lvl >= 2,
+                  slow: sim.lvl >= 2,
+                  color: "#ffd166",
+                  shape: "boulder",
+                  bonusDmg: sim.dmg,
+                  useBonusDmg: true,
+                });
+                this.spawnParticles(av.x, av.y, "#ffd166", 4, 80);
+              }
+            }
+          } else if (sim.type === "reality_tear") {
+            if (sim.lvl >= 2) clearShots(av.x, av.y, sim.rad + 14, "#c77dff");
+            sim.tickCd -= dt;
+            if (sim.tickCd <= 0) {
+              sim.tickCd = 0.4;
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
+                  e.armorBroken = true;
+                  this.damageEnemy(e, sim.dmg, "#c77dff", false, owner);
+                }
+              }
+            }
+            if (av.life <= 0 && sim.lvl >= 3) {
+              this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 55, color: "#ff4d6d", life: 0.36, maxLife: 0.36 });
+              this.spawnParticles(av.x, av.y, "#ff4d6d", 20, 175);
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + 55 + e.r) {
+                  this.damageEnemy(e, sim.dmg * 1.9, "#ff4d6d", true, owner);
+                }
+              }
+              for (let k = 0; k < 6; k++) {
+                const a = (Math.PI * 2 * k) / 6;
+                this.tears.push({
+                  ownerSlot: sim.ownerSlot || 0,
+                  x: av.x,
+                  y: av.y,
+                  vx: Math.cos(a) * 430,
+                  vy: Math.sin(a) * 430,
+                  r: 8,
+                  life: 0.85,
+                  bounces: 0,
+                  hitSet: new Set(),
+                  isSoulSpear: true,
+                  spearHoming: true,
+                  color: "#e0aaff",
+                  shape: "shard",
+                  bonusDmg: sim.dmg * 0.9,
+                  useBonusDmg: true,
+                });
+              }
+            }
+          } else if (sim.type === "void_mine") {
+            if (av.life <= 0) {
+              clearShots(av.x, av.y, sim.rad + 20, "#ff4d6d");
+              this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad, color: "#ff4d6d", life: 0.36, maxLife: 0.36 });
+              this.spawnParticles(av.x, av.y, "#e0aaff", 22, 180);
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
+                  e.armorBroken = true;
+                  this.damageEnemy(e, sim.dmg, "#ff4d6d", true, owner);
+                }
+              }
+            }
+          } else if (sim.type === "void_cross") {
+            av.x += sim.vx * dt;
+            av.y += sim.vy * dt;
+            av.angle = (av.angle || 0) + 7.5 * dt;
+            if (av.x < WALL_X + 20 || av.x > CANVAS_W - WALL_X - 20) sim.vx *= -1;
+            if (av.y < WALL_Y + 20 || av.y > CANVAS_H - WALL_Y - 20) sim.vy *= -1;
+            av.x = clamp(av.x, WALL_X + 20, CANVAS_W - WALL_X - 20);
+            av.y = clamp(av.y, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
+            if (sim.lvl >= 2) clearShots(av.x, av.y, sim.rad + 14, "#c77dff");
+            sim.tickCd -= dt;
+            if (sim.tickCd <= 0) {
+              sim.tickCd = 0.24;
+              for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+                const e = room.enemies[ei];
+                if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
+                  if (sim.lvl >= 2) e.armorBroken = true;
+                  this.damageEnemy(e, sim.dmg, "#c77dff", sim.lvl >= 3, owner);
+                }
+              }
+            }
+          }
+        }
+        if (av.life <= 0) this.abilityVfx.splice(i, 1);
+      }
+    }
+
     updateTears(dt, room) {
       const p = this.player;
-      const tSnap = this.tears.slice();
-      for (let i = tSnap.length - 1; i >= 0; i--) {
-        const t = tSnap[i];
-        if (!t || !this.tears.includes(t)) continue;
+      const MAX_TEARS = 85;
+      if (this.tears.length > MAX_TEARS) {
+        let excess = this.tears.length - MAX_TEARS;
+        for (let k = 0; k < this.tears.length && excess > 0; k++) {
+          if (this.tears[k] && this.tears[k].isSplit) {
+            this.tears[k]._dead = true;
+            excess--;
+          }
+        }
+        for (let k = 0; k < this.tears.length && excess > 0; k++) {
+          if (this.tears[k] && !this.tears[k]._dead) {
+            this.tears[k]._dead = true;
+            excess--;
+          }
+        }
+        this.tears = this.tears.filter((item) => item && !item._dead);
+      }
+      const snapLen = this.tears.length;
+      let anyDead = false;
+      for (let i = snapLen - 1; i >= 0; i--) {
+        const t = this.tears[i];
+        if (!t || t._dead) continue;
         t.life -= dt;
         const shooter = this.getPlayerBySlot(t.ownerSlot) || p;
 
@@ -27388,7 +31707,7 @@
           }
         }
 
-        if (t.boomerang && !t.isSoulSpear && !t.isGhostTear) {
+        if (t.boomerang && (t.forceBoomerang || !t.isSoulSpear) && !t.isGhostTear) {
           const halfL = (t.maxLife || 1.25) * 0.52;
           if (t.life > halfL) {
             const drag = Math.pow(0.18, dt);
@@ -27548,6 +31867,9 @@
               if (shooter.skadi || t.slow || t.glueBounce) e.slowTimer = Math.max(e.slowTimer || 0, 2.6);
               if (shooter.pyro || t.burn) e.burnTimer = Math.max(e.burnTimer || 0, 3.2);
               if (shooter.poison || t.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
+              if (t.manaOnHit && shooter) {
+                shooter.mana = Math.min(shooter.maxMana, (shooter.mana || 0) + t.manaOnHit);
+              }
               this.damageEnemy(
                 e,
                 dmg,
@@ -27556,7 +31878,7 @@
                 shooter,
               );
 
-              if (!e.immobile) {
+              if (!e.immobile && this.timeFreezeTimer <= 0 && (e.freezeTimer || 0) <= 0) {
                 const klen = Math.hypot(t.vx, t.vy) || 1;
                 const kbBase = t.knockback || (shooter.heavyKnockback ? 175 : 65);
                 const armMult =
@@ -27618,23 +31940,28 @@
           this.spawnParticles(
             t.x,
             t.y,
-            t.isSoulSpear
-              ? "#90e0ef"
-              : shooter.explosive
-                ? "#80b918"
-                : shooter.poison
-                  ? "#70e000"
-                  : shooter.homing
-                    ? "#c77dff"
-                    : shooter.skadi
-                      ? "#72efdd"
-                      : "#8ecae6",
+            t.color
+              ? t.color
+              : t.isSoulSpear
+                ? "#90e0ef"
+                : getActorBoltColor(shooter, this),
             4,
             70,
           );
-          const curIdx = this.tears.indexOf(t);
-          if (curIdx !== -1) this.tears.splice(curIdx, 1);
+          t._dead = true;
+          anyDead = true;
         }
+      }
+      if (anyDead) {
+        let w = 0;
+        for (let i = 0; i < this.tears.length; i++) {
+          const item = this.tears[i];
+          if (item && !item._dead) this.tears[w++] = item;
+        }
+        this.tears.length = w;
+      }
+      if (this.tears.length > MAX_TEARS) {
+        this.tears.splice(0, this.tears.length - MAX_TEARS);
       }
     }
 
@@ -27653,6 +31980,7 @@
         maxLife: 0.3,
       });
       this.spawnParticles(e.x, e.y, "#cbd5e1", 12, 145);
+      sfx.mobAbility("champ_armored_pulse");
       const baseOff = Math.random() < 0.5 ? 0 : Math.PI / 4;
       for (let k = 0; k < 4; k++) {
         const a = baseOff + (Math.PI * 2 * k) / 4;
@@ -27720,8 +32048,6 @@
       }
       if (isCrit) {
         sfx.crit();
-        this.triggerHitstop(0.022);
-        this.shake(3.4, 0.1);
         this.flashLight("#ffd166", 0.12);
         this.spawnParticles(e.x, e.y, "#ffd166", 7, 155);
         this.shockwaves.push({
@@ -27799,7 +32125,8 @@
         }
       }
 
-      if (!e.isBoss) sfx.enemy(e.kind, "death");
+      if (e.isBoss) sfx.boss(e, "death");
+      else sfx.enemy(e.kind, "death");
 
       // Смертельный залп Подрывника, Магмового слизня, Ткача бездны и Алого чемпиона
       if (
@@ -27825,6 +32152,7 @@
           life: 0.28,
           maxLife: 0.28,
         });
+        sfx.mobAbility("enemy_death_burst", e.kind === "abyss_weaver" ? 1.15 : e.kind === "magma_slime" ? 0.85 : 1.0);
         for (let k = 0; k < ringCount; k++) {
           const a = (Math.PI * 2 * k) / ringCount;
           this.enemyShots.push({
@@ -27878,11 +32206,9 @@
         maxLife: e.isBoss ? 0.42 : 0.22,
       });
       if (e.isBoss) {
-        this.triggerHitstop(0.055);
-        this.shake(12, 0.35);
+        this.triggerHitstop(0.045);
+        this.shake(6.2, 0.26);
         this.flashLight("#ffd166", 0.32);
-      } else {
-        this.shake(2.6, 0.08);
       }
       room.decals.push({
         x: e.x,
@@ -27891,6 +32217,9 @@
         color: "#5c060e",
         alpha: 0.42,
       });
+      if (room.decals.length > 40) {
+        room.decals.splice(0, room.decals.length - 40);
+      }
 
       for (const pl of this.getLivingPlayers()) {
         if (!pl.vampire) continue;
@@ -27940,8 +32269,8 @@
       }
 
       if (e.isFinalBoss) {
-        const end = ENDINGS[e.endingId];
-        unlockEnding(e.endingId);
+        const end = ENDINGS[e.endingId] || ENDINGS.mother;
+        unlockEnding(end.id);
         sfx.item();
         this.showVictory(end);
         return;
@@ -27950,7 +32279,6 @@
       if (room.enemies.length === 0 && room.type === "crypt" && room.cryptWavesLeft > 0) {
         room.cryptWavesLeft--;
         sfx.doorClose();
-        this.shake(8, 0.25);
         this.showBanner(
           "СКЛЕП ЭЛИТЫ — ВОЛНА 2/2",
           "Последний натиск чемпионов!",
@@ -28006,7 +32334,6 @@
           }
         }, 0);
         if (room.type === "boss") {
-          this.shake(10, 0.3);
           sfx.item();
           this.showBanner(
             "ВЕЛИКИЙ ВРАГ ПОВЕРЖЕН",
@@ -28073,7 +32400,6 @@
             });
           }
         } else if (room.type === "crypt") {
-          this.shake(10, 0.3);
           sfx.item();
           trialsProfile.cryptsCleared = (trialsProfile.cryptsCleared || 0) + 1;
           unlockFeat("crypt_1", this.runUnlocks);
@@ -28097,7 +32423,6 @@
           );
         } else if (room.altar && room.altar.kind === "challenge" && room.altar.state === "active") {
           room.altar.state = "done";
-          this.shake(9, 0.28);
           sfx.item();
           const reward = pickRandomItem(this, "altar");
           room.pedestals.push({
@@ -28441,7 +32766,7 @@
             hz.timer -= dt;
             if (hz.timer <= 0) {
               hz.timer = 0;
-              sfx.bombExplode();
+              sfx.boss(hz.bossKey || "tier_0", "zone_pop");
               this.spawnParticles(hz.x, hz.y, hz.color || "#ff4d6d", 14, 150);
               this.shockwaves.push({
                 x: hz.x,
@@ -28500,8 +32825,7 @@
             hz.timer -= dt;
             if (hz.timer <= 0) {
               hz.timer = 0;
-              sfx.brimstone();
-              this.shake(6, 0.18);
+              sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_6"), "beam_fire");
             }
           } else {
             hz.active -= dt;
@@ -28550,7 +32874,7 @@
     explodeBomb(bx, by, room) {
       const R = 105;
       sfx.bombExplode();
-      this.shake(11, 0.28);
+      this.shake(5.5, 0.2);
       this.flashLight("#ff7b00", 0.24);
       this.shockwaves.push({
         x: bx,
@@ -28663,10 +32987,12 @@
       if (this.timeFreezeTimer > 0) {
         for (const e of room.enemies) {
           if (!e) continue;
-          e.vx = 0;
-          e.vy = 0;
+          // Сохраняем точный вектор скорости и полёта перед заморозкой времени (не обнуляем vx/vy!)
+          if (!e._stasisVel) {
+            e._stasisVel = { vx: e.vx || 0, vy: e.vy || 0 };
+          }
           if (e.hitFlash > 0) e.hitFlash -= dt;
-        if (e.shootAnim > 0) e.shootAnim = Math.max(0, e.shootAnim - dt);
+          if (e.shootAnim > 0) e.shootAnim = Math.max(0, e.shootAnim - dt);
           if (e._orbCd > 0) e._orbCd -= dt;
           if (e._shockCd > 0) e._shockCd -= dt;
         }
@@ -28723,6 +33049,20 @@
             continue;
           }
         }
+        if ((e.freezeTimer || 0) > 0) {
+          if (!e._stasisVel) {
+            e._stasisVel = { vx: e.vx || 0, vy: e.vy || 0 };
+          }
+          e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+          continue;
+        }
+        // Восстанавливаем исходный импульс после выхода из остановки времени / стазиса
+        if (e._stasisVel) {
+          e.vx = e._stasisVel.vx;
+          e.vy = e._stasisVel.vy;
+          delete e._stasisVel;
+        }
+        e._airSlowScaled = false;
 
         const target =
           e.isBoss || e.isFinalBoss
@@ -28824,7 +33164,7 @@
         } else if (e.kind === "gaper") {
           // Бродяга: классическое упорное преследование (с небольшим ускорением вблизи и лёгким разбросом)
           const boost = dist < 165 ? 1.24 : 1.0;
-          const flank = Math.sin(nowSec * 2.2 + e.animOffset) * 0.16;
+          const flank = smart.direct ? Math.sin(nowSec * 2.2 + e.animOffset) * 0.16 : 0;
           const gx = smart.x - smart.y * flank;
           const gy = smart.y + smart.x * flank;
           const gLen = Math.hypot(gx, gy) || 1;
@@ -28923,6 +33263,7 @@
             ) {
               e.dashWindup = 0.4;
               e.shootTimer = 2.4;
+              sfx.mobAbility("enemy_dash_windup", 0.9);
             }
           }
         } else if (e.kind === "spitter") {
@@ -28964,20 +33305,20 @@
           } else {
             let moveX, moveY;
             if (!canShoot) {
-              // Ищет обход препятствия, чтобы выйти на линию огня
-              moveX = smart.x * 0.85 - smart.y * e.strafeDir * 0.35;
-              moveY = smart.y * 0.85 + smart.x * e.strafeDir * 0.35;
+              // Чистый обход препятствия по полю путей без вдавливания в угол
+              moveX = smart.x;
+              moveY = smart.y;
             } else if (tooClose) {
               const perpX = (-dy / dist) * e.strafeDir;
               const perpY = (dx / dist) * e.strafeDir;
               moveX = -dx / dist + perpX * 0.75;
               moveY = -dy / dist + perpY * 0.75;
-            } else if (hasLineOfSight(room, e.x, e.y, e.roamX, e.roamY)) {
+            } else if (hasLineOfSight(room, e.x, e.y, e.roamX, e.roamY, e.r + 3)) {
               moveX = (e.roamX - e.x) / rDist;
               moveY = (e.roamY - e.y) / rDist;
             } else {
-              moveX = smart.x * 0.65 - smart.y * e.strafeDir * 0.55;
-              moveY = smart.y * 0.65 + smart.x * e.strafeDir * 0.55;
+              moveX = smart.x;
+              moveY = smart.y;
             }
             const mLen = Math.hypot(moveX, moveY) || 1;
             const spd = e.speed * (tooClose || !canShoot ? 1.18 : 1.0) * slowMult;
@@ -29076,12 +33417,14 @@
             });
           }
         } else if (e.kind === "hopper") {
-          // Классическая логика Паука-прыгуна: прицельные прыжки на героя с паузой между скачками
+          // Паук-прыгун: точная параболическая траектория (замедление масштабирует и высоту, и горизонталь одинаково)
           if (e.jumpHeight > 0 || e.jumpVel !== 0) {
-            e.jumpHeight += e.jumpVel * dt;
-            e.jumpVel -= 780 * dt;
+            const airDt = dt * slowMult;
+            e._airSlowScaled = true;
+            e.jumpHeight += e.jumpVel * airDt;
+            e.jumpVel -= 780 * airDt;
             const airSpd = Math.hypot(e.vx, e.vy);
-            const maxAirSpd = Math.min(340, e.speed * 1.25) * slowMult;
+            const maxAirSpd = Math.min(340, e.speed * 1.25);
             if (airSpd > maxAirSpd) {
               const sc = maxAirSpd / airSpd;
               e.vx *= sc;
@@ -29090,6 +33433,7 @@
             if (e.jumpHeight <= 0) {
               e.jumpHeight = 0;
               e.jumpVel = 0;
+              e._airSlowScaled = false;
               e.vx *= 0.2;
               e.vy *= 0.2;
               pushOutOfObstacles(e, room);
@@ -29102,10 +33446,14 @@
             if (e.hopTimer <= 0) {
               e.hopTimer = randRange(0.75, 1.3);
               e.jumpVel = 245;
-              const ang = Math.atan2(dy, dx) + randRange(-0.22, 0.22);
-              const hopSpd = Math.min(e.speed, 310) * slowMult;
+              const hopBaseA = smart.direct
+                ? Math.atan2(dy, dx)
+                : Math.atan2(smart.y, smart.x);
+              const ang = hopBaseA + randRange(-0.18, 0.18);
+              const hopSpd = Math.min(e.speed, 310);
               e.vx = Math.cos(ang) * hopSpd;
               e.vy = Math.sin(ang) * hopSpd;
+              e._airSlowScaled = true;
               sfx.enemy("hopper", "move");
             }
           }
@@ -29253,7 +33601,7 @@
             CANVAS_H - WALL_Y - e.r - 8,
           );
           let dirX, dirY;
-          if (hasLineOfSight(room, e.x, e.y, predX, predY)) {
+          if (hasLineOfSight(room, e.x, e.y, predX, predY, e.r + 3)) {
             const pdx = predX - e.x;
             const pdy = predY - e.y;
             const pLen = Math.hypot(pdx, pdy) || 1;
@@ -29261,8 +33609,8 @@
             dirX = pdx / pLen - (pdy / pLen) * zig * e.strafeDir;
             dirY = pdy / pLen + (pdx / pLen) * zig * e.strafeDir;
           } else {
-            dirX = smart.x - smart.y * 0.28 * e.strafeDir;
-            dirY = smart.y + smart.x * 0.28 * e.strafeDir;
+            dirX = smart.x;
+            dirY = smart.y;
           }
           const bLen = Math.hypot(dirX, dirY) || 1;
           const boost = dist < 155 ? 1.38 : 1.05;
@@ -29350,14 +33698,16 @@
             e.shootTimer -= dt * slowMult * (e.cdRate || 1);
             if (e.shootTimer <= 0 && dist < 320 && hasLineOfSight(room, e.x, e.y, target.x, target.y)) {
               e.dashWindup = 0.45;
+              sfx.mobAbility("enemy_dash_windup", 0.78);
             }
           }
         } else if (e.kind === "spore_shroom") {
-          // Споровик: выходит на видимость к игроку и выпускает кольцо из 6 ядовитых спор
+          // Споровик: выходит на видимость к игроку (обходя углы по полю путей!) и выпускает кольцо из 6 ядовитых спор
           const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
-          const away = !canShoot ? 0.95 : dist < 175 ? -1 : dist > 300 ? 0.65 : 0;
-          const mx = smart.x * away - smart.y * e.strafeDir * (canShoot ? 0.65 : 0.25);
-          const my = smart.y * away + smart.x * e.strafeDir * (canShoot ? 0.65 : 0.25);
+          const away = !canShoot ? 1.0 : dist < 175 ? -1 : dist > 300 ? 0.65 : 0;
+          const strafeW = canShoot && smart.direct ? 0.65 : 0;
+          const mx = smart.x * away - smart.y * e.strafeDir * strafeW;
+          const my = smart.y * away + smart.x * e.strafeDir * strafeW;
           const mLen = Math.hypot(mx, my) || 1;
           e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
           e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
@@ -29391,8 +33741,9 @@
             e.vx *= Math.pow(0.05, dt);
             e.vy *= Math.pow(0.05, dt);
           } else {
-            const mx = smart.x * wantDist - smart.y * e.strafeDir * (canShoot ? 0.7 : 0.25);
-            const my = smart.y * wantDist + smart.x * e.strafeDir * (canShoot ? 0.7 : 0.25);
+            const strafeBa = canShoot && smart.direct ? 0.7 : 0;
+            const mx = smart.x * wantDist - smart.y * e.strafeDir * strafeBa;
+            const my = smart.y * wantDist + smart.x * e.strafeDir * strafeBa;
             const mLen = Math.hypot(mx, my) || 1;
             e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 6.5);
             e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 6.5);
@@ -29468,8 +33819,9 @@
             e.vx *= Math.pow(0.05, dt);
             e.vy *= Math.pow(0.05, dt);
           } else {
-            const mx = smart.x * 0.6 - smart.y * e.strafeDir * 0.8;
-            const my = smart.y * 0.6 + smart.x * e.strafeDir * 0.8;
+            const strafeCt = smart.direct ? 0.8 : 0;
+            const mx = smart.x * (smart.direct ? 0.6 : 1.0) - smart.y * e.strafeDir * strafeCt;
+            const my = smart.y * (smart.direct ? 0.6 : 1.0) + smart.x * e.strafeDir * strafeCt;
             const mLen = Math.hypot(mx, my) || 1;
             e.vx += ((mx / mLen) * e.speed * 1.25 * slowMult - e.vx) * Math.min(1, dt * 10);
             e.vy += ((my / mLen) * e.speed * 1.25 * slowMult - e.vy) * Math.min(1, dt * 10);
@@ -29503,7 +33855,7 @@
           }
         } else if (e.kind === "deep_leech") {
           // Глубинная пиявка: извилисто рвётся к герою и сбрасывает за собой кислотные капли
-          const slither = Math.sin(nowSec * 9 + e.animOffset) * 0.55;
+          const slither = smart.direct ? Math.sin(nowSec * 9 + e.animOffset) * 0.55 : 0;
           const mx = smart.x - smart.y * slither;
           const my = smart.y + smart.x * slither;
           const mLen = Math.hypot(mx, my) || 1;
@@ -29666,8 +34018,9 @@
             e.vx = e.dashX * e.speed * 2.5 * slowMult;
             e.vy = e.dashY * e.speed * 2.5 * slowMult;
           } else {
-            const mx = smart.x * 0.75 - smart.y * e.strafeDir * 0.65;
-            const my = smart.y * 0.75 + smart.x * e.strafeDir * 0.65;
+            const strafeSs = smart.direct ? 0.65 : 0;
+            const mx = smart.x * (smart.direct ? 0.75 : 1.0) - smart.y * e.strafeDir * strafeSs;
+            const my = smart.y * (smart.direct ? 0.75 : 1.0) + smart.x * e.strafeDir * strafeSs;
             const mLen = Math.hypot(mx, my) || 1;
             e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 8);
             e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 8);
@@ -29675,6 +34028,7 @@
             if (e.shootTimer <= 0 && dist < 275 && hasLineOfSight(room, e.x, e.y, target.x, target.y)) {
               e.dashWindup = 0.32;
               e.shootTimer = randRange(1.75, 2.3);
+              sfx.mobAbility("enemy_dash_windup", 1.18);
             }
           }
         } else if (e.kind === "cinder_imp") {
@@ -29686,8 +34040,9 @@
           }
           const canShootCi = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
           const pull = !canShootCi ? 0.95 : dist < 160 ? -0.7 : dist > 300 ? 0.7 : 0.1;
-          const mx = smart.x * pull - smart.y * e.strafeDir * (canShootCi ? 0.9 : 0.3);
-          const my = smart.y * pull + smart.x * e.strafeDir * (canShootCi ? 0.9 : 0.3);
+          const strafeCi = canShootCi && smart.direct ? 0.9 : 0;
+          const mx = smart.x * pull - smart.y * e.strafeDir * strafeCi;
+          const my = smart.y * pull + smart.x * e.strafeDir * strafeCi;
           const mLen = Math.hypot(mx, my) || 1;
           e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 8.5);
           e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 8.5);
@@ -29819,8 +34174,9 @@
           } else {
             const saLos = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
             const pullS = !saLos ? 0.92 : dist > 260 ? 0.55 : -0.3;
-            const mx = smart.x * pullS - smart.y * e.strafeDir * (saLos ? 0.85 : 0.28);
-            const my = smart.y * pullS + smart.x * e.strafeDir * (saLos ? 0.85 : 0.28);
+            const strafeSa = saLos && smart.direct ? 0.85 : 0;
+            const mx = smart.x * pullS - smart.y * e.strafeDir * strafeSa;
+            const my = smart.y * pullS + smart.x * e.strafeDir * strafeSa;
             const mLen = Math.hypot(mx, my) || 1;
             e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6.5);
             e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6.5);
@@ -29970,7 +34326,10 @@
             const step = Math.min(115, dist * 0.55);
             const nx = clamp(e.x + (dx / dist) * step, WALL_X + e.r + 6, CANVAS_W - WALL_X - e.r - 6);
             const ny = clamp(e.y + (dy / dist) * step, WALL_Y + e.r + 6, CANVAS_H - WALL_Y - e.r - 6);
-            if (!this.isPointBlockedForEnemy(room, nx, ny, e.r, false)) {
+            if (
+              !this.isPointBlockedForEnemy(room, nx, ny, e.r, false) &&
+              isTileReachableForGround(room, nx, ny)
+            ) {
               this.spawnParticles(e.x, e.y, "#c77dff", 10, 120);
               e.x = nx;
               e.y = ny;
@@ -29979,7 +34338,7 @@
               sfx.enemy("rift_hound", "attack");
             }
           }
-          const flank = Math.sin(nowSec * 5 + e.animOffset) * 0.28;
+          const flank = smart.direct ? Math.sin(nowSec * 5 + e.animOffset) * 0.28 : 0;
           const mx = smart.x - smart.y * flank;
           const my = smart.y + smart.x * flank;
           const mLen = Math.hypot(mx, my) || 1;
@@ -29989,8 +34348,9 @@
           // Ткач бездны: кружит вокруг героя, выпускает 2 самонаводящиеся сферы и взрывается кольцом при гибели
           const canShootAw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
           const pullAw = !canShootAw ? 0.92 : dist > 250 ? 0.5 : -0.35;
-          const mx = smart.x * pullAw - smart.y * e.strafeDir * (canShootAw ? 0.85 : 0.25);
-          const my = smart.y * pullAw + smart.x * e.strafeDir * (canShootAw ? 0.85 : 0.25);
+          const strafeAw = canShootAw && smart.direct ? 0.85 : 0;
+          const mx = smart.x * pullAw - smart.y * e.strafeDir * strafeAw;
+          const my = smart.y * pullAw + smart.x * e.strafeDir * strafeAw;
           const mLen = Math.hypot(mx, my) || 1;
           e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
           e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
@@ -30042,11 +34402,24 @@
           }
         }
 
-        let moveDt = dt;
+        if (!e.isBoss && !e.isFinalBoss && e.kind !== "hopper" && (e.jumpHeight > 0 || e.jumpVel !== 0)) {
+          const airDt = dt * slowMult;
+          e._airSlowScaled = true;
+          e.jumpHeight += e.jumpVel * airDt;
+          e.jumpVel -= 780 * airDt;
+          if (e.jumpHeight <= 0) {
+            e.jumpHeight = 0;
+            e.jumpVel = 0;
+            e._airSlowScaled = false;
+            pushOutOfObstacles(e, room);
+          }
+        }
+
+        let moveDt = e._airSlowScaled ? dt * slowMult : dt;
         if (!e.isBoss && !e.isFinalBoss) {
           if ((e.rallyTimer || 0) > 0) {
             e.rallyTimer = Math.max(0, e.rallyTimer - dt);
-            moveDt = dt * 1.18;
+            moveDt *= 1.18;
           }
           if (e.champion) {
             this.updateChampionBehavior(e, dt, room, target, dx, dy, dist, slowMult, nowSec);
@@ -30218,8 +34591,10 @@
       const y = clamp(opts.y, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
       const t = opts.timer ?? 0.78;
       const a = opts.active ?? (opts.puddle ? 3.2 : 0.28);
+      if (t >= 0.35) sfx.boss(opts.owner || "tier_0", "zone_warn");
       this.hazards.push({
         kind: "zone",
+        bossKey: opts.owner ? _getBossKey(opts.owner) : null,
         x,
         y,
         r: opts.r || 50,
@@ -30240,8 +34615,10 @@
     spawnBossBeam(opts) {
       const t = opts.timer ?? 0.7;
       const a = opts.active ?? 0.95;
+      if (t > 0.15) sfx.boss(opts.owner || "tier_6", "beam_warn");
       this.hazards.push({
         kind: "beam",
+        bossKey: opts.owner ? _getBossKey(opts.owner) : null,
         x: opts.x,
         y: opts.y,
         angle: opts.angle || 0,
@@ -30261,6 +34638,7 @@
     }
 
     spawnBossPull(opts) {
+      sfx.boss(opts.owner || "tier_7", "pull");
       this.hazards.push({
         kind: "pull",
         x: opts.x,
@@ -30281,8 +34659,8 @@
       if (b.phase2 || b.hp > b.maxHp * p2Thresh) return;
       b.phase2 = true;
       b.speed *= 1.18;
-      this.shake(13, 0.36);
-      sfx.bkb();
+      this.shake(6.5, 0.28);
+      sfx.boss(b, "phase2");
       this.shockwaves.push({
         x: b.x,
         y: b.y,
@@ -30350,8 +34728,8 @@
             b.burrowed = 0;
             b.actType = null;
             pushOutOfObstacles(b, room);
-            this.shake(12, 0.28);
-            sfx.bombExplode();
+            this.shake(5.5, 0.2);
+            sfx.boss(b, "burrow_out");
             const cnt = b.phase2 ? 12 : 8;
             for (let k = 0; k < cnt; k++) {
               const a = (Math.PI * 2 * k) / cnt;
@@ -30394,13 +34772,11 @@
         }
         if (b.x <= WALL_X + b.r + 4 || b.x >= CANVAS_W - WALL_X - b.r - 4) {
           d.dx = -d.dx;
-          this.shake(8, 0.18);
-          sfx.hit();
+          sfx.boss(b, "drill_bounce");
         }
         if (b.y <= WALL_Y + b.r + 4 || b.y >= CANVAS_H - WALL_Y - b.r - 4) {
           d.dy = -d.dy;
-          this.shake(8, 0.18);
-          sfx.hit();
+          sfx.boss(b, "drill_bounce");
         }
         if (b.actTimer <= 0) {
           b.actType = null;
@@ -30417,8 +34793,7 @@
         if (b.actTimer <= 0) {
           const item = d.list && d.list[b.actStep];
           if (item) {
-            this.spawnBossZone(item);
-            sfx.hit();
+            this.spawnBossZone({ ...item, owner: b });
           }
           b.actStep++;
           if (!d.list || b.actStep >= d.list.length) {
@@ -30476,7 +34851,7 @@
             life: 0.28,
             maxLife: 0.28,
           });
-          sfx.roll();
+          sfx.boss(b, "blink");
           const base = Math.atan2(p.y - b.y, p.x - b.x);
           const spread = d.spread || [-0.34, -0.17, 0, 0.17, 0.34];
           for (const off of spread) {
@@ -30515,7 +34890,7 @@
             d.dy = Math.sin(toP + sideOff);
             b.actStep++;
             b.actTimer = d.dashDur || 0.34;
-            sfx.roll();
+            sfx.boss(b, "zigzag");
           }
         } else {
           b.vx = d.dx * (d.spd || 460) * slowMult;
@@ -30580,7 +34955,7 @@
               life: 2.7,
             });
           }
-          sfx.hit();
+          sfx.boss(b, "pulse_ring");
           b.actStep++;
           if (b.actStep >= (d.waves || 3)) {
             b.actType = null;
@@ -30613,7 +34988,7 @@
               });
             }
           }
-          sfx.finger();
+          sfx.boss(b, "void_rift");
           b.actStep++;
           if (b.actStep >= (d.waves || 2)) {
             b.actType = null;
@@ -30635,6 +35010,7 @@
           d._rev = true;
           d.speedA = -(d.speedA || 4.8);
           d.speedB = -(d.speedB || 4.8);
+          sfx.boss(b, "spiral_rev");
           this.shockwaves.push({
             x: b.x,
             y: b.y,
@@ -30762,12 +35138,13 @@
                 this.spawnParticles(ally.x, ally.y, "#ff4d6d", 5, 85);
               }
             }
-            sfx.hit();
+            sfx.mobAbility("champ_crimson_rally");
           }
         } else {
           e.champCd -= dt * slowMult;
           if (e.champCd <= 0 && dist < 440) {
             e.champWindup = 0.55;
+            sfx.mobAbility("champ_crimson_windup");
           }
         }
       } else if (e.champion === "swift") {
@@ -30846,7 +35223,7 @@
             e.champDodgeCd = 2.45;
             e.strafeDir *= -1;
             this.spawnParticles(e.x, e.y, "#ffd166", 9, 130);
-            sfx.roll();
+            sfx.mobAbility("champ_swift_dash", 1.12);
             return;
           }
         }
@@ -30877,7 +35254,7 @@
             color: "#ffd166",
             life: 2.2,
           });
-          sfx.roll();
+          sfx.mobAbility("champ_swift_dash", 0.96);
         }
       } else if (e.champion === "armored") {
         // БРОНЯ: Циклический силовой щит (смягчает обычные выстрелы, отвечает стальным импульсом; отключается пробитием брони)
@@ -30922,6 +35299,7 @@
               maxLife: 0.28,
             });
             this.spawnParticles(e.x, e.y, "#bae6fd", 10, 120);
+            sfx.mobAbility("champ_armored_shield");
           }
         } else {
           e.champCd -= dt * slowMult;
@@ -30975,20 +35353,25 @@
               life: 2.5,
             });
           }
-          sfx.hit();
+          sfx.boss(b, "burst");
         }
       }
 
-      // Прыжок босса (Матка Ржавчины / Кузнец Шлака)
+      // Прыжок босса (Матка Ржавчины / Кузнец Шлака) — точная парабола без срыва при остановке времени
       if (b.jumpHeight > 0 || b.jumpVel !== 0) {
-        b.jumpHeight += b.jumpVel * dt;
-        b.jumpVel -= 780 * dt;
+        const airDt = dt * slowMult;
+        b._airSlowScaled = true;
+        b.jumpHeight += b.jumpVel * airDt;
+        b.jumpVel -= 780 * airDt;
         if (b.jumpHeight <= 0) {
           b.jumpHeight = 0;
           b.jumpVel = 0;
+          b._airSlowScaled = false;
+          b.jumpVx = undefined;
+          b.jumpVy = undefined;
           pushOutOfObstacles(b, room);
-          this.shake(10, 0.24);
-          sfx.bombExplode();
+          this.shake(5.0, 0.18);
+          sfx.boss(b, "jump_land");
           const landCol = b.jumpLandColor || tierColors[tier] || "#ff7b00";
           this.shockwaves.push({
             x: b.x,
@@ -31028,6 +35411,13 @@
           if (b.jumpsLeft > 0) {
             b.jumpsLeft--;
             b.jumpVel = 360;
+            const jSpd = b.speed * 1.85;
+            b.jumpVx = (dx / dist) * jSpd;
+            b.jumpVy = (dy / dist) * jSpd;
+            b.vx = b.jumpVx;
+            b.vy = b.jumpVy;
+            b._airSlowScaled = true;
+            sfx.boss(b, "jump_takeoff");
           } else {
             b.jumpSpawnPuddle = false;
           }
@@ -31046,7 +35436,7 @@
           const ll = Math.hypot(lx, ly) || 1;
           b.dashX = lx / ll;
           b.dashY = ly / ll;
-          sfx.roll();
+          sfx.boss(b, "dash_go");
         }
       } else if (b.dashTimer > 0) {
         b.dashTimer -= dt;
@@ -31071,14 +35461,22 @@
             b.dashDropZones = false;
           }
         }
+      } else if (b.jumpHeight > 0 || b.jumpVel !== 0) {
+        // В полёте босс держит зафиксированный баллистический вектор прыжка (не меняет курс после стазиса)
+        if (b.jumpVx === undefined || b.jumpVy === undefined) {
+          const jSpd = b.speed * 1.85;
+          b.jumpVx = (dx / dist) * jSpd;
+          b.jumpVy = (dy / dist) * jSpd;
+        }
+        b.vx = b.jumpVx;
+        b.vy = b.jumpVy;
+        b._airSlowScaled = true;
       } else if (this.tickBossActiveAction(b, dt, p, room, slowMult)) {
         // Активное спецдействие босса управляет движением само
       } else {
-        const dirX = b.jumpHeight > 0 ? dx / dist : smart.x;
-        const dirY = b.jumpHeight > 0 ? dy / dist : smart.y;
-        const spd = b.speed * slowMult * (b.jumpHeight > 0 ? 1.85 : 0.88);
-        b.vx += (dirX * spd - b.vx) * Math.min(1, dt * 6);
-        b.vy += (dirY * spd - b.vy) * Math.min(1, dt * 6);
+        const spd = b.speed * slowMult * 0.88;
+        b.vx += (smart.x * spd - b.vx) * Math.min(1, dt * 6);
+        b.vy += (smart.y * spd - b.vy) * Math.min(1, dt * 6);
       }
 
       // Запуск следующей НЕПОВТОРЯЮЩЕЙСЯ атаки из 5 уникальных
@@ -31093,6 +35491,7 @@
         const atk = this.pickBossAttack(b, 5);
         const baseA = Math.atan2(dy, dx);
         b.phaseTimer = Math.max(0.85, (1.72 - Math.min(6, tier) * 0.08) * rage);
+        sfx.boss(b, "attack");
 
         if (tier === 0) {
           // === ЭТАЖ I: МАТКА РЖАВЧИНЫ (5 уникальных атак) ===
@@ -31120,6 +35519,7 @@
             if (room.enemies.length < 3) {
               room.enemies.push(createEnemy("fly", b.x - 44, b.y, this.floorIndex, 1, false));
               if (b.phase2) room.enemies.push(createEnemy("fly", b.x + 44, b.y, this.floorIndex, 1, false));
+              sfx.boss(b, "summon");
             }
             const n = b.phase2 ? 5 : 3;
             for (let k = 0; k < n; k++) {
@@ -31157,6 +35557,13 @@
             b.jumpVel = 365;
             b.jumpsLeft = b.phase2 ? 2 : 1;
             b.jumpLandColor = "#80ed99";
+            const jSpd = b.speed * 1.85;
+            b.jumpVx = (dx / dist) * jSpd;
+            b.jumpVy = (dy / dist) * jSpd;
+            b.vx = b.jumpVx;
+            b.vy = b.jumpVy;
+            b._airSlowScaled = true;
+            sfx.boss(b, "jump_takeoff");
           } else {
             b.dashWindup = 0.34;
             b.dashesLeft = b.phase2 ? 1 : 0;
@@ -31170,7 +35577,7 @@
             b.actTimer = b.phase2 ? 1.05 : 1.25;
             b.burrowed = b.actTimer;
             this.spawnParticles(b.x, b.y, "#8d6e63", 20, 150);
-            sfx.bombExplode();
+            sfx.boss(b, "burrow_in");
           } else if (atk === 1) {
             const list = [];
             const cnt = b.phase2 ? 7 : 5;
@@ -31204,7 +35611,7 @@
               spd: b.phase2 ? 395 : 345,
               emit: 0.08,
             };
-            sfx.roll();
+            sfx.boss(b, "drill_drift");
           } else if (atk === 3) {
             const n = b.phase2 ? 7 : 5;
             for (let k = 0; k < n; k++) {
@@ -31569,7 +35976,6 @@
               }
             });
             for (const item of list) this.spawnBossZone(item);
-            this.shake(10, 0.24);
             b.actType = "hold_beam";
             b.actTimer = 0.75;
           } else if (atk === 1) {
@@ -31620,6 +36026,13 @@
             b.jumpsLeft = b.phase2 ? 2 : 1;
             b.jumpLandColor = "#ff7b00";
             b.jumpSpawnPuddle = true;
+            const jSpd = b.speed * 1.85;
+            b.jumpVx = (dx / dist) * jSpd;
+            b.jumpVy = (dy / dist) * jSpd;
+            b.vx = b.jumpVx;
+            b.vy = b.jumpVy;
+            b._airSlowScaled = true;
+            sfx.boss(b, "jump_takeoff");
           }
         } else if (tier === 6) {
           // === ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ (5 уникальных атак) ===
@@ -31865,6 +36278,7 @@
         const atk = this.pickBossAttack(b, 5);
         const baseA = Math.atan2(dy, dx);
         b.phaseTimer = Math.max(0.82, 1.38 * rage);
+        sfx.boss(b, "attack");
 
         if (b.bossStyle === "mother") {
           // === ФИНАЛ I: МАТРИАРХ КОКОНА (5 уникальных атак) ===
@@ -31933,6 +36347,7 @@
             if (room.enemies.length < 4) {
               room.enemies.push(createEnemy("fly", b.x - 52, b.y, this.floorIndex, 1, false));
               room.enemies.push(createEnemy("fly", b.x + 52, b.y, this.floorIndex, 1, false));
+              sfx.boss(b, "summon");
             }
             for (let k = 0; k < 5; k++) {
               const spd = 235 + k * 24;
@@ -32675,11 +37090,22 @@
         return true;
       };
 
+      // Вход в дверь только когда герой направленно заходит в проём (а не просто скользит вдоль стены)
+      const wantsDir = (a, dx, dy) => {
+        const ix = a._moveInX || 0;
+        const iy = a._moveInY || 0;
+        const ilen = Math.hypot(ix, iy);
+        if (ilen < 0.25) return false;
+        const dot = (ix * dx + iy * dy) / ilen;
+        return dot >= 0.62;
+      };
       if (
         check(
           "N",
           (a) =>
-            a.y <= WALL_Y + a.r + 3 && Math.abs(a.x - CANVAS_W / 2) < 34,
+            a.y <= WALL_Y + a.r + 3 &&
+            Math.abs(a.x - CANVAS_W / 2) < 28 &&
+            wantsDir(a, 0, -1),
           CANVAS_W / 2,
           CANVAS_H - WALL_Y - p.r - 24,
         )
@@ -32690,7 +37116,8 @@
           "S",
           (a) =>
             a.y >= CANVAS_H - WALL_Y - a.r - 3 &&
-            Math.abs(a.x - CANVAS_W / 2) < 34,
+            Math.abs(a.x - CANVAS_W / 2) < 28 &&
+            wantsDir(a, 0, 1),
           CANVAS_W / 2,
           WALL_Y + p.r + 24,
         )
@@ -32700,7 +37127,9 @@
         check(
           "W",
           (a) =>
-            a.x <= WALL_X + a.r + 3 && Math.abs(a.y - CANVAS_H / 2) < 34,
+            a.x <= WALL_X + a.r + 3 &&
+            Math.abs(a.y - CANVAS_H / 2) < 28 &&
+            wantsDir(a, -1, 0),
           CANVAS_W - WALL_X - p.r - 24,
           CANVAS_H / 2,
         )
@@ -32710,7 +37139,8 @@
         "E",
         (a) =>
           a.x >= CANVAS_W - WALL_X - a.r - 3 &&
-          Math.abs(a.y - CANVAS_H / 2) < 34,
+          Math.abs(a.y - CANVAS_H / 2) < 28 &&
+          wantsDir(a, 1, 0),
         WALL_X + p.r + 24,
         CANVAS_H / 2,
       );
@@ -32747,7 +37177,7 @@
       this.roomDamageTaken = true;
       this.combo = 0;
       this.comboTimer = 0;
-      this.shake(8, 0.22);
+      this.shake(4.5, 0.16);
       sfx.hurt();
       this.spawnParticles(p.x, p.y, "#e63946", 14, 140);
       if (this.activePacts && this.activePacts.has("blood")) {
@@ -32850,7 +37280,10 @@
       if (this.endAnimTimer <= 0) return;
       this.endAnimTimer = Math.max(0, this.endAnimTimer - dt);
       this.endAnimElapsed += dt;
-      if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        if (this.shakeTimer <= 0) this.shakeMag = 0;
+      }
       if (this.camKick > 0) this.camKick = Math.max(0, this.camKick - dt * 4.2);
       if (this.lightFlashTimer > 0) this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
 
@@ -32904,11 +37337,7 @@
         sw.r = sw.maxR * (1 - clamp(sw.life / sw.maxLife, 0, 1));
         if (sw.life <= 0) this.shockwaves.splice(i, 1);
       }
-      for (let i = this.abilityVfx.length - 1; i >= 0; i--) {
-        const av = this.abilityVfx[i];
-        av.life -= dt;
-        if (av.life <= 0) this.abilityVfx.splice(i, 1);
-      }
+      this.updateAbilityVfx(dt, this.currentRoom);
       for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
         const ft = this.floatingTexts[i];
         ft.y -= 28 * dt;
@@ -32938,7 +37367,7 @@
       this.endAnimSparkCd = 0.05;
       music.setDuck(0.45);
       sfx.death();
-      this.shake(10, 0.36);
+      this.shake(5.5, 0.26);
       this.flashLight("#ff2a5f", 0.45);
       for (const pl of this.getAllPlayers()) {
         if (!pl) continue;
@@ -33292,10 +37721,10 @@
         visible.push([k, room]);
       }
 
-      // Коридоры между соединёнными комнатами
-      miniCtx.strokeStyle = "rgba(244, 234, 220, 0.34)";
+      // Коридоры между соединёнными комнатами (рисуем каждое ребро ровно 1 раз без наложений)
+      const drawnMiniEdges = new Set();
       miniCtx.lineWidth = 2.2;
-      for (const [, room] of visible) {
+      for (const [k, room] of visible) {
         const x1 = cx + (room.gx - cur.gx) * stepX;
         const y1 = cy + (room.gy - cur.gy) * stepY;
         for (const d of Object.values(room.doors)) {
@@ -33303,8 +37732,15 @@
           const nb = this.rooms.get(d.targetKey);
           if (!nb) continue;
           if (nb.type === "secret" && !nb.secretFound) continue;
+          const eKey = k < d.targetKey ? `${k}|${d.targetKey}` : `${d.targetKey}|${k}`;
+          if (drawnMiniEdges.has(eKey)) continue;
+          drawnMiniEdges.add(eKey);
           const x2 = cx + (nb.gx - cur.gx) * stepX;
           const y2 = cy + (nb.gy - cur.gy) * stepY;
+          miniCtx.strokeStyle =
+            d.secret || room.type === "secret" || nb.type === "secret"
+              ? "rgba(199, 125, 255, 0.78)"
+              : "rgba(244, 234, 220, 0.36)";
           miniCtx.beginPath();
           miniCtx.moveTo(x1, y1);
           miniCtx.lineTo(x2, y2);
@@ -34210,8 +38646,9 @@
         ctx.stroke();
       }
 
-      // Коридоры между комнатами
-      for (const [, room] of visibleRooms) {
+      // Коридоры между комнатами (каждый коридор ровно 1 раз — без артефактов двойного наложения пунктира!)
+      const drawnFullEdges = new Set();
+      for (const [k, room] of visibleRooms) {
         const rx = cx + (room.gx - midGx) * (rw + gap);
         const ry = cy + (room.gy - midGy) * (rh + gap);
         for (const d of Object.values(room.doors)) {
@@ -34219,18 +38656,40 @@
           const nb = this.rooms.get(d.targetKey);
           if (!nb) continue;
           if (nb.type === "secret" && !nb.secretFound) continue;
+          const eKey = k < d.targetKey ? `${k}|${d.targetKey}` : `${d.targetKey}|${k}`;
+          if (drawnFullEdges.has(eKey)) continue;
+          drawnFullEdges.add(eKey);
           const nx = cx + (nb.gx - midGx) * (rw + gap);
           const ny = cy + (nb.gy - midGy) * (rh + gap);
+          const isSecEdge = !!(d.secret || room.type === "secret" || nb.type === "secret");
           ctx.save();
-          ctx.strokeStyle = d.secret
-            ? "rgba(199, 125, 255, 0.65)"
-            : "rgba(244, 234, 220, 0.36)";
-          ctx.lineWidth = Math.max(3, 5 * fitScale);
-          if (d.secret) ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.moveTo(rx, ry);
-          ctx.lineTo(nx, ny);
-          ctx.stroke();
+          if (isSecEdge) {
+            // Аккуратные фиолетовые точки ровно в промежутке между границами комнат
+            const horiz = Math.abs(nx - rx) >= Math.abs(ny - ry);
+            const halfSpan = (horiz ? rw : rh) * 0.5;
+            const dLen = Math.hypot(nx - rx, ny - ry) || 1;
+            const ux = (nx - rx) / dLen;
+            const uy = (ny - ry) / dLen;
+            const sx = rx + ux * halfSpan;
+            const sy = ry + uy * halfSpan;
+            const ex = nx - ux * halfSpan;
+            const ey = ny - uy * halfSpan;
+            const dotR = Math.max(1.8, 2.6 * fitScale);
+            ctx.fillStyle = "rgba(216, 168, 255, 0.92)";
+            for (const frac of [0.28, 0.5, 0.72]) {
+              ctx.beginPath();
+              ctx.arc(sx + (ex - sx) * frac, sy + (ey - sy) * frac, dotR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else {
+            ctx.strokeStyle = "rgba(244, 234, 220, 0.42)";
+            ctx.lineWidth = Math.max(3, 5 * fitScale);
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(rx, ry);
+            ctx.lineTo(nx, ny);
+            ctx.stroke();
+          }
           ctx.restore();
         }
       }
@@ -34351,14 +38810,13 @@
       ctx.lineWidth = 4.5;
       ctx.stroke();
 
-      // Заполнение по часовой стрелке от 12 часов
+      // Заполнение по часовой стрелке от 12 часов в палитре героя
+      const chargePal = getActorBeamPalette(p, null, this);
       const fillCol = ready
         ? Math.floor(performance.now() / 80) % 2 === 0
-          ? "#80ed99"
+          ? chargePal.core
           : "#ffffff"
-        : p.homing
-          ? "#c77dff"
-          : "#ff4d6d";
+        : chargePal.mid;
 
       ctx.beginPath();
       ctx.arc(
@@ -34412,7 +38870,7 @@
       for (const e of room.enemies || []) {
         if (e.isBoss) continue;
         const badges = [];
-        if ((this.timeFreezeTimer || 0) > 0) badges.push("freeze");
+        if ((this.timeFreezeTimer || 0) > 0 || (e.freezeTimer || 0) > 0) badges.push("freeze");
         if ((e.burnTimer || 0) > 0) badges.push("burn");
         if ((e.poisonTimer || 0) > 0) badges.push("poison");
         if ((e.slowTimer || 0) > 0) badges.push("slow");
@@ -34424,7 +38882,7 @@
         if (e.hp >= e.maxHp && badges.length === 0) continue;
 
         const jumpVisual = (e.jumpHeight || 0) * 1.45;
-        const headH = jumpVisual + (e.flying ? 56 : e.r * 2.1 + 12);
+        const headH = jumpVisual + (e.flying ? 78 : e.r * 2.1 + 12);
         const pos = this.renderer3d
           ? this.renderer3d.projectTo2D(e.x, e.y, headH)
           : { x: e.x, y: e.y - e.r - 12 };
@@ -34882,7 +39340,8 @@
         }
         // Отрицательные эффекты на полоске босса (векторные SVG-иконки + таймеры)
         const bDebs = [];
-        if ((this.timeFreezeTimer || 0) > 0.05) bDebs.push({ id: "freeze", timer: this.timeFreezeTimer });
+        const bossFreeze = Math.max(this.timeFreezeTimer || 0, boss.freezeTimer || 0);
+        if (bossFreeze > 0.05) bDebs.push({ id: "freeze", timer: bossFreeze });
         if ((boss.burnTimer || 0) > 0.05) bDebs.push({ id: "burn", timer: boss.burnTimer });
         if ((boss.poisonTimer || 0) > 0.05) bDebs.push({ id: "poison", timer: boss.poisonTimer });
         if ((boss.slowTimer || 0) > 0.05) bDebs.push({ id: "slow", timer: boss.slowTimer });
@@ -35009,7 +39468,11 @@
     const cd3 = (ab.cd * cdMult * 0.72).toFixed(1);
     const activeCd = curLvl >= 3 ? cd3 : curLvl === 2 ? cd2 : cd1;
     const spec = getAbilityRangeSpec(abId, Math.max(1, nextLvl || curLvl || 1));
-    const rangeVal = spec.castRange || spec.range || spec.radius || 0;
+    const rangeText = spec.label
+      ? spec.label
+      : (spec.range || spec.radius || spec.castRange)
+        ? String(Math.round(spec.range || spec.radius || spec.castRange))
+        : "";
     const slotLbl = inGame
       ? nextLvl > 0
         ? `Слот ${slotNum} · Улучшение до Ур. ${nextLvl}/3`
@@ -35042,7 +39505,7 @@
       </div>
       <div class="ab-tip-meta">
         <span class="ab-tip-chip mana">Мана: <b>${manaCost}</b></span>
-        ${rangeVal > 0 ? `<span class="ab-tip-chip range">Радиус: <b>${Math.round(rangeVal)}</b></span>` : ""}
+        ${rangeText ? `<span class="ab-tip-chip range">Радиус: <b>${escapeTipText(rangeText)}</b></span>` : ""}
         <span class="ab-tip-chip cd">КД: <b>${activeCd}с</b> <small>(Ур.1: ${cd1}с · Ур.2: ${cd2}с · Ур.3: ${cd3}с)</small></span>
       </div>
       <div class="ab-tip-lvls">
@@ -35255,6 +39718,9 @@
       syncGameSettingsUI();
       renderControlsModal();
       switchSettingsTab(activeSettingsTab);
+      if (typeof fitSettingsModal === "function") {
+        requestAnimationFrame(() => fitSettingsModal(false));
+      }
     }
     const activePanel = document.querySelector(`#menu-view-${next} .menu-panel-inner`);
     if (activePanel) activePanel.scrollTop = 0;
@@ -35736,7 +40202,7 @@
 
   let itemsModalPage = 0;
 
-  function renderItemsModalPage() {
+  function renderItemsModalPage(maxRowsOverride = null) {
     if (!window.game) return;
     const listEl = document.getElementById("items-modal-list");
     const titleEl = document.getElementById("items-modal-title");
@@ -35809,18 +40275,22 @@
       parseFloat(cs.rowGap || cs.gap) || (ultraLow ? 5 : mobile ? 6 : 10);
     const boxEl = document.querySelector("#items-modal .items-modal-box");
     const headEl = document.querySelector("#items-modal .items-modal-header");
-    const boxH = boxEl?.clientHeight || window.innerHeight - 16;
-    const usedTop = (headEl?.offsetHeight || 36) + (synBar?.offsetHeight || 26);
+    const boxH = Math.min(window.innerHeight - 14, boxEl?.clientHeight || window.innerHeight - 14);
+    const usedTop = (headEl?.offsetHeight || 34) + (synBar?.offsetHeight || 26) + (mobile ? 10 : 14);
+    const maxListH = Math.max(58, boxH - usedTop);
     const availH = Math.max(
-      60,
-      Math.min(listEl.clientHeight || boxH - usedTop, boxH - usedTop) - padY,
+      56,
+      (listEl.clientHeight > 0 ? Math.min(listEl.clientHeight, maxListH) : maxListH) - padY,
     );
-    const cardH = ultraLow ? 60 : mobile ? 66 : 80;
+    const cardH = ultraLow ? 56 : mobile ? 62 : 78;
     const minRows = ultraLow ? 1 : 2;
-    const rows = Math.max(
+    let rows = Math.max(
       minRows,
       Math.floor((availH + gap) / (cardH + gap)),
     );
+    if (maxRowsOverride !== null) {
+      rows = Math.max(1, Math.min(rows, maxRowsOverride));
+    }
     const perPage = cols * rows;
     const totalPages = Math.max(1, Math.ceil(ownedList.length / perPage));
     itemsModalPage = clamp(itemsModalPage, 0, totalPages - 1);
@@ -35900,6 +40370,16 @@
       card.append(ic, info);
       listEl.appendChild(card);
     });
+
+    // Пост-проверка: если перенос синергий или шрифты переполнили сетку — убираем 1 ряд без скролла
+    if (
+      rows > 1 &&
+      listEl.clientHeight > 0 &&
+      (listEl.scrollHeight > listEl.clientHeight + 2 ||
+        (boxEl && boxEl.clientHeight > 0 && boxEl.scrollHeight > boxEl.clientHeight + 2))
+    ) {
+      renderItemsModalPage(rows - 1);
+    }
   }
 
   function openItemsModal() {
@@ -35923,7 +40403,7 @@
   let pauseInvPage = 0;
   let clientLocalPauseOpen = false;
 
-  function renderPauseInventory() {
+  function renderPauseInventory(maxRowsOverride = null) {
     if (!window.game) return;
     const p = window.game.getLocalPlayer();
     const charId =
@@ -36082,15 +40562,19 @@
     const usedAbove =
       (topEl?.offsetHeight || (compact ? 48 : 74)) +
       (synBox?.offsetHeight || (compact ? 24 : 34)) +
-      (headEl?.offsetHeight || (compact ? 24 : 32)) +
-      (ultraLow ? 34 : compact ? 44 : 84);
-    const measuredH = Math.max(gridEl.clientHeight || 0, maxModalH - usedAbove);
-    const availHP = Math.max(cardHP, measuredH);
+      (headEl?.offsetHeight || (compact ? 22 : 30)) +
+      (ultraLow ? 28 : compact ? 36 : 74);
+    const budgetH = Math.max(cardHP, maxModalH - usedAbove);
+    const availHP =
+      gridEl.clientHeight > 0 ? Math.max(cardHP, Math.min(gridEl.clientHeight, budgetH)) : budgetH;
     const minRows = ultraLow ? 1 : 2;
-    const rowsP = Math.max(
+    let rowsP = Math.max(
       minRows,
       Math.min(4, Math.floor((availHP + gapP) / (cardHP + gapP))),
     );
+    if (maxRowsOverride !== null) {
+      rowsP = Math.max(1, Math.min(rowsP, maxRowsOverride));
+    }
     const perPage = colsP * rowsP;
     const totalPages = Math.max(1, Math.ceil(ownedList.length / perPage));
     pauseInvPage = clamp(pauseInvPage, 0, totalPages - 1);
@@ -36169,6 +40653,16 @@
       card.append(ic, info);
       gridEl.appendChild(card);
     });
+
+    // Пост-проверка: гарантируем отсутствие вертикальной обрезки и скроллов в окне паузы
+    if (
+      rowsP > 1 &&
+      gridEl.clientHeight > 0 &&
+      (gridEl.scrollHeight > gridEl.clientHeight + 2 ||
+        (parchEl && parchEl.clientHeight > 0 && parchEl.scrollHeight > parchEl.clientHeight + 2))
+    ) {
+      renderPauseInventory(rowsP - 1);
+    }
   }
 
   function toggleClientLocalPause(forceState = null) {
@@ -37827,6 +42321,9 @@
     if (typeof voice !== "undefined" && voice) {
       voice.syncSettingsUI();
     }
+    if (typeof fitSettingsModal === "function") {
+      requestAnimationFrame(() => fitSettingsModal(false));
+    }
     if (touchItemsOpen) {
       renderItemsModalPage();
     }
@@ -38138,7 +42635,613 @@
     renderGuideSectionBody();
   }
 
+  function fitSettingsModal(resetOnly = false) {
+    const body = document.getElementById("settings-body");
+    const ctrlScreen = document.getElementById("controls-screen");
+    const menuSettings = document.getElementById("menu-view-settings");
+    const ctrlBox = ctrlScreen
+      ? ctrlScreen.querySelector(":scope > div") || ctrlScreen.firstElementChild
+      : null;
+    const menuBox = menuSettings
+      ? menuSettings.querySelector(".menu-panel-inner") || menuSettings
+      : null;
+
+    if (body) body.classList.remove("gfx-ultra-tight");
+    if (ctrlBox) ctrlBox.style.zoom = "";
+    if (menuBox) menuBox.style.zoom = "";
+    if (resetOnly || !body) return;
+
+    const ctrlVisible = ctrlScreen && !ctrlScreen.classList.contains("hidden");
+    const menuVisible =
+      !ctrlVisible &&
+      gameState === STATE.MENU &&
+      menuSettings &&
+      !menuSettings.classList.contains("hidden");
+
+    if (!ctrlVisible && !menuVisible) return;
+
+    const box = ctrlVisible ? ctrlBox : menuBox;
+    if (!box) return;
+
+    const maxH = box.clientHeight || window.innerHeight - 10;
+    if (maxH <= 0) return;
+
+    // Шаг 1: если контент всё ещё выше контейнера — включаем режим максимального уплотнения
+    if (box.scrollHeight > maxH + 2 || body.scrollHeight > body.clientHeight + 2) {
+      body.classList.add("gfx-ultra-tight");
+    }
+
+    // Шаг 2: аварийная подгонка масштаба только для сверхмалых экранов (<330px высоты)
+    const afterBoxH = box.scrollHeight;
+    const afterMaxH = box.clientHeight || maxH;
+    if (afterBoxH > afterMaxH + 2 && afterMaxH > 120) {
+      const ratio = clamp((afterMaxH - 2) / afterBoxH, 0.72, 0.99);
+      box.style.zoom = ratio.toFixed(3);
+    }
+  }
+
+  function initGraphicsSettingsUI() {
+    const panel = document.getElementById("tab-panel-general");
+    if (!panel || document.getElementById("settings-gfx-block")) return;
+
+    // Точно размечаем существующие карточки настроек без гадания по классам из HTML
+    panel.classList.add("gfx-enhanced-panel");
+    for (const ch of Array.from(panel.children)) {
+      if (ch.querySelector("#fps-btn-group")) {
+        ch.classList.add("gfx-card-perf");
+      } else if (ch.querySelector("#opt-sfx-volume") && ch.querySelector("#opt-voice-volume")) {
+        ch.classList.add("gfx-card-av-wrap");
+      } else if (ch.querySelector("#opt-sfx-volume")) {
+        ch.classList.add("gfx-card-audio");
+      } else if (ch.querySelector("#opt-voice-volume")) {
+        ch.classList.add("gfx-card-voice");
+      }
+    }
+
+    if (!document.getElementById("gfx-settings-style")) {
+      const st = document.createElement("style");
+      st.id = "gfx-settings-style";
+      st.textContent = `
+        /* === Сетка #tab-panel-general: #settings-gfx-block ВСЕГДА на всю ширину === */
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel {
+          display: grid !important;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+          align-content: start !important;
+          gap: 8px !important;
+          min-height: 0 !important;
+          box-sizing: border-box !important;
+        }
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-perf,
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-av-wrap,
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel > #settings-gfx-block {
+          grid-column: 1 / -1 !important;
+          width: 100% !important;
+          min-width: 0 !important;
+          box-sizing: border-box !important;
+        }
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-audio,
+        html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-voice {
+          min-width: 0 !important;
+          box-sizing: border-box !important;
+        }
+
+        /* === Карточка «Графика и камера» в едином стиле интерфейса === */
+        html body #settings-gfx-block {
+          margin: 0 !important;
+          padding: 9px 12px !important;
+          border-radius: 11px !important;
+          background: rgba(255, 255, 255, 0.025) !important;
+          border: 1px solid rgba(255, 255, 255, 0.09) !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 7px !important;
+          box-sizing: border-box !important;
+        }
+        .gfx-sec-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 800;
+          letter-spacing: 0.03em;
+          color: #f5c451;
+          line-height: 1.15;
+        }
+        .gfx-custom-badge {
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          padding: 1px 7px;
+          border-radius: 999px;
+          background: rgba(245, 196, 81, 0.16);
+          border: 1px solid rgba(245, 196, 81, 0.42);
+          color: #ffe08a;
+        }
+
+        /* Полоса 1: 3 независимые колонки (Качество | Масштаб | Частицы) — без наложений */
+        .gfx-controls-row {
+          display: grid;
+          grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(0, 1fr);
+          gap: 6px 10px;
+          align-items: end;
+          min-width: 0;
+        }
+        .gfx-ctrl-col {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          min-width: 0;
+        }
+        .gfx-row-label {
+          font-size: 11px;
+          font-weight: 600;
+          color: #bfb5aa;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          line-height: 1.15;
+        }
+        .gfx-btn-group {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 4px;
+          width: 100%;
+          min-width: 0;
+        }
+        html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
+          width: 100% !important;
+          min-width: 0 !important;
+          padding: 4px 4px !important;
+          min-height: 26px !important;
+          font-size: 11px !important;
+          text-align: center !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          box-sizing: border-box !important;
+        }
+
+        /* Полоса 2: 4 чекбокса в одну ровную строку на всю ширину */
+        .gfx-checks-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px;
+          min-width: 0;
+        }
+        html body #settings-gfx-block .gfx-check-lbl {
+          display: flex !important;
+          align-items: center !important;
+          gap: 6px !important;
+          padding: 4px 8px !important;
+          min-height: 26px !important;
+          border-radius: 7px !important;
+          background: rgba(255, 255, 255, 0.03) !important;
+          border: 1px solid rgba(255, 255, 255, 0.09) !important;
+          font-size: 11.5px !important;
+          font-weight: 600 !important;
+          color: #e4d9ce !important;
+          cursor: pointer !important;
+          user-select: none !important;
+          min-width: 0 !important;
+          margin: 0 !important;
+          box-sizing: border-box !important;
+        }
+        .gfx-check-lbl span {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          line-height: 1.1;
+        }
+        .gfx-check-lbl input[type="checkbox"] {
+          accent-color: #f5c451;
+          width: 14px;
+          height: 14px;
+          flex-shrink: 0;
+          margin: 0;
+          cursor: pointer;
+        }
+
+        /* === Фикс обрезки синергий и чипов в Паузе и Окне предметов на всех экранах === */
+        html body #pause-screen #pause-inv-synergies,
+        html body #items-modal #items-synergies-bar {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          overflow: visible !important;
+          height: auto !important;
+          max-height: none !important;
+          align-items: center !important;
+          row-gap: 4px !important;
+          column-gap: 5px !important;
+          flex-shrink: 0 !important;
+        }
+        html body #pause-screen #pause-inv-synergies .synergy-chip,
+        html body #items-modal #items-synergies-bar .synergy-chip {
+          max-width: 100% !important;
+          flex-shrink: 1 !important;
+          min-width: 0 !important;
+        }
+        html body #pause-screen #pause-inv-top,
+        html body #pause-screen #pause-inv-skills,
+        html body #pause-screen #pause-inv-stats {
+          flex-wrap: wrap !important;
+          overflow: visible !important;
+          flex-shrink: 0 !important;
+        }
+
+        /* === Компактный безскролловый адаптив для телефонов (ландшафт и компактные экраны) === */
+        @media (max-width: 920px), (max-height: 540px) {
+          html body #controls-screen,
+          html body #pause-screen,
+          html body #items-modal {
+            overflow: hidden !important;
+          }
+          html body #controls-screen > div,
+          html body #menu-view-settings .menu-panel-inner {
+            max-height: calc(100dvh - 8px) !important;
+            overflow: hidden !important;
+            display: flex !important;
+            flex-direction: column !important;
+            padding: 7px 10px !important;
+            gap: 5px !important;
+            box-sizing: border-box !important;
+          }
+          html body #controls-screen h2,
+          html body #controls-screen .modal-title,
+          html body #menu-view-settings .menu-view-title {
+            font-size: 15px !important;
+            line-height: 1.1 !important;
+            margin: 0 !important;
+          }
+          html body #settings-body {
+            display: flex !important;
+            flex-direction: column !important;
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            gap: 5px !important;
+            overflow: hidden !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel {
+            gap: 5px !important;
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            overflow: hidden !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-perf,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-audio,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-voice {
+            padding: 6px 9px !important;
+            gap: 4px !important;
+            margin: 0 !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel h3,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel h4,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > div > div:first-child {
+            font-size: 11.5px !important;
+            line-height: 1.15 !important;
+            margin-bottom: 1px !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel label {
+            font-size: 10.5px !important;
+            padding-top: 2px !important;
+            padding-bottom: 2px !important;
+            min-height: 22px !important;
+            line-height: 1.15 !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel hr {
+            margin: 2px 0 !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel input[type="range"] {
+            height: 14px !important;
+            margin: 1px 0 !important;
+          }
+          html body #fps-btn-group .fps-opt-btn {
+            padding: 2px 6px !important;
+            min-height: 23px !important;
+            font-size: 11px !important;
+          }
+          html body #settings-gfx-block {
+            padding: 6px 9px !important;
+            gap: 4px !important;
+          }
+          .gfx-sec-head {
+            font-size: 11px !important;
+          }
+          .gfx-controls-row {
+            gap: 4px 8px !important;
+          }
+          .gfx-row-label {
+            font-size: 10px !important;
+          }
+          html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
+            padding: 2px 3px !important;
+            min-height: 22px !important;
+            font-size: 10.5px !important;
+          }
+          .gfx-checks-grid {
+            gap: 5px !important;
+          }
+          html body #settings-gfx-block .gfx-check-lbl {
+            padding: 2px 6px !important;
+            min-height: 22px !important;
+            font-size: 10.5px !important;
+            gap: 5px !important;
+          }
+          .gfx-check-lbl input[type="checkbox"] {
+            width: 13px !important;
+            height: 13px !important;
+          }
+          html body #btn-controls-reset,
+          html body #btn-controls-close {
+            padding: 4px 12px !important;
+            min-height: 27px !important;
+            font-size: 11.5px !important;
+          }
+
+          /* Пауза и Окно предметов: компактные синергии без обрезки */
+          html body #pause-screen #pause-inv-synergies,
+          html body #items-modal #items-synergies-bar {
+            padding: 3px 6px !important;
+            row-gap: 3px !important;
+            column-gap: 4px !important;
+          }
+          html body #pause-screen #pause-inv-synergies .synergy-bar-lbl,
+          html body #items-modal #items-synergies-bar .synergy-bar-lbl {
+            font-size: 9.5px !important;
+          }
+          html body #pause-screen #pause-inv-synergies .synergy-chip,
+          html body #items-modal #items-synergies-bar .synergy-chip {
+            padding: 2px 6px !important;
+            font-size: 10px !important;
+            gap: 4px !important;
+          }
+          html body #items-modal #items-synergies-bar .synergy-chip-stat {
+            font-size: 9.5px !important;
+          }
+          html body #pause-screen #pause-inv-grid,
+          html body #items-modal #items-modal-list {
+            overflow: hidden !important;
+          }
+        }
+
+        /* Ультранизкий горизонтальный телефон (высота до 430px — включая 670x379, 844x390, 667x375) */
+        @media (max-height: 430px) {
+          html body #controls-screen > div,
+          html body #menu-view-settings .menu-panel-inner {
+            padding: 5px 9px !important;
+            gap: 4px !important;
+          }
+          html body #controls-screen h2,
+          html body #controls-screen .modal-title,
+          html body #menu-view-settings .menu-view-title {
+            font-size: 14px !important;
+          }
+          html body #settings-body {
+            gap: 4px !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel {
+            gap: 4px !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-perf,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-audio,
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-voice {
+            padding: 4px 8px !important;
+            gap: 3px !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel label {
+            font-size: 10px !important;
+            min-height: 20px !important;
+            padding-top: 1px !important;
+            padding-bottom: 1px !important;
+          }
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel input[type="range"] {
+            height: 12px !important;
+            margin: 0 !important;
+          }
+          html body #fps-btn-group .fps-opt-btn {
+            min-height: 21px !important;
+            font-size: 10.5px !important;
+          }
+          html body #settings-gfx-block {
+            padding: 4px 8px !important;
+            gap: 3px !important;
+          }
+          .gfx-sec-head {
+            font-size: 10.5px !important;
+          }
+          .gfx-ctrl-col {
+            gap: 2px !important;
+          }
+          .gfx-row-label {
+            font-size: 9.5px !important;
+          }
+          html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
+            min-height: 20px !important;
+            font-size: 10px !important;
+            padding: 1px 2px !important;
+          }
+          html body #settings-gfx-block .gfx-check-lbl {
+            min-height: 20px !important;
+            font-size: 10px !important;
+            padding: 1px 5px !important;
+            gap: 4px !important;
+          }
+          html body #btn-controls-reset,
+          html body #btn-controls-close {
+            padding: 3px 10px !important;
+            min-height: 24px !important;
+            font-size: 11px !important;
+          }
+        }
+
+        /* Динамический режим максимального уплотнения (включается из fitSettingsModal при нехватке высоты) */
+        html body #settings-body.gfx-ultra-tight {
+          gap: 3px !important;
+        }
+        html body #settings-body.gfx-ultra-tight #tab-panel-general.gfx-enhanced-panel {
+          gap: 3px !important;
+        }
+        html body #settings-body.gfx-ultra-tight #tab-panel-general.gfx-enhanced-panel > div {
+          padding: 3px 7px !important;
+          gap: 2px !important;
+        }
+        html body #settings-body.gfx-ultra-tight label {
+          min-height: 18px !important;
+          font-size: 9.5px !important;
+          padding: 1px 5px !important;
+        }
+        html body #settings-body.gfx-ultra-tight .fps-opt-btn {
+          min-height: 18px !important;
+          font-size: 9.5px !important;
+          padding: 1px 3px !important;
+        }
+
+        /* Узкий вертикальный телефон (портрет <= 560px) */
+        @media (max-width: 560px) {
+          html body #settings-body #tab-panel-general.gfx-enhanced-panel {
+            grid-template-columns: minmax(0, 1fr) !important;
+            gap: 5px !important;
+          }
+          .gfx-controls-row {
+            grid-template-columns: minmax(0, 1fr) !important;
+            gap: 4px !important;
+          }
+          .gfx-ctrl-col {
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            gap: 8px !important;
+          }
+          .gfx-row-label {
+            flex: 0 0 auto !important;
+            font-size: 11px !important;
+          }
+          .gfx-btn-group {
+            width: 56% !important;
+            max-width: 190px !important;
+            flex-shrink: 0 !important;
+          }
+          .gfx-checks-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            gap: 4px 6px !important;
+          }
+          html body #items-modal #items-synergies-bar .synergy-chip-stat {
+            display: none !important;
+          }
+        }
+      `;
+      document.head.appendChild(st);
+    }
+
+    const block = document.createElement("div");
+    block.id = "settings-gfx-block";
+    block.innerHTML =
+      `<div class="gfx-sec-head">` +
+      `<span>Графика и камера</span>` +
+      `<span id="gfx-custom-badge" class="gfx-custom-badge hidden">Своя</span>` +
+      `</div>` +
+      `<div class="gfx-controls-row">` +
+      `<div class="gfx-ctrl-col">` +
+      `<span class="gfx-row-label">Качество графики</span>` +
+      `<div id="gfx-preset-group" class="gfx-btn-group">` +
+      `<button type="button" class="fps-opt-btn" data-preset="low">Низкая</button>` +
+      `<button type="button" class="fps-opt-btn" data-preset="medium">Средняя</button>` +
+      `<button type="button" class="fps-opt-btn" data-preset="high">Высокая</button>` +
+      `</div>` +
+      `</div>` +
+      `<div class="gfx-ctrl-col">` +
+      `<span class="gfx-row-label">Масштаб рендера</span>` +
+      `<div id="gfx-scale-group" class="gfx-btn-group">` +
+      `<button type="button" class="fps-opt-btn" data-scale="70">70%</button>` +
+      `<button type="button" class="fps-opt-btn" data-scale="85">85%</button>` +
+      `<button type="button" class="fps-opt-btn" data-scale="100">100%</button>` +
+      `</div>` +
+      `</div>` +
+      `<div class="gfx-ctrl-col">` +
+      `<span class="gfx-row-label">Плотность частиц</span>` +
+      `<div id="gfx-particles-group" class="gfx-btn-group">` +
+      `<button type="button" class="fps-opt-btn" data-particles="35">Мин</button>` +
+      `<button type="button" class="fps-opt-btn" data-particles="70">Сред</button>` +
+      `<button type="button" class="fps-opt-btn" data-particles="100">Макс</button>` +
+      `</div>` +
+      `</div>` +
+      `</div>` +
+      `<div class="gfx-checks-grid">` +
+      `<label class="gfx-check-lbl"><input type="checkbox" id="opt-screen-shake" /><span>Тряска экрана</span></label>` +
+      `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-shadows" /><span>Тени</span></label>` +
+      `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-postfx" /><span>Пост-обработка</span></label>` +
+      `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-fog" /><span>Туман бездны</span></label>` +
+      `</div>`;
+
+    panel.appendChild(block);
+
+    block.querySelectorAll("#gfx-preset-group .fps-opt-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const presetKey = btn.dataset.preset;
+        const cfg = GFX_PRESETS[presetKey];
+        if (!cfg) return;
+        Object.assign(gameSettings, cfg);
+        gameSettings.gfxPreset = presetKey;
+        saveGameSettings();
+        syncGameSettingsUI();
+        sfx.coin();
+      });
+    });
+
+    block.querySelectorAll("#gfx-scale-group .fps-opt-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = Number(btn.dataset.scale);
+        if (![70, 85, 100].includes(val)) return;
+        gameSettings.gfxScale = val;
+        gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+        saveGameSettings();
+        syncGameSettingsUI();
+        sfx.coin();
+      });
+    });
+
+    block.querySelectorAll("#gfx-particles-group .fps-opt-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = Number(btn.dataset.particles);
+        if (![35, 70, 100].includes(val)) return;
+        gameSettings.gfxParticles = val;
+        gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+        saveGameSettings();
+        syncGameSettingsUI();
+        sfx.coin();
+      });
+    });
+
+    document.getElementById("opt-screen-shake")?.addEventListener("change", (ev) => {
+      gameSettings.screenShake = !!ev.target.checked;
+      saveGameSettings();
+      syncGameSettingsUI();
+    });
+    document.getElementById("opt-gfx-shadows")?.addEventListener("change", (ev) => {
+      gameSettings.gfxShadows = !!ev.target.checked;
+      if (gameSettings.gfxShadows && gameSettings.gfxShadowRes !== 512 && gameSettings.gfxShadowRes !== 1024) {
+        gameSettings.gfxShadowRes = 1024;
+      }
+      gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+      saveGameSettings();
+      syncGameSettingsUI();
+    });
+    document.getElementById("opt-gfx-postfx")?.addEventListener("change", (ev) => {
+      gameSettings.gfxPostFx = !!ev.target.checked;
+      gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+      saveGameSettings();
+      syncGameSettingsUI();
+    });
+    document.getElementById("opt-gfx-fog")?.addEventListener("change", (ev) => {
+      gameSettings.gfxFog = !!ev.target.checked;
+      gameSettings.gfxPreset = detectGfxPreset(gameSettings);
+      saveGameSettings();
+      syncGameSettingsUI();
+    });
+  }
+
   window.onload = function () {
+    initGraphicsSettingsUI();
     initGuideTab();
     buildCharacterSelector();
     updateAbilityKeyLabels();
