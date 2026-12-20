@@ -7,7 +7,10 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
     <title>Подземелье Пепла</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><path d=%22M32 6c9 11 18 19 18 33a18 18 0 1 1-36 0c0-9 5-16 10-22 0 6 3 9 6 10-1-7 0-14 2-21z%22 fill=%22%23ff9f1c%22 stroke=%22%237a2e00%22 stroke-width=%223.5%22/></svg>" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><path d=%22M32 6c9 11 18 19 18 33a18 18 0 1 1-36 0c0-9 5-16 10-22 0 6 3 9 6 10-1-7 0-14 2-21z%22 fill=%22%23ff9f1c%22 stroke=%22%237a2e00%22 stroke-width=%223.5%22/></svg>"
+    />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,7 +27,11 @@
         <div class="hud-left">
           <div id="hud-hearts" class="hearts-row"></div>
           <div class="bars-row">
-            <div class="stat-bar-wrap" data-tip="Выносливость — тратится на перекат (Space)" data-tip-tap="1">
+            <div
+              class="stat-bar-wrap"
+              data-tip="Выносливость — тратится на перекат (Space)"
+              data-tip-tap="1"
+            >
               <div
                 id="bar-stamina"
                 class="stat-bar-fill bar-stamina"
@@ -32,7 +39,11 @@
               ></div>
               <span class="stat-bar-label">ВЫНОСЛ.</span>
             </div>
-            <div class="stat-bar-wrap" data-tip="Мана — тратится на способности (1 / 2 / 3)" data-tip-tap="1">
+            <div
+              class="stat-bar-wrap"
+              data-tip="Мана — тратится на способности (1 / 2 / 3)"
+              data-tip-tap="1"
+            >
               <div
                 id="bar-mana"
                 class="stat-bar-fill bar-mana"
@@ -44,7 +55,11 @@
         </div>
 
         <div class="hud-resources">
-          <span class="res-pill" data-tip="Нектар Пепла — восстанавливает здоровье (Q)" data-tip-tap="1">
+          <span
+            class="res-pill"
+            data-tip="Нектар Пепла — восстанавливает здоровье (Q)"
+            data-tip-tap="1"
+          >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <path
                 d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
@@ -56,7 +71,11 @@
             </svg>
             <span id="hud-estus">3/3</span>
           </span>
-          <span class="res-pill" data-tip="Монеты — покупки и реролл в магазине" data-tip-tap="1">
+          <span
+            class="res-pill"
+            data-tip="Монеты — покупки и реролл в магазине"
+            data-tip-tap="1"
+          >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <circle
                 cx="12"
@@ -125,7 +144,8 @@
               />
             </svg>
             <span
-              >Ур.<span id="hud-level">1</span> (<span id="hud-souls">0/150</span
+              >Ур.<span id="hud-level">1</span> (<span id="hud-souls"
+                >0/150</span
               >)</span
             >
           </span>
@@ -156,7 +176,15 @@
             <div id="hud-floor-name">Подвал I</div>
             <div id="hud-buffs"></div>
           </div>
-          <canvas id="minimap" width="102" height="68" role="button" tabindex="0" aria-label="Карта этажа" data-tip="Карта этажа — нажмите на мини-карту или удерживайте Tab"></canvas>
+          <canvas
+            id="minimap"
+            width="102"
+            height="68"
+            role="button"
+            tabindex="0"
+            aria-label="Карта этажа"
+            data-tip="Карта этажа — нажмите на мини-карту или удерживайте Tab"
+          ></canvas>
         </div>
       </div>
 
@@ -304,11 +332,7 @@
             <span class="ability-name">Перекат</span>
             <div class="ability-cd" id="cd-roll"></div>
           </button>
-          <button
-            class="ability-btn"
-            id="btn-ab-bomb"
-            title="Бомба (E)"
-          >
+          <button class="ability-btn" id="btn-ab-bomb" title="Бомба (E)">
             <span class="ability-key">E</span>
             <svg class="svg-icon" viewBox="0 0 24 24">
               <circle
@@ -334,9 +358,23 @@
             aria-label="Голосовой чат"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" fill="#9e8f8a"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8" fill="none" stroke="#9e8f8a" stroke-width="2" stroke-linecap="round"/>
-              <path d="M4 4l16 16" stroke="#ff595e" stroke-width="2.2" stroke-linecap="round"/>
+              <path
+                d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"
+                fill="#9e8f8a"
+              />
+              <path
+                d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"
+                fill="none"
+                stroke="#9e8f8a"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <path
+                d="M4 4l16 16"
+                stroke="#ff595e"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
             </svg>
           </button>
           <button
@@ -346,8 +384,14 @@
             aria-label="Переключить звук"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
-              <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6"/>
-              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>
+              <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6" />
+              <path
+                d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
+                fill="none"
+                stroke="#ffd166"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
             </svg>
           </button>
           <button
@@ -357,8 +401,15 @@
             aria-label="Пауза"
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
-              <rect x="6" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6"/>
-              <rect x="14" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6"/>
+              <rect x="6" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6" />
+              <rect
+                x="14"
+                y="4"
+                width="4"
+                height="16"
+                rx="1.2"
+                fill="#f3e7d6"
+              />
             </svg>
           </button>
           <button
@@ -380,7 +431,11 @@
             <span class="joy-label">ДВИЖ.</span>
           </div>
         </div>
-        <div class="joystick-zone" id="joy-shoot" aria-label="Джойстик стрельбы">
+        <div
+          class="joystick-zone"
+          id="joy-shoot"
+          aria-label="Джойстик стрельбы"
+        >
           <div class="joy-base joy-shoot-base">
             <div class="joy-knob joy-shoot-knob" id="joy-shoot-knob"></div>
             <span class="joy-label">ОГОНЬ</span>
@@ -398,19 +453,45 @@
           </div>
 
           <nav class="menu-nav" aria-label="Разделы меню">
-            <button type="button" class="menu-nav-btn active" id="nav-tab-play" data-menu-tab="play">
+            <button
+              type="button"
+              class="menu-nav-btn active"
+              id="nav-tab-play"
+              data-menu-tab="play"
+            >
               Игра
             </button>
-            <button type="button" class="menu-nav-btn" id="nav-tab-mp" data-menu-tab="mp">
+            <button
+              type="button"
+              class="menu-nav-btn"
+              id="nav-tab-mp"
+              data-menu-tab="mp"
+            >
               Сетевая
             </button>
-            <button type="button" class="menu-nav-btn" id="nav-tab-trials" data-menu-tab="trials">
-              Испытания <span id="menu-heat-pill" class="heat-pill hidden">0</span>
+            <button
+              type="button"
+              class="menu-nav-btn"
+              id="nav-tab-trials"
+              data-menu-tab="trials"
+            >
+              Испытания
+              <span id="menu-heat-pill" class="heat-pill hidden">0</span>
             </button>
-            <button type="button" class="menu-nav-btn" id="nav-tab-achievements" data-menu-tab="achievements">
+            <button
+              type="button"
+              class="menu-nav-btn"
+              id="nav-tab-achievements"
+              data-menu-tab="achievements"
+            >
               Достижения <span id="menu-ach-pill" class="ach-pill">0/10</span>
             </button>
-            <button type="button" class="menu-nav-btn" id="nav-tab-settings" data-menu-tab="settings">
+            <button
+              type="button"
+              class="menu-nav-btn"
+              id="nav-tab-settings"
+              data-menu-tab="settings"
+            >
               Настройки
             </button>
           </nav>
@@ -424,8 +505,14 @@
               data-tip="Звук и музыка (M)"
             >
               <svg class="svg-icon" viewBox="0 0 24 24">
-                <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6"/>
-                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>
+                <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6" />
+                <path
+                  d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
+                  fill="none"
+                  stroke="#ffd166"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
               </svg>
             </button>
             <button
@@ -447,18 +534,31 @@
             <div class="menu-hero-stage">
               <div class="menu-hero-caption" id="menu-hero-caption">
                 <div class="menu-hero-caption-row">
-                  <span class="menu-hero-caption-name" id="menu-caption-name">Сольвер</span>
-                  <span class="menu-hero-caption-role" id="menu-caption-role">Универсал</span>
+                  <span class="menu-hero-caption-name" id="menu-caption-name"
+                    >Сольвер</span
+                  >
+                  <span class="menu-hero-caption-role" id="menu-caption-role"
+                    >Универсал</span
+                  >
                 </div>
-                <div class="menu-hero-caption-desc" id="menu-caption-desc"></div>
+                <div
+                  class="menu-hero-caption-desc"
+                  id="menu-caption-desc"
+                ></div>
               </div>
-              <aside class="menu-hero-stats-card" id="menu-hero-stats-card" aria-label="Характеристики героя"></aside>
+              <aside
+                class="menu-hero-stats-card"
+                id="menu-hero-stats-card"
+                aria-label="Характеристики героя"
+              ></aside>
             </div>
 
             <div class="menu-play-wrap">
               <div class="menu-section-head">
                 <span class="menu-section-title">Выберите героя</span>
-                <span class="menu-section-hint" id="menu-hero-count">8 из 8</span>
+                <span class="menu-section-hint" id="menu-hero-count"
+                  >8 из 8</span
+                >
               </div>
 
               <div class="hero-slider-wrap" id="menu-hero-slider">
@@ -498,19 +598,29 @@
               <div class="menu-subhead-row">
                 <div>
                   <h2 class="menu-view-title">Сетевая игра</h2>
-                  <div class="subtitle" id="mp-subtitle">Кооператив до 4 игроков</div>
+                  <div class="subtitle" id="mp-subtitle">
+                    Кооператив до 4 игроков
+                  </div>
                 </div>
-                <button id="btn-mp-close" class="btn btn-secondary btn-inline-sm hidden">
+                <button
+                  id="btn-mp-close"
+                  class="btn btn-secondary btn-inline-sm hidden"
+                >
                   Покинуть комнату
                 </button>
               </div>
 
               <div class="mp-inline-cols">
                 <div id="mp-host-box" class="mp-box">
-                  <div class="mp-box-title" id="mp-host-title">Новая комната</div>
+                  <div class="mp-box-title" id="mp-host-title">
+                    Новая комната
+                  </div>
                   <div id="mp-code-row" class="mp-code-row hidden">
                     <div id="mp-room-code" class="mp-code"></div>
-                    <button id="btn-mp-copy" class="btn btn-secondary mp-copy-btn hidden">
+                    <button
+                      id="btn-mp-copy"
+                      class="btn btn-secondary mp-copy-btn hidden"
+                    >
                       Копировать
                     </button>
                   </div>
@@ -543,17 +653,40 @@
                 <div class="mp-lobby-hero-section">
                   <div class="mp-lobby-hero-head">Персонаж</div>
                   <div class="hero-slider-wrap compact" id="mp-lobby-slider">
-                    <button type="button" class="hero-slider-arrow prev" id="btn-mp-lobby-prev" aria-label="Назад">‹</button>
+                    <button
+                      type="button"
+                      class="hero-slider-arrow prev"
+                      id="btn-mp-lobby-prev"
+                      aria-label="Назад"
+                    >
+                      ‹
+                    </button>
                     <div class="hero-slider-viewport" id="mp-lobby-viewport">
-                      <div id="mp-lobby-chars" class="mp-lobby-chars hero-slider-track"></div>
+                      <div
+                        id="mp-lobby-chars"
+                        class="mp-lobby-chars hero-slider-track"
+                      ></div>
                     </div>
-                    <button type="button" class="hero-slider-arrow next" id="btn-mp-lobby-next" aria-label="Вперёд">›</button>
+                    <button
+                      type="button"
+                      class="hero-slider-arrow next"
+                      id="btn-mp-lobby-next"
+                      aria-label="Вперёд"
+                    >
+                      ›
+                    </button>
                   </div>
-                  <div class="hero-slider-dots compact" id="mp-lobby-dots"></div>
+                  <div
+                    class="hero-slider-dots compact"
+                    id="mp-lobby-dots"
+                  ></div>
                 </div>
 
                 <div class="mp-voice-row-compact">
-                  <button id="btn-mp-voice" class="btn btn-secondary btn-voice-lobby">
+                  <button
+                    id="btn-mp-voice"
+                    class="btn btn-secondary btn-voice-lobby"
+                  >
                     Микрофон: выкл.
                   </button>
                   <div class="mp-voice-bar">
@@ -567,7 +700,9 @@
                         step="1"
                         value="100"
                       />
-                      <span id="mp-voice-volume-val" class="voice-vol-val">100%</span>
+                      <span id="mp-voice-volume-val" class="voice-vol-val"
+                        >100%</span
+                      >
                     </label>
                     <label class="voice-ptt-inline" for="mp-voice-ptt">
                       <input type="checkbox" id="mp-voice-ptt" />
@@ -593,13 +728,18 @@
               <div class="menu-subhead-row">
                 <div>
                   <h2 class="menu-view-title">Печати Тьмы</h2>
-                  <div class="subtitle">Усложняют забег ради рекордов и подвигов</div>
+                  <div class="subtitle">
+                    Усложняют забег ради рекордов и подвигов
+                  </div>
                 </div>
                 <div class="trials-head-right">
                   <span id="trials-heat-badge" class="trials-heat-badge">
                     Уровень: <b id="trials-heat-val">0</b>
                   </span>
-                  <button id="btn-trials-clear-pacts" class="btn btn-secondary btn-inline-sm">
+                  <button
+                    id="btn-trials-clear-pacts"
+                    class="btn btn-secondary btn-inline-sm"
+                  >
                     Снять все
                   </button>
                 </div>
@@ -615,7 +755,10 @@
               <div class="menu-subhead-row">
                 <div class="ach-head-left">
                   <h2 class="menu-view-title">Достижения</h2>
-                  <span id="ach-progress-badge" class="trials-heat-badge ach-badge">
+                  <span
+                    id="ach-progress-badge"
+                    class="trials-heat-badge ach-badge"
+                  >
                     <b id="ach-progress-val">0 / 10</b>
                   </span>
                 </div>
@@ -643,7 +786,10 @@
               </div>
 
               <div id="ach-panel-feats" class="trials-tab-panel">
-                <div class="trials-records-strip" id="trials-records-strip"></div>
+                <div
+                  class="trials-records-strip"
+                  id="trials-records-strip"
+                ></div>
                 <div class="trials-feats-grid" id="trials-feats-grid"></div>
               </div>
 
@@ -659,7 +805,10 @@
               <div id="settings-body" class="settings-body-wrap">
                 <div class="menu-subhead-row">
                   <h2 class="menu-view-title">Настройки</h2>
-                  <div class="settings-tabs settings-inline-tabs" role="tablist">
+                  <div
+                    class="settings-tabs settings-inline-tabs"
+                    role="tablist"
+                  >
                     <button
                       class="settings-tab-btn active"
                       id="tab-btn-general"
@@ -691,8 +840,12 @@
                         <div class="fps-btn-group" id="fps-btn-group">
                           <button class="fps-opt-btn" data-fps="30">30</button>
                           <button class="fps-opt-btn" data-fps="60">60</button>
-                          <button class="fps-opt-btn" data-fps="120">120</button>
-                          <button class="fps-opt-btn active" data-fps="0">Макс</button>
+                          <button class="fps-opt-btn" data-fps="120">
+                            120
+                          </button>
+                          <button class="fps-opt-btn active" data-fps="0">
+                            Макс
+                          </button>
                         </div>
                       </div>
                       <label class="voice-ptt-toggle" for="opt-show-fps">
@@ -716,7 +869,9 @@
                             step="1"
                             value="75"
                           />
-                          <span id="opt-sfx-volume-val" class="voice-vol-val">75%</span>
+                          <span id="opt-sfx-volume-val" class="voice-vol-val"
+                            >75%</span
+                          >
                         </div>
                       </label>
                       <label class="voice-ptt-toggle" for="opt-sfx-enabled">
@@ -736,7 +891,9 @@
                             step="1"
                             value="55"
                           />
-                          <span id="opt-music-volume-val" class="voice-vol-val">55%</span>
+                          <span id="opt-music-volume-val" class="voice-vol-val"
+                            >55%</span
+                          >
                         </div>
                       </label>
                       <label class="voice-ptt-toggle" for="opt-music-enabled">
@@ -760,12 +917,16 @@
                             step="1"
                             value="100"
                           />
-                          <span id="opt-voice-volume-val" class="voice-vol-val">100%</span>
+                          <span id="opt-voice-volume-val" class="voice-vol-val"
+                            >100%</span
+                          >
                         </div>
                       </label>
                       <label class="voice-ptt-toggle" for="opt-voice-ptt">
                         <input type="checkbox" id="opt-voice-ptt" />
-                        <span id="opt-voice-ptt-label">Режим Push-to-Talk (удерживать [V])</span>
+                        <span id="opt-voice-ptt-label"
+                          >Режим Push-to-Talk (удерживать [V])</span
+                        >
                       </label>
                     </div>
                   </div>
@@ -783,7 +944,9 @@
                   <button id="btn-controls-reset" class="btn btn-secondary">
                     Сбросить по умолчанию
                   </button>
-                  <button id="btn-controls-close" class="btn hidden">Готово</button>
+                  <button id="btn-controls-close" class="btn hidden">
+                    Готово
+                  </button>
                 </div>
               </div>
             </div>
@@ -801,11 +964,21 @@
             <div class="subtitle" id="pause-subtitle">Игра на паузе</div>
             <div class="pause-hero-card" id="pause-inv-hero"></div>
             <div class="pause-btn-stack">
-              <button id="btn-resume" class="btn" data-tip="Продолжить игру (Esc)">Продолжить</button>
+              <button
+                id="btn-resume"
+                class="btn"
+                data-tip="Продолжить игру (Esc)"
+              >
+                Продолжить
+              </button>
               <button id="btn-pause-controls" class="btn btn-secondary">
                 Настройки
               </button>
-              <button id="btn-pause-restart" class="btn btn-secondary" data-tip="Также можно удерживать R во время игры">
+              <button
+                id="btn-pause-restart"
+                class="btn btn-secondary"
+                data-tip="Также можно удерживать R во время игры"
+              >
                 Начать заново
               </button>
               <button id="btn-pause-menu" class="btn btn-secondary">
@@ -821,11 +994,29 @@
             </div>
             <div class="pause-inv-synergies" id="pause-inv-synergies"></div>
             <div class="pause-inv-items-head">
-              <span class="pause-inv-items-title" id="pause-inv-items-title">Инвентарь (0)</span>
+              <span class="pause-inv-items-title" id="pause-inv-items-title"
+                >Инвентарь (0)</span
+              >
               <div class="pause-inv-pager">
-                <button type="button" id="btn-pause-inv-prev" class="items-nav-btn hidden" aria-label="Предыдущая страница">◀</button>
-                <span id="pause-inv-page" class="items-page-info hidden">1 / 1</span>
-                <button type="button" id="btn-pause-inv-next" class="items-nav-btn hidden" aria-label="Следующая страница">▶</button>
+                <button
+                  type="button"
+                  id="btn-pause-inv-prev"
+                  class="items-nav-btn hidden"
+                  aria-label="Предыдущая страница"
+                >
+                  ◀
+                </button>
+                <span id="pause-inv-page" class="items-page-info hidden"
+                  >1 / 1</span
+                >
+                <button
+                  type="button"
+                  id="btn-pause-inv-next"
+                  class="items-nav-btn hidden"
+                  aria-label="Следующая страница"
+                >
+                  ▶
+                </button>
               </div>
             </div>
             <div class="pause-inv-grid" id="pause-inv-grid"></div>
@@ -837,18 +1028,14 @@
     <!-- Экран паузы для гостей (когда хост поставил паузу) -->
     <div id="client-pause-screen" class="overlay hidden">
       <div class="dota-pause-card">
-        <div class="dota-pause-icon">
-          <span></span><span></span>
-        </div>
+        <div class="dota-pause-icon"><span></span><span></span></div>
         <div class="dota-pause-badge">СЕТЕВАЯ ПАУЗА</div>
         <h2 class="dota-pause-title">ИГРА ПРИОСТАНОВЛЕНА</h2>
         <div class="dota-pause-sub" id="client-pause-by">
           Хост поставил игру на паузу
         </div>
         <div class="dota-pause-timer" id="client-pause-timer">00:00</div>
-        <div class="dota-pause-hint">
-          Ожидание хоста
-        </div>
+        <div class="dota-pause-hint">Ожидание хоста</div>
         <div class="dota-pause-actions">
           <button id="btn-client-pause-items" class="btn btn-secondary">
             Инвентарь
@@ -856,7 +1043,11 @@
           <button id="btn-client-pause-controls" class="btn btn-secondary">
             Настройки
           </button>
-          <button id="btn-client-pause-menu" class="btn btn-secondary" data-tip="Отключиться от комнаты и вернуться в меню">
+          <button
+            id="btn-client-pause-menu"
+            class="btn btn-secondary"
+            data-tip="Отключиться от комнаты и вернуться в меню"
+          >
             Выйти в меню
           </button>
         </div>
@@ -871,9 +1062,23 @@
             СОБРАННЫЕ ПРЕДМЕТЫ (0)
           </div>
           <div class="items-modal-nav">
-            <button id="btn-items-prev" class="items-nav-btn hidden" aria-label="Назад">◀</button>
-            <span id="items-page-info" class="items-page-info hidden">1 / 1</span>
-            <button id="btn-items-next" class="items-nav-btn hidden" aria-label="Вперёд">▶</button>
+            <button
+              id="btn-items-prev"
+              class="items-nav-btn hidden"
+              aria-label="Назад"
+            >
+              ◀
+            </button>
+            <span id="items-page-info" class="items-page-info hidden"
+              >1 / 1</span
+            >
+            <button
+              id="btn-items-next"
+              class="items-nav-btn hidden"
+              aria-label="Вперёд"
+            >
+              ▶
+            </button>
             <button
               id="btn-items-close"
               class="items-modal-close"
@@ -890,16 +1095,17 @@
 
     <!-- Модальный контейнер настроек (используется только из внутриигровой паузы) -->
     <div id="controls-screen" class="overlay hidden">
-      <div class="parchment menu-wide settings-parchment" id="pause-settings-mount"></div>
+      <div
+        class="parchment menu-wide settings-parchment"
+        id="pause-settings-mount"
+      ></div>
     </div>
 
     <!-- Экран смерти -->
     <div id="death-screen" class="overlay hidden">
       <div class="parchment">
         <h2 class="ds-died-title">ВЫ ПОГИБЛИ</h2>
-        <div class="subtitle" id="death-cause">
-          Персонаж погиб
-        </div>
+        <div class="subtitle" id="death-cause">Персонаж погиб</div>
         <div class="death-stats">
           <div><b>Герой:</b> <span id="death-char">Сольвер</span></div>
           <div><b>Этаж:</b> <span id="death-floor">Подвал I</span></div>
@@ -922,17 +1128,38 @@
           </button>
           <div id="mp-death-chars" class="mp-death-chars-slider hidden">
             <div class="hero-slider-wrap compact">
-              <button type="button" class="hero-slider-arrow prev" id="btn-mp-death-prev" aria-label="Назад">‹</button>
+              <button
+                type="button"
+                class="hero-slider-arrow prev"
+                id="btn-mp-death-prev"
+                aria-label="Назад"
+              >
+                ‹
+              </button>
               <div class="hero-slider-viewport" id="mp-death-viewport">
-                <div id="mp-death-chars-track" class="mp-death-chars hero-slider-track"></div>
+                <div
+                  id="mp-death-chars-track"
+                  class="mp-death-chars hero-slider-track"
+                ></div>
               </div>
-              <button type="button" class="hero-slider-arrow next" id="btn-mp-death-next" aria-label="Вперёд">›</button>
+              <button
+                type="button"
+                class="hero-slider-arrow next"
+                id="btn-mp-death-next"
+                aria-label="Вперёд"
+              >
+                ›
+              </button>
             </div>
             <div class="hero-slider-dots compact" id="mp-death-dots"></div>
           </div>
         </div>
 
-        <button id="btn-restart" class="btn" data-tip="Также можно удерживать R">
+        <button
+          id="btn-restart"
+          class="btn"
+          data-tip="Также можно удерживать R"
+        >
           Попробовать снова
         </button>
         <button id="btn-death-menu" class="btn btn-secondary">
@@ -963,31 +1190,58 @@
             <button id="btn-mp-mode-new" class="mp-mode-btn" data-mode="new">
               Новый забег
             </button>
-            <button id="btn-mp-mode-ngplus" class="mp-mode-btn active" data-mode="ngplus" data-tip="Продолжить с текущими предметами на следующем этаже">
+            <button
+              id="btn-mp-mode-ngplus"
+              class="mp-mode-btn active"
+              data-mode="ngplus"
+              data-tip="Продолжить с текущими предметами на следующем этаже"
+            >
               Новая игра+
             </button>
           </div>
           <div id="mp-victory-ready-list" class="mp-ready-list"></div>
-          <button id="btn-mp-victory-ready" class="btn btn-ready">
-            Готов
-          </button>
-          <button id="btn-mp-victory-change-hero" class="btn btn-secondary hidden">
+          <button id="btn-mp-victory-ready" class="btn btn-ready">Готов</button>
+          <button
+            id="btn-mp-victory-change-hero"
+            class="btn btn-secondary hidden"
+          >
             Сменить героя
           </button>
           <div id="mp-victory-chars" class="mp-death-chars-slider hidden">
             <div class="hero-slider-wrap compact">
-              <button type="button" class="hero-slider-arrow prev" id="btn-mp-victory-prev" aria-label="Назад">‹</button>
+              <button
+                type="button"
+                class="hero-slider-arrow prev"
+                id="btn-mp-victory-prev"
+                aria-label="Назад"
+              >
+                ‹
+              </button>
               <div class="hero-slider-viewport" id="mp-victory-viewport">
-                <div id="mp-victory-chars-track" class="mp-death-chars hero-slider-track"></div>
+                <div
+                  id="mp-victory-chars-track"
+                  class="mp-death-chars hero-slider-track"
+                ></div>
               </div>
-              <button type="button" class="hero-slider-arrow next" id="btn-mp-victory-next" aria-label="Вперёд">›</button>
+              <button
+                type="button"
+                class="hero-slider-arrow next"
+                id="btn-mp-victory-next"
+                aria-label="Вперёд"
+              >
+                ›
+              </button>
             </div>
             <div class="hero-slider-dots compact" id="mp-victory-dots"></div>
           </div>
         </div>
 
         <button id="btn-victory-restart" class="btn">Новый забег</button>
-        <button id="btn-ng-plus" class="btn btn-secondary" data-tip="Продолжить с текущими предметами на следующем этаже">
+        <button
+          id="btn-ng-plus"
+          class="btn btn-secondary"
+          data-tip="Продолжить с текущими предметами на следующем этаже"
+        >
           Новая игра+
         </button>
         <button id="btn-victory-menu" class="btn btn-secondary">
@@ -1041,7 +1295,17 @@
     </div>
 
     <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
-    <div id="voice-audio-rack" style="display:none"></div>
-    <script src="game.js"></script>
+    <div id="voice-audio-rack" style="display: none"></div>
+    <script src="js/core.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/data.js"></script>
+    <script src="js/input.js"></script>
+    <script src="js/world.js"></script>
+    <script src="js/sprites-2d.js"></script>
+    <script src="js/network.js"></script>
+    <script src="js/renderer-3d.js"></script>
+    <script src="js/game.js"></script>
+    <script src="js/ui-menu.js"></script>
+    <script src="js/ui-systems.js"></script>
   </body>
 </html>
