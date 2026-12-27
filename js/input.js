@@ -22,7 +22,6 @@ const DEFAULT_BINDS = {
   ab2: "Digit3",
   map: "Tab",
   restart: "KeyR",
-  ptt: "KeyV",
 };
 
 const BIND_LABELS = {
@@ -44,7 +43,6 @@ const BIND_LABELS = {
   ab2: "Способность 3",
   map: "Карта этажа",
   restart: "Рестарт (удерж.)",
-  ptt: "Голос (Push-to-Talk)",
 };
 
 function loadKeybinds() {
@@ -52,7 +50,13 @@ function loadKeybinds() {
     const saved = JSON.parse(
       localStorage.getItem("tears_dungeon_binds") || "{}",
     );
-    return { ...DEFAULT_BINDS, ...saved };
+    const merged = { ...DEFAULT_BINDS };
+    for (const k of Object.keys(DEFAULT_BINDS)) {
+      if (typeof saved[k] === "string" && saved[k]) {
+        merged[k] = saved[k];
+      }
+    }
+    return merged;
   } catch (e) {
     return { ...DEFAULT_BINDS };
   }
@@ -69,6 +73,7 @@ function saveKeybinds() {
       JSON.stringify(keybinds),
     );
   } catch (e) {}
+  window.YaBridge?.scheduleCloudSave();
 }
 
 function formatKeyCode(code) {
@@ -138,12 +143,9 @@ function renderControlsModal() {
     row.append(lbl, btn);
     grid.appendChild(row);
   });
-  if (typeof voice !== "undefined" && voice) {
-    voice.syncSettingsUI();
-  }
 }
 
-const SETTINGS_TABS = ["general", "audio", "voice", "controls"];
+const SETTINGS_TABS = ["general", "audio", "controls"];
 let activeSettingsTab = "general";
 
 function switchSettingsTab(tab) {
@@ -175,7 +177,6 @@ function switchSettingsTab(tab) {
     renderControlsModal();
   } else {
     syncGameSettingsUI();
-    if (typeof voice !== "undefined" && voice) voice.syncSettingsUI();
   }
   if (typeof fitSettingsModal === "function") {
     requestAnimationFrame(() => fitSettingsModal(false));
@@ -243,7 +244,6 @@ window.addEventListener("keydown", (e) => {
       keybinds[listeningAction] = e.code;
       saveKeybinds();
       updateAbilityKeyLabels();
-      if (typeof voice !== "undefined" && voice) voice._updateUI();
     }
     listeningAction = null;
     renderControlsModal();
@@ -289,10 +289,6 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (e.code === "KeyM") toggleMute();
-
-  if (e.code === keybinds.ptt && !e.repeat && typeof voice !== "undefined") {
-    voice.setPttHeld(true);
-  }
 
   if (e.code === "Escape") {
     if (typeof hideUiTooltip === "function") hideUiTooltip();
@@ -362,9 +358,6 @@ window.addEventListener("keyup", (e) => {
     }
   }
   if (e.code === keybinds.restart) rHoldLocked = false;
-  if (e.code === keybinds.ptt && typeof voice !== "undefined") {
-    voice.setPttHeld(false);
-  }
 });
 
 let autoPausedByVisibility = false;
@@ -377,20 +370,14 @@ function clearAllActiveInputs() {
   touchInput.sx = 0;
   touchInput.sy = 0;
   touchInput.roll = false;
-  if (typeof voice !== "undefined") voice.setPttHeld(false);
 }
 
 function handleAppSuspend() {
-  if (typeof voice !== "undefined" && voice._micPromptOpen) {
-    return;
-  }
   clearAllActiveInputs();
   appAudioSuspended = true;
+  window.YaBridge?.gameplayStop();
   if (audioCtx && audioCtx.state === "running") {
     audioCtx.suspend().catch(() => {});
-  }
-  if (typeof voice !== "undefined" && voice.setAppMuted) {
-    voice.setAppMuted(true);
   }
   if (typeof music !== "undefined" && music) music.syncVolume();
   if (
@@ -400,7 +387,9 @@ function handleAppSuspend() {
   ) {
     saveRunSnapshot(window.game, "suspend");
   }
+  const adBusy = !!window.YaBridge?.isAdBusy?.();
   if (
+    !adBusy &&
     gameState === STATE.PLAYING &&
     window.game &&
     window.game.netRole !== "client"
@@ -416,13 +405,10 @@ function handleAppSuspend() {
 }
 
 function handleAppResume() {
-  if (document.hidden) return;
+  if (document.hidden || window.YaBridge?.isAudioBlocked()) return;
   appAudioSuspended = false;
   if (!muted && audioCtx && audioCtx.state === "suspended") {
     audioCtx.resume().catch(() => {});
-  }
-  if (typeof voice !== "undefined" && voice.setAppMuted) {
-    voice.setAppMuted(false);
   }
   if (typeof music !== "undefined" && music) music.syncVolume();
   if (autoPausedByVisibility) {
@@ -437,6 +423,9 @@ function handleAppResume() {
     ) {
       setGamePaused(false);
     }
+  }
+  if (gameState === STATE.PLAYING) {
+    window.YaBridge?.gameplayStart();
   }
 }
 

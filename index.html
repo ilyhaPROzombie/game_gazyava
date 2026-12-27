@@ -4,21 +4,23 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <title>Подземелье Пепла</title>
     <link
       rel="icon"
       href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><path d=%22M32 6c9 11 18 19 18 33a18 18 0 1 1-36 0c0-9 5-16 10-22 0 6 3 9 6 10-1-7 0-14 2-21z%22 fill=%22%23ff9f1c%22 stroke=%22%237a2e00%22 stroke-width=%223.5%22/></svg>"
     />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="style.css" />
+    <script src="/sdk.js"></script>
+    <script src="libs/three.min.js"></script>
+    <link rel="stylesheet" href="css/fonts.css" />
+    <link rel="stylesheet" href="css/base-hud.css" />
+    <link rel="stylesheet" href="css/mobile-controls.css" />
+    <link rel="stylesheet" href="css/modals-systems.css" />
+    <link rel="stylesheet" href="css/theme-minimal.css" />
+    <link rel="stylesheet" href="css/menu-3d.css" />
+    <link rel="stylesheet" href="css/effects-tutorial.css" />
+    <link rel="stylesheet" href="css/responsive-polish.css" />
   </head>
   <body>
     <div id="game-shell">
@@ -37,7 +39,9 @@
                 class="stat-bar-fill bar-stamina"
                 style="width: 100%"
               ></div>
-              <span class="stat-bar-label">ВЫНОСЛ.</span>
+              <span class="stat-bar-label" id="bar-stamina-lbl"
+                >ВЫН 100/100</span
+              >
             </div>
             <div
               class="stat-bar-wrap"
@@ -49,7 +53,7 @@
                 class="stat-bar-fill bar-mana"
                 style="width: 100%"
               ></div>
-              <span class="stat-bar-label">МАНА</span>
+              <span class="stat-bar-label" id="bar-mana-lbl">МАНА 100/100</span>
             </div>
           </div>
         </div>
@@ -137,15 +141,25 @@
           >
             <svg class="svg-icon" viewBox="0 0 24 24">
               <path
-                d="M12 2c3 4 6 6.5 6 11a6 6 0 1 1-12 0c0-3 1.5-5.5 3-7.5 0 2 1 3 2 3.5C11 6.5 11.5 4 12 2z"
-                fill="#ff9f1c"
-                stroke="#ffe066"
+                d="M12 2.2C8.2 2.2 5.4 5.2 5.4 9.2c0 3.6 1.5 6.5 2.4 9.5.3 1 1.4 1.3 2.1.6l1.3-1.4c.5-.5 1.1-.5 1.6 0l1.3 1.4c.7.7 1.8.4 2.1-.6.9-3 2.4-5.9 2.4-9.5C18.6 5.2 15.8 2.2 12 2.2z"
+                fill="rgba(114, 239, 221, 0.34)"
+                stroke="#72efdd"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              />
+              <circle cx="9.8" cy="9.4" r="1.35" fill="#e0fbfc" />
+              <circle cx="14.2" cy="9.4" r="1.35" fill="#e0fbfc" />
+              <path
+                d="M10.4 13.4c.9.7 2.3.7 3.2 0"
+                fill="none"
+                stroke="#caf0f8"
                 stroke-width="1.3"
+                stroke-linecap="round"
               />
             </svg>
             <span
               >Ур.<span id="hud-level">1</span> (<span id="hud-souls"
-                >0/150</span
+                >0/180</span
               >)</span
             >
           </span>
@@ -228,7 +242,8 @@
               <span class="ability-name" id="name-slot-0">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-0"></span>
               <div class="ability-pips" id="pips-slot-0">
-                <span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span
+                ><span></span>
               </div>
               <div class="ability-cd" id="cd-slot-0"></div>
             </button>
@@ -252,7 +267,8 @@
               <span class="ability-name" id="name-slot-1">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-1"></span>
               <div class="ability-pips" id="pips-slot-1">
-                <span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span
+                ><span></span>
               </div>
               <div class="ability-cd" id="cd-slot-1"></div>
             </button>
@@ -276,7 +292,8 @@
               <span class="ability-name" id="name-slot-2">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-2"></span>
               <div class="ability-pips" id="pips-slot-2">
-                <span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span
+                ><span></span>
               </div>
               <div class="ability-cd" id="cd-slot-2"></div>
             </button>
@@ -351,32 +368,6 @@
         </div>
 
         <div class="controls-mini">
-          <button
-            class="mini-btn icon-btn hidden"
-            id="btn-voice"
-            title="Микрофон выкл."
-            aria-label="Голосовой чат"
-          >
-            <svg class="svg-icon" viewBox="0 0 24 24">
-              <path
-                d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"
-                fill="#9e8f8a"
-              />
-              <path
-                d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"
-                fill="none"
-                stroke="#9e8f8a"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-              <path
-                d="M4 4l16 16"
-                stroke="#ff595e"
-                stroke-width="2.2"
-                stroke-linecap="round"
-              />
-            </svg>
-          </button>
           <button
             class="mini-btn icon-btn"
             id="btn-mute"
@@ -497,6 +488,37 @@
           </nav>
 
           <div class="menu-top-actions">
+            <button
+              type="button"
+              id="btn-menu-leaderboard"
+              class="menu-top-icon-btn menu-lb-btn"
+              aria-label="Таблица лидеров"
+              data-tip="Таблица лидеров"
+            >
+              <svg class="svg-icon" viewBox="0 0 24 24">
+                <path
+                  d="M7 4h10v5a5 5 0 0 1-10 0V4z"
+                  fill="none"
+                  stroke="#ffd166"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"
+                  fill="none"
+                  stroke="#ffd166"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M12 14v4M8.5 20h7"
+                  fill="none"
+                  stroke="#ffd166"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
             <button
               type="button"
               id="btn-menu-mute"
@@ -682,35 +704,6 @@
                   ></div>
                 </div>
 
-                <div class="mp-voice-row-compact">
-                  <button
-                    id="btn-mp-voice"
-                    class="btn btn-secondary btn-voice-lobby"
-                  >
-                    Микрофон: выкл.
-                  </button>
-                  <div class="mp-voice-bar">
-                    <label class="voice-vol-inline" for="mp-voice-volume">
-                      <span>Громкость:</span>
-                      <input
-                        type="range"
-                        id="mp-voice-volume"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value="100"
-                      />
-                      <span id="mp-voice-volume-val" class="voice-vol-val"
-                        >100%</span
-                      >
-                    </label>
-                    <label class="voice-ptt-inline" for="mp-voice-ptt">
-                      <input type="checkbox" id="mp-voice-ptt" />
-                      <span id="mp-voice-ptt-label">PTT [V]</span>
-                    </label>
-                  </div>
-                </div>
-
                 <div class="mp-lobby-actions">
                   <button id="btn-mp-lobby-ready" class="btn btn-ready">
                     Готов
@@ -782,6 +775,15 @@
                   >
                     Концовки (<span id="ach-endings-count">0/4</span>)
                   </button>
+                  <button
+                    class="settings-tab-btn"
+                    id="ach-tab-leaderboard"
+                    data-ach-tab="leaderboard"
+                    role="tab"
+                    aria-selected="false"
+                  >
+                    Лидерборд
+                  </button>
                 </div>
               </div>
 
@@ -795,6 +797,39 @@
 
               <div id="ach-panel-endings" class="trials-tab-panel hidden">
                 <div class="endings-grid" id="ach-endings-grid"></div>
+              </div>
+
+              <div id="ach-panel-leaderboard" class="trials-tab-panel hidden">
+                <div class="lb-summary-bar" id="lb-summary-bar">
+                  <div class="lb-me-info">
+                    <span class="lb-me-badge" id="lb-me-rank">—</span>
+                    <div class="lb-me-text">
+                      <span class="lb-me-title" id="lb-me-title"
+                        >Таблица лидеров</span
+                      >
+                      <span class="lb-me-sub" id="lb-me-sub"
+                        >Лучший счёт: 0</span
+                      >
+                    </div>
+                  </div>
+                  <div class="lb-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary lb-act-btn hidden"
+                      id="btn-lb-auth"
+                    >
+                      Войти
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary lb-act-btn"
+                      id="btn-lb-refresh"
+                    >
+                      Обновить
+                    </button>
+                  </div>
+                </div>
+                <div class="lb-entries-grid" id="lb-entries-list"></div>
               </div>
             </div>
           </section>
@@ -899,34 +934,6 @@
                       <label class="voice-ptt-toggle" for="opt-music-enabled">
                         <input type="checkbox" id="opt-music-enabled" checked />
                         <span>Музыка меню и этажей</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div class="voice-settings-box">
-                    <div class="voice-settings-title">Голосовой чат</div>
-                    <div class="voice-settings-row">
-                      <label class="voice-slider-wrap" for="opt-voice-volume">
-                        <span>Громкость собеседников</span>
-                        <div class="voice-slider-ctrl">
-                          <input
-                            type="range"
-                            id="opt-voice-volume"
-                            min="0"
-                            max="100"
-                            step="1"
-                            value="100"
-                          />
-                          <span id="opt-voice-volume-val" class="voice-vol-val"
-                            >100%</span
-                          >
-                        </div>
-                      </label>
-                      <label class="voice-ptt-toggle" for="opt-voice-ptt">
-                        <input type="checkbox" id="opt-voice-ptt" />
-                        <span id="opt-voice-ptt-label"
-                          >Режим Push-to-Talk (удерживать [V])</span
-                        >
                       </label>
                     </div>
                   </div>
@@ -1106,6 +1113,18 @@
       <div class="parchment">
         <h2 class="ds-died-title">ВЫ ПОГИБЛИ</h2>
         <div class="subtitle" id="death-cause">Персонаж погиб</div>
+        <div id="death-score-bar" class="run-score-bar">
+          <div class="run-score-main">
+            <span class="run-score-lbl">Счёт забега</span>
+            <span id="death-score-val" class="run-score-val">0</span>
+            <span id="death-score-new" class="run-score-new hidden"
+              >★ НОВЫЙ РЕКОРД</span
+            >
+          </div>
+          <div class="run-score-best">
+            Рекорд: <b id="death-score-best">0</b>
+          </div>
+        </div>
         <div class="death-stats">
           <div><b>Герой:</b> <span id="death-char">Сольвер</span></div>
           <div><b>Этаж:</b> <span id="death-floor">Подвал I</span></div>
@@ -1174,6 +1193,18 @@
         <div id="victory-badge" class="ending-badge">КОНЦОВКА I</div>
         <h2 id="victory-title" class="victory-title">ПОБЕДА</h2>
         <div id="victory-lore" class="ending-lore">...</div>
+        <div id="victory-score-bar" class="run-score-bar">
+          <div class="run-score-main">
+            <span class="run-score-lbl">Счёт забега</span>
+            <span id="victory-score-val" class="run-score-val">0</span>
+            <span id="victory-score-new" class="run-score-new hidden"
+              >★ НОВЫЙ РЕКОРД</span
+            >
+          </div>
+          <div class="run-score-best">
+            Рекорд: <b id="victory-score-best">0</b>
+          </div>
+        </div>
         <div class="death-stats">
           <div><b>Герой:</b> <span id="victory-char">Сольвер</span></div>
           <div><b>Уровень душ:</b> <span id="victory-level">1</span></div>
@@ -1290,12 +1321,35 @@
 
     <!-- Плавное затухание при удержании R -->
     <div id="restart-fade">
-      <div id="restart-fade-text">ПЕРЕЗАПУСК ЗАБЕГА...</div>
-      <div id="restart-fade-bar"><div id="restart-fade-fill"></div></div>
+      <div class="restart-fade-card">
+        <div class="restart-fade-head">
+          <svg class="restart-fade-ic" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M20 12a8 8 0 1 1-2.34-5.66"
+              fill="none"
+              stroke="#f5c451"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+            <path
+              d="M20 4v5h-5"
+              fill="none"
+              stroke="#f5c451"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span id="restart-fade-text">Перезапуск забега</span>
+          <span class="restart-fade-key">R</span>
+        </div>
+        <div class="restart-fade-sub">Удерживайте для нового старта</div>
+        <div id="restart-fade-bar"><div id="restart-fade-fill"></div></div>
+      </div>
     </div>
 
     <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
-    <div id="voice-audio-rack" style="display: none"></div>
+    <script src="js/yandex-sdk.js"></script>
     <script src="js/core.js"></script>
     <script src="js/audio.js"></script>
     <script src="js/data.js"></script>

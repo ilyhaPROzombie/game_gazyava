@@ -66,6 +66,40 @@ function buildHeroDetailHtml(ch) {
   `;
 }
 
+function shouldUseAbilityLevelSlider() {
+  return (
+    (typeof isMobileLayout === "function" && isMobileLayout()) ||
+    window.innerWidth <= 920 ||
+    window.innerHeight <= 540
+  );
+}
+
+function getAbilityLevelStats(abId, charId, lvl, opts = {}) {
+  const ab = ABILITIES_DB[abId];
+  if (!ab) return null;
+  const n = clamp(Number(lvl) || 1, 1, 5);
+  const ch = CHARACTERS.find((c) => c.id === charId);
+  const cdMult = opts.cdMult ?? (ch && ch.cdMult ? ch.cdMult : 1);
+  const manaMult = opts.manaMult ?? 1;
+  const manaCost = Math.round(ab.mana * (1 + (n - 1) * 0.06) * manaMult);
+  const cdAt = (k) => (ab.cd * cdMult * (1 - (k - 1) * 0.04)).toFixed(1);
+  const spec = getAbilityRangeSpec(abId, n);
+  const rangeText = spec.label
+    ? spec.label
+    : (spec.range || spec.radius || spec.castRange)
+      ? String(Math.round(spec.range || spec.radius || spec.castRange))
+      : "";
+  return {
+    lvl: n,
+    manaCost,
+    cd: cdAt(n),
+    cd1: cdAt(1),
+    cd5: cdAt(5),
+    rangeText,
+    desc: ab.desc(n),
+  };
+}
+
 function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
   const ab = ABILITIES_DB[abId];
   if (!ab) return "";
@@ -75,22 +109,15 @@ function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
   const curLvl = Number(opts.currentLevel || 0);
   const nextLvl = Number(opts.upgradeTo || 0);
   const inGame = !!opts.inGame;
-  const manaCost = Math.round(ab.mana * manaMult);
-  const cd1 = (ab.cd * cdMult).toFixed(1);
-  const cd2 = (ab.cd * cdMult * 0.86).toFixed(1);
-  const cd3 = (ab.cd * cdMult * 0.72).toFixed(1);
-  const activeCd = curLvl >= 3 ? cd3 : curLvl === 2 ? cd2 : cd1;
-  const spec = getAbilityRangeSpec(abId, Math.max(1, nextLvl || curLvl || 1));
-  const rangeText = spec.label
-    ? spec.label
-    : (spec.range || spec.radius || spec.castRange)
-      ? String(Math.round(spec.range || spec.radius || spec.castRange))
-      : "";
+  const useSlider = opts.useSlider ?? shouldUseAbilityLevelSlider();
+  const dispLvl = clamp(Number(opts.selectedLevel || nextLvl || curLvl || 1), 1, 5);
+  const st = getAbilityLevelStats(abId, charId, dispLvl, { cdMult, manaMult });
+  const activeCd = useSlider ? st.cd : getAbilityLevelStats(abId, charId, Math.max(1, curLvl || 1), { cdMult, manaMult }).cd;
   const slotLbl = inGame
     ? nextLvl > 0
-      ? `Слот ${slotNum} · Улучшение до Ур. ${nextLvl}/3`
+      ? `Слот ${slotNum} · Улучшение до уровня ${nextLvl}/5`
       : curLvl > 0
-        ? `Слот ${slotNum} · Уровень ${curLvl}/3`
+        ? `Слот ${slotNum} · Уровень ${curLvl}/5`
         : `Слот ${slotNum} · Не изучено`
     : Number(slotNum) === 1
       ? "Слот 1 · Стартовая способность"
@@ -103,11 +130,52 @@ function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
         : "ab-tip-lvl";
   const footerHint = inGame
     ? nextLvl > 0
-      ? `<div class="ab-tip-hint">Нажми [+], чтобы улучшить до Ур. ${nextLvl}</div>`
+      ? `<div class="ab-tip-hint">Нажми [+], чтобы улучшить до уровня ${nextLvl}</div>`
       : curLvl > 0
         ? `<div class="ab-tip-hint">Радиус показан на арене · Применение: [${formatKeyCode(keybinds[`ab${Math.max(0, Number(slotNum) - 1)}`])}]</div>`
         : `<div class="ab-tip-hint">Повысь уровень и нажми [+], чтобы изучить способность</div>`
-    : `<div class="ab-tip-hint">Нажми, чтобы показать 3D-анимацию на подиуме</div>`;
+    : `<div class="ab-tip-hint">Нажми на навык — 3D-превью</div>`;
+
+  let levelsHtml = "";
+  if (useSlider) {
+    const tagTxt =
+      nextLvl === dispLvl
+        ? `<span class="ab-lvl-tag is-next">Улучш.</span>`
+        : curLvl === dispLvl
+          ? `<span class="ab-lvl-tag is-cur">Текущий</span>`
+          : "";
+    levelsHtml = `
+      <div class="ab-lvl-slider"
+        data-ab-id="${escapeTipText(abId)}"
+        data-hero-id="${escapeTipText(charId || "")}"
+        data-cur-lvl="${curLvl}"
+        data-next-lvl="${nextLvl}"
+        data-cd-mult="${cdMult}"
+        data-mana-mult="${manaMult}"
+        data-in-game="${inGame ? "1" : "0"}"
+        data-sel-lvl="${dispLvl}">
+        <div class="ab-lvl-card ${nextLvl === dispLvl ? "is-next" : curLvl === dispLvl ? "is-cur" : ""}">
+          <div class="ab-lvl-card-head">
+            <button type="button" class="ab-lvl-nav ab-lvl-prev" ${dispLvl <= 1 ? "disabled" : ""} aria-label="Предыдущий уровень">◀</button>
+            <span class="ab-lvl-title"><b>Уровень ${dispLvl}/5</b>${tagTxt}</span>
+            <button type="button" class="ab-lvl-nav ab-lvl-next" ${dispLvl >= 5 ? "disabled" : ""} aria-label="Следующий уровень">▶</button>
+          </div>
+          <div class="ab-lvl-card-desc">${escapeTipText(st.desc)}</div>
+        </div>
+      </div>
+    `;
+  } else {
+    levelsHtml = `
+      <div class="ab-tip-lvls">
+        <div class="${lvlCls(1)}"><b>Ур. 1:</b> ${escapeTipText(ab.desc(1))}</div>
+        <div class="${lvlCls(2)}"><b>Ур. 2:</b> ${escapeTipText(ab.desc(2))}</div>
+        <div class="${lvlCls(3)}"><b>Ур. 3:</b> ${escapeTipText(ab.desc(3))}</div>
+        <div class="${lvlCls(4)}"><b>Ур. 4:</b> ${escapeTipText(ab.desc(4))}</div>
+        <div class="${lvlCls(5)}"><b>Ур. 5:</b> ${escapeTipText(ab.desc(5))}</div>
+      </div>
+    `;
+  }
+
   return `
     <div class="ab-tip-head">
       <svg class="ab-tip-ic" viewBox="0 0 24 24">${ab.svg}</svg>
@@ -117,15 +185,11 @@ function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
       </div>
     </div>
     <div class="ab-tip-meta">
-      <span class="ab-tip-chip mana">Мана: <b>${manaCost}</b></span>
-      ${rangeText ? `<span class="ab-tip-chip range">Радиус: <b>${escapeTipText(rangeText)}</b></span>` : ""}
-      <span class="ab-tip-chip cd">КД: <b>${activeCd}с</b> <small>(Ур.1: ${cd1}с · Ур.2: ${cd2}с · Ур.3: ${cd3}с)</small></span>
+      <span class="ab-tip-chip mana">Мана: <b>${st.manaCost}</b></span>
+      ${st.rangeText ? `<span class="ab-tip-chip range">Радиус: <b>${escapeTipText(st.rangeText)}</b></span>` : ""}
+      <span class="ab-tip-chip cd">КД: <b>${activeCd}с</b>${useSlider ? "" : ` <small>(Ур.1: ${st.cd1}с → Ур.5: ${st.cd5}с)</small>`}</span>
     </div>
-    <div class="ab-tip-lvls">
-      <div class="${lvlCls(1)}"><b>Ур. 1:</b> ${escapeTipText(ab.desc(1))}</div>
-      <div class="${lvlCls(2)}"><b>Ур. 2:</b> ${escapeTipText(ab.desc(2))}</div>
-      <div class="${lvlCls(3)}"><b>Ур. 3:</b> ${escapeTipText(ab.desc(3))}</div>
-    </div>
+    ${levelsHtml}
     ${footerHint}
   `;
 }
@@ -135,6 +199,10 @@ let activeMenuTab = "play";
 function syncMenuHeroCaption(charId = selectedCharId) {
   const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   if (!ch) return;
+  if (typeof hideUiTooltip === "function" && window._lastCaptionHeroId && window._lastCaptionHeroId !== ch.id) {
+    hideUiTooltip();
+  }
+  window._lastCaptionHeroId = ch.id;
   const nameEl = document.getElementById("menu-caption-name");
   const roleEl = document.getElementById("menu-caption-role");
   const descEl = document.getElementById("menu-caption-desc");
@@ -249,8 +317,14 @@ function positionLobbyFloatingBadge() {
       : 78;
   const topPx = Math.max(gap, headerBot + gap);
   pill.style.top = `${topPx}px`;
+  // Всегда центрируем плашку лобби сверху над героем — не мешает ни тултипу слева, ни характеристикам справа!
+  pill.style.left = "50%";
+  pill.style.transform = "translateX(-50%)";
   const pillH = pill.offsetHeight || (compact ? 28 : 44);
   startEl.style.setProperty("--lobby-pill-offset", `${pillH + gap + 2}px`);
+  if (typeof uiTipTarget !== "undefined" && uiTipTarget && typeof positionUiTooltip === "function") {
+    positionUiTooltip(uiTipTarget);
+  }
 }
 
 function syncLobbyFloatingBadge() {
@@ -273,11 +347,16 @@ function syncLobbyFloatingBadge() {
   const cnt = (net.lobbyPlayers || []).length || 1;
   const codeTxt = net.roomId || "ЛОББИ";
   const roleTxt = net.role === "host" ? "Хост" : "Гость";
+  const isCompactPill =
+    (typeof isMobileLayout === "function" && isMobileLayout()) ||
+    window.innerWidth <= 960 ||
+    window.innerHeight <= 540;
+  const titlePrefix = isCompactPill ? "Лобби" : "Вы в лобби";
   pill.classList.remove("hidden");
   pill.innerHTML =
     `<span class="lfp-dot"></span>` +
     `<div class="lfp-info">` +
-      `<span class="lfp-title">Вы в лобби · ${escapeTipText(codeTxt)}</span>` +
+      `<span class="lfp-title">${titlePrefix} · ${escapeTipText(codeTxt)}</span>` +
       `<span class="lfp-sub">${roleTxt} · Игроков: ${cnt}/${MAX_PLAYERS}</span>` +
     `</div>` +
     `<button type="button" class="btn lfp-return-btn">В лобби</button>` +
@@ -327,6 +406,9 @@ function switchMenuTab(tab) {
     renderTrialsModal();
   } else if (next === "achievements") {
     renderAchievementsModal();
+    if (typeof activeAchTab !== "undefined" && activeAchTab === "leaderboard" && typeof renderLeaderboardPanel === "function") {
+      renderLeaderboardPanel(false);
+    }
   } else if (next === "guide") {
     if (typeof renderGuideTab === "function") renderGuideTab();
   } else if (next === "settings") {
@@ -338,6 +420,14 @@ function switchMenuTab(tab) {
       requestAnimationFrame(() => fitSettingsModal(false));
     }
   }
+  document
+    .getElementById("btn-menu-leaderboard")
+    ?.classList.toggle(
+      "active",
+      next === "achievements" &&
+        typeof activeAchTab !== "undefined" &&
+        activeAchTab === "leaderboard",
+    );
   const activePanel = document.querySelector(`#menu-view-${next} .menu-panel-inner`);
   if (activePanel) activePanel.scrollTop = 0;
   syncLobbyFloatingBadge();
@@ -389,16 +479,17 @@ function attachHeroSlider(viewportId, prevId, nextId, dotsId) {
       window.innerWidth <= 920 ||
       window.innerHeight <= 540;
     const gap = compact ? 6 : 14;
-    const innerW = Math.max(120, vp.clientWidth - 8);
+    const innerW = Math.max(120, vp.clientWidth);
     if (!compact) {
-      return { cols: 4, gap, cardW: Math.floor((innerW - gap * 3) / 4) };
+      const cardW = Number(((innerW - gap * 3) / 4).toFixed(2));
+      return { cols: 4, gap, cardW };
     }
     // На телефонах строго не больше 6 персонажей на слайде (12 героев = ровно 2 слайда по 6)
     const cols =
       innerW >= 460
         ? 6
         : Math.max(3, Math.min(6, Math.floor((innerW + gap) / 86)));
-    const cardW = Math.floor((innerW - gap * (cols - 1)) / cols);
+    const cardW = Number(((innerW - gap * (cols - 1)) / cols).toFixed(2));
     return { cols, gap, cardW };
   };
 
@@ -509,7 +600,10 @@ function attachHeroSlider(viewportId, prevId, nextId, dotsId) {
       vp.style.removeProperty("--hero-card-w");
     }
 
-    const vw = Math.max(1, vp.clientWidth - 4);
+    const vw = Math.max(
+      1,
+      viewportId === "char-slider-viewport" ? vp.clientWidth : vp.clientWidth - 4,
+    );
     const trackW = track.scrollWidth;
     maxOffset = Math.max(0, Math.round(trackW - vw));
 
@@ -673,6 +767,28 @@ function renderMenuEndings() {
   renderAchievementsModal();
 }
 
+
+const HERO_UI_ACCENTS = {
+  alchemist: ["#80ed99", "rgba(128, 237, 153, 0.34)"],
+  warden: ["#ffd166", "rgba(255, 209, 102, 0.34)"],
+  chronomancer: ["#72efdd", "rgba(114, 239, 221, 0.34)"],
+  pyro_glass: ["#ff7b00", "rgba(255, 123, 0, 0.36)"],
+  thornweaver: ["#70e000", "rgba(112, 224, 0, 0.34)"],
+  mirage: ["#34d399", "rgba(52, 211, 153, 0.34)"],
+  volt_smith: ["#38bdf8", "rgba(56, 189, 248, 0.34)"],
+  stargazer: ["#c77dff", "rgba(199, 125, 255, 0.36)"],
+  frost_knight: ["#4cc9f0", "rgba(76, 201, 240, 0.34)"],
+  blood_reaper: ["#ff2a5f", "rgba(255, 42, 95, 0.36)"],
+  rune_golem: ["#f4a261", "rgba(244, 162, 97, 0.36)"],
+  void_harbinger: ["#c77dff", "rgba(199, 125, 255, 0.36)"],
+};
+function applyHeroAccentVars(el, charId) {
+  if (!el) return;
+  const pair = HERO_UI_ACCENTS[charId] || HERO_UI_ACCENTS.alchemist;
+  el.style.setProperty("--hero-accent", pair[0]);
+  el.style.setProperty("--hero-accent-glow", pair[1]);
+}
+
 function buildCharacterSelector() {
   const grid = document.getElementById("char-grid");
   if (!grid) return;
@@ -705,14 +821,16 @@ function buildCharacterSelector() {
       card.appendChild(lock);
     }
 
+    applyHeroAccentVars(card, ch.id);
     const pCanvas = document.createElement("canvas");
-    pCanvas.width = 62;
-    pCanvas.height = 62;
+    pCanvas.width = 136;
+    pCanvas.height = 136;
     pCanvas.className = "char-portrait";
     const pCtx = pCanvas.getContext("2d");
     pCtx.save();
-    pCtx.translate(31, 33);
-    drawHeroSprite(pCtx, ch.id, 18, !!ch.flying);
+    pCtx.scale(2, 2);
+    pCtx.translate(34, 34);
+    drawHeroSprite(pCtx, ch.id, 21.5, !!ch.flying);
     pCtx.restore();
 
     const nameEl = document.createElement("div");
@@ -729,6 +847,7 @@ function buildCharacterSelector() {
       if (vp && performance.now() - Number(vp.dataset.justDragged || 0) < 180) {
         return;
       }
+      if (typeof hideUiTooltip === "function") hideUiTooltip();
       menuPreviewCharId = ch.id;
       if (unlocked) {
         selectedCharId = ch.id;
@@ -766,14 +885,16 @@ function buildDeathHeroPicker() {
     btn.type = "button";
     btn.className = "mp-mini-char";
     btn.dataset.id = ch.id;
+    applyHeroAccentVars(btn, ch.id);
 
     const c = document.createElement("canvas");
-    c.width = 34;
-    c.height = 34;
+    c.width = 68;
+    c.height = 68;
     const cCtx = c.getContext("2d");
     cCtx.save();
-    cCtx.translate(17, 18);
-    drawHeroSprite(cCtx, ch.id, 11, !!ch.flying);
+    cCtx.scale(2, 2);
+    cCtx.translate(17, 17);
+    drawHeroSprite(cCtx, ch.id, 10.8, !!ch.flying);
     cCtx.restore();
 
     const info = document.createElement("div");
@@ -1144,14 +1265,12 @@ function renderItemsModalPage(maxRowsOverride = null) {
     parseFloat(cs.rowGap || cs.gap) || (ultraLow ? 5 : mobile ? 6 : 10);
   const boxEl = document.querySelector("#items-modal .items-modal-box");
   const headEl = document.querySelector("#items-modal .items-modal-header");
-  const boxH = Math.min(window.innerHeight - 14, boxEl?.clientHeight || window.innerHeight - 14);
-  const usedTop = (headEl?.offsetHeight || 34) + (synBar?.offsetHeight || 26) + (mobile ? 10 : 14);
+  const boxH = Math.min(window.innerHeight - 12, boxEl?.clientHeight || window.innerHeight - 12);
+  const usedTop = (headEl?.offsetHeight || 34) + (synBar?.offsetHeight || 26);
   const maxListH = Math.max(58, boxH - usedTop);
-  const availH = Math.max(
-    56,
-    (listEl.clientHeight > 0 ? Math.min(listEl.clientHeight, maxListH) : maxListH) - padY,
-  );
-  const cardH = ultraLow ? 56 : mobile ? 62 : 78;
+  const listH = listEl.clientHeight > 0 ? listEl.clientHeight : maxListH;
+  const availH = Math.max(56, listH - padY);
+  const cardH = ultraLow ? 50 : mobile ? 58 : 70;
   const minRows = ultraLow ? 1 : 2;
   let rows = Math.max(
     minRows,
@@ -1287,12 +1406,17 @@ function renderPauseInventory(maxRowsOverride = null) {
   if (heroBox) {
     heroBox.innerHTML = "";
     const c = document.createElement("canvas");
-    c.width = 46;
-    c.height = 46;
+    c.width = 92;
+    c.height = 92;
+    c.style.width = "46px";
+    c.style.height = "46px";
+    c.className = "pause-hero-portrait";
+    applyHeroAccentVars(c, ch.id);
     const g = c.getContext("2d");
     g.save();
-    g.translate(23, 25);
-    drawHeroSprite(g, ch.id, 14, !!p.flying);
+    g.scale(2, 2);
+    g.translate(23, 23);
+    drawHeroSprite(g, ch.id, 14.6, !!p.flying);
     g.restore();
 
     const meta = document.createElement("div");
@@ -1404,7 +1528,7 @@ function renderPauseInventory(maxRowsOverride = null) {
   const ultraLow = window.innerHeight <= 380;
   const csP = window.getComputedStyle(gridEl);
   const gapP = parseFloat(csP.rowGap || csP.gap) || (compact ? 5 : 8);
-  const cardHP = ultraLow ? 48 : compact ? 52 : 76;
+  const cardHP = ultraLow ? 52 : compact ? 60 : 78;
 
   const parchEl = document.querySelector("#pause-screen .pause-parchment");
   const topEl = document.querySelector("#pause-screen .pause-inv-top");
@@ -1564,6 +1688,7 @@ function setGamePaused(paused, by = "Хост") {
     document.getElementById("pause-screen").classList.remove("hidden");
     renderPauseInventory();
     music.setDuck(0.45);
+    window.YaBridge?.gameplayStop();
     if (window.game && window.game.netRole === "host") {
       net.sendPause(true, by);
     }
@@ -1574,6 +1699,7 @@ function setGamePaused(paused, by = "Хост") {
     music.setDuck(1.0);
     if (gameState === STATE.PAUSED) {
       gameState = STATE.PLAYING;
+      window.YaBridge?.gameplayStart();
     }
     if (window.game && window.game.netRole === "host") {
       net.sendPause(false);
@@ -1793,6 +1919,7 @@ function openMainMenu() {
   }
   net.disconnect();
   gameState = STATE.MENU;
+  window.YaBridge?.gameplayStop();
   syncMenuBodyClass();
   hideAllOverlays();
   document.getElementById("start-screen").classList.remove("hidden");
@@ -1826,6 +1953,7 @@ function startNewRun(forceSkipTutorial = false) {
   gameState = STATE.PLAYING;
   syncMenuBodyClass();
   requestAnimationFrame(syncFpsPosition);
+  window.YaBridge?.gameplayStart();
   saveRunSnapshot(window.game, "start");
   music.play("floor_0");
 }
@@ -1846,6 +1974,7 @@ function continueSoloRun() {
   gameState = STATE.PLAYING;
   syncMenuBodyClass();
   requestAnimationFrame(syncFpsPosition);
+  window.YaBridge?.gameplayStart();
   saveRunSnapshot(window.game, "resume");
   music.play(
     window.game.inFinalArena
@@ -1879,6 +2008,7 @@ function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNe
     window.game.applyNetState(initialNetState);
   }
   gameState = STATE.PLAYING;
+  window.YaBridge?.gameplayStart();
   requestAnimationFrame(syncFpsPosition);
   if (role === "host") {
     saveRunSnapshot(window.game, restoreSave ? "coop_resume" : "coop_start");
@@ -1906,14 +2036,16 @@ function buildLobbyHeroPicker() {
     btn.type = "button";
     btn.className = "mp-lobby-char-btn";
     btn.dataset.id = ch.id;
+    applyHeroAccentVars(btn, ch.id);
 
     const c = document.createElement("canvas");
-    c.width = 34;
-    c.height = 34;
+    c.width = 68;
+    c.height = 68;
     const cCtx = c.getContext("2d");
     cCtx.save();
-    cCtx.translate(17, 18);
-    drawHeroSprite(cCtx, ch.id, 11, !!ch.flying);
+    cCtx.scale(2, 2);
+    cCtx.translate(17, 17);
+    drawHeroSprite(cCtx, ch.id, 10.8, !!ch.flying);
     cCtx.restore();
 
     const lbl = document.createElement("span");
@@ -1961,8 +2093,15 @@ document.getElementById("btn-mp-host").addEventListener("click", () => {
 
 document.getElementById("btn-mp-copy").addEventListener("click", () => {
   if (!net.roomId) return;
-  navigator.clipboard?.writeText(net.roomId).catch(() => {});
-  net.setStatus(`Код ${net.roomId} скопирован`);
+  const code = net.roomId;
+  const copyPromise = window.YaBridge?.copyToClipboard
+    ? window.YaBridge.copyToClipboard(code)
+    : navigator.clipboard?.writeText
+      ? navigator.clipboard.writeText(code).then(() => true).catch(() => false)
+      : Promise.resolve(false);
+  copyPromise.then((ok) => {
+    net.setStatus(ok ? `Код ${code} скопирован` : `Код комнаты: ${code}`);
+  });
 });
 
 document.getElementById("btn-mp-join").addEventListener("click", () => {
@@ -1976,7 +2115,13 @@ document
   .addEventListener("click", startNewRun);
 document
   .getElementById("btn-restart")
-  .addEventListener("click", startNewRun);
+  .addEventListener("click", () => {
+    if (window.YANDEX_BUILD && window.YaBridge) {
+      window.YaBridge.showInterstitial(() => startNewRun());
+    } else {
+      startNewRun();
+    }
+  });
 
 function buildVictoryHeroPicker() {
   const wrap = document.getElementById("mp-victory-chars-track");
@@ -1987,14 +2132,16 @@ function buildVictoryHeroPicker() {
     btn.type = "button";
     btn.className = "mp-mini-char";
     btn.dataset.id = ch.id;
+    applyHeroAccentVars(btn, ch.id);
 
     const c = document.createElement("canvas");
-    c.width = 34;
-    c.height = 34;
+    c.width = 68;
+    c.height = 68;
     const cCtx = c.getContext("2d");
     cCtx.save();
-    cCtx.translate(17, 18);
-    drawHeroSprite(cCtx, ch.id, 11, !!ch.flying);
+    cCtx.scale(2, 2);
+    cCtx.translate(17, 17);
+    drawHeroSprite(cCtx, ch.id, 10.8, !!ch.flying);
     cCtx.restore();
 
     const info = document.createElement("div");
@@ -2045,61 +2192,6 @@ document
     net.renderVictoryUI();
     requestAnimationFrame(() => heroSliderRegistry.get("mp-victory-viewport")?.refresh());
   });
-
-const btnVoiceEl = document.getElementById("btn-voice");
-if (btnVoiceEl) {
-  let voiceTouchPtt = false;
-  let lastTouchPttTs = 0;
-  let lastVoiceClickTs = 0;
-  btnVoiceEl.addEventListener(
-    "touchstart",
-    (ev) => {
-      if (voice.pttMode && voice.localStream) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        voiceTouchPtt = true;
-        lastTouchPttTs = performance.now();
-        ensureAudio();
-        voice.setPttHeld(true);
-      }
-    },
-    { passive: false },
-  );
-  const endTouchPtt = () => {
-    if (voiceTouchPtt) {
-      voiceTouchPtt = false;
-      lastTouchPttTs = performance.now();
-      voice.setPttHeld(false);
-    }
-  };
-  btnVoiceEl.addEventListener("touchend", endTouchPtt, { passive: true });
-  btnVoiceEl.addEventListener("touchcancel", endTouchPtt, { passive: true });
-  btnVoiceEl.addEventListener("click", () => {
-    const now = performance.now();
-    if (voiceTouchPtt || now - lastTouchPttTs < 500) return;
-    if (now - lastVoiceClickTs < 240) return;
-    lastVoiceClickTs = now;
-    ensureAudio();
-    voice.toggleMic();
-  });
-}
-document.getElementById("btn-mp-voice")?.addEventListener("click", () => {
-  ensureAudio();
-  voice.toggleMic();
-});
-
-// Настройки войс-чата (громкость собеседников и режим Push-to-Talk)
-["opt-voice-volume", "mp-voice-volume"].forEach((id) => {
-  document.getElementById(id)?.addEventListener("input", (ev) => {
-    voice.setVolume(ev.target.value);
-  });
-});
-["opt-voice-ptt", "mp-voice-ptt"].forEach((id) => {
-  document.getElementById(id)?.addEventListener("change", (ev) => {
-    voice.setPttMode(ev.target.checked);
-    ev.target.blur?.();
-  });
-});
 
 document.getElementById("btn-items-prev")?.addEventListener("click", (ev) => {
   ev.stopPropagation();
@@ -2186,18 +2278,35 @@ document
       startTutorialRun(0, false);
     } else if (net.role === "host" && net.isConnected()) {
       net.hostStartGame(true);
+    } else if (window.YANDEX_BUILD && window.YaBridge) {
+      window.YaBridge.showInterstitial(() => startNewRun());
     } else {
       startNewRun();
     }
   });
 document
   .getElementById("btn-victory-restart")
-  .addEventListener("click", startNewRun);
+  .addEventListener("click", () => {
+    if (window.YANDEX_BUILD && window.YaBridge) {
+      window.YaBridge.showInterstitial(() => startNewRun());
+    } else {
+      startNewRun();
+    }
+  });
 document.getElementById("btn-ng-plus").addEventListener("click", () => {
   if (!window.game) return;
-  hideAllOverlays();
-  gameState = STATE.PLAYING;
-  window.game.loadFloor(window.game.floorIndex + 1);
+  const goNg = () => {
+    if (!window.game) return;
+    hideAllOverlays();
+    gameState = STATE.PLAYING;
+    window.YaBridge?.gameplayStart();
+    window.game.loadFloor(window.game.floorIndex + 1);
+  };
+  if (window.YANDEX_BUILD && window.YaBridge) {
+    window.YaBridge.showInterstitial(goNg);
+  } else {
+    goNg();
+  }
 });
 document.getElementById("btn-resume").addEventListener("click", () => {
   setGamePaused(false);
@@ -2246,6 +2355,16 @@ document
 document
   .getElementById("btn-menu-mute")
   ?.addEventListener("click", toggleMute);
+document
+  .getElementById("btn-menu-leaderboard")
+  ?.addEventListener("click", () => {
+    sfx.coin();
+    if (activeMenuTab === "achievements" && typeof activeAchTab !== "undefined" && activeAchTab === "leaderboard") {
+      switchMenuTab("play");
+    } else if (typeof openAchievementsModal === "function") {
+      openAchievementsModal("leaderboard");
+    }
+  });
 
 function toggleTouchMap(ev) {
   if (ev) {
@@ -2285,7 +2404,6 @@ document
     gameSettings = { ...DEFAULT_GAME_SETTINGS };
     saveGameSettings();
     if (muted) toggleMute();
-    voice.resetSettings();
     updateAbilityKeyLabels();
     syncGameSettingsUI();
     renderControlsModal();
@@ -2346,7 +2464,6 @@ bindActionButton("btn-ab-bomb", () => window.game.placeBomb());
 
 // Клик / тап по холсту: закрытие карты, открытие окна предметов или реролл в магазине
 canvas.addEventListener("click", (ev) => {
-  voice.resumePlayback();
   if (touchItemsOpen) {
     closeItemsModal();
     return;
@@ -2406,6 +2523,7 @@ let lastRenderedState = "";
 let lastMenuRenderTs = 0;
 let lastFadeActive = false;
 let lastPauseSec = -1;
+let wasPortraitHold = false;
 const cachedHudRects = { hudBottom: 42, hudRight: 0, fpsBottom: 0, partyBottom: 0, statsBottom: 0 };
 function gameLoop(timestamp) {
   if (gameSettings.maxFps > 0 && lastTime > 0) {
@@ -2435,6 +2553,7 @@ function gameLoop(timestamp) {
   // Плавное затухание и перезапуск при удержании клавиши рестарта
   const canHoldRestart =
     net.role === "none" &&
+    !window.YaBridge?.isAudioBlocked() &&
     (gameState === STATE.PLAYING ||
       gameState === STATE.PAUSED ||
       gameState === STATE.DEAD ||
@@ -2459,7 +2578,7 @@ function gameLoop(timestamp) {
     if (fadeEl && fillEl) {
       const progress = clamp(rHoldTimer / R_HOLD_DURATION, 0, 1);
       fadeEl.style.opacity =
-        progress > 0.02 ? String(progress * 0.96) : "0";
+        progress > 0.02 ? String(Math.min(1, 0.25 + progress * 0.75)) : "0";
       fillEl.style.width = `${progress * 100}%`;
     }
   }
@@ -2483,6 +2602,17 @@ function gameLoop(timestamp) {
 
   if (window.game && !document.hidden) {
     const portraitHold = isPortraitMobile();
+    if (portraitHold !== wasPortraitHold) {
+      wasPortraitHold = portraitHold;
+      document.body.classList.toggle("portrait-mobile", portraitHold);
+      if (gameState === STATE.PLAYING && net.role === "none") {
+        if (portraitHold) {
+          window.YaBridge?.gameplayStop();
+        } else if (!window.YaBridge?.isAudioBlocked()) {
+          window.YaBridge?.gameplayStart();
+        }
+      }
+    }
     if (portraitHold) {
       clearAllActiveInputs();
     }
@@ -2518,10 +2648,14 @@ function gameLoop(timestamp) {
 }
 
 function isMobileLayout() {
-  return (
-    window.innerWidth <= 920 ||
-    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches)
+  const yaDev = window.YaBridge?.getDeviceType?.();
+  if (yaDev === "mobile" || yaDev === "tablet") return true;
+  if (yaDev === "desktop") return false;
+  const coarse = !!(
+    window.matchMedia && window.matchMedia("(pointer: coarse)").matches
   );
+  const hasTouch = (navigator.maxTouchPoints || 0) > 0;
+  return coarse || (hasTouch && window.innerWidth <= 920);
 }
 
 function isPortraitMobile() {
@@ -2530,7 +2664,10 @@ function isPortraitMobile() {
 
 function syncMobileLayout() {
   const mobile = isMobileLayout();
+  const portrait = isPortraitMobile();
   document.body.classList.toggle("mobile-layout", mobile);
+  document.body.classList.toggle("desktop-layout", !mobile);
+  document.body.classList.toggle("portrait-mobile", portrait);
   document.getElementById("tab-btn-controls")?.classList.toggle("hidden", mobile);
   const hudTop = document.getElementById("hud-top");
   const hudRight = hudTop?.querySelector(".hud-right");

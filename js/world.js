@@ -129,6 +129,33 @@ const FLYING_ENEMY_KINDS = new Set([
   "void_eye",
 ]);
 
+const TOWER_ENEMY_KINDS = new Set([
+  "turret",
+  "glacier_turret",
+  "forge_brazier",
+  "stained_idol",
+  "void_obelisk",
+]);
+
+// Выбор моба из пула этажа с жёстким лимитом неподвижных башен (макс. 1 башня на комнату и пониженный шанс спавна)
+function pickFloorEnemyKind(pool, existingEnemies = [], maxTowers = 1, towerSlotChance = 0.14) {
+  const nonTowers = pool.filter((k) => !TOWER_ENEMY_KINDS.has(k));
+  const towers = pool.filter((k) => TOWER_ENEMY_KINDS.has(k));
+  if (towers.length === 0) return pool[randInt(0, pool.length - 1)];
+  let towerCount = 0;
+  for (const en of existingEnemies) {
+    if (en && TOWER_ENEMY_KINDS.has(en.kind)) towerCount++;
+  }
+  if (towerCount >= maxTowers || nonTowers.length === 0) {
+    const src = nonTowers.length > 0 ? nonTowers : pool;
+    return src[randInt(0, src.length - 1)];
+  }
+  if (Math.random() < towerSlotChance) {
+    return towers[randInt(0, towers.length - 1)];
+  }
+  return nonTowers[randInt(0, nonTowers.length - 1)];
+}
+
 function computeFlowField(room, targetX, targetY) {
   const blocked = Array.from({ length: GRID_ROWS }, () =>
     Array(GRID_COLS).fill(false),
@@ -230,7 +257,7 @@ function getSmartDirection(room, flow, ent, targetX, targetY) {
     !hasLineOfSight(room, ent.x, ent.y, wp.x, wp.y, stepR)
   ) {
     const curCenter = tileToWorld(cur.c, cur.r);
-    if (Math.hypot(curCenter.x - ent.x, curCenter.y - ent.y) > 4) {
+    if (Math.hypot(curCenter.x - ent.x, curCenter.y - ent.y) > 5) {
       wp = curCenter;
     }
   } else if (next1.c !== cur.c || next1.r !== cur.r) {
@@ -242,11 +269,20 @@ function getSmartDirection(room, flow, ent, targetX, targetY) {
         wp = wp2;
       }
     }
+  } else if (next1.c === cur.c && next1.r === cur.r) {
+    // Если мы уже на ближайшей достижимой клетке (например, герой летит над камнем) — идём к центру цели
+    wp = { x: targetX, y: targetY };
   }
 
   const dx = wp.x - ent.x;
   const dy = wp.y - ent.y;
-  const d = Math.hypot(dx, dy) || 1;
+  const d = Math.hypot(dx, dy);
+  if (d < 0.001) {
+    const tdx = targetX - ent.x;
+    const tdy = targetY - ent.y;
+    const td = Math.hypot(tdx, tdy) || 1;
+    return { x: tdx / td, y: tdy / td, direct: false };
+  }
   return { x: dx / d, y: dy / d, direct: false };
 }
 
@@ -284,7 +320,7 @@ function createEnemy(
   const modSpd = modId === "blood_moon" ? 1.14 : 1;
   const hpMult = Math.pow(1.36, floorIndex) * coopMult * pactHp;
   const spdMult = (1 + Math.min(0.52, floorIndex * 0.06)) * pactSpd * modSpd;
-  const soulMult = Math.pow(1.16, floorIndex) * (modId === "abyss_fog" ? 1.18 : 1);
+  const soulMult = Math.pow(1.11, floorIndex) * (modId === "abyss_fog" ? 1.15 : 1) * 0.78;
   const cdBoost =
     (pacts && pacts.has("blood") ? 1.38 : 1) *
     (modId === "dark_pact" ? 1.22 : modId === "blood_moon" ? 1.12 : 1);
@@ -622,7 +658,7 @@ function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null) {
     (1 + Math.min(0.48, floorIndex * 0.055)) *
     (pacts && pacts.has("fury") ? 1.18 : 1) *
     titanSpd;
-  const soulMult = Math.pow(1.16, floorIndex);
+  const soulMult = Math.pow(1.11, floorIndex);
   const flyingBoss = tier === 2 || tier === 6 || tier === 7;
   return {
     kind: "boss",
@@ -673,7 +709,7 @@ function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null) {
     poisonTimer: 0,
     _shockCd: 0,
     armorBroken: false,
-    souls: Math.round(28 * soulMult),
+    souls: Math.round(20 * soulMult),
     isBoss: true,
     isFinalBoss: false,
     floorTier: tier,
@@ -743,7 +779,7 @@ function createFinalBoss(
     poisonTimer: 0,
     _shockCd: 0,
     armorBroken: false,
-    souls: 110,
+    souls: 80,
     isBoss: true,
     isFinalBoss: true,
     floorTier: 4,
@@ -1243,7 +1279,7 @@ const FORGE_BLESSINGS = [
       if (game && game.player) {
         addCoins(game.player, 7);
         addBombs(game.player, 1);
-        game.gainSouls(20);
+        game.gainSouls(12);
       }
     },
   },
@@ -1370,7 +1406,7 @@ function createRoomData(
       }
     }
     for (let i = 0; i < count; i++) {
-      const kind = pool[randInt(0, pool.length - 1)];
+      const kind = pickFloorEnemyKind(pool, room.enemies, 1, 0.12);
       const isFlyKind = FLYING_ENEMY_KINDS.has(kind);
       let ex, ey;
       if (!isFlyKind && safeGroundTiles.length > 0) {
@@ -1568,7 +1604,7 @@ function createRoomData(
     for (let i = 0; i < 4; i++) {
       const [ex, ey] = spots[i];
       const en = createEnemy(
-        cPool[randInt(0, cPool.length - 1)],
+        pickFloorEnemyKind(cPool, room.enemies, 1, 0.14),
         ex,
         ey,
         floorIndex,
@@ -1596,6 +1632,13 @@ function createRoomData(
         gameInstance ? gameInstance.activePacts : null,
       ),
     );
+    room.trapdoor = {
+      x: CANVAS_W / 2 + 110,
+      y: CANVAS_H / 2 + 10,
+      closed: true,
+      openAnim: 0,
+      readyTimer: 1.25,
+    };
   }
   return room;
 }
@@ -1631,15 +1674,50 @@ function generateFloor(floorIndex, gameInstance) {
     coords.push({ x: nx, y: ny });
   }
 
-  let bossNode = coords[coords.length - 1];
+  // Комната босса ВСЕГДА строгий тупик (ровно 1 вход, никогда не переходная!)
+  const countNeighbors = (x, y) => {
+    let n = 0;
+    for (const [ax, ay] of dirs) {
+      if (map.has(key(x + ax, y + ay))) n++;
+    }
+    return n;
+  };
+  const deadEnds = coords.filter(
+    (c) => !(c.x === 0 && c.y === 0) && countNeighbors(c.x, c.y) === 1,
+  );
+  const farDeadEnds = deadEnds.filter((c) => Math.abs(c.x) + Math.abs(c.y) >= 2);
+  const bossPool = farDeadEnds.length > 0 ? farDeadEnds : deadEnds;
+
+  let bossNode = null;
   let bestDist = -1;
-  for (const c of coords) {
-    if (c.x === 0 && c.y === 0) continue;
+  for (const c of bossPool) {
     const d = Math.abs(c.x) + Math.abs(c.y);
     if (d > bestDist) {
       bestDist = d;
       bossNode = c;
     }
+  }
+  // Страховка: если случайный граф не дал ни одного тупика — пристраиваем отдельный 1-входовой тупик-босса снаружи
+  if (!bossNode) {
+    const sortedByDist = coords
+      .filter((c) => !(c.x === 0 && c.y === 0))
+      .sort((a, b) => Math.abs(b.x) + Math.abs(b.y) - (Math.abs(a.x) + Math.abs(a.y)));
+    outerBoss: for (const base of sortedByDist) {
+      for (const [dx, dy] of dirs) {
+        const nx = base.x + dx;
+        const ny = base.y + dy;
+        if (map.has(key(nx, ny))) continue;
+        if (countNeighbors(nx, ny) === 1) {
+          bossNode = { x: nx, y: ny };
+          map.set(key(nx, ny), { x: nx, y: ny, type: "boss" });
+          coords.push(bossNode);
+          break outerBoss;
+        }
+      }
+    }
+  }
+  if (!bossNode) {
+    bossNode = coords[coords.length - 1];
   }
   map.get(key(bossNode.x, bossNode.y)).type = "boss";
 

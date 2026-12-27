@@ -63,14 +63,17 @@ function positionUiTooltip(targetEl) {
   const tip = document.getElementById("ui-tooltip");
   if (!tip || !targetEl) return;
 
-  // Сбрасываем старые координаты ДО замера, чтобы перенос строк считался при полной ширине без сжатия у края
+  // Сбрасываем старые координаты и ограничения ДО замера
   tip.style.left = "0px";
   tip.style.top = "0px";
+  tip.style.maxHeight = "";
+  tip.style.height = "";
+  tip.style.overflow = "";
 
   const rect = targetEl.getBoundingClientRect();
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const pad = 10;
+  const pad = vw <= 920 || vh <= 540 ? 6 : 10;
   const tw = tip.offsetWidth;
   let th = tip.offsetHeight;
 
@@ -84,15 +87,27 @@ function positionUiTooltip(targetEl) {
 
   if (statsCard) {
     const cardRect = statsCard.getBoundingClientRect();
+    const stageEl = document.querySelector("#menu-view-play .menu-hero-stage");
+    const stageRect = stageEl ? stageEl.getBoundingClientRect() : null;
     const headerEl = document.querySelector("#start-screen .menu-header");
     const headerBot = headerEl
-      ? Math.round(headerEl.getBoundingClientRect().bottom) + 8
+      ? Math.round(headerEl.getBoundingClientRect().bottom) + (vh <= 430 ? 4 : 6)
       : pad;
-    const topMin = Math.max(pad, headerBot);
+    let topMin = Math.max(pad, headerBot);
+    const playWrap = document.querySelector("#menu-view-play .menu-play-wrap");
+    const sliderEl = document.querySelector("#menu-view-play .hero-slider-wrap");
+    const botRefTop = Math.min(
+      playWrap ? Math.round(playWrap.getBoundingClientRect().top) : vh,
+      sliderEl ? Math.round(sliderEl.getBoundingClientRect().top) : vh,
+    );
+    const botLimit = Math.max(topMin + 72, Math.min(vh - pad, botRefTop - 8));
 
-    // Ставим описание навыка строго слева от карточки характеристик — не перекрывает кнопки навыков и не прыгает по вертикали
-    if (cardRect.left - tw - 10 >= pad) {
-      left = cardRect.left - tw - 10;
+    // Ставим описание навыка в свободную левую зону напротив карточки характеристик
+    const stageLeft = stageRect ? Math.max(pad, Math.round(stageRect.left)) : pad;
+    if (stageLeft + tw + 8 <= cardRect.left) {
+      left = stageLeft;
+    } else if (cardRect.left - tw - 8 >= pad) {
+      left = cardRect.left - tw - 8;
     } else {
       left = clamp(
         cardRect.left + (cardRect.width - tw) / 2,
@@ -100,9 +115,38 @@ function positionUiTooltip(targetEl) {
         Math.max(pad, vw - tw - pad),
       );
     }
+
+    // Если на вкладке «Игра» в левом верхнем углу висит плашка активного лобби — сдвигаем тултип строго ПОД неё
+    const lobbyPill = document.getElementById("lobby-floating-pill");
+    if (lobbyPill && !lobbyPill.classList.contains("hidden")) {
+      const lpRect = lobbyPill.getBoundingClientRect();
+      if (lpRect.width > 0 && lpRect.height > 0) {
+        const horizOverlap = left < lpRect.right + 4 && left + tw > lpRect.left - 4;
+        if (horizOverlap && lpRect.bottom + 4 < botLimit - 84) {
+          topMin = Math.max(topMin, Math.round(lpRect.bottom) + 4);
+        }
+      }
+    }
+
+    // Также проверяем подпись героя под подиумом: если по горизонтали есть касание, останавливаем тултип выше неё
+    const capEl = document.querySelector("#menu-view-play .menu-hero-caption");
+    let finalBotLimit = botLimit;
+    if (capEl) {
+      const capR = capEl.getBoundingClientRect();
+      if (capR.width > 0 && capR.height > 0 && left < capR.right + 4 && left + tw > capR.left - 4) {
+        finalBotLimit = Math.min(finalBotLimit, Math.max(topMin + 84, Math.round(capR.top) - 4));
+      }
+    }
+
+    // Авто-высота тултипа строго по содержимому текста (с потолком availH, чтобы никогда не наезжать на карточки героев!)
+    const availH = Math.max(84, finalBotLimit - topMin);
+    tip.style.setProperty("height", "auto", "important");
+    tip.style.setProperty("max-height", `${availH}px`, "important");
+    tip.style.setProperty("overflow", "hidden", "important");
     tip.style.left = `${Math.round(left)}px`;
     th = tip.offsetHeight;
-    top = clamp(cardRect.top, topMin, Math.max(topMin, vh - th - pad));
+    const maxTop = Math.max(topMin, Math.min(vh - th - pad, finalBotLimit - th));
+    top = clamp(Math.round(cardRect.top), topMin, maxTop);
   } else {
     left = clamp(
       rect.left + rect.width / 2 - tw / 2,
@@ -133,7 +177,7 @@ function showUiTooltip(targetEl, pinned = false) {
     uiTipTarget.classList.remove("tip-active");
   }
 
-  tip.classList.remove("ui-tooltip-wide");
+  tip.classList.remove("ui-tooltip-wide", "ui-tooltip-menu-ability", "ui-tooltip-interactive");
   if (targetEl.dataset.tipMode === "controls") {
     tip.innerHTML = buildControlsTooltipHtml();
   } else if (targetEl.dataset.tipMode === "hero") {
@@ -151,13 +195,23 @@ function showUiTooltip(targetEl, pinned = false) {
     if (!ABILITIES_DB[abId]) return;
     const locP = inGame && window.game ? window.game.getLocalPlayer() : null;
     tip.classList.add("ui-tooltip-wide");
+    if (!inGame && targetEl.closest && targetEl.closest(".menu-hero-stats-card")) {
+      tip.classList.add("ui-tooltip-menu-ability");
+    }
+    const useSlider =
+      typeof shouldUseAbilityLevelSlider === "function" &&
+      shouldUseAbilityLevelSlider();
     tip.innerHTML = buildAbilityDetailHtml(abId, heroId, slotNum, {
       inGame,
       currentLevel: curLvl,
       upgradeTo,
       cdMult: locP ? locP.cdMult : undefined,
       manaMult: locP ? locP.manaCostMult || 1 : 1,
+      useSlider,
     });
+    if (useSlider) {
+      tip.classList.add("ui-tooltip-interactive");
+    }
     if (inGame && gameState === STATE.PLAYING) {
       hoveredAbilityPreview = {
         abId,
@@ -217,7 +271,12 @@ function hideUiTooltip() {
   uiTipPinned = false;
   hoveredAbilityPreview = null;
   if (tip) {
-    tip.classList.remove("visible", "ui-tooltip-wide");
+    tip.style.maxHeight = "";
+    tip.style.height = "";
+    tip.style.overflow = "";
+    tip.style.overflowY = "";
+    tip.style.touchAction = "";
+    tip.classList.remove("visible", "ui-tooltip-wide", "ui-tooltip-menu-ability", "ui-tooltip-interactive");
     tip.classList.add("hidden");
   }
 }
@@ -239,22 +298,117 @@ function initTooltips() {
     showUiTooltip(el, false);
   });
 
+  const tipEl = document.getElementById("ui-tooltip");
+  const setTooltipAbilityLevel = (slider, nextVal) => {
+    if (!slider || !tipEl || typeof getAbilityLevelStats !== "function") return;
+    const lvl = clamp(Number(nextVal) || 1, 1, 5);
+    const abId = slider.dataset.abId;
+    const heroId = slider.dataset.heroId || selectedCharId;
+    const curLvl = Number(slider.dataset.curLvl || 0);
+    const nextLvl = Number(slider.dataset.nextLvl || 0);
+    const cdMult = Number(slider.dataset.cdMult || 1);
+    const manaMult = Number(slider.dataset.manaMult || 1);
+    const inGame = slider.dataset.inGame === "1";
+    const st = getAbilityLevelStats(abId, heroId, lvl, { cdMult, manaMult });
+    if (!st) return;
+
+    slider.dataset.selLvl = String(lvl);
+    const prevBtn = slider.querySelector(".ab-lvl-prev");
+    const nextBtn = slider.querySelector(".ab-lvl-next");
+    if (prevBtn) prevBtn.disabled = lvl <= 1;
+    if (nextBtn) nextBtn.disabled = lvl >= 5;
+    const card = slider.querySelector(".ab-lvl-card");
+    if (card) {
+      card.classList.toggle("is-next", nextLvl === lvl);
+      card.classList.toggle("is-cur", nextLvl !== lvl && curLvl === lvl);
+      const tagTxt =
+        nextLvl === lvl
+          ? `<span class="ab-lvl-tag is-next">Улучш.</span>`
+          : curLvl === lvl
+            ? `<span class="ab-lvl-tag is-cur">Текущий</span>`
+            : "";
+      const titleEl = card.querySelector(".ab-lvl-title");
+      const desc = card.querySelector(".ab-lvl-card-desc");
+      if (titleEl) titleEl.innerHTML = `<b>Уровень ${lvl}/5</b>${tagTxt}`;
+      if (desc) desc.textContent = st.desc;
+    }
+    const manaB = tipEl.querySelector(".ab-tip-chip.mana b");
+    if (manaB) manaB.textContent = String(st.manaCost);
+    const rangeB = tipEl.querySelector(".ab-tip-chip.range b");
+    if (rangeB && st.rangeText) rangeB.textContent = st.rangeText;
+    const cdB = tipEl.querySelector(".ab-tip-chip.cd b");
+    if (cdB) cdB.textContent = `${st.cd}с`;
+    if (inGame && gameState === STATE.PLAYING && hoveredAbilityPreview) {
+      hoveredAbilityPreview = { abId, level: lvl };
+    }
+    if (uiTipTarget) {
+      positionUiTooltip(uiTipTarget);
+    }
+  };
+
+  if (tipEl) {
+    tipEl.addEventListener("click", (ev) => {
+      const slider = ev.target && ev.target.closest ? ev.target.closest(".ab-lvl-slider") : null;
+      if (!slider) return;
+      ev.stopPropagation();
+      const cur = Number(slider.dataset.selLvl || 1);
+      if (ev.target.closest(".ab-lvl-prev")) {
+        setTooltipAbilityLevel(slider, cur - 1);
+        return;
+      }
+      if (ev.target.closest(".ab-lvl-next")) {
+        setTooltipAbilityLevel(slider, cur + 1);
+      }
+    });
+    let tipSwipeX = null;
+    tipEl.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (!ev.touches || !ev.touches.length) return;
+        if (ev.target && ev.target.closest && ev.target.closest(".ab-lvl-slider")) {
+          tipSwipeX = ev.touches[0].clientX;
+        }
+      },
+      { passive: true },
+    );
+    tipEl.addEventListener(
+      "touchend",
+      (ev) => {
+        if (tipSwipeX === null || !ev.changedTouches || !ev.changedTouches.length) return;
+        const dx = ev.changedTouches[0].clientX - tipSwipeX;
+        tipSwipeX = null;
+        if (Math.abs(dx) < 26) return;
+        const slider = tipEl.querySelector(".ab-lvl-slider");
+        if (!slider) return;
+        const cur = Number(slider.dataset.selLvl || 1);
+        setTooltipAbilityLevel(slider, dx < 0 ? cur + 1 : cur - 1);
+      },
+      { passive: true },
+    );
+  }
+
   document.addEventListener("pointerout", (ev) => {
     if (ev.pointerType === "touch") return;
     if (!uiTipTarget || uiTipPinned) return;
     if (
       ev.relatedTarget &&
-      uiTipTarget.contains &&
-      uiTipTarget.contains(ev.relatedTarget)
+      ((uiTipTarget.contains && uiTipTarget.contains(ev.relatedTarget)) ||
+        (tipEl && tipEl.contains && tipEl.contains(ev.relatedTarget)))
     ) {
       return;
     }
-    if (ev.target && uiTipTarget.contains && uiTipTarget.contains(ev.target)) {
+    if (
+      (ev.target && uiTipTarget.contains && uiTipTarget.contains(ev.target)) ||
+      (tipEl && ev.target && tipEl.contains && tipEl.contains(ev.target))
+    ) {
       hideUiTooltip();
     }
   });
 
   document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("#ui-tooltip")) {
+      return;
+    }
     const tapEl = ev.target && ev.target.closest ? ev.target.closest("[data-tip-tap='1']") : null;
     if (tapEl) {
       ev.stopPropagation();
@@ -263,10 +417,6 @@ function initTooltips() {
       } else {
         showUiTooltip(tapEl, true);
       }
-      return;
-    }
-
-    if (isMobileLayout() && ev.target && ev.target.closest && ev.target.closest(".char-card")) {
       return;
     }
 
@@ -417,29 +567,237 @@ function renderAchievementsModal() {
   }
 }
 
+let _lbCache = null;
+let _lbCacheTs = 0;
+let _lbReqSeq = 0;
+
+function formatScoreNum(val) {
+  const n = Math.max(0, Math.floor(Number(val) || 0));
+  return n.toLocaleString("ru-RU");
+}
+
+function invalidateLeaderboardCache() {
+  _lbCache = null;
+  _lbCacheTs = 0;
+}
+window.invalidateLeaderboardCache = invalidateLeaderboardCache;
+
+function renderLeaderboardView(res) {
+  const rankEl = document.getElementById("lb-me-rank");
+  const titleEl = document.getElementById("lb-me-title");
+  const subEl = document.getElementById("lb-me-sub");
+  const authBtn = document.getElementById("btn-lb-auth");
+  const listEl = document.getElementById("lb-entries-list");
+  if (!listEl) return;
+
+  const localBest = Math.max(0, Math.floor(Number(trialsProfile?.bestScore) || 0));
+  const isYa = !!window.YaBridge?.isYandexRuntime?.();
+
+  if (!res || res.loading) {
+    if (rankEl) rankEl.textContent = "…";
+    if (titleEl) titleEl.textContent = "Таблица лидеров";
+    if (subEl) subEl.textContent = localBest > 0 ? `Твой лучший счёт: ${formatScoreNum(localBest)}` : "Загрузка рекордов…";
+    if (authBtn) authBtn.classList.add("hidden");
+    listEl.classList.add("is-state");
+    listEl.innerHTML = `<div class="lb-empty">Загрузка таблицы лидеров…</div>`;
+    return;
+  }
+
+  if (!res.available) {
+    if (rankEl) rankEl.textContent = localBest > 0 ? "★" : "—";
+    if (titleEl) titleEl.textContent = "Локальный режим";
+    if (subEl) {
+      subEl.textContent =
+        localBest > 0
+          ? `Твой локальный рекорд: ${formatScoreNum(localBest)}`
+          : "Заверши забег, чтобы записать первый рекорд";
+    }
+    if (authBtn) authBtn.classList.add("hidden");
+    listEl.classList.add("is-state");
+    listEl.innerHTML =
+      `<div class="lb-empty">` +
+      `<div class="lb-empty-title">Таблица лидеров доступна на Яндекс Играх</div>` +
+      `<div class="lb-empty-sub">${
+        localBest > 0
+          ? `Твой текущий лучший результат: <b>${formatScoreNum(localBest)}</b>`
+          : "После публикации и авторизации здесь появится Топ-10 игроков по счёту bestScore."
+      }</div>` +
+      `</div>`;
+    return;
+  }
+
+  const authorized = !!res.authorized;
+  if (authBtn) {
+    authBtn.classList.toggle("hidden", !isYa || authorized);
+  }
+
+  if (!res.ok) {
+    if (rankEl) rankEl.textContent = "!";
+    if (titleEl) titleEl.textContent = "Не удалось загрузить";
+    if (subEl) {
+      subEl.textContent =
+        localBest > 0
+          ? `Твой лучший счёт: ${formatScoreNum(localBest)}`
+          : "Проверь подключение и нажми «Обновить»";
+    }
+    listEl.classList.add("is-state");
+    listEl.innerHTML = `<div class="lb-empty">Не удалось получить таблицу лидеров. Попробуй обновить чуть позже.</div>`;
+    return;
+  }
+
+  const pe = res.playerEntry;
+  const bestShown = Math.max(localBest, pe ? pe.score : 0);
+  if (pe && pe.rank > 0) {
+    if (rankEl) rankEl.textContent = `#${pe.rank}`;
+    if (titleEl) titleEl.textContent = pe.name || "Твой результат";
+    if (subEl) subEl.textContent = `Счёт в таблице: ${formatScoreNum(pe.score)}`;
+  } else if (!authorized) {
+    if (rankEl) rankEl.textContent = "—";
+    if (titleEl) titleEl.textContent = "Гостевой режим";
+    if (subEl) {
+      subEl.textContent =
+        bestShown > 0
+          ? `Рекорд: ${formatScoreNum(bestShown)} · Войди, чтобы попасть в рейтинг`
+          : "Войди в аккаунт Яндекса, чтобы сохранять рекорды в таблице";
+    }
+  } else {
+    if (rankEl) rankEl.textContent = "—";
+    if (titleEl) titleEl.textContent = "Ты ещё не в рейтинге";
+    if (subEl) {
+      subEl.textContent =
+        bestShown > 0
+          ? `Рекорд: ${formatScoreNum(bestShown)} · Заверши забег для обновления`
+          : "Заверши любой забег, чтобы попасть в таблицу лидеров";
+    }
+  }
+
+  const topEntries = (res.entries || []).slice(0, 10);
+  if (topEntries.length === 0) {
+    listEl.classList.add("is-state");
+    listEl.innerHTML =
+      `<div class="lb-empty">` +
+      `<div class="lb-empty-title">Таблица пока пуста</div>` +
+      `<div class="lb-empty-sub">Заверши забег в подземелье и займи 1-е место!</div>` +
+      `</div>`;
+    return;
+  }
+
+  listEl.classList.remove("is-state");
+  const myUid = res.myUniqueId || "";
+  listEl.innerHTML = topEntries
+    .map((entry) => {
+      const isMe = !!(myUid && entry.uniqueId && entry.uniqueId === myUid);
+      const topCls =
+        entry.rank === 1
+          ? " top-1"
+          : entry.rank === 2
+            ? " top-2"
+            : entry.rank === 3
+              ? " top-3"
+              : "";
+      const safeName = escapeTipText(entry.name || "Игрок");
+      const initial = escapeTipText((entry.name || "И").trim().charAt(0).toUpperCase() || "И");
+      const avatarHtml = entry.avatar
+        ? `<span class="lb-avatar"><img src="${escapeTipText(entry.avatar)}" alt="" loading="lazy" onerror="this.remove()" /><span class="lb-avatar-fb">${initial}</span></span>`
+        : `<span class="lb-avatar"><span class="lb-avatar-fb">${initial}</span></span>`;
+      return (
+        `<div class="lb-row${topCls}${isMe ? " is-me" : ""}">` +
+          `<span class="lb-rank">#${entry.rank}</span>` +
+          avatarHtml +
+          `<span class="lb-name" title="${safeName}">${safeName}${isMe ? " <em>(ты)</em>" : ""}</span>` +
+          `<span class="lb-score">${escapeTipText(formatScoreNum(entry.score))}</span>` +
+        `</div>`
+      );
+    })
+    .join("");
+}
+
+async function renderLeaderboardPanel(forceRefresh = false) {
+  const panel = document.getElementById("ach-panel-leaderboard");
+  if (!panel || panel.classList.contains("hidden")) return;
+
+  const now = Date.now();
+  if (!forceRefresh && _lbCache && now - _lbCacheTs < 15000) {
+    renderLeaderboardView(_lbCache);
+    return;
+  }
+
+  const reqId = ++_lbReqSeq;
+  const refreshBtn = document.getElementById("btn-lb-refresh");
+  if (refreshBtn) refreshBtn.disabled = true;
+  renderLeaderboardView({ loading: true });
+
+  try {
+    if (!window.YaBridge?.getLeaderboardEntries) {
+      if (reqId !== _lbReqSeq) return;
+      renderLeaderboardView({ ok: false, available: false, entries: [] });
+      return;
+    }
+    const res = await window.YaBridge.getLeaderboardEntries(
+      window.YaBridge.leaderboardName,
+      10,
+    );
+    if (reqId !== _lbReqSeq) return;
+    if (res && res.ok) {
+      _lbCache = res;
+      _lbCacheTs = Date.now();
+    }
+    renderLeaderboardView(res);
+  } catch (e) {
+    if (reqId !== _lbReqSeq) return;
+    renderLeaderboardView({ ok: false, available: true, entries: [] });
+  } finally {
+    if (reqId === _lbReqSeq && refreshBtn) {
+      refreshBtn.disabled = false;
+    }
+  }
+}
+
+window.refreshLeaderboardUI = function (force = false) {
+  if (
+    typeof activeMenuTab !== "undefined" &&
+    activeMenuTab === "achievements" &&
+    activeAchTab === "leaderboard"
+  ) {
+    renderLeaderboardPanel(force);
+  }
+};
+
 function switchAchievementsTab(tab) {
-  activeAchTab = tab === "endings" ? "endings" : "feats";
+  activeAchTab =
+    tab === "endings"
+      ? "endings"
+      : tab === "leaderboard"
+        ? "leaderboard"
+        : "feats";
+  const isFeats = activeAchTab === "feats";
   const isEnd = activeAchTab === "endings";
+  const isLb = activeAchTab === "leaderboard";
   hideUiTooltip();
+
+  document.getElementById("ach-tab-feats")?.classList.toggle("active", isFeats);
+  document.getElementById("ach-tab-endings")?.classList.toggle("active", isEnd);
+  document.getElementById("ach-tab-leaderboard")?.classList.toggle("active", isLb);
+
+  document.getElementById("ach-tab-feats")?.setAttribute("aria-selected", String(isFeats));
+  document.getElementById("ach-tab-endings")?.setAttribute("aria-selected", String(isEnd));
+  document.getElementById("ach-tab-leaderboard")?.setAttribute("aria-selected", String(isLb));
+
+  document.getElementById("ach-panel-feats")?.classList.toggle("hidden", !isFeats);
+  document.getElementById("ach-panel-endings")?.classList.toggle("hidden", !isEnd);
+  document.getElementById("ach-panel-leaderboard")?.classList.toggle("hidden", !isLb);
+
   document
-    .getElementById("ach-tab-feats")
-    ?.classList.toggle("active", !isEnd);
-  document
-    .getElementById("ach-tab-endings")
-    ?.classList.toggle("active", isEnd);
-  document
-    .getElementById("ach-tab-feats")
-    ?.setAttribute("aria-selected", String(!isEnd));
-  document
-    .getElementById("ach-tab-endings")
-    ?.setAttribute("aria-selected", String(isEnd));
-  document
-    .getElementById("ach-panel-feats")
-    ?.classList.toggle("hidden", isEnd);
-  document
-    .getElementById("ach-panel-endings")
-    ?.classList.toggle("hidden", !isEnd);
+    .getElementById("btn-menu-leaderboard")
+    ?.classList.toggle(
+      "active",
+      typeof activeMenuTab !== "undefined" && activeMenuTab === "achievements" && isLb,
+    );
+
   renderAchievementsModal();
+  if (isLb) {
+    renderLeaderboardPanel(false);
+  }
   const achPanel = document.querySelector("#menu-view-achievements .menu-panel-inner");
   if (achPanel) achPanel.scrollTop = 0;
 }
@@ -467,6 +825,33 @@ document
 document
   .getElementById("ach-tab-endings")
   ?.addEventListener("click", () => switchAchievementsTab("endings"));
+document
+  .getElementById("ach-tab-leaderboard")
+  ?.addEventListener("click", () => {
+    sfx.coin();
+    switchAchievementsTab("leaderboard");
+  });
+document
+  .getElementById("btn-lb-refresh")
+  ?.addEventListener("click", () => {
+    sfx.coin();
+    renderLeaderboardPanel(true);
+  });
+document
+  .getElementById("btn-lb-auth")
+  ?.addEventListener("click", async () => {
+    sfx.coin();
+    const btn = document.getElementById("btn-lb-auth");
+    if (btn) btn.disabled = true;
+    try {
+      const ok = await window.YaBridge?.openAuthDialog?.();
+      if (ok) {
+        renderLeaderboardPanel(true);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
 function handleViewportChange() {
   hideUiTooltip();
@@ -481,9 +866,6 @@ function handleViewportChange() {
   }
   if (isMobileLayout() && activeSettingsTab === "controls") {
     switchSettingsTab("general");
-  }
-  if (typeof voice !== "undefined" && voice) {
-    voice.syncSettingsUI();
   }
   if (typeof fitSettingsModal === "function") {
     requestAnimationFrame(() => fitSettingsModal(false));
@@ -543,6 +925,7 @@ function startTutorialRun(startStep = 0, fromPlayBtn = false) {
   gameState = STATE.PLAYING;
   syncMenuBodyClass();
   requestAnimationFrame(syncFpsPosition);
+  window.YaBridge?.gameplayStart();
   music.setDuck(1.0);
   music.play("floor_0");
   if (window.game && window.game.syncTutorialHud) {
@@ -599,6 +982,7 @@ function completeTutorialRun() {
   syncGuideBadge();
   document.getElementById("tutorial-hud")?.classList.add("hidden");
   gameState = STATE.PAUSED;
+  window.YaBridge?.gameplayStop();
   sfx.victory();
   music.setDuck(0.5);
 
@@ -736,9 +1120,9 @@ function renderGuideSectionBody() {
   } else {
     body.innerHTML =
       `<div class="guide-cards-grid">` +
-      `<div class="guide-info-card"><h4>Онлайн-кооператив (до 4 игроков)</h4><p>Создай комнату во вкладке <b>Онлайн</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.</p></div>` +
+      `<div class="guide-info-card"><h4>Онлайн-кооператив (до 4 игроков)</h4><p>Создай комнату во вкладке <b>Сетевая</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.</p></div>` +
       `<div class="guide-info-card"><h4>Механика Призрака</h4><p>Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми выстрелами. Как только отряд зачистит комнату или победит босса — Призрак воскресает с 1 сердцем!</p></div>` +
-      `<div class="guide-info-card"><h4>Голосовой чат</h4><p>В лобби и в бою доступен встроенный WebRTC войс-чат. В настройках можно отрегулировать громкость и включить режим <b>Push-to-Talk [${formatKeyCode(keybinds.ptt)}]</b>.</p></div>` +
+      `<div class="guide-info-card"><h4>Облачное сохранение</h4><p>Прогресс, открытые герои, достижения, концовки и текущий забег автоматически сохраняются между сессиями.</p></div>` +
       (isMobileLayout()
         ? `<div class="guide-info-card"><h4>Управление на телефоне</h4><p><b>Левый джойстик</b> — движение, вокруг него: Бомба, Карман и Нектар. <b>Правый джойстик</b> — огонь в 4 стороны, вокруг него: 3 способности и Перекат. Тап по <b>миникарте</b> открывает карту этажа.</p></div>`
         : `<div class="guide-info-card"><h4>Полезные клавиши</h4><p>Движение: <b>${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}</b> · Стрельба: <b>${formatKeyCode(keybinds.shootUp)}${formatKeyCode(keybinds.shootLeft)}${formatKeyCode(keybinds.shootDown)}${formatKeyCode(keybinds.shootRight)}</b> · Навыки: <b>${formatKeyCode(keybinds.ab0)} ${formatKeyCode(keybinds.ab1)} ${formatKeyCode(keybinds.ab2)}</b> · Нектар: <b>${formatKeyCode(keybinds.estus)}</b> · Бомба: <b>${formatKeyCode(keybinds.bomb)}</b> · Карта: <b>${formatKeyCode(keybinds.map)}</b>.</p></div>`) +
@@ -876,19 +1260,10 @@ function initGraphicsSettingsUI() {
   const perfCard = findDirectCard(panel, "#fps-btn-group");
   if (perfCard) perfCard.classList.add("gfx-card-perf");
 
-  const audioCard = findDirectCard(panel, "#opt-sfx-volume", "#opt-voice-volume");
+  const audioCard = findDirectCard(panel, "#opt-sfx-volume");
   if (audioCard) audioCard.classList.add("gfx-card-audio");
 
-  const voiceCard = findDirectCard(panel, "#opt-voice-volume", "#opt-sfx-volume");
-  if (voiceCard) voiceCard.classList.add("gfx-card-voice");
-
-  let avWrap = null;
-  if (audioCard && voiceCard && audioCard.parentElement === voiceCard.parentElement && audioCard.parentElement !== panel) {
-    avWrap = audioCard.parentElement;
-    avWrap.classList.add("gfx-card-av-wrap");
-  }
-
-  // Переводим Настройки на 4 чистые вкладки: Графика | Звук | Голос | Управление (на мобильных — 3 вкладки)
+  // Переводим Настройки на 3 чистые вкладки: Графика | Звук | Управление (на мобильных — 2 вкладки)
   const tabGeneralBtn = document.getElementById("tab-btn-general");
   const tabControlsBtn = document.getElementById("tab-btn-controls");
   const tabsBar = tabGeneralBtn?.parentElement || tabControlsBtn?.parentElement;
@@ -938,39 +1313,23 @@ function initGraphicsSettingsUI() {
     audioPanel.appendChild(audioCard);
   }
 
-  if (voiceCard) {
-    makeTabBtn("tab-btn-voice", "Голос", "voice");
-    let voicePanel = document.getElementById("tab-panel-voice");
-    if (!voicePanel) {
-      voicePanel = document.createElement("div");
-      voicePanel.id = "tab-panel-voice";
-      voicePanel.className = "settings-subpanel hidden";
-      const anchor = document.getElementById("tab-panel-audio") || panel;
-      anchor.insertAdjacentElement("afterend", voicePanel);
-    }
-    voicePanel.appendChild(voiceCard);
-  }
 
-  if (avWrap && avWrap.children.length === 0) {
-    avWrap.remove();
-  }
 
   if (!document.getElementById("gfx-settings-style")) {
     const st = document.createElement("style");
     st.id = "gfx-settings-style";
     st.textContent = `
-      /* === Защита тултипов от выхода за края экрана на узких/низких дисплеях === */
+      /* === Защита тултипов от выхода за края экрана на узких/низких дисплеях (без скроллов!) === */
       html body #ui-tooltip {
-        max-width: min(360px, calc(100vw - 20px)) !important;
-        max-height: calc(100dvh - 20px) !important;
-        overflow-y: auto !important;
-        box-sizing: border-box !important;
+        max-width: min(360px, calc(100vw - 20px));
+        max-height: calc(100dvh - 20px);
+        overflow: hidden !important;
+        box-sizing: border-box;
       }
 
-      /* === Вкладки Настроек (Графика | Звук | Голос | Управление) === */
+      /* === Вкладки Настроек (Графика | Звук | Управление) === */
       html body #settings-body #tab-panel-general.hidden,
       html body #settings-body #tab-panel-audio.hidden,
-      html body #settings-body #tab-panel-voice.hidden,
       html body #settings-body #tab-panel-controls.hidden,
       html body.mobile-layout #tab-btn-controls {
         display: none !important;
@@ -988,6 +1347,8 @@ function initGraphicsSettingsUI() {
         flex-wrap: nowrap !important;
         align-items: center !important;
         gap: 6px !important;
+        width: auto !important;
+        min-width: 0 !important;
         max-width: 100% !important;
       }
       html body #menu-view-settings .settings-tab-btn,
@@ -1012,7 +1373,7 @@ function initGraphicsSettingsUI() {
         box-sizing: border-box !important;
       }
 
-      /* === Вкладки 2 и 3: Звук / Голос === */
+      /* === Вкладка 2: Звук === */
       html body #settings-body .settings-subpanel:not(.hidden) {
         display: flex !important;
         flex-direction: column !important;
@@ -1021,8 +1382,7 @@ function initGraphicsSettingsUI() {
         width: 100% !important;
         box-sizing: border-box !important;
       }
-      html body #settings-body .settings-subpanel > .gfx-card-audio,
-      html body #settings-body .settings-subpanel > .gfx-card-voice {
+      html body #settings-body .settings-subpanel > .gfx-card-audio {
         width: 100% !important;
         min-width: 0 !important;
         margin: 0 !important;
@@ -1042,6 +1402,24 @@ function initGraphicsSettingsUI() {
         grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
         gap: 6px 8px !important;
         min-width: 0 !important;
+      }
+      html body #settings-body #tab-panel-controls .bind-row {
+        min-width: 0 !important;
+        gap: 6px !important;
+        padding: 6px 8px !important;
+        font-size: 0.76rem !important;
+        overflow: hidden !important;
+        box-sizing: border-box !important;
+      }
+      html body #settings-body #tab-panel-controls .bind-row > :first-child {
+        min-width: 0 !important;
+        line-height: 1.15 !important;
+      }
+      html body #settings-body #tab-panel-controls .bind-btn {
+        min-width: 48px !important;
+        padding: 4px 7px !important;
+        flex-shrink: 0 !important;
+        box-sizing: border-box !important;
       }
       @media (max-width: 1080px) {
         html body #settings-body #tab-panel-controls #controls-grid {
@@ -1348,8 +1726,7 @@ function initGraphicsSettingsUI() {
           overflow: hidden !important;
         }
         html body #settings-body .gfx-card-perf,
-        html body #settings-body .gfx-card-audio,
-        html body #settings-body .gfx-card-voice {
+        html body #settings-body .gfx-card-audio {
           padding: 8px 11px !important;
           gap: 6px !important;
           margin: 0 !important;
@@ -1418,7 +1795,8 @@ function initGraphicsSettingsUI() {
         }
         html body #pause-screen #pause-inv-grid,
         html body #items-modal #items-modal-list {
-          overflow: hidden !important;
+          overflow-y: auto !important;
+          overflow-x: hidden !important;
         }
       }
 
@@ -1451,7 +1829,6 @@ function initGraphicsSettingsUI() {
         }
         html body #settings-body .gfx-card-perf,
         html body #settings-body .gfx-card-audio,
-        html body #settings-body .gfx-card-voice,
         html body #settings-gfx-block {
           padding: 6px 9px !important;
           gap: 4px !important;
@@ -1483,6 +1860,10 @@ function initGraphicsSettingsUI() {
           display: grid !important;
           grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
           gap: 4px !important;
+        }
+        html body.mobile-layout #menu-view-settings .settings-tabs,
+        html body.mobile-layout #controls-screen .settings-tabs {
+          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
         }
         html body #menu-view-settings .settings-tab-btn,
         html body #controls-screen .settings-tab-btn {
@@ -1527,7 +1908,6 @@ function initGraphicsSettingsUI() {
       }
       html body #settings-body.gfx-ultra-tight .gfx-card-perf,
       html body #settings-body.gfx-ultra-tight .gfx-card-audio,
-      html body #settings-body.gfx-ultra-tight .gfx-card-voice,
       html body #settings-body.gfx-ultra-tight #settings-gfx-block {
         padding: 4px 8px !important;
         gap: 3px !important;
@@ -1664,10 +2044,14 @@ function initGraphicsSettingsUI() {
 window.onload = function () {
   initGraphicsSettingsUI();
   initGuideTab();
+  if (!window.renderer3d && typeof Renderer3D === "function") {
+    try {
+      window.renderer3d = new Renderer3D();
+    } catch (_) {}
+  }
   buildCharacterSelector();
   updateAbilityKeyLabels();
   syncGameSettingsUI();
-  voice.syncSettingsUI();
   syncTrialsMenuBadge();
   syncAchievementsMenuBadge();
   renderAchievementsModal();
@@ -1681,13 +2065,21 @@ window.onload = function () {
   music.play("menu");
   window.game = new Game(selectedCharId);
   syncMenuBodyClass();
+  const fsBtn = document.getElementById("btn-fullscreen");
+  if (fsBtn && (window.YANDEX_BUILD || !document.fullscreenEnabled)) {
+    fsBtn.classList.add("hidden");
+  }
   lastTime = performance.now();
   requestAnimationFrame(gameLoop);
+  requestAnimationFrame(() => {
+    window.YaBridge?.ready();
+  });
 };
 
 document
   .getElementById("btn-fullscreen")
-  .addEventListener("click", () => {
+  ?.addEventListener("click", () => {
+    if (!document.fullscreenEnabled) return;
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
     } else {

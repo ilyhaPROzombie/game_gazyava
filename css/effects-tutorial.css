@@ -1,0 +1,1131 @@
+/* ====================================================================
+   ЭТАП 1: ДЕБАФФЫ ГЕРОЯ/БОССА, ПОДРОБНЫЕ ОПИСАНИЯ НАВЫКОВ, ИНДИКАТОР ЛОББИ
+   ==================================================================== */
+.hud-debuffs-row,
+.boss-debuffs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.hud-debuffs-row {
+  justify-content: flex-end;
+}
+
+.boss-debuffs-row {
+  justify-content: center;
+  margin-top: 5px;
+}
+
+.debuff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.25;
+  background: rgba(16, 18, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f3f4f6;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.debuff-pill.deb-slow {
+  border-color: rgba(76, 201, 240, 0.55);
+  color: #90e0ef;
+}
+
+.debuff-pill.deb-burn {
+  border-color: rgba(255, 123, 0, 0.6);
+  color: #ffb703;
+}
+
+.debuff-pill.deb-poison {
+  border-color: rgba(112, 224, 0, 0.55);
+  color: #9ef01a;
+}
+
+.debuff-pill.deb-armor {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+}
+
+.debuff-pill.deb-freeze {
+  border-color: rgba(114, 239, 221, 0.65);
+  color: #72efdd;
+}
+
+.debuff-pill.deb-curse {
+  border-color: rgba(244, 63, 94, 0.58);
+  color: #fda4af;
+}
+
+/* Подсветка текущего и следующего уровня в новом подробном тултипе способности */
+.ab-tip-chip.range b {
+  color: #80ed99;
+}
+
+.ab-tip-lvl.is-cur {
+  color: #ffffff;
+  background: rgba(245, 196, 81, 0.14);
+  border-left: 2px solid #f5c451;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.ab-tip-lvl.is-next {
+  color: #ecfdf5;
+  background: rgba(52, 211, 153, 0.16);
+  border-left: 2px solid #34d399;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* Плавающий адаптивный индикатор активного онлайн-лобби поверх других вкладок */
+.lobby-floating-pill {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: rgba(18, 28, 26, 0.94);
+  border: 1px solid rgba(128, 237, 153, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  max-width: calc(100vw - 24px);
+}
+
+.lfp-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.8);
+  flex-shrink: 0;
+}
+
+.lfp-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  min-width: 0;
+}
+
+.lfp-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #e9fff2;
+  white-space: nowrap;
+}
+
+.lfp-sub {
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: #9ddcb8;
+  white-space: nowrap;
+}
+
+.lfp-return-btn {
+  width: auto !important;
+  margin: 0 !important;
+  padding: 5px 12px !important;
+  font-size: 0.74rem !important;
+  font-weight: 700 !important;
+  border-radius: 8px !important;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
+  border: 1px solid rgba(128, 237, 153, 0.45) !important;
+  color: #ffffff !important;
+  white-space: nowrap;
+}
+
+.lfp-leave-btn {
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 1rem !important;
+  line-height: 1 !important;
+  border-radius: 8px !important;
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .debuff-pill {
+    font-size: 0.56rem;
+    padding: 1px 5px;
+  }
+
+  .lobby-floating-pill {
+    top: 44px;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 9px;
+  }
+
+  .lfp-dot {
+    width: 7px;
+    height: 7px;
+  }
+
+  .lfp-title {
+    font-size: 0.66rem;
+  }
+
+  .lfp-sub {
+    font-size: 0.56rem;
+  }
+
+  .lfp-return-btn {
+    padding: 3.5px 8px !important;
+    font-size: 0.64rem !important;
+    border-radius: 6px !important;
+  }
+
+  .lfp-leave-btn {
+    width: 22px !important;
+    min-width: 22px !important;
+    height: 22px !important;
+    font-size: 0.85rem !important;
+    border-radius: 6px !important;
+  }
+}
+
+
+/* ====================================================================
+   ВЕКТОРНЫЕ СТАТУС-ЭФФЕКТЫ (ГЕРОЙ, БОСС, ГОСТИ) И ВКЛАДКА «ОБУЧЕНИЕ»
+   ==================================================================== */
+body.in-menu #hud-status-bar,
+body.in-menu #hud-party-panel {
+  display: none !important;
+}
+
+.hud-status-bar {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  max-width: min(86vw, 760px);
+  pointer-events: none;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 5px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.15;
+  background: rgba(14, 16, 24, 0.9);
+  border: 1px solid var(--se-col, rgba(255, 255, 255, 0.25));
+  color: #f3f4f6;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.status-pill.se-buff {
+  background: rgba(16, 28, 26, 0.9);
+}
+
+.status-pill.se-debuff,
+.status-pill.se-curse {
+  background: rgba(34, 14, 20, 0.92);
+}
+
+.status-pill .se-ic {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.status-pill .se-lbl {
+  color: #f8fafc;
+}
+
+.status-pill .se-time {
+  color: var(--se-col, #ffd166);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Панель отряда (гости/союзники в онлайн-коопе и их эффекты) */
+.hud-party-panel {
+  position: fixed;
+  top: 84px;
+  left: 14px;
+  z-index: 23;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 235px;
+  pointer-events: none;
+}
+
+.party-card {
+  background: rgba(14, 16, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+.party-card.is-ghost {
+  opacity: 0.72;
+  border-color: rgba(144, 224, 239, 0.35);
+}
+
+.party-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.party-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.party-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.party-hp-txt {
+  color: #fb7185;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.party-ghost-tag {
+  font-size: 0.62rem;
+  color: #90e0ef;
+  background: rgba(76, 201, 240, 0.16);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.party-eff-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.party-eff-row .status-pill {
+  padding: 1.5px 6px 1.5px 4px;
+  font-size: 0.62rem;
+}
+
+.party-eff-row .status-pill .se-ic {
+  width: 11px;
+  height: 11px;
+}
+
+/* Вкладка «Обучение» в главном меню */
+.guide-panel-inner {
+  max-width: 1040px;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.guide-subtabs {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 4px;
+  min-width: 0;
+}
+
+.guide-subtab-btn {
+  padding: 6px 12px !important;
+  font-size: 0.8rem !important;
+  white-space: nowrap;
+}
+
+.guide-content-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.guide-split {
+  display: grid;
+  grid-template-columns: 396px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.guide-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-sandbox-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1b1411;
+  display: block;
+}
+
+.guide-eff-detail {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+}
+
+.gd-det-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 5px;
+}
+
+.gd-det-ic {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.gd-det-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.gd-det-sub {
+  font-size: 0.7rem;
+  color: #9ca3af;
+}
+
+.gd-det-desc {
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: #d8dee9;
+}
+
+.guide-stage-hint {
+  font-size: 0.72rem;
+  color: #9ca3af;
+  text-align: center;
+}
+
+.guide-list-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.guide-eff-grp-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #e0b156;
+  margin-bottom: 5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.guide-eff-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-eff-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px 5px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e5e7eb;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.guide-eff-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--se-col, #ffd166);
+}
+
+.guide-eff-item.active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--se-col, #ffd166);
+  color: #ffffff;
+}
+
+.guide-eff-item .se-ic {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.guide-practice-feedback {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.guide-practice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-practice-actions .btn {
+  flex: 1 1 0;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 8px 10px !important;
+  font-size: 0.78rem !important;
+  white-space: nowrap;
+}
+
+.guide-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  text-align: left;
+}
+
+.guide-info-card {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+}
+
+.guide-info-card h4 {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f5c451;
+}
+
+.guide-info-card p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.44;
+  color: #d1d5db;
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .hud-status-bar {
+    top: 46px;
+    gap: 3px;
+    max-width: 78vw;
+  }
+
+  .status-pill {
+    padding: 1.5px 6px 1.5px 4px;
+    font-size: 0.58rem;
+    gap: 3px;
+  }
+
+  .status-pill .se-ic {
+    width: 11px;
+    height: 11px;
+  }
+
+  .hud-party-panel {
+    top: 46px;
+    left: 6px;
+    max-width: 146px;
+    gap: 4px;
+  }
+
+  .party-card {
+    padding: 3px 6px;
+    gap: 2px;
+  }
+
+  .party-card-top {
+    font-size: 0.58rem;
+    gap: 4px;
+  }
+
+  .party-hp-txt {
+    font-size: 0.54rem;
+  }
+
+  .guide-split {
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .guide-list-col {
+    max-height: 215px;
+    gap: 6px;
+  }
+
+  .guide-eff-item {
+    padding: 3px 7px 3px 5px;
+    font-size: 0.64rem;
+  }
+
+  .guide-eff-item .se-ic {
+    width: 12px;
+    height: 12px;
+  }
+
+  .guide-eff-detail {
+    padding: 6px 8px;
+  }
+
+  .gd-det-name {
+    font-size: 0.74rem;
+  }
+
+  .gd-det-desc,
+  .guide-practice-feedback {
+    font-size: 0.66rem;
+  }
+
+  .guide-practice-actions .btn {
+    padding: 5px 7px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .guide-subtab-btn {
+    padding: 4px 7px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .guide-cards-grid {
+    gap: 7px;
+  }
+
+  .guide-info-card {
+    padding: 8px 10px;
+  }
+
+  .guide-info-card h4 {
+    font-size: 0.74rem;
+    margin-bottom: 3px;
+  }
+
+  .guide-info-card p {
+    font-size: 0.64rem;
+    line-height: 1.3;
+  }
+}
+
+
+/* ====================================================================
+   ЖИВОЕ 3D-ОБУЧЕНИЕ В ИГРЕ (HUD-ПАНЕЛЬ, ФИНАЛ, ЛАУНЧЕР В МЕНЮ И ТОСТ)
+   ==================================================================== */
+body.in-menu #tutorial-hud {
+  display: none !important;
+}
+
+.tutorial-hud {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(92vw, 680px);
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: rgba(14, 16, 24, 0.92);
+  border: 1.5px solid rgba(245, 196, 81, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+body.in-tutorial .hud-status-bar {
+  top: 198px;
+}
+
+body.in-tutorial #banner {
+  top: 234px;
+}
+
+.tut-hud-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tut-step-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 196, 81, 0.16);
+  border: 1px solid rgba(245, 196, 81, 0.45);
+  color: #f5c451;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.tut-step-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #ffffff;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.tut-hud-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tut-mini-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 196, 81, 0.45);
+  background: rgba(245, 196, 81, 0.16);
+  color: #ffe8a3;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.tut-mini-btn:hover {
+  background: rgba(245, 196, 81, 0.28);
+  color: #ffffff;
+}
+
+.tut-mini-btn.skip {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #d1d5db;
+}
+
+.tut-mini-btn.skip:hover {
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.tut-mini-btn.skip-primary {
+  padding: 5px 12px;
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(220, 38, 38, 0.28);
+  color: #ffe4e6;
+  font-weight: 800;
+}
+
+.tut-mini-btn.skip-primary:hover {
+  border-color: #f87171;
+  background: rgba(220, 38, 38, 0.46);
+  color: #ffffff;
+}
+
+.tut-hud-desc {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #d8dee9;
+  text-align: left;
+}
+
+.tut-tasks-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tut-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.tut-task-chip.done {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+
+/* Финальное окно завершения обучения */
+.tut-complete-card {
+  max-width: 480px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.tut-complete-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.tut-complete-actions .btn {
+  margin: 0 !important;
+}
+
+/* Вкладка «Обучение» в меню (Лаунчер 3D-обучения + справочник эффектов) */
+.tut-done-dot {
+  color: #4ade80;
+  font-weight: 800;
+}
+
+.menu-nav-btn.tut-highlight {
+  border-color: #f5c451 !important;
+  background: rgba(245, 196, 81, 0.2) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 18px rgba(245, 196, 81, 0.45);
+}
+
+.tut-skip-toast {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  z-index: 70;
+  padding: 8px 16px;
+  border-radius: 11px;
+  background: rgba(20, 24, 34, 0.95);
+  border: 1px solid rgba(245, 196, 81, 0.55);
+  color: #fde68a;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.tut-skip-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.tut-launch-hero {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 16px;
+  text-align: left;
+  align-items: stretch;
+}
+
+.tut-launch-left,
+.tut-launch-stages {
+  padding: 16px 18px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tut-launch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tut-launch-head h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.tut-status-pill {
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(245, 196, 81, 0.16);
+  border: 1px solid rgba(245, 196, 81, 0.42);
+  color: #f5c451;
+}
+
+.tut-status-pill.done {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(74, 222, 128, 0.48);
+  color: #86efac;
+}
+
+.tut-launch-left p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.46;
+  color: #d1d5db;
+}
+
+.tut-launch-cta {
+  margin-top: auto;
+}
+
+.btn-tut-play-main {
+  width: auto !important;
+  min-width: 240px;
+  margin: 0 !important;
+  padding: 12px 26px !important;
+  font-size: 0.96rem !important;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
+  border: 1px solid rgba(128, 237, 153, 0.45) !important;
+}
+
+.btn-tut-play-main:hover {
+  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%) !important;
+}
+
+.tut-stages-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.tut-stage-chip {
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e5e7eb;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tut-stage-chip:hover {
+  background: rgba(245, 196, 81, 0.14);
+  border-color: rgba(245, 196, 81, 0.55);
+  color: #ffffff;
+}
+
+/* Справочник всех эффектов внутри вкладки Обучение */
+.guide-eff-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.guide-eff-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+}
+
+.gec-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(10, 12, 18, 0.9);
+  border: 1px solid var(--se-col, rgba(255, 255, 255, 0.2));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gec-icon .se-ic {
+  width: 17px;
+  height: 17px;
+}
+
+.gec-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.gec-name {
+  font-size: 0.8rem;
+  font-weight: 800;
+  margin-bottom: 2px;
+}
+
+.gec-desc {
+  font-size: 0.72rem;
+  line-height: 1.32;
+  color: #cbd5e1;
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .tutorial-hud {
+    top: 52px;
+    width: min(86vw, 520px);
+    padding: 6px 10px;
+    gap: 3.5px;
+    border-radius: 9px;
+  }
+
+  body.in-tutorial .hud-status-bar {
+    top: 132px;
+  }
+
+  body.in-tutorial #banner {
+    top: 158px !important;
+  }
+
+  .tut-mini-btn.skip-primary {
+    padding: 3px 8px;
+    font-size: 0.6rem;
+  }
+
+  .tut-step-badge {
+    font-size: 0.55rem;
+    padding: 1px 6px;
+  }
+
+  .tut-step-title {
+    font-size: 0.68rem;
+  }
+
+  .tut-mini-btn {
+    padding: 2.5px 7px;
+    font-size: 0.58rem;
+    border-radius: 6px;
+  }
+
+  .tut-hud-desc {
+    font-size: 0.62rem;
+    line-height: 1.24;
+  }
+
+  .tut-task-chip {
+    font-size: 0.56rem;
+    padding: 1px 6px;
+  }
+
+  .tut-skip-toast {
+    top: 42px;
+    padding: 5px 10px;
+    font-size: 0.64rem;
+  }
+
+  .tut-launch-hero {
+    grid-template-columns: 1.2fr 1fr;
+    gap: 8px;
+  }
+
+  .tut-launch-left,
+  .tut-launch-stages {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .tut-launch-head h3 {
+    font-size: 0.76rem;
+  }
+
+  .tut-launch-left p {
+    font-size: 0.64rem;
+    line-height: 1.3;
+  }
+
+  .btn-tut-play-main {
+    min-width: 0;
+    padding: 7px 14px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .tut-stages-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .tut-stage-chip {
+    padding: 4px 7px;
+    font-size: 0.6rem;
+  }
+
+  .guide-eff-cards-grid {
+    gap: 5px;
+    margin-bottom: 7px;
+  }
+
+  .guide-eff-card {
+    padding: 5px 7px;
+    gap: 6px;
+  }
+
+  .gec-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .gec-icon .se-ic {
+    width: 13px;
+    height: 13px;
+  }
+
+  .gec-name {
+    font-size: 0.66rem;
+  }
+
+  .gec-desc {
+    font-size: 0.58rem;
+    line-height: 1.22;
+  }
+}

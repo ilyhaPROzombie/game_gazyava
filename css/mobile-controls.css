@@ -1,0 +1,793 @@
+/* ====================================================================
+   МОБИЛЬНЫЙ АДАПТИВ И ВИРТУАЛЬНЫЕ ДЖОЙСТИКИ
+   ==================================================================== */
+#game-shell,
+#canvas-wrap,
+#game-canvas,
+#canvas-3d {
+  touch-action: none;
+}
+
+#touch-controls {
+  display: none;
+  position: fixed;
+  bottom: 66px;
+  left: 16px;
+  right: 16px;
+  width: auto;
+  justify-content: space-between;
+  align-items: flex-end;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.joystick-zone {
+  width: 126px;
+  height: 126px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joy-base {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(28, 22, 24, 0.42) 0%,
+    rgba(14, 10, 14, 0.72) 100%
+  );
+  border: 2px solid rgba(255, 209, 102, 0.48);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.55),
+    inset 0 0 14px rgba(255, 209, 102, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joy-shoot-base {
+  border-color: rgba(116, 199, 255, 0.52);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.55),
+    inset 0 0 14px rgba(116, 199, 255, 0.14);
+}
+
+.joy-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffd166, #b36b00);
+  border: 2px solid #fff3b0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+  transform: translate(0px, 0px);
+  transition: transform 0.04s linear;
+  pointer-events: none;
+}
+
+.joy-shoot-knob {
+  background: radial-gradient(circle at 35% 35%, #90e0ef, #1d4e89);
+  border-color: #caf0f8;
+}
+
+.joystick-zone.active .joy-base {
+  border-color: rgba(255, 209, 102, 0.9);
+  background: rgba(28, 22, 24, 0.6);
+}
+
+.joystick-zone.active .joy-shoot-base {
+  border-color: rgba(116, 199, 255, 0.95);
+}
+
+.joy-label {
+  position: absolute;
+  bottom: 6px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: rgba(248, 239, 226, 0.55);
+  pointer-events: none;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  #touch-controls {
+    display: flex !important;
+  }
+
+  #canvas-wrap {
+    max-height: none !important;
+    height: 100vh !important;
+  }
+
+  #hud-top {
+    top: 6px;
+    width: 98vw;
+    padding: 5px 8px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+
+  .hud-left {
+    min-width: 120px;
+    gap: 3px;
+  }
+
+  .svg-icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  .stat-bar-wrap {
+    width: 68px;
+    height: 10px;
+  }
+
+  .stat-bar-label {
+    font-size: 7.5px;
+  }
+
+  .hud-resources {
+    gap: 4px;
+    font-size: 0.72rem;
+  }
+
+  .res-pill {
+    padding: 2px 6px;
+    gap: 3px;
+  }
+
+  #hud-floor-name {
+    font-size: 0.78rem;
+  }
+
+  #hud-buffs {
+    font-size: 0.65rem;
+  }
+
+  #minimap {
+    width: 72px;
+    height: 48px;
+  }
+
+  #hud-bottom {
+    bottom: 6px;
+    max-width: 98vw;
+    padding: 4px 6px;
+    gap: 6px;
+    border-radius: 12px;
+    overflow: hidden;
+    justify-content: flex-start;
+  }
+
+  .ability-bar {
+    gap: 4px;
+  }
+
+  .ability-btn {
+    min-width: 48px;
+    height: 40px;
+    padding: 2px 4px;
+    border-radius: 8px;
+  }
+
+  .ability-key {
+    display: none;
+  }
+
+  .ability-name {
+    font-size: 8.5px;
+  }
+
+  .mini-btn {
+    padding: 5px 7px;
+    font-size: 0.7rem;
+  }
+
+  #boss-bar-wrap {
+    bottom: 58px !important;
+    width: min(76vw, 420px) !important;
+  }
+
+  #banner {
+    top: 68px;
+  }
+
+  .parchment {
+    padding: 14px 14px;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) {
+  /* Альбомная ориентация на телефоне */
+  #touch-controls {
+    bottom: 54px;
+    left: 12px;
+    right: 12px;
+  }
+
+  .joystick-zone {
+    width: 104px;
+    height: 104px;
+  }
+
+  .joy-base {
+    width: 94px;
+    height: 94px;
+  }
+
+  .joy-knob {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ====================================================================
+   КАСТОМНАЯ РАСКЛАДКА МОБИЛЬНОГО ИНТЕРФЕЙСА (ПО СХЕМЕ)
+   ==================================================================== */
+#joy-shoot {
+  position: relative;
+}
+
+.joy-actions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 26;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  #hud-top .controls-mini {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  #hud-top .mini-btn {
+    padding: 4px 6px;
+    font-size: 0.68rem;
+    border-radius: 7px;
+    white-space: nowrap;
+  }
+
+  #hud-bottom {
+    justify-content: center;
+    padding: 4px 8px;
+  }
+
+  /* Круглые кнопки Эстус / Перекат / Бомба дугой вокруг правого джойстика */
+  .joy-actions .ability-btn {
+    position: absolute;
+    pointer-events: auto;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    padding: 2px;
+    border-radius: 50%;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.72);
+    background: linear-gradient(180deg, rgba(47, 35, 33, 0.94), rgba(22, 16, 18, 0.96));
+  }
+
+  .joy-actions .ability-btn .svg-icon {
+    width: 17px;
+    height: 17px;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 7.5px;
+    margin-top: 1px;
+  }
+
+  /* Бомба — сверху над правым джойстиком */
+  .joy-actions #btn-ab-bomb {
+    top: -54px;
+    right: 26px;
+    border-color: #ff758f;
+  }
+
+  /* Эстус — слева сверху от правого джойстика */
+  .joy-actions #btn-ab-estus {
+    top: -10px;
+    left: -52px;
+    border-color: #4cc9f0;
+  }
+
+  /* Перекат — слева снизу от правого джойстика */
+  .joy-actions #btn-ab-roll {
+    bottom: 6px;
+    left: -60px;
+    border-color: #ff595e;
+  }
+}
+
+@media (max-height: 480px) and (pointer: coarse) {
+  .joy-actions .ability-btn {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+  }
+
+  .joy-actions #btn-ab-bomb {
+    top: -46px;
+    right: 20px;
+  }
+
+  .joy-actions #btn-ab-estus {
+    top: -8px;
+    left: -46px;
+  }
+
+  .joy-actions #btn-ab-roll {
+    bottom: 2px;
+    left: -52px;
+  }
+}
+
+/* ====================================================================
+   ФИКС РАЗМЕРА, ПРОЗРАЧНОСТИ И ЗОН НАЖАТИЯ НА ТЕЛЕФОНЕ
+   ==================================================================== */
+@media (max-width: 920px), (pointer: coarse) {
+  #touch-controls {
+    bottom: 12px !important;
+    left: 10px !important;
+    right: 10px !important;
+  }
+
+  .joystick-zone {
+    width: 92px !important;
+    height: 92px !important;
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
+  }
+
+  .joystick-zone.active {
+    opacity: 1;
+  }
+
+  .joy-base {
+    width: 84px !important;
+    height: 84px !important;
+  }
+
+  .joy-knob {
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .joy-label {
+    font-size: 7.5px !important;
+    bottom: 4px !important;
+  }
+
+  .joy-actions .ability-btn {
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px !important;
+    opacity: 0.92;
+  }
+
+  .joy-actions .ability-btn .svg-icon {
+    width: 15px !important;
+    height: 15px !important;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 7px !important;
+  }
+
+  /* Бомба — сверху над правым джойстиком */
+  .joy-actions #btn-ab-bomb {
+    top: -46px !important;
+    right: 16px !important;
+  }
+
+  /* Эстус — слева сверху от правого джойстика */
+  .joy-actions #btn-ab-estus {
+    top: -10px !important;
+    left: -46px !important;
+  }
+
+  /* Перекат — слева снизу от правого джойстика */
+  .joy-actions #btn-ab-roll {
+    bottom: 2px !important;
+    left: -50px !important;
+  }
+}
+
+/* ====================================================================
+   ДУГИ СПОСОБНОСТЕЙ ВОКРУГ ОБОИХ ДЖОЙСТИКОВ (МОБИЛЬНАЯ РАСКЛАДКА)
+   ==================================================================== */
+#joy-move {
+  position: relative;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  /* Нижняя панель больше не нужна на телефоне — все кнопки у джойстиков */
+  #hud-bottom {
+    display: none !important;
+  }
+
+  #boss-bar-wrap {
+    bottom: 14px !important;
+    width: min(60vw, 380px) !important;
+  }
+
+  /* 3 кнопки дугой вокруг левого джойстика (ДВИЖ.): Бомба, Карман, Эстус */
+  .joy-actions-left #btn-ab-bomb {
+    top: -48px !important;
+    left: 10px !important;
+    right: auto !important;
+    border-color: #ff758f;
+  }
+
+  .joy-actions-left #btn-ab-usable {
+    top: -16px !important;
+    right: -44px !important;
+    left: auto !important;
+    border-color: #c77dff;
+  }
+
+  .joy-actions-left #btn-ab-estus {
+    top: auto !important;
+    bottom: 4px !important;
+    right: -52px !important;
+    left: auto !important;
+    border-color: #4cc9f0;
+  }
+
+  .joy-actions .ability-cost {
+    top: 2px;
+    right: 6px;
+    font-size: 7.5px;
+  }
+
+  .joy-actions .ability-lvl {
+    bottom: 2px;
+    right: 6px;
+    font-size: 7px;
+  }
+
+  /* Перекат в самом низу дуги правого джойстика (слоты 1/2/3 позиционируются через #ab-wrap-0/1/2) */
+  .joy-actions-right #btn-ab-roll {
+    bottom: -4px !important;
+    left: -36px !important;
+    right: auto !important;
+    border-color: #ff595e;
+  }
+}
+
+/* ====================================================================
+   ИКОНКИ ЗВУКА / ПАУЗЫ / КАРТЫ И ПОЛНЫЙ МОБИЛЬНЫЙ ПОЛИШ БЕЗ СКРОЛЛА
+   ==================================================================== */
+.mini-btn.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 7px;
+  line-height: 1;
+}
+
+.mini-btn.icon-btn .svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.mini-btn.active-map {
+  border-color: #ffd166;
+  background: #4a3525;
+}
+
+.mini-btn.is-muted {
+  border-color: #ff595e;
+  opacity: 0.85;
+}
+
+
+@media (max-width: 920px), (pointer: coarse) {
+  /* Компактный верхний HUD */
+  #hud-top {
+    top: 4px !important;
+    width: 98vw !important;
+    padding: 3px 6px !important;
+    gap: 4px !important;
+    border-radius: 8px !important;
+  }
+
+  .hud-left {
+    min-width: 96px !important;
+    gap: 2px !important;
+  }
+
+  .hearts-row {
+    min-height: 14px !important;
+    gap: 2px !important;
+  }
+
+  .hearts-row .svg-icon {
+    width: 12px !important;
+    height: 12px !important;
+  }
+
+  .bars-row {
+    gap: 4px !important;
+  }
+
+  .stat-bar-wrap {
+    width: 54px !important;
+    height: 8px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 6.5px !important;
+  }
+
+  .hud-resources {
+    gap: 3px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .res-pill {
+    padding: 1.5px 5px !important;
+    gap: 2.5px !important;
+  }
+
+  .res-pill .svg-icon {
+    width: 11px !important;
+    height: 11px !important;
+  }
+
+  #hud-top .controls-mini {
+    gap: 3px !important;
+  }
+
+  #hud-top .mini-btn {
+    padding: 3px 5px !important;
+    font-size: 0.64rem !important;
+    height: 24px !important;
+  }
+
+  #hud-top .mini-btn.icon-btn {
+    width: 24px !important;
+    padding: 0 !important;
+  }
+
+  #hud-top .mini-btn.icon-btn .svg-icon {
+    width: 13px !important;
+    height: 13px !important;
+  }
+
+  .hud-right {
+    gap: 5px !important;
+  }
+
+  #hud-floor-name {
+    font-size: 0.68rem !important;
+  }
+
+  #hud-buffs {
+    font-size: 0.56rem !important;
+    min-height: 10px !important;
+  }
+
+  #minimap {
+    width: 56px !important;
+    height: 36px !important;
+    border-radius: 6px !important;
+  }
+
+  /* Компактный баннер названия предмета / этажа */
+  #banner {
+    top: 46px !important;
+    width: min(72%, 320px) !important;
+    padding: 4px 10px !important;
+  }
+
+  #banner-title {
+    font-size: 0.86rem !important;
+    letter-spacing: 1px !important;
+  }
+
+  #banner-sub {
+    font-size: 0.66rem !important;
+    margin-top: 1px !important;
+  }
+
+  /* ================================================================
+     АДАПТАЦИЯ ВСЕХ МЕНЮ ПОД ТЕЛЕФОН БЕЗ СКРОЛЛА
+     ================================================================ */
+  .overlay {
+    padding: 6px !important;
+  }
+
+  .parchment {
+    width: min(96vw, 680px) !important;
+    max-height: 96vh !important;
+    overflow: hidden !important;
+    padding: 8px 12px !important;
+    border-width: 2.5px !important;
+    border-radius: 12px !important;
+  }
+
+  .parchment h1 {
+    font-size: 1.12rem !important;
+    margin-bottom: 1px !important;
+  }
+
+  .parchment h2 {
+    font-size: 1rem !important;
+    margin-bottom: 3px !important;
+  }
+
+  .subtitle {
+    font-size: 0.66rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .ending-badge {
+    font-size: 0.62rem !important;
+    padding: 2px 8px !important;
+    margin-bottom: 3px !important;
+  }
+
+  /* Главное меню: 4 героя в ряд, компактный футер, кнопки в ряд */
+  #start-screen .char-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 6px !important;
+    margin-bottom: 6px !important;
+  }
+
+  #start-screen .char-card {
+    padding: 5px 4px !important;
+    gap: 2px !important;
+    border-radius: 10px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.72rem !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.56rem !important;
+    padding: 1px 4px !important;
+  }
+
+  #start-screen .char-stats {
+    font-size: 0.56rem !important;
+    line-height: 1.2 !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  #start-screen .menu-footer-grid {
+    display: none !important;
+  }
+
+  #start-screen .parchment {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 6px;
+  }
+
+  #start-screen .parchment > h1,
+  #start-screen .parchment > .subtitle,
+  #start-screen .parchment > .char-grid {
+    width: 100%;
+  }
+
+  #start-screen .parchment > .btn {
+    width: auto !important;
+    flex: 1 1 0;
+    padding: 7px 8px !important;
+    font-size: 0.74rem !important;
+    margin-top: 4px !important;
+  }
+
+  /* Меню повышения уровня: 3 карточки строго в ряд без скролла */
+  #levelup-screen .levelup-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 6px !important;
+    margin: 6px 0 2px !important;
+  }
+
+  #levelup-screen .lvl-card {
+    padding: 6px 5px !important;
+    gap: 3px !important;
+    border-radius: 10px !important;
+  }
+
+  #levelup-screen .lvl-card .svg-icon {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #levelup-screen .lvl-badge {
+    font-size: 0.56rem !important;
+    padding: 1px 6px !important;
+  }
+
+  #levelup-screen .lvl-title {
+    font-size: 0.78rem !important;
+  }
+
+  #levelup-screen .lvl-desc {
+    font-size: 0.62rem !important;
+    line-height: 1.22 !important;
+  }
+
+  #levelup-screen .slot-pick-btn {
+    padding: 3px 2px !important;
+    font-size: 0.6rem !important;
+  }
+
+  /* Пауза, смерть, победа, мультиплеер, настройки */
+  .btn {
+    padding: 7px 10px !important;
+    margin-top: 5px !important;
+    font-size: 0.78rem !important;
+    border-radius: 9px !important;
+  }
+
+  .death-stats {
+    gap: 4px !important;
+    padding: 6px 8px !important;
+    margin: 6px 0 !important;
+    font-size: 0.7rem !important;
+  }
+
+  .ds-died-title {
+    font-size: 1.45rem !important;
+    letter-spacing: 3px !important;
+    margin-bottom: 2px !important;
+  }
+
+  .ending-lore {
+    font-size: 0.72rem !important;
+    padding: 6px 8px !important;
+    margin-bottom: 6px !important;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 4px !important;
+    margin: 5px 0 6px !important;
+  }
+
+  .bind-row {
+    padding: 3px 6px !important;
+    font-size: 0.62rem !important;
+  }
+
+  .bind-btn {
+    min-width: 44px !important;
+    padding: 2px 4px !important;
+    font-size: 0.6rem !important;
+  }
+
+  .mp-box {
+    padding: 6px 8px !important;
+    margin: 4px 0 !important;
+  }
+
+  .mp-code {
+    font-size: 1rem !important;
+    padding: 4px 8px !important;
+    margin: 4px 0 !important;
+  }
+
+  .mp-input {
+    padding: 5px 8px !important;
+    font-size: 0.84rem !important;
+  }
+}
+
+

@@ -111,6 +111,7 @@ function saveGameSettings() {
       JSON.stringify(gameSettings),
     );
   } catch (e) {}
+  window.YaBridge?.scheduleCloudSave();
 }
 
 let audioCtx = null;
@@ -120,7 +121,7 @@ let audioGestureUnlocked = false;
 
 function ensureAudio(fromGesture = false) {
   if (fromGesture) audioGestureUnlocked = true;
-  if (muted || appAudioSuspended || document.hidden) return null;
+  if (muted || appAudioSuspended || document.hidden || window.YaBridge?.isAudioBlocked()) return null;
   if (!audioGestureUnlocked && (!audioCtx || audioCtx.state !== "running")) {
     return null;
   }
@@ -370,10 +371,82 @@ function _initAudioEngine(ac) {
 
   const rnd = _seedRand(9042);
   audioBank = {
-    // 1. Выстрел слезой: сверхкороткий мягкий воздушный «чпок» (не утомляет даже при высокой скорострельности)
+    // 1. Выстрел базовый: сверхкороткий мягкий воздушный «чпок» (не утомляет даже при высокой скорострельности)
     tear: _bakeBuf(ac, 0.055, (d, sr) => {
       _addBodyThump(d, sr, 0, 0.042, 370, 175, 0.22);
       _addSoftNoise(d, sr, 0, 0.036, 420, 1350, 0.24, 0.003, rnd);
+    }),
+
+    // 1a-1. Сольвер: бросок стеклянной алхимической колбы (мягкий взмах + деликатный стеклянный «бульк-дзынь»)
+    tearAlchemist: _bakeBuf(ac, 0.09, (d, sr) => {
+      _addSoftNoise(d, sr, 0.0, 0.058, 420, 1850, 0.28, 0.004, rnd);
+      _addSweepTone(d, sr, 0.004, 0.048, 310, 560, 0.18, 0.004, 1.8);
+      _addWarmNote(d, sr, 0.012, 1380, 0.068, 0.15, "glass", rnd);
+    }),
+
+    // 1a-2. Хронар: запуск часовой шестерёнки (чёткий латунный «тик-щёлк» пружины)
+    tearChrono: _bakeBuf(ac, 0.075, (d, sr) => {
+      _addBodyThump(d, sr, 0.0, 0.032, 420, 180, 0.22);
+      _addSoftNoise(d, sr, 0.0, 0.032, 1400, 4400, 0.24, 0.001, rnd);
+      _addWarmNote(d, sr, 0.002, 1174.66, 0.058, 0.16, "celesta", rnd);
+      _addWarmNote(d, sr, 0.014, 1760.0, 0.045, 0.11, "glass", rnd);
+    }),
+
+    // 1a-3. Вереск: хлёсткий выброс ядовитого шипа-дротика (сухой шёпот листвы + упругий щелчок лозы)
+    tearThorn: _bakeBuf(ac, 0.078, (d, sr) => {
+      _addSoftNoise(d, sr, 0.0, 0.064, 900, 3800, 0.3, 0.002, rnd);
+      _addBodyThump(d, sr, 0.0, 0.038, 280, 115, 0.24);
+      _addSweepTone(d, sr, 0.003, 0.045, 620, 290, 0.15, 0.002, 1.9);
+    }),
+
+    // 1a-4. Астра: звёздное копьё-кристалл (невесомая искра челесты + шёлковый свист)
+    tearAstra: _bakeBuf(ac, 0.088, (d, sr) => {
+      _addSoftNoise(d, sr, 0.0, 0.048, 1200, 4200, 0.18, 0.003, rnd);
+      _addWarmNote(d, sr, 0.002, 1318.51, 0.072, 0.19, "celesta", rnd);
+      _addWarmNote(d, sr, 0.01, 1975.53, 0.064, 0.13, "glass", rnd);
+    }),
+
+    // 1a-5. Нуль: сингулярность Бездны (бархатный гравитационный «вумп» + тёмный шёпот)
+    tearVoid: _bakeBuf(ac, 0.1, (d, sr) => {
+      _addSweepTone(d, sr, 0.0, 0.085, 250, 88, 0.3, 0.005, 1.5);
+      _addBodyThump(d, sr, 0.0, 0.075, 145, 54, 0.28);
+      _addSoftNoise(d, sr, 0.006, 0.07, 320, 1450, 0.2, 0.006, rnd);
+    }),
+
+    // 1b. Ближний бой — тяжёлый взмах молота / колокола / электро-ключа
+    meleeHeavy: _bakeBuf(ac, 0.145, (d, sr) => {
+      _addBodyThump(d, sr, 0.012, 0.11, 165, 52, 0.42);
+      _addSoftNoise(d, sr, 0, 0.095, 190, 880, 0.36, 0.008, rnd);
+      _addWarmNote(d, sr, 0.015, 220, 0.11, 0.16, "marimba", rnd);
+    }),
+
+    // 1c. Ближний бой — быстрый свист косы / парных кинжалов
+    meleeSlash: _bakeBuf(ac, 0.105, (d, sr) => {
+      _addSoftNoise(d, sr, 0, 0.085, 650, 3200, 0.34, 0.004, rnd);
+      _addBodyThump(d, sr, 0.006, 0.05, 290, 110, 0.22);
+    }),
+
+    // 1d. Ближний бой — резкий укол ледяного копья
+    meleeThrust: _bakeBuf(ac, 0.115, (d, sr) => {
+      _addSoftNoise(d, sr, 0, 0.075, 820, 3800, 0.3, 0.003, rnd);
+      _addWarmNote(d, sr, 0.008, 1046.5, 0.085, 0.18, "glass", rnd);
+    }),
+
+    // 1e. Удар меча/клинка/копья о каменную стену: звонкий металлический лязг + отскок о камень
+    wallClangBlade: _bakeBuf(ac, 0.16, (d, sr) => {
+      _addBodyThump(d, sr, 0, 0.048, 260, 95, 0.32);
+      _addSoftNoise(d, sr, 0, 0.055, 1600, 6200, 0.38, 0.001, rnd);
+      _addWarmNote(d, sr, 0.001, 1480, 0.125, 0.28, "glass", rnd);
+      _addWarmNote(d, sr, 0.002, 2245, 0.095, 0.22, "glass", rnd);
+      _addWarmNote(d, sr, 0.003, 3190, 0.06, 0.14, "glass", rnd);
+    }),
+
+    // 1f. Удар молота/колокола/ключа о каменную стену: тяжёлый каменный стук + бронзовый отзвук
+    wallClangHeavy: _bakeBuf(ac, 0.18, (d, sr) => {
+      _addBodyThump(d, sr, 0, 0.085, 190, 58, 0.44);
+      _addSoftNoise(d, sr, 0, 0.07, 700, 3400, 0.34, 0.002, rnd);
+      _addWarmNote(d, sr, 0.002, 620, 0.13, 0.22, "glass", rnd);
+      _addWarmNote(d, sr, 0.004, 1185, 0.09, 0.16, "glass", rnd);
     }),
 
     // 2. Попадание по врагу: сухой, чёткий и мягкий «тук» (дерево/кожа, без резины и писка)
@@ -389,11 +462,13 @@ function _initAudioEngine(ac) {
       _addWarmNote(d, sr, 0.016, 1318.51, 0.2, 0.22, "celesta", rnd);
     }),
 
-    // 4. Урон по герою: глухой сердечный импульс + приглушённый удар по доспеху
-    hurt: _bakeBuf(ac, 0.22, (d, sr) => {
-      _addBodyThump(d, sr, 0, 0.18, 108, 42, 0.5);
-      _addSoftNoise(d, sr, 0, 0.12, 80, 480, 0.38, 0.004, rnd);
-      _addWarmNote(d, sr, 0.008, 185, 0.13, 0.14, "marimba", rnd);
+    // 4. Урон по герою: чёткий удар в корпус + хлёсткий хруст доспеха + резкий нисходящий импульс боли (хорошо читается в бою)
+    hurt: _bakeBuf(ac, 0.26, (d, sr) => {
+      _addBodyThump(d, sr, 0, 0.17, 185, 52, 0.62);
+      _addSoftNoise(d, sr, 0, 0.095, 520, 2800, 0.56, 0.0015, rnd);
+      _addSweepTone(d, sr, 0.0, 0.15, 440, 165, 0.38, 0.003, 1.5);
+      _addSweepTone(d, sr, 0.002, 0.068, 960, 420, 0.24, 0.002, 1.9);
+      _addWarmNote(d, sr, 0.012, 196, 0.14, 0.18, "marimba", rnd);
     }),
 
     // 5. Монета: мягкий, нейтральный и спокойный двойной тон маримбы (G5 -> B5, без резкого звона)
@@ -478,10 +553,18 @@ function _initAudioEngine(ac) {
       _addWarmNote(d, sr, 0.01, 587.33, 0.16, 0.16, "celesta", rnd);
     }),
 
-    // 16. Луч Горнила: ровный бархатный гул пламени (приятный, не жужжит)
+    // 16. Луч Горнила / Пирии: ровный бархатный гул пламени (приятный, не жужжит)
     brimstone: _bakeBuf(ac, 0.5, (d, sr) => {
       _addSoftNoise(d, sr, 0.0, 0.45, 140, 1050, 0.44, 0.028, rnd);
       _addBodyThump(d, sr, 0.0, 0.42, 92, 58, 0.28);
+    }),
+
+    // 16b. Электролуч Громобоя: чистый искровой дуговой разряд с мягким гулом катушки
+    brimstoneVolt: _bakeBuf(ac, 0.42, (d, sr) => {
+      _addBodyThump(d, sr, 0.0, 0.12, 190, 74, 0.26);
+      _addSoftNoise(d, sr, 0.0, 0.34, 950, 3900, 0.34, 0.008, rnd);
+      _addSweepTone(d, sr, 0.0, 0.26, 680, 290, 0.2, 0.004, 1.5);
+      _addGlassShards(d, sr, 0.01, 5, 0.22, 1650, 0.12, rnd);
     }),
 
     // 17. Секретная комната: таинственная мелодия на челесте
@@ -668,11 +751,39 @@ function tone(freq, endFreq, dur, type = "sine", gainVal = 0.06) {
 
 // Нейтральные, сбалансированные по громкости звуки (не бьют по ушам)
 const sfx = {
-  tear: () => _playSample("tear", 0.24, 0.09, 0.0, 48),
-  brimstone: () => _playSample("brimstone", 0.34, 0.04, 0.1, 95),
+  tear: (charId = null) => {
+    if (charId === "alchemist") _playSample("tearAlchemist", 0.25, 0.09, 0.03, 52);
+    else if (charId === "chronomancer") _playSample("tearChrono", 0.23, 0.08, 0.04, 52);
+    else if (charId === "thornweaver") _playSample("tearThorn", 0.24, 0.1, 0.01, 50);
+    else if (charId === "stargazer") _playSample("tearAstra", 0.22, 0.07, 0.06, 54);
+    else if (charId === "void_harbinger") _playSample("tearVoid", 0.26, 0.08, 0.04, 56);
+    else _playSample("tear", 0.24, 0.09, 0.0, 48);
+  },
+  melee: (style = "hammer") => {
+    if (style === "scythe" || style === "dagger") {
+      _playSample("meleeSlash", 0.3, 0.08, 0.02, 55, style === "dagger" ? 1.18 : 0.94);
+    } else if (style === "lance") {
+      _playSample("meleeThrust", 0.3, 0.07, 0.04, 55, 1.02);
+    } else {
+      _playSample("meleeHeavy", 0.34, 0.07, 0.04, 65, style === "bell" ? 1.12 : style === "wrench" ? 1.05 : 0.88);
+    }
+  },
+  wallClang: (style = "hammer") => {
+    if (style === "scythe" || style === "dagger" || style === "lance") {
+      const pitch = style === "dagger" ? 1.18 : style === "lance" ? 1.08 : 0.96;
+      _playSample("wallClangBlade", 0.34, 0.09, 0.03, 95, pitch);
+    } else {
+      const pitch = style === "bell" ? 1.14 : style === "wrench" ? 1.04 : 0.86;
+      _playSample("wallClangHeavy", 0.36, 0.08, 0.04, 105, pitch);
+    }
+  },
+  brimstone: (style = null) => {
+    if (style === "volt") _playSample("brimstoneVolt", 0.32, 0.06, 0.08, 90);
+    else _playSample("brimstone", 0.34, 0.04, 0.1, 95);
+  },
   hit: () => _playSample("hit", 0.28, 0.11, 0.0, 38),
   crit: () => _playSample("crit", 0.32, 0.05, 0.08, 42),
-  hurt: () => _playSample("hurt", 0.38, 0.04, 0.0, 95),
+  hurt: () => _playSample("hurt", 0.56, 0.05, 0.06, 85),
   coin: () => _playSample("coin", 0.22, 0.04, 0.08, 40),
   item: () => _playSample("item", 0.34, 0.01, 0.22, 95),
   roll: () => _playSample("roll", 0.26, 0.08, 0.0, 70),
@@ -1806,7 +1917,13 @@ class MusicManager {
   }
 
   getTargetGain() {
-    if (muted || appAudioSuspended || document.hidden || !gameSettings.musicEnabled) {
+    if (
+      muted ||
+      appAudioSuspended ||
+      document.hidden ||
+      window.YaBridge?.isAudioBlocked() ||
+      !gameSettings.musicEnabled
+    ) {
       return 0;
     }
     const vol = clamp((gameSettings.musicVolume ?? 55) / 100, 0, 1);

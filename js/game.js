@@ -1,6 +1,163 @@
 "use strict";
 
 // ====================================================================
+// ЗАЩИТА ОТ НАЛОЖЕНИЯ ПРЕДМЕТОВ / СУНДУКОВ / ПЬЕДЕСТАЛОВ В ОДНОМ БЛОКЕ
+// ====================================================================
+function isLootSpotFree(room, x, y, opts = {}) {
+  const padWall = opts.padWall || 34;
+  if (
+    x < WALL_X + padWall ||
+    x > CANVAS_W - WALL_X - padWall ||
+    y < WALL_Y + padWall ||
+    y > CANVAS_H - WALL_Y - padWall
+  ) {
+    return false;
+  }
+  const obsPad = opts.obsPad || 22;
+  if (room && room.obstacles) {
+    for (let i = 0; i < room.obstacles.length; i++) {
+      const o = room.obstacles[i];
+      if (!o) continue;
+      if (
+        (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel" || o.kind === "spikes") &&
+        circleRectCollide(x, y, obsPad, o.x, o.y, o.w, o.h)
+      ) {
+        return false;
+      }
+    }
+  }
+  const isBig = !!opts.isBig;
+  const ignorePk = opts.ignorePickup || null;
+  const ignorePed = opts.ignorePedestal || null;
+
+  if (room && room.pickups) {
+    for (let i = 0; i < room.pickups.length; i++) {
+      const other = room.pickups[i];
+      if (!other || other === ignorePk) continue;
+      const otherBig =
+        other.kind === "chest_gold" ||
+        other.kind === "chest_wood" ||
+        other.kind === "usable";
+      const minD = opts.minPickupDist || (isBig || otherBig ? 60 : 50);
+      const ox = other.popToX !== undefined ? other.popToX : other.x;
+      const oy = other.popToY !== undefined ? other.popToY : other.y;
+      if (Math.hypot(x - ox, y - oy) < minD) return false;
+    }
+  }
+  if (room && room.pedestals) {
+    for (let i = 0; i < room.pedestals.length; i++) {
+      const ped = room.pedestals[i];
+      if (!ped || ped === ignorePed) continue;
+      const minD = opts.minPedDist || 62;
+      if (Math.hypot(x - ped.x, y - ped.y) < minD) return false;
+    }
+  }
+  if (room && room.trapdoor && !opts.ignoreTrapdoor) {
+    if (Math.hypot(x - room.trapdoor.x, y - room.trapdoor.y) < 66) return false;
+  }
+  if (room && room.altar && !opts.ignoreAltar) {
+    if (Math.hypot(x - room.altar.x, y - room.altar.y) < 74) return false;
+  }
+  if (room && room.rerollMachine && !opts.ignoreReroll) {
+    if (Math.hypot(x - room.rerollMachine.x, y - room.rerollMachine.y) < 64) return false;
+  }
+  if (room && room.endingPortals) {
+    for (let i = 0; i < room.endingPortals.length; i++) {
+      const pt = room.endingPortals[i];
+      if (pt && Math.hypot(x - pt.x, y - pt.y) < 64) return false;
+    }
+  }
+  return true;
+}
+
+function findNonOverlappingLootPos(room, wantX, wantY, opts = {}) {
+  let baseX = Number.isFinite(wantX) ? wantX : CANVAS_W / 2;
+  let baseY = Number.isFinite(wantY) ? wantY : CANVAS_H / 2;
+  if (typeof findSafeDropPos === "function") {
+    const safe = findSafeDropPos(room, baseX, baseY, opts.obsPad || 22);
+    if (safe) {
+      baseX = safe.x;
+      baseY = safe.y;
+    }
+  }
+  if (isLootSpotFree(room, baseX, baseY, opts)) {
+    return { x: baseX, y: baseY };
+  }
+  const radii = [54, 76, 102, 130, 162, 198, 236];
+  const dirs = 16;
+  const seed = Math.abs(Math.round(baseX * 3 + baseY * 7)) % dirs;
+  for (let ri = 0; ri < radii.length; ri++) {
+    const r = radii[ri];
+    for (let k = 0; k < dirs; k++) {
+      const a = (((k + seed) % dirs) * Math.PI * 2) / dirs;
+      const cx = baseX + Math.cos(a) * r;
+      const cy = baseY + Math.sin(a) * r;
+      if (isLootSpotFree(room, cx, cy, opts)) {
+        return { x: cx, y: cy };
+      }
+    }
+  }
+  // Запасной поиск по сетке свободных тайлов комнаты
+  for (let row = 1; row < GRID_ROWS - 1; row++) {
+    for (let col = 1; col < GRID_COLS - 1; col++) {
+      const wp = tileToWorld(col, row);
+      if (isLootSpotFree(room, wp.x, wp.y, opts)) {
+        return { x: wp.x, y: wp.y };
+      }
+    }
+  }
+  return { x: baseX, y: baseY };
+}
+
+function separateRoomLoot(room) {
+  if (!room) return;
+  // Сначала фиксируем пьедесталы (если случайно совпали друг с другом или с люком/алтарём)
+  if (Array.isArray(room.pedestals) && room.pedestals.length > 0) {
+    for (let i = 0; i < room.pedestals.length; i++) {
+      const ped = room.pedestals[i];
+      if (!ped) continue;
+      if (!isLootSpotFree(room, ped.x, ped.y, { isBig: true, ignorePedestal: ped, minPickupDist: 56, minPedDist: 62 })) {
+        const pos = findNonOverlappingLootPos(room, ped.x, ped.y, {
+          isBig: true,
+          ignorePedestal: ped,
+          minPickupDist: 1,
+          minPedDist: 64,
+        });
+        ped.x = pos.x;
+        ped.y = pos.y;
+      }
+    }
+  }
+  // Затем разводим все пикапы (сундуки, сердца, монеты, руны, бомбы) так, чтобы ни один не стоял в одном блоке с другим
+  if (Array.isArray(room.pickups) && room.pickups.length > 0) {
+    for (let i = 0; i < room.pickups.length; i++) {
+      const pk = room.pickups[i];
+      if (!pk || pk._magnetPull || (pk.popDur || 0) > 0) continue;
+      const isBig = pk.kind === "chest_gold" || pk.kind === "chest_wood" || pk.kind === "usable";
+      if (!isLootSpotFree(room, pk.x, pk.y, { isBig, ignorePickup: pk })) {
+        const pos = findNonOverlappingLootPos(room, pk.x, pk.y, { isBig, ignorePickup: pk });
+        pk.x = pos.x;
+        pk.y = pos.y;
+      }
+      pk._placedOk = true;
+    }
+  }
+}
+
+// Переопределяем глобальный addSafePickup из world.js, чтобы любой спавн лута гарантированно избегал занятых блоков
+window.addSafePickup = function addSafePickup(room, pk) {
+  if (!room || !pk) return pk;
+  if (!Array.isArray(room.pickups)) room.pickups = [];
+  const isBig = pk.kind === "chest_gold" || pk.kind === "chest_wood" || pk.kind === "usable";
+  const pos = findNonOverlappingLootPos(room, pk.x, pk.y, { isBig });
+  pk.x = pos.x;
+  pk.y = pos.y;
+  pk._placedOk = true;
+  room.pickups.push(pk);
+  return pk;
+};
+
+// ====================================================================
 // 8. ОСНОВНОЙ КЛАСС ИГРЫ (ЛОГИКА 5-Й ВЕРСИИ + BRIMSTONE + СПОСОБНОСТИ)
 // ====================================================================
 class Game {
@@ -23,6 +180,7 @@ class Game {
         : new Set(opts.activePacts || getActivePactSet());
     this.runUnlocks = [];
     this.runRecorded = false;
+    this.reviveUsed = false;
     this.inFinalArena = false;
     this.finalEndingId = null;
     this.kills = 0;
@@ -130,6 +288,7 @@ class Game {
       piercing: !!actor.piercing,
       flying: !!actor.flying,
       spectral: !!actor.spectral,
+      melee: actor.melee ? { ...actor.melee } : null,
       brimstone: actor.brimstone || null,
       critChance: actor.critChance || 0.05,
       lightning: !!actor.lightning,
@@ -138,6 +297,10 @@ class Game {
       aegis: !!actor.aegis,
       evasion: actor.evasion || 0,
       vampire: !!actor.vampire,
+      bloodHarvest: !!actor.bloodHarvest,
+      mirrorSustain: !!actor.mirrorSustain,
+      runeArmor: !!actor.runeArmor,
+      runeArmorActive: !!actor.runeArmorActive,
       pyro: !!actor.pyro,
       tarrasque: !!actor.tarrasque,
       soyMilk: !!actor.soyMilk,
@@ -159,14 +322,14 @@ class Game {
       staminaRegen: actor.staminaRegen || 26,
       mana: actor.mana || 0,
       maxMana: actor.maxMana || 100,
-      manaRegen: actor.manaRegen || 9,
+      manaRegen: actor.manaRegen || 6.4,
       estus: actor.estus || 0,
       maxEstus: actor.maxEstus || 2,
       coins: actor.coins || 0,
       bombs: actor.bombs || 0,
       souls: actor.souls || 0,
       level: actor.level || 1,
-      nextLevelSouls: actor.nextLevelSouls || 150,
+      nextLevelSouls: actor.nextLevelSouls || 180,
       cdMult: actor.cdMult || 1,
       abilities: (actor.abilities || []).map((a) => ({
         id: a.id,
@@ -225,6 +388,7 @@ class Game {
       "piercing",
       "flying",
       "spectral",
+      "melee",
       "brimstone",
       "critChance",
       "lightning",
@@ -233,6 +397,10 @@ class Game {
       "aegis",
       "evasion",
       "vampire",
+      "bloodHarvest",
+      "mirrorSustain",
+      "runeArmor",
+      "runeArmorActive",
       "pyro",
       "tarrasque",
       "soyMilk",
@@ -347,14 +515,21 @@ class Game {
           })),
           pickups: (rm.pickups || []).map((pk) => ({
             kind: pk.kind,
-            x: pk.x,
-            y: pk.y,
+            x: pk.popToX !== undefined ? pk.popToX : pk.x,
+            y: pk.popToY !== undefined ? pk.popToY : pk.y,
             price: pk.price || 0,
             usableId: pk.usable ? pk.usable.id : null,
+            ...(pk.opened ? { opened: true } : {}),
           })),
           decals: (rm.decals || []).slice(-32),
           trapdoor: rm.trapdoor
-            ? { x: rm.trapdoor.x, y: rm.trapdoor.y, readyTimer: 0.6 }
+            ? {
+                x: rm.trapdoor.x,
+                y: rm.trapdoor.y,
+                closed: !!rm.trapdoor.closed,
+                openAnim: rm.trapdoor.closed ? 0 : 1,
+                readyTimer: 0.6,
+              }
             : null,
           endingPortals: (rm.endingPortals || []).map((pt) => ({
             endingId: pt.endingId,
@@ -460,7 +635,7 @@ class Game {
         } else {
           // Новый участник, присоединившийся к сохранённому коопу: подтягиваем уровень отряда
           const lvlDiff = Math.max(0, (this.player.level || 1) - 1);
-          rp.skillPoints = Math.min(6, lvlDiff);
+          rp.skillPoints = Math.min(14, lvlDiff);
           rp.x = clamp(this.player.x + (r.slot % 2 ? 36 : -36), WALL_X + 26, CANVAS_W - WALL_X - 26);
           rp.y = clamp(this.player.y, WALL_Y + 26, CANVAS_H - WALL_Y - 26);
         }
@@ -512,6 +687,7 @@ class Game {
           x: pk.x,
           y: pk.y,
           price: pk.price || 0,
+          ...(pk.opened ? { opened: true, openAnim: 1, openGlow: 0 } : {}),
           ...(pk.usableId
             ? { usable: USABLE_ITEMS_DB.find((u) => u.id === pk.usableId) || null }
             : {}),
@@ -582,6 +758,7 @@ class Game {
         ent.armorBroken = !!se.armorBroken;
         room.enemies.push(ent);
       }
+      separateRoomLoot(room);
       this.rooms.set(k, room);
     }
 
@@ -681,6 +858,7 @@ class Game {
       isGhost: false,
       flying: c.flying,
       spectral: !!c.spectral,
+      melee: c.melee ? { ...c.melee } : null,
       brimstone: c.brimstone || null,
       brimCharge: 0,
       brimCharging: false,
@@ -691,8 +869,12 @@ class Game {
       desolator: false,
       skadi: !!c.skadi,
       aegis: false,
-      evasion: 0,
+      evasion: c.evasion || 0,
       vampire: !!c.vampire,
+      bloodHarvest: !!c.bloodHarvest,
+      mirrorSustain: !!c.mirrorSustain,
+      runeArmor: !!c.runeArmor,
+      runeArmorActive: !!c.runeArmor,
       pyro: false,
       tarrasque: false,
       soyMilk: false,
@@ -713,27 +895,41 @@ class Game {
       coinBonus: c.coinBonus || 0,
       stamina: c.stamina,
       maxStamina: c.stamina,
-      staminaRegen: 26,
+      staminaRegen: c.melee ? 22 : 14,
+      staminaRegenDelay: 0,
       mana: c.mana,
       maxMana: c.mana,
-      manaRegen: 9,
+      manaRegen: c.melee ? 4.6 : 3.6,
+      manaRegenDelay: 0,
       estus: c.estus,
       maxEstus: c.estus,
       coins: c.coins,
       bombs: c.bombs,
       souls: 0,
       level: 1,
-      nextLevelSouls: 150,
+      nextLevelSouls: 180,
       cdMult: c.cdMult || 1,
       abilities: startSlots,
       skillPoints: 0,
       usableItem: null,
       shootCd: 0,
+      shootAnim: 0,
+      shootMaxAnim: 0.24,
+      shootHand: 1,
+      shootStance: 0,
+      attackCombo: 0,
+      attackComboTimer: 0,
+      attackCounter: 0,
+      attackFaceX: 0,
+      attackFaceY: 1,
+      brimFireTimer: 0,
+      brimFireMax: 0.48,
       castAnim: 0,
       castMaxAnim: 0.48,
       castAbilityId: null,
       invuln: 0,
       hurtBlink: 0,
+      hurtAnim: 0,
       rollTimer: 0,
       rollCd: 0,
       rollDx: 0,
@@ -841,6 +1037,10 @@ class Game {
       desolator: false,
       skadi: !!c.skadi,
       vampire: !!c.vampire,
+      bloodHarvest: !!c.bloodHarvest,
+      mirrorSustain: !!c.mirrorSustain,
+      runeArmor: !!c.runeArmor,
+      runeArmorActive: !!c.runeArmor,
       pyro: false,
       tarrasque: false,
       soyMilk: false,
@@ -858,13 +1058,15 @@ class Game {
       frostNovaOnHit: false,
       soulMult: 1,
       synergies: new Set(),
-      evasion: 0,
+      evasion: c.evasion || 0,
       stamina: c.stamina,
       maxStamina: c.stamina,
-      staminaRegen: 26,
+      staminaRegen: c.melee ? 22 : 14,
+      staminaRegenDelay: 0,
       mana: c.mana,
       maxMana: c.mana,
-      manaRegen: 9,
+      manaRegen: c.melee ? 4.6 : 3.6,
+      manaRegenDelay: 0,
       estus: c.estus,
       maxEstus: c.estus,
       bombs: 0,
@@ -875,17 +1077,30 @@ class Game {
       isGhost: false,
       flying: !!c.flying,
       spectral: !!c.spectral,
+      melee: c.melee ? { ...c.melee } : null,
       brimstone: c.brimstone || null,
       brimCharge: 0,
       brimCharging: false,
       brimDirX: 0,
       brimDirY: 1,
       shootCd: 0,
+      shootAnim: 0,
+      shootMaxAnim: 0.24,
+      shootHand: 1,
+      shootStance: 0,
+      attackCombo: 0,
+      attackComboTimer: 0,
+      attackCounter: 0,
+      attackFaceX: 0,
+      attackFaceY: 1,
+      brimFireTimer: 0,
+      brimFireMax: 0.48,
       castAnim: 0,
       castMaxAnim: 0.48,
       castAbilityId: null,
       invuln: 0,
       hurtBlink: 0,
+      hurtAnim: 0,
       rollTimer: 0,
       rollCd: 0,
       rollDx: 0,
@@ -1073,6 +1288,77 @@ class Game {
     return { x: 0, y: 0 };
   }
 
+  // Универсальный расчёт движения для стреляющих наземных мобов:
+  // исключает вибрацию на границе видимости (canShoot / !canShoot), мёртвые зоны скорости и упирание спиной в стены!
+  computeRangedMove(room, e, smart, dist, canShoot, opts) {
+    const minDist = opts.minDist ?? 145;
+    const maxDist = opts.maxDist ?? 275;
+    const strafeWeight = opts.strafe ?? 0.8;
+    const backWeight = opts.back ?? 0.72;
+    const chaseMult = opts.chaseMult ?? 1.15;
+    const allowBack = opts.allowBack !== false;
+
+    // 1. Нет чистой линии огня -> уверенно идём по полю путей (smart), огибая камни и ямы
+    if (!canShoot) {
+      return { x: smart.x, y: smart.y, mult: chaseMult };
+    }
+
+    const dir = e.strafeDir || 1;
+    const perpX = -smart.y * dir;
+    const perpY = smart.x * dir;
+    const perpBlocked = this.isPointBlockedForEnemy(room, e.x + perpX * 32, e.y + perpY * 32, e.r, e.flying);
+    const oppBlocked = this.isPointBlockedForEnemy(room, e.x - perpX * 32, e.y - perpY * 32, e.r, e.flying);
+    let sx = perpX;
+    let sy = perpY;
+    if (perpBlocked && !oppBlocked) {
+      e.strafeDir = -dir;
+      sx = -perpX;
+      sy = -perpY;
+    }
+
+    // 2. Прострел есть, но тело ещё за углом камня (!smart.direct):
+    // НИКОГДА не инвертируем smart (иначе моб вернётся за угол и начнёт вибрировать на месте!)
+    if (!smart.direct) {
+      if (dist > maxDist) {
+        return { x: smart.x, y: smart.y, mult: 1.05 };
+      }
+      // Плавно довыходим из-за угла по smart + живой стрейф в свободную сторону
+      let mx = smart.x * 0.58 + (!perpBlocked || !oppBlocked ? sx * 0.82 : 0);
+      let my = smart.y * 0.58 + (!perpBlocked || !oppBlocked ? sy * 0.82 : 0);
+      const mLen = Math.hypot(mx, my);
+      if (mLen < 0.15) {
+        return { x: smart.x, y: smart.y, mult: 1.0 };
+      }
+      return { x: mx / mLen, y: my / mLen, mult: 1.0 };
+    }
+
+    // 3. Полностью открытое пространство (canShoot && smart.direct): держим дистанцию + стрейф без упирания в стены
+    let pull = 0;
+    if (dist > maxDist) {
+      pull = 0.72;
+    } else if (allowBack && dist < minDist) {
+      const backBlocked = this.isPointBlockedForEnemy(room, e.x - smart.x * 34, e.y - smart.y * 34, e.r, e.flying);
+      pull = backBlocked ? 0.12 : -backWeight;
+    } else {
+      pull = 0.12;
+    }
+    const useStrafe = !perpBlocked || !oppBlocked ? strafeWeight : 0;
+    let mx = smart.x * pull + sx * useStrafe;
+    let my = smart.y * pull + sy * useStrafe;
+    const mLen = Math.hypot(mx, my);
+    if (mLen < 0.15) {
+      const alt = this.pickClearDirection(room, e, [
+        [sx, sy],
+        [-sx, -sy],
+        [smart.x, smart.y],
+        [-smart.x, -smart.y],
+      ]);
+      if (alt.x !== 0 || alt.y !== 0) return { x: alt.x, y: alt.y, mult: 0.95 };
+      return { x: smart.x, y: smart.y, mult: 0.95 };
+    }
+    return { x: mx / mLen, y: my / mLen, mult: pull < 0 ? 1.05 : 1.0 };
+  }
+
   reviveGhosts() {
     for (const pl of this.getAllPlayers()) {
       if (!pl.isGhost) continue;
@@ -1093,9 +1379,15 @@ class Game {
 
       if (rp.shootCd > 0) rp.shootCd -= dt;
       if (rp.shootAnim > 0) rp.shootAnim = Math.max(0, rp.shootAnim - dt);
+      if ((rp.attackComboTimer || 0) > 0) {
+        rp.attackComboTimer = Math.max(0, rp.attackComboTimer - dt);
+        if (rp.attackComboTimer <= 0) rp.attackCombo = 0;
+      }
+      if (rp.brimFireTimer > 0) rp.brimFireTimer = Math.max(0, rp.brimFireTimer - dt);
       if (rp.castAnim > 0) rp.castAnim = Math.max(0, rp.castAnim - dt);
       if (rp.invuln > 0) rp.invuln = Math.max(0, rp.invuln - dt);
       if (rp.hurtBlink > 0) rp.hurtBlink = Math.max(0, rp.hurtBlink - dt);
+      if (rp.hurtAnim > 0) rp.hurtAnim = Math.max(0, rp.hurtAnim - dt);
       if (rp.rollCd > 0) rp.rollCd -= dt;
       if (rp.counterTimer > 0) rp.counterTimer = Math.max(0, rp.counterTimer - dt);
       if (rp.dodgeProcCd > 0) rp.dodgeProcCd = Math.max(0, rp.dodgeProcCd - dt);
@@ -1143,22 +1435,31 @@ class Game {
         rp.stamina = Math.min(rp.maxStamina, rp.stamina + 30 * dt);
       }
       const rpRegenMult = (rp.poisonTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.5 : 1;
-      rp.stamina = Math.min(
-        rp.maxStamina,
-        rp.stamina + rp.staminaRegen * rpRegenMult * dt,
-      );
-      rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * rpRegenMult * dt);
+      if ((rp.staminaRegenDelay || 0) > 0) {
+        rp.staminaRegenDelay = Math.max(0, rp.staminaRegenDelay - dt);
+      } else {
+        rp.stamina = Math.min(
+          rp.maxStamina,
+          rp.stamina + rp.staminaRegen * rpRegenMult * dt,
+        );
+      }
+      if ((rp.manaRegenDelay || 0) > 0) {
+        rp.manaRegenDelay = Math.max(0, rp.manaRegenDelay - dt);
+      } else {
+        rp.mana = Math.min(rp.maxMana, rp.mana + rp.manaRegen * rpRegenMult * dt);
+      }
 
       const rpDrinking = this.tickDrinkFor(rp, dt);
       const wantRoll = inp.roll;
       if (inp.roll) inp.roll = false;
+      const rpRollCost = rp.melee ? 20 : 26;
       if (
         !rp.isGhost &&
         !rpDrinking &&
         wantRoll &&
         rp.rollTimer <= 0 &&
         rp.rollCd <= 0 &&
-        rp.stamina >= 28
+        rp.stamina >= rpRollCost
       ) {
         let dx = inp.mx,
           dy = inp.my;
@@ -1174,13 +1475,17 @@ class Game {
         rp.rollTimer = 0.32;
         rp.rollCd = 0.48;
         rp.invuln = Math.max(rp.invuln, 0.38);
-        rp.stamina -= 28;
+        rp.stamina = Math.max(0, rp.stamina - rpRollCost);
+        rp.staminaRegenDelay = rp.melee ? 0.35 : 0.65;
         if ((rp.burnTimer || 0) > 0) {
           rp.burnTimer = 0;
           this.addFloatText(rp.x, rp.y - 26, "ОГОНЬ ПОТУШЕН!", "#90e0ef");
         }
         sfx.roll();
         this.spawnParticles(rp.x, rp.y, "#d8c3a5", 8, 90);
+        if (rp.synergies && rp.synergies.has("thorn_juggernaut")) {
+          this.spawnThornRing(rp, 6, 1.0);
+        }
       }
 
       rp._moveInX = rpDrinking ? 0 : (rp.rollTimer > 0 ? rp.rollDx : (inp.mx || 0));
@@ -1210,8 +1515,15 @@ class Game {
           rp.vy +=
             ((inp.my / mlen) * rp.speed * haste - rp.vy) *
             Math.min(1, dt * 13);
-          rp.faceX = inp.mx / mlen;
-          rp.faceY = inp.my / mlen;
+          const rpAtkLocked =
+            (rp.brimFireTimer || 0) > 0 ||
+            rp.brimCharging ||
+            (rp.shootAnim || 0) > 0 ||
+            (rp.castAnim || 0) > 0;
+          if (!rpAtkLocked) {
+            rp.faceX = inp.mx / mlen;
+            rp.faceY = inp.my / mlen;
+          }
         } else {
           rp.vx *= Math.pow(0.002, dt);
           rp.vy *= Math.pow(0.002, dt);
@@ -1250,6 +1562,11 @@ class Game {
         }
       }
 
+      const rpAiming = !rpDrinking && rp.rollTimer <= 0 && (inp.sx !== 0 || inp.sy !== 0 || rp.brimCharging || (rp.brimFireTimer || 0) > 0 || (rp.shootAnim || 0) > 0.02);
+      rp.shootStance = rpAiming
+        ? Math.min(1, (rp.shootStance || 0) + dt * 11)
+        : Math.max(0, (rp.shootStance || 0) - dt * 3.4);
+
       if (rpDrinking || rp.rollTimer > 0) {
         // Во время выпивания или кувырка союзник не стреляет
       } else if (rp.isGhost) {
@@ -1259,7 +1576,12 @@ class Game {
             dy = inp.sy / slen;
           rp.faceX = dx;
           rp.faceY = dy;
+          rp.attackFaceX = dx;
+          rp.attackFaceY = dy;
           rp.shootCd = 0.42;
+          rp.shootMaxAnim = 0.24;
+          rp.shootAnim = 0.24;
+          rp.shootHand = -(rp.shootHand || 1);
           this.tears.push({
             ownerSlot: rp.slot,
             x: rp.x + dx * 14,
@@ -1274,35 +1596,71 @@ class Game {
           });
           sfx.tear();
         }
-      } else if (rp.brimstone) {
-        const chargeTime = Math.max(0.28, (0.52 * (rp.chargeMult || 1)) / (rp.fireRate / 2.6));
+      } else if (rp.brimstone && !rp.melee) {
+        const cTierRb = this.getComboTier();
+        const comboFrRb = cTierRb === 3 ? 1.26 : cTierRb === 2 ? 1.18 : cTierRb === 1 ? 1.1 : 1;
+        const anchorFrRb = rp.anchorStance && Math.hypot(rp.vx, rp.vy) < 18 ? 1.35 : 1;
+        const flyFrRb = rp.flywheel ? 1 + (rp.flywheelSpin || 0) * 0.65 : 1;
+        const burnFrRb = (rp.burnTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.85 : 1;
+        const effFrRb = rp.fireRate * comboFrRb * anchorFrRb * flyFrRb * burnFrRb;
+        const chargeTime =
+          Math.max(
+            0.24,
+            ((rp.brimstone === "volt" ? 0.46 : rp.brimstone === "short" ? 0.52 : 0.68) * (rp.chargeMult || 1)) / (effFrRb / 2.6),
+          ) * (rp.hasteTimer > 0 ? 0.8 : 1);
         if (inp.sx !== 0 || inp.sy !== 0) {
           const slen = Math.hypot(inp.sx, inp.sy);
           rp.brimDirX = inp.sx / slen;
           rp.brimDirY = inp.sy / slen;
-          rp.faceX = rp.brimDirX;
-          rp.faceY = rp.brimDirY;
+          if ((rp.brimFireTimer || 0) <= 0) {
+            rp.faceX = rp.brimDirX;
+            rp.faceY = rp.brimDirY;
+          }
           rp.brimCharging = true;
           rp.brimCharge = Math.min(1, rp.brimCharge + dt / chargeTime);
         } else if (rp.brimCharging) {
           if (rp.brimCharge >= 0.88) {
             const baseAngle = Math.atan2(rp.brimDirY, rp.brimDirX);
             const angles = getShotAngles(rp.multiShot);
+            const isFull = rp.brimstone === "full";
+            const isVolt = rp.brimstone === "volt";
+            const isVoltHero = isVolt || getActorCharId(rp, this) === "volt_smith";
             const sizeMult =
-              rp.synergies && rp.synergies.has("ash_titan") ? 1.4 : 1;
+              (rp.synergies && rp.synergies.has("ash_titan") ? 1.4 : 1) *
+              (1 + Math.max(0, (rp.tearSize || 7) - 7) * 0.045);
+            const shortR = rp.shortRange && !(rp.synergies && rp.synergies.has("prism_volley"));
+            const maxLen = Math.round((isFull ? 1100 : isVolt ? 340 : 220) * (shortR ? 0.52 : 1));
+            const bDur = (isFull ? 0.56 : isVolt ? 0.38 : 0.44) * (rp.boomerang ? 1.28 : 1);
+            const dynamoReady = rp.dynamoBoots && (rp.dynamoCharge || 0) >= 0.98;
+            if (dynamoReady) rp.dynamoCharge = 0;
+            const isCounterBeam = rp.counterTimer > 0;
+            if (isCounterBeam) rp.counterTimer = 0;
             for (const off of angles) {
               this.beams.push({
                 ownerSlot: rp.slot,
                 angle: baseAngle + off,
-                maxLen: rp.brimstone === "full" ? 1100 : 220,
-                width: (rp.brimstone === "full" ? 28 : 22) * sizeMult,
-                life: rp.brimstone === "full" ? 0.56 : 0.44,
-                maxLife: rp.brimstone === "full" ? 0.56 : 0.44,
+                maxLen,
+                width: (isFull ? 28 : isVolt ? 18 : 22) * sizeMult,
+                life: bDur,
+                maxLife: bDur,
                 tickTimer: 0,
                 points: null,
+                dmgScale: isVolt ? 0.4 : 0.42,
+                style: isVoltHero ? "volt" : null,
+                forceCrit: dynamoReady,
+                isCounter: isCounterBeam,
               });
             }
-            sfx.brimstone();
+            rp.attackFaceX = rp.brimDirX;
+            rp.attackFaceY = rp.brimDirY;
+            rp.faceX = rp.brimDirX;
+            rp.faceY = rp.brimDirY;
+            rp.brimFireMax = bDur;
+            rp.brimFireTimer = bDur;
+            rp.shootMaxAnim = 0.28;
+            rp.shootAnim = 0.28;
+            rp.shootHand = 1;
+            sfx.brimstone(isVoltHero ? "volt" : null);
           }
           rp.brimCharging = false;
           rp.brimCharge = 0;
@@ -1313,18 +1671,43 @@ class Game {
           dy = inp.sy / slen;
         rp.faceX = dx;
         rp.faceY = dy;
+        rp.attackFaceX = dx;
+        rp.attackFaceY = dy;
         const cTierRf = this.getComboTier();
         const comboFrR = cTierRf === 3 ? 1.26 : cTierRf === 2 ? 1.18 : cTierRf === 1 ? 1.1 : 1;
         const anchorFrR = rp.anchorStance && Math.hypot(rp.vx, rp.vy) < 18 ? 1.35 : 1;
         const flyFrR = rp.flywheel ? 1 + (rp.flywheelSpin || 0) * 0.65 : 1;
         const burnFrR = (rp.burnTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.85 : 1;
         rp.shootCd = 1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR * burnFrR);
+        if (rp.melee) {
+          const wallHitR = this.getMeleeWallBlock(rp, dx, dy, room);
+          if (wallHitR) {
+            rp.shootCd = clamp(rp.shootCd, 0.22, 0.32);
+            rp.shootAnim = 0;
+            this.spawnParticles(wallHitR.x, wallHitR.y, "#e2e8f0", 6, 125);
+            this.spawnParticles(wallHitR.x, wallHitR.y, "#ffd166", 3, 95);
+            sfx.wallClang(rp.melee.style);
+            continue;
+          }
+        }
+        rp.attackCombo = (rp.attackComboTimer || 0) > 0 ? ((rp.attackCombo || 0) + 1) % 3 : 0;
+        rp.attackComboTimer = 0.92;
+        rp.attackCounter = (rp.attackCounter || 0) + 1;
+        const rpFinisher = rp.attackCombo === 2;
+        rp.shootMaxAnim = clamp(rp.shootCd * (rpFinisher ? 1.05 : 0.96), 0.2, 0.34);
+        rp.shootAnim = rp.shootMaxAnim;
+        rp.shootHand = -(rp.shootHand || 1);
+        if (rp.melee) {
+          this.performMeleeAttack(rp, dx, dy, room, false);
+          this.triggerPostAttackSynergies(rp, dx, dy, room, true);
+          continue;
+        }
         const baseA = Math.atan2(dy, dx);
         const angles = getShotAngles(rp.multiShot);
         const sizeMult =
           rp.synergies && rp.synergies.has("ash_titan") ? 1.4 : 1;
         const shortR = rp.shortRange && !(rp.synergies && rp.synergies.has("prism_volley"));
-        const tLife = rp.boomerang ? 1.25 : shortR ? 0.48 : 0.95;
+        const tLife = rp.boomerang ? (shortR ? 1.12 : 1.9) : shortR ? 0.48 : 0.95;
         const dynamoReady = rp.dynamoBoots && (rp.dynamoCharge || 0) >= 0.98;
         if (dynamoReady) rp.dynamoCharge = 0;
         for (const off of angles) {
@@ -1348,7 +1731,8 @@ class Game {
             hitSet: new Set(),
           });
         }
-        sfx.tear();
+        this.triggerPostAttackSynergies(rp, dx, dy, room, false);
+        sfx.tear(getActorCharId(rp, this));
       }
     }
   }
@@ -1366,6 +1750,23 @@ class Game {
       }
       return;
     }
+    if (rp.runeArmorActive) {
+      rp.runeArmorActive = false;
+      rp.invuln = 0.85;
+      sfx.bkb();
+      this.spawnParticles(rp.x, rp.y, "#ffd166", 18, 155);
+      this.shockwaves.push({
+        x: rp.x,
+        y: rp.y,
+        r: 10,
+        maxR: 62,
+        color: "#ffd166",
+        life: 0.24,
+        maxLife: 0.24,
+      });
+      this.addFloatText(rp.x, rp.y - 24, "РУННАЯ БРОНЯ!", "#ffd166");
+      return;
+    }
     const rpTfEva =
       rp.synergies &&
       rp.synergies.has("thunder_fortress") &&
@@ -1375,11 +1776,19 @@ class Game {
     const rpEva = Math.min(0.85, (rp.evasion || 0) + (rp.refractTimer > 0 ? 0.4 : 0) + rpTfEva);
     if (rpEva > 0 && Math.random() < rpEva) {
       this.addFloatText(rp.x, rp.y - 24, "УКЛОНЕНИЕ!", "#80ed99");
-      rp.invuln = 0.4;
+      rp.invuln = 0.45;
+      if (rp.mirrorSustain) {
+        rp._mirageDodges = (rp._mirageDodges || 0) + 1;
+        if (rp._mirageDodges >= 3) {
+          rp._mirageDodges = 0;
+          this.triggerMirageVeilHeal(rp);
+        }
+      }
       return;
     }
     rp.invuln = this.activePacts && this.activePacts.has("fragile") ? 0.6 : 1.0;
     rp.hurtBlink = rp.invuln;
+    rp.hurtAnim = 0.24;
     this.roomDamageTaken = true;
     this.combo = 0;
     this.comboTimer = 0;
@@ -1399,7 +1808,11 @@ class Game {
       dmg *= 2;
     }
     if (rp.coinDamage && !(rp.synergies && rp.synergies.has("golden_fever"))) {
-      this.player.coins = Math.max(0, (this.player.coins || 0) - 3);
+      const lost = Math.min(3, this.player.coins || 0);
+      if (lost > 0) {
+        this.player.coins -= lost;
+        this.addFloatText(rp.x, rp.y - 32, `-${lost}$ ВЕСЫ`, "#f4b400");
+      }
     }
     if (rp.frostNovaOnHit) {
       this.triggerFrostNova(rp, this.currentRoom);
@@ -1419,7 +1832,7 @@ class Game {
           hitSet: new Set(),
           poison: true,
           color: "#80ed99",
-          bonusDmg: 12 + rp.damage * 1.8,
+          bonusDmg: (12 + rp.damage * 1.8) * (rp.synergies && rp.synergies.has("thorn_juggernaut") ? 2 : 1),
           useBonusDmg: true,
         });
       }
@@ -1489,7 +1902,7 @@ class Game {
     const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
     const altSig = room.altar ? `${room.altar.kind}:${room.altar.state}` : "0";
     const spSig = `${this.player.skillPoints || 0}:${this.remotePlayers.map((rp) => rp.skillPoints || 0).join(",")}`;
-    return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? 1 : 0}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
+    return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? (room.trapdoor.closed ? "c" : "o") : "0"}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
   }
 
   serializeNetState(includeStatic = true) {
@@ -1501,13 +1914,19 @@ class Game {
     this._netSeq = (this._netSeq || 0) + 1;
 
     const roomOut = {
-      pickups: room.pickups.map((pk) => ({
-        kind: pk.kind,
-        x: ri(pk.x),
-        y: ri(pk.y),
-        price: pk.price || 0,
-        usableId: pk.usable ? pk.usable.id : null,
-      })),
+      pickups: room.pickups
+        .filter((pk) => !((pk.popDelay || 0) > 0))
+        .map((pk) => ({
+          kind: pk.kind,
+          x: ri(pk.x),
+          y: ri(pk.y),
+          price: pk.price || 0,
+          usableId: pk.usable ? pk.usable.id : null,
+          ...(pk.opened
+            ? { opened: true, openAnim: r2(pk.openAnim ?? 1), openGlow: r2(pk.openGlow || 0) }
+            : {}),
+          ...((pk.popZ || 0) > 0.01 ? { popZ: r2(pk.popZ), popScale: r2(pk.popScale ?? 1) } : {}),
+        })),
       enemies: room.enemies.map((e) => {
         if (!e._netId) {
           this._nextNetId = (this._nextNetId || 0) + 1;
@@ -1532,6 +1951,7 @@ class Game {
         if ((e.shootAnim || 0) > 0) eo.shootAnim = r1(e.shootAnim);
         if (e.dashTimer > 0) eo.dashTimer = r1(e.dashTimer);
         if ((e.dashWindup || 0) > 0) eo.dashWindup = r1(e.dashWindup);
+        if ((e.bomberFuse || 0) > 0) eo.bomberFuse = r2(e.bomberFuse);
         if (e.slamWindup > 0) eo.slamWindup = r1(e.slamWindup);
         if (e.burrowed > 0) eo.burrowed = r1(e.burrowed);
         if (e.armorBroken) eo.armorBroken = true;
@@ -1546,6 +1966,39 @@ class Game {
           if (e.champEnraged) eo.champEnraged = true;
         }
         if ((e.rallyTimer || 0) > 0) eo.rallyTimer = r1(e.rallyTimer);
+        if ((e.stunTimer || 0) > 0) eo.stunTimer = r1(e.stunTimer);
+        if ((e.atkWindup || 0) > 0) {
+          eo.atkWindup = r2(e.atkWindup);
+          eo.atkMaxWindup = r2(e.atkMaxWindup || 0.45);
+        }
+        if ((e.atkStrike || 0) > 0) eo.atkStrike = r2(e.atkStrike);
+        if ((e.phase2Anim || 0) > 0) eo.phase2Anim = r2(e.phase2Anim);
+        if (e.isBoss && e.actType) eo.actType = e.actType;
+        if (
+          e.atkAngle !== undefined &&
+          ((e.atkWindup || 0) > 0 ||
+            (e.atkStrike || 0) > 0 ||
+            e.actType === "hold_beam" ||
+            e.jumpHeight > 0.5 ||
+            e.dashTimer > 0)
+        ) {
+          eo.atkAngle = r2(e.atkAngle);
+        }
+        if (e.atkKind && ((e.atkWindup || 0) > 0 || (e.atkStrike || 0) > 0)) {
+          eo.atkKind = e.atkKind;
+        }
+        if (e.bossShielded) eo.bossShielded = true;
+        if (e.backstabBreak) eo.backstabBreak = true;
+        if ((e.nodeTimer || 0) > 0) {
+          eo.nodeTimer = r1(e.nodeTimer);
+          eo.nodeMaxTimer = e.nodeMaxTimer || 4;
+        }
+        if (e.nodeColor) eo.nodeColor = e.nodeColor;
+        if (e.shieldsBoss) eo.shieldsBoss = true;
+        if (e.ghostX !== undefined && e.ghostY !== undefined) {
+          eo.ghostX = ri(e.ghostX);
+          eo.ghostY = ri(e.ghostY);
+        }
         if (e.phase2) eo.phase2 = true;
         if (e.isBoss) {
           eo.isBoss = true;
@@ -1601,21 +2054,33 @@ class Game {
         isGhost: !!p.isGhost,
         flying: p.flying,
         aegis: p.aegis,
+        mantleActive: !!p.mantleActive,
+        runeArmorActive: !!p.runeArmorActive,
         bkbTimer: r1(p.bkbTimer),
         refractTimer: r1(p.refractTimer || 0),
         counterTimer: r1(p.counterTimer),
         invuln: r2(p.invuln),
         hurtBlink: r2(p.hurtBlink || 0),
+        hurtAnim: r2(p.hurtAnim || 0),
         rollTimer: r2(p.rollTimer),
         rollDx: r1(p.rollDx || 0),
         rollDy: r1(p.rollDy || 0),
         drinkTimer: r1(p.drinkTimer || 0),
-        shootAnim: r1(p.shootAnim || 0),
+        shootAnim: r2(p.shootAnim || 0),
+        shootMaxAnim: r2(p.shootMaxAnim || 0.24),
+        shootHand: p.shootHand || 1,
+        shootStance: r2(p.shootStance || 0),
+        attackCombo: p.attackCombo || 0,
+        brimFireTimer: r2(p.brimFireTimer || 0),
+        brimFireMax: r2(p.brimFireMax || 0.48),
         castAnim: r2(p.castAnim || 0),
         castMaxAnim: r2(p.castMaxAnim || 0.48),
         castAbilityId: p.castAnim > 0 ? p.castAbilityId || null : null,
         faceX: r1(p.faceX),
         faceY: r1(p.faceY),
+        attackFaceX: r1(p.attackFaceX ?? p.faceX ?? 0),
+        attackFaceY: r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY)),
+        melee: p.melee || null,
         brimCharging: p.brimCharging,
         brimCharge: r1(p.brimCharge),
         homing: p.homing,
@@ -1663,6 +2128,8 @@ class Game {
           isGhost: !!rp.isGhost,
           flying: rp.flying,
           aegis: !!rp.aegis,
+          mantleActive: !!rp.mantleActive,
+          runeArmorActive: !!rp.runeArmorActive,
           bkbTimer: r1(rp.bkbTimer),
           refractTimer: r1(rp.refractTimer || 0),
           counterTimer: r1(rp.counterTimer),
@@ -1677,16 +2144,26 @@ class Game {
           ),
           invuln: r2(rp.invuln),
           hurtBlink: r2(rp.hurtBlink || 0),
+          hurtAnim: r2(rp.hurtAnim || 0),
           rollTimer: r2(rp.rollTimer),
           rollDx: r1(rp.rollDx || 0),
           rollDy: r1(rp.rollDy || 0),
           drinkTimer: r1(rp.drinkTimer || 0),
-          shootAnim: r1(rp.shootAnim || 0),
+          shootAnim: r2(rp.shootAnim || 0),
+          shootMaxAnim: r2(rp.shootMaxAnim || 0.24),
+          shootHand: rp.shootHand || 1,
+          shootStance: r2(rp.shootStance || 0),
+          attackCombo: rp.attackCombo || 0,
+          brimFireTimer: r2(rp.brimFireTimer || 0),
+          brimFireMax: r2(rp.brimFireMax || 0.48),
           castAnim: r2(rp.castAnim || 0),
           castMaxAnim: r2(rp.castMaxAnim || 0.48),
           castAbilityId: rp.castAnim > 0 ? rp.castAbilityId || null : null,
           faceX: r1(rp.faceX),
           faceY: r1(rp.faceY),
+          attackFaceX: r1(rp.attackFaceX ?? rp.faceX ?? 0),
+          attackFaceY: r1(rp.attackFaceY ?? (rp.faceY === undefined ? 1 : rp.faceY)),
+          melee: rp.melee || null,
           brimstone: rp.brimstone || null,
           brimCharging: rp.brimCharging,
           brimCharge: r1(rp.brimCharge),
@@ -1783,6 +2260,17 @@ class Game {
         };
         if (av.count) item.count = av.count;
         if (av.lvl) item.lvl = av.lvl;
+        if (av.style) item.style = av.style;
+        if (av.arc) item.arc = r2(av.arc);
+        if (av.hand) item.hand = av.hand;
+        if (av.isEcho) item.isEcho = true;
+        if (av.spectral) item.spectral = true;
+        if (av.fiery) item.fiery = true;
+        if (av.comboStep !== undefined) item.comboStep = av.comboStep;
+        if (av.followOwner) {
+          item.followOwner = true;
+          item.ownerSlot = av.ownerSlot || 0;
+        }
         if (Array.isArray(av.pts) && av.pts.length > 0) {
           item.pts = av.pts.map((pt) => ({ x: ri(pt.x), y: ri(pt.y) }));
         }
@@ -1795,7 +2283,9 @@ class Game {
         x: ri(hz.x),
         y: ri(hz.y),
         r: ri(hz.r),
+        innerR: hz.innerR ? ri(hz.innerR) : 0,
         angle: Math.round((hz.angle || 0) * 100) / 100,
+        arc: hz.arc ? Math.round(hz.arc * 100) / 100 : 0,
         len: ri(hz.len),
         w: ri(hz.w),
         timer: r1(hz.timer),
@@ -1804,6 +2294,13 @@ class Game {
         maxActive: hz.maxActive || 0.4,
         force: ri(hz.force),
         puddle: !!hz.puddle,
+        slowOnly: !!hz.slowOnly,
+        hasteOnly: !!hz.hasteOnly,
+        ground: !!hz.ground,
+        blockedByIce: !!hz.blockedByIce,
+        beamY: hz.beamY || 0,
+        style: hz.style || null,
+        safes: hz.safes ? hz.safes.map((sf) => ({ x: ri(sf.x), y: ri(sf.y), r: ri(sf.r) })) : null,
         color: hz.color,
       }));
     }
@@ -2009,6 +2506,15 @@ class Game {
       }
       if (
         !roomChanged &&
+        isMe &&
+        (srp.hurtAnim || 0) > ((prev && prev.hurtAnim) || 0) + 0.08
+      ) {
+        sfx.hurt();
+        this.shake(7.2, 0.24);
+        this.flashLight("#e63946", 0.2);
+      }
+      if (
+        !roomChanged &&
         !isMe &&
         srp.castAbilityId &&
         (srp.castAnim || 0) > ((prev && prev.castAnim) || 0) + 0.08
@@ -2031,6 +2537,7 @@ class Game {
         shootTimer: 1,
         dashTimer: 0,
         slamWindup: 0,
+        bomberFuse: 0,
         ...ne,
         _tx: ne.x,
         _ty: ne.y,
@@ -2042,6 +2549,8 @@ class Game {
         e.x = prev.x;
         e.y = prev.y;
         e.jumpHeight = prev.jumpHeight || 0;
+        if (prev._visFaceA !== undefined) e._visFaceA = prev._visFaceA;
+        if (prev._visFaceMs !== undefined) e._visFaceMs = prev._visFaceMs;
       }
       return e;
     });
@@ -2153,6 +2662,14 @@ class Game {
       this.player.hurtBlink = Math.max(0, this.player.hurtBlink - dt);
     if (this.player.castAnim > 0)
       this.player.castAnim = Math.max(0, this.player.castAnim - dt);
+    if (this.player.shootAnim > 0)
+      this.player.shootAnim = Math.max(0, this.player.shootAnim - dt);
+    if ((this.player.shootStance || 0) > 0 && (this.player.shootAnim || 0) <= 0 && !this.player.brimCharging && (this.player.brimFireTimer || 0) <= 0)
+      this.player.shootStance = Math.max(0, this.player.shootStance - dt * 3.4);
+    if (this.player.brimFireTimer > 0)
+      this.player.brimFireTimer = Math.max(0, this.player.brimFireTimer - dt);
+    if (this.player.hurtAnim > 0)
+      this.player.hurtAnim = Math.max(0, this.player.hurtAnim - dt);
 
     const room = this.currentRoom;
     for (const rp of this.remotePlayers) {
@@ -2160,6 +2677,14 @@ class Game {
         rp.rollTimer = Math.max(0, rp.rollTimer - dt);
       if (rp.hurtBlink > 0)
         rp.hurtBlink = Math.max(0, rp.hurtBlink - dt);
+      if (rp.hurtAnim > 0)
+        rp.hurtAnim = Math.max(0, rp.hurtAnim - dt);
+      if (rp.shootAnim > 0)
+        rp.shootAnim = Math.max(0, rp.shootAnim - dt);
+      if ((rp.shootStance || 0) > 0 && (rp.shootAnim || 0) <= 0 && !rp.brimCharging && (rp.brimFireTimer || 0) <= 0)
+        rp.shootStance = Math.max(0, rp.shootStance - dt * 3.4);
+      if (rp.brimFireTimer > 0)
+        rp.brimFireTimer = Math.max(0, rp.brimFireTimer - dt);
       if (rp.castAnim > 0)
         rp.castAnim = Math.max(0, rp.castAnim - dt);
       if (this.netRole === "client" && rp.slot === this.mySlot && room) {
@@ -2180,7 +2705,12 @@ class Game {
             rp.vy +=
               ((my / mlen) * rp.speed * haste - rp.vy) *
               Math.min(1, dt * 13);
-            if (sx === 0 && sy === 0) {
+            const clAtkLocked =
+              (rp.brimFireTimer || 0) > 0 ||
+              rp.brimCharging ||
+              (rp.shootAnim || 0) > 0 ||
+              (rp.castAnim || 0) > 0;
+            if (sx === 0 && sy === 0 && !clAtkLocked) {
               rp.faceX = mx / mlen;
               rp.faceY = my / mlen;
             }
@@ -2188,7 +2718,7 @@ class Game {
             rp.vx *= Math.pow(0.002, dt);
             rp.vy *= Math.pow(0.002, dt);
           }
-          if (sx !== 0 || sy !== 0) {
+          if ((sx !== 0 || sy !== 0) && (rp.brimFireTimer || 0) <= 0) {
             const slen = Math.hypot(sx, sy);
             rp.faceX = sx / slen;
             rp.faceY = sy / slen;
@@ -2219,7 +2749,20 @@ class Game {
     }
 
     if (room) {
-      for (const e of room.enemies) lerpEnt(e);
+      for (const e of room.enemies) {
+        lerpEnt(e);
+        if ((e.hitFlash || 0) > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+        if ((e.atkWindup || 0) > 0) e.atkWindup = Math.max(0, e.atkWindup - dt);
+        if ((e.atkStrike || 0) > 0) e.atkStrike = Math.max(0, e.atkStrike - dt);
+        if ((e.stunTimer || 0) > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
+        if ((e.phase2Anim || 0) > 0) e.phase2Anim = Math.max(0, e.phase2Anim - dt);
+      }
+      for (const pk of room.pickups || []) {
+        if ((pk.kind === "chest_wood" || pk.kind === "chest_gold") && pk.opened) {
+          if ((pk.openAnim || 0) < 1) pk.openAnim = Math.min(1, (pk.openAnim || 0) + dt / 0.56);
+          if ((pk.openGlow || 0) > 0) pk.openGlow = Math.max(0, pk.openGlow - dt);
+        }
+      }
     }
 
     for (const tr of this.tears) {
@@ -2238,7 +2781,17 @@ class Game {
       }
     }
     for (const b of this.beams) b.life = Math.max(0, b.life - dt);
-    for (const av of this.abilityVfx) av.life = Math.max(0, av.life - dt);
+    for (const av of this.abilityVfx) {
+      av.life = Math.max(0, av.life - dt);
+      if (av.followOwner) {
+        const fSlot = av.ownerSlot || 0;
+        const fOwner = fSlot === 0 ? this.player : this.getPlayerBySlot(fSlot) || this.player;
+        if (fOwner && fOwner.alive !== false && !fOwner.isGhost) {
+          av.x = fOwner.x;
+          av.y = fOwner.y;
+        }
+      }
+    }
     for (const arc of this.lightningArcs)
       arc.life = Math.max(0, arc.life - dt);
   }
@@ -2776,6 +3329,7 @@ class Game {
   }
 
   loadFloor(index) {
+    this._floorTransitionPending = false;
     this.floorIndex = index;
     this.inFinalArena = false;
     this.finalEndingId = null;
@@ -2797,6 +3351,7 @@ class Game {
 
     const floor = generateFloor(index, this);
     this.rooms = floor.rooms;
+    for (const rm of this.rooms.values()) separateRoomLoot(rm);
     this.currentRoomKey = floor.startKey;
 
     const fragile = this.activePacts && this.activePacts.has("fragile");
@@ -2815,6 +3370,8 @@ class Game {
       this.player.estus = this.player.maxEstus;
     }
     this.player.mantleActive = !!this.player.holyMantle;
+    this.player.runeArmorActive = !!this.player.runeArmor;
+    this.player._mirageRoomHeals = 0;
     this.reviveGhosts();
 
     for (const rp of this.remotePlayers) {
@@ -2827,6 +3384,8 @@ class Game {
         rp.estus = rp.maxEstus;
       }
       rp.mantleActive = !!rp.holyMantle;
+      rp.runeArmorActive = !!rp.runeArmor;
+      rp._mirageRoomHeals = 0;
       rp.x = CANVAS_W / 2 + ox;
       rp.y = CANVAS_H / 2 + oy;
       rp.vx = 0;
@@ -2936,6 +3495,8 @@ class Game {
     this.player.vy = 0;
     this.player.rollTimer = 0;
     this.player.mantleActive = !!this.player.holyMantle;
+    this.player.runeArmorActive = !!this.player.runeArmor;
+    this.player._mirageRoomHeals = 0;
     for (const rp of this.remotePlayers) {
       if (!rp.alive) continue;
       const [ox, oy] = offsets[rp.slot % offsets.length];
@@ -2945,6 +3506,8 @@ class Game {
       rp.vy = 0;
       rp.rollTimer = 0;
       rp.mantleActive = !!rp.holyMantle;
+      rp.runeArmorActive = !!rp.runeArmor;
+      rp._mirageRoomHeals = 0;
     }
 
     this.tears = [];
@@ -3024,7 +3587,7 @@ class Game {
     this.shakeMag = Math.max(this.shakeMag, mag);
     this.shakeTimer = Math.max(this.shakeTimer, dur);
     this.shakeMaxDur = Math.max(this.shakeMaxDur || 0.1, dur);
-    this.camKick = Math.max(this.camKick || 0, clamp(mag / 24, 0, 0.32));
+    this.camKick = Math.max(this.camKick || 0, clamp(mag / 18, 0, 0.48));
   }
 
   flashLight(color = "#ffd166", dur = 0.18) {
@@ -3095,7 +3658,7 @@ class Game {
   // --- ПРОКАЧКА ДУШ И НАВЫКОВ КАК В DOTA 2 (ЧЕРЕЗ + И КЛАВИШИ 1/2/3 БЕЗ МЕНЮ) ---
   hasUpgradableAbility(actor) {
     if (!actor || !actor.abilities) return false;
-    return actor.abilities.some((ab) => ab && ab.level < 3);
+    return actor.abilities.some((ab) => ab && ab.level < 5);
   }
 
   grantLevelPointTo(actor) {
@@ -3103,7 +3666,7 @@ class Game {
     if (this.hasUpgradableAbility(actor)) {
       actor.skillPoints = (actor.skillPoints || 0) + 1;
     } else {
-      // Если все 3 способности уже максимального 3 ур. — автоусиление «Сила Пепла»
+      // Если все 3 способности уже максимального 5 ур. — автоусиление «Сила Пепла»
       actor.damage += 0.75;
       addSoulHearts(actor, 1);
       actor.mana = actor.maxMana;
@@ -3119,7 +3682,7 @@ class Game {
       leveled = true;
       p.souls -= p.nextLevelSouls;
       p.level++;
-      p.nextLevelSouls = Math.round(p.nextLevelSouls * 1.85 + 75);
+      p.nextLevelSouls = Math.round(p.nextLevelSouls * 1.18 + 38);
       p.damage += 0.45;
       p.maxStamina += 8;
       p.stamina = p.maxStamina;
@@ -3155,7 +3718,7 @@ class Game {
     const me = this.getLocalPlayer();
     if (!me || me.isGhost) return;
     const slot = (me.abilities || [])[slotIdx];
-    if ((me.skillPoints || 0) > 0 && slot && slot.level < 3) {
+    if ((me.skillPoints || 0) > 0 && slot && slot.level < 5) {
       this.upgradeAbilitySlot(slotIdx);
       return;
     }
@@ -3178,7 +3741,7 @@ class Game {
       const me = this.getLocalPlayer();
       if (!me || me.isGhost || (me.skillPoints || 0) <= 0) return;
       const slot = (me.abilities || [])[slotIdx];
-      if (!slot || slot.level >= 3) return;
+      if (!slot || slot.level >= 5) return;
       net.sendAction("upgrade", slotIdx);
       sfx.item();
       return;
@@ -3190,12 +3753,12 @@ class Game {
     if (!actor || actor.alive === false || actor.isGhost) return;
     if ((actor.skillPoints || 0) <= 0) return;
     const slot = (actor.abilities || [])[slotIdx];
-    if (!slot || slot.level >= 3) return;
+    if (!slot || slot.level >= 5) return;
     const def = ABILITIES_DB[slot.id];
     if (!def) return;
 
     actor.skillPoints--;
-    slot.level = Math.min(3, slot.level + 1);
+    slot.level = Math.min(5, slot.level + 1);
     if (this.isTutorial && this.tutorial && actor.slot === 0) {
       this.tutorial.upgradedSkill = true;
     }
@@ -3221,7 +3784,16 @@ class Game {
     }
     if (this.player.isGhost) return;
     const p = this.player;
-    if (p.rollTimer > 0 || p.rollCd > 0 || (p.drinkTimer || 0) > 0 || p.stamina < 28) return;
+    const rollCost = p.melee ? 20 : 26;
+    if (p.rollTimer > 0 || p.rollCd > 0 || (p.drinkTimer || 0) > 0) return;
+    if (p.stamina < rollCost) {
+      const nowMs = performance.now();
+      if (!p._noStamMsgMs || nowMs - p._noStamMsgMs > 900) {
+        p._noStamMsgMs = nowMs;
+        this.addFloatText(p.x, p.y - 26, "НЕТ ВЫНОСЛИВОСТИ", "#f59e0b");
+      }
+      return;
+    }
     let { mx: dx, my: dy } = getMoveInput();
     if (dx === 0 && dy === 0) {
       dx = p.faceX ?? 0;
@@ -3235,13 +3807,17 @@ class Game {
     p.rollTimer = 0.32;
     p.rollCd = 0.48;
     p.invuln = Math.max(p.invuln, 0.38);
-    p.stamina -= 28;
+    p.stamina = Math.max(0, p.stamina - rollCost);
+    p.staminaRegenDelay = p.melee ? 0.35 : 0.65;
     if ((p.burnTimer || 0) > 0) {
       p.burnTimer = 0;
       this.addFloatText(p.x, p.y - 26, "ОГОНЬ ПОТУШЕН!", "#90e0ef");
     }
     sfx.roll();
     this.spawnParticles(p.x, p.y, "#e8d5b7", 12, 115);
+    if (p.synergies && p.synergies.has("thorn_juggernaut")) {
+      this.spawnThornRing(p, 6, 1.0);
+    }
     this.shockwaves.push({
       x: p.x,
       y: p.y,
@@ -3344,7 +3920,8 @@ class Game {
       const slot = (me.abilities || [])[slotIdx];
       if (!slot || slot.level <= 0 || slot.cd > 0) return;
       const def = ABILITIES_DB[slot.id];
-      const reqMana = def ? Math.round(def.mana * (me.manaCostMult || 1)) : 0;
+      const lvlManaMult = 1 + Math.max(0, (slot.level || 1) - 1) * 0.06;
+      const reqMana = def ? Math.round(def.mana * lvlManaMult * (me.manaCostMult || 1)) : 0;
       if (!def || me.mana < reqMana) return;
       net.sendAction("cast", slotIdx);
       sfx.ability(slot.id, 1.0, false);
@@ -3358,7 +3935,8 @@ class Game {
     const slot = (actor.abilities || [])[slotIdx];
     if (!slot || slot.level <= 0 || slot.cd > 0) return;
     const def = ABILITIES_DB[slot.id];
-    const reqMana = def ? Math.round(def.mana * (actor.manaCostMult || 1)) : 0;
+    const lvlManaMult = 1 + Math.max(0, (slot.level || 1) - 1) * 0.06;
+    const reqMana = def ? Math.round(def.mana * lvlManaMult * (actor.manaCostMult || 1)) : 0;
     if (!def || actor.mana < reqMana) return;
 
     const ddMult = actor.ddTimer > 0 ? 2 : 1;
@@ -3409,11 +3987,31 @@ class Game {
     const baseA = Math.atan2(dirY, dirX);
     let casted = false;
     let castDur = 0.52;
+    let manaRefund = 0;
+    const FOLLOW_OWNER_VFX = new Set([
+      "philosopher_transmute",
+      "bell_aegis",
+      "iron_toll",
+      "bastion_oath",
+      "cinder_ring",
+      "kiln_overdrive",
+      "root_carapace",
+      "refraction",
+      "overcharge_coil",
+      "eclipse_nova",
+      "blizzard_ward",
+      "crimson_scythe",
+      "sanguine_call",
+      "bat_swarm",
+    ]);
     const addVfx = (v) => {
       if (this.abilityVfx.length > 36) this.abilityVfx.shift();
       const pad = 10;
+      const shouldFollow = v.followOwner !== undefined ? !!v.followOwner : FOLLOW_OWNER_VFX.has(v.kind);
       const cl = {
         ...v,
+        ownerSlot: v.ownerSlot !== undefined ? v.ownerSlot : (actor.slot || 0),
+        ...(shouldFollow ? { followOwner: true } : {}),
         x: clamp(v.x, WALL_X + pad, CANVAS_W - WALL_X - pad),
         y: clamp(v.y, WALL_Y + pad, CANVAS_H - WALL_Y - pad),
       };
@@ -3450,16 +4048,22 @@ class Game {
     };
 
     // ================= 1. СОЛЬВЕР (АЛХИМИК) =================
+    const tier = (lvl - 1) * 0.5; // 1->0, 2->0.5, 3->1.0, 4->1.5, 5->2.0
+    const nextVolleyId = () => {
+      this._volleySeq = (this._volleySeq || 0) + 1;
+      return `v_${this._volleySeq}`;
+    };
+
     if (slot.id === "acid_flask") {
       const tgt = findNearestEnemy(40);
       const tx = tgt
         ? tgt.x
-        : clamp(actor.x + Math.cos(baseA) * 180, WALL_X + 32, CANVAS_W - WALL_X - 32);
+        : clamp(actor.x + Math.cos(baseA) * 170, WALL_X + 32, CANVAS_W - WALL_X - 32);
       const ty = tgt
         ? tgt.y
-        : clamp(actor.y + Math.sin(baseA) * 180, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
-      const rad = 110 + (lvl - 1) * 35;
-      const dmg = (18 + actor.damage * 3.1) * (1 + (lvl - 1) * 0.45) * ddMult;
+        : clamp(actor.y + Math.sin(baseA) * 170, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+      const rad = 92 + tier * 22;
+      const dmg = (11 + actor.damage * 1.85) * (1 + tier * 0.25) * ddMult;
       addVfx({
         kind: "acid_flask",
         sx: actor.x,
@@ -3468,8 +4072,8 @@ class Game {
         y: ty,
         r: rad,
         color: "#80ed99",
-        life: 1.05,
-        maxLife: 1.05,
+        life: 1.45,
+        maxLife: 1.45,
       });
       this.shockwaves.push({
         x: tx,
@@ -3480,33 +4084,36 @@ class Game {
         life: 0.4,
         maxLife: 0.4,
       });
-      this.spawnParticles(tx, ty, "#70e000", 24, 180);
+      this.spawnParticles(tx, ty, "#70e000", 22, 165);
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
-          e.poisonTimer = 4.2 + lvl * 1.2;
+          e.poisonTimer = 3.5 + (1 + tier) * 0.8;
           e.armorBroken = true;
-          this.damageEnemy(e, dmg, "#80ed99", false);
+          this.damageEnemy(e, dmg, "#80ed99", false, actor);
         }
       }
-      if (lvl >= 3) {
+      if (lvl >= 5) {
+        const vId = nextVolleyId();
         for (let k = 0; k < 4; k++) {
           const a = (k * Math.PI) / 2 + Math.PI / 4;
           this.tears.push({
             ownerSlot: actor.slot || 0,
             x: tx,
             y: ty,
-            vx: Math.cos(a) * 360,
-            vy: Math.sin(a) * 360,
+            vx: Math.cos(a) * 340,
+            vy: Math.sin(a) * 340,
             r: 8,
-            life: 0.75,
-            bounces: 1,
+            life: 0.68,
+            bounces: 0,
             hitSet: new Set(),
-            isSoulSpear: true,
             poison: true,
-            armorBreak: true,
-            color: "#70e000",
-            bonusDmg: dmg * 0.45,
+            color: "#80ed99",
+            shape: "thorn",
+            bonusDmg: dmg * 0.35,
+            useBonusDmg: true,
+            ddApplied: true,
+            volleyId: vId,
           });
         }
       }
@@ -3514,36 +4121,36 @@ class Game {
     } else if (slot.id === "mercury_dash") {
       const sx = actor.x,
         sy = actor.y;
-      const dist = 155 + (lvl - 1) * 42;
+      const dist = 140 + tier * 30;
       const nx = clamp(actor.x + Math.cos(baseA) * dist, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
       const ny = clamp(actor.y + Math.sin(baseA) * dist, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
-      this.spawnParticles(sx, sy, "#a8dadc", 16, 130);
-      const cloudR = 95 + (lvl - 1) * 28;
+      const safePos = findSafeDropPos(room, nx, ny, actor.r);
+      const cloudR = 78 + tier * 18;
       this.shockwaves.push({
         x: sx,
         y: sy,
         r: 10,
         maxR: cloudR,
-        color: "#80ed99",
+        color: "#a8dadc",
         life: 0.36,
         maxLife: 0.36,
       });
-      const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.4) * ddMult;
+      const dmg = (9 + actor.damage * 1.45) * (1 + tier * 0.24) * ddMult;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (e && Math.hypot(e.x - sx, e.y - sy) < cloudR + e.r) {
-          e.poisonTimer = 4.0 + lvl;
-          this.damageEnemy(e, dmg, "#80ed99", false);
+          e.poisonTimer = 3.2 + (1 + tier) * 0.7;
+          this.damageEnemy(e, dmg, "#80ed99", false, actor);
         }
       }
-      actor.x = nx;
-      actor.y = ny;
+      actor.x = safePos.x;
+      actor.y = safePos.y;
       pushOutOfObstacles(actor, room);
-      actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.55 : 0.32);
-      if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, 3.0);
-      if (lvl >= 3) {
+      actor.invuln = Math.max(actor.invuln, lvl >= 5 ? 0.4 : 0.26);
+      if (lvl >= 3) actor.hasteTimer = Math.max(actor.hasteTimer, 2.2);
+      if (lvl >= 5) {
         clearShotsInRadius(sx, sy, cloudR, "#a8dadc");
-        clearShotsInRadius(actor.x, actor.y, 110, "#a8dadc");
+        clearShotsInRadius(actor.x, actor.y, 96, "#a8dadc");
       }
       addVfx({
         kind: "mercury_dash",
@@ -3553,23 +4160,23 @@ class Game {
         y: actor.y,
         r: cloudR,
         color: "#a8dadc",
-        life: 0.65,
-        maxLife: 0.65,
+        life: 0.9,
+        maxLife: 0.9,
       });
       castDur = 0.44;
       this.spawnParticles(actor.x, actor.y, "#a8dadc", 16, 140);
       casted = true;
     } else if (slot.id === "philosopher_transmute") {
-      const rad = 220 + (lvl - 1) * 75;
+      const rad = 175 + tier * 40;
       const cleared = clearShotsInRadius(actor.x, actor.y, rad, "#ffd166");
       addVfx({
         kind: "philosopher_transmute",
         x: actor.x,
         y: actor.y,
-        r: rad * 0.72,
+        r: rad * 0.92,
         color: "#ffd166",
-        life: 0.85,
-        maxLife: 0.85,
+        life: 1.25,
+        maxLife: 1.25,
       });
       castDur = 0.56;
       this.shockwaves.push({
@@ -3581,107 +4188,100 @@ class Game {
         life: 0.4,
         maxLife: 0.4,
       });
-      const dmg = (12 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.5) * ddMult;
+      const dmg = (8 + actor.damage * 1.2) * (1 + tier * 0.26) * ddMult;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
-          this.damageEnemy(e, dmg, "#ffd166", false);
+          this.damageEnemy(e, dmg, "#ffd166", false, actor);
         }
       }
       if (cleared > 0) {
-        const gainedCoins = addCoins(this.player, Math.min(3, cleared));
-        actor.mana = Math.min(actor.maxMana, actor.mana + cleared * (lvl >= 2 ? 5 : 3));
-        this.addFloatText(
-          actor.x,
-          actor.y - 28,
-          gainedCoins > 0 ? `+${gainedCoins}$ ТРАНСМУТАЦИЯ!` : "ТРАНСМУТАЦИЯ!",
-          "#ffd166",
-        );
-        if (lvl >= 3 && cleared >= 4) {
+        manaRefund += Math.min(24, cleared * (lvl >= 3 ? 4 : 2));
+        if (lvl >= 5 && cleared >= 4) {
           if (actor.maxHp > 0 && actor.hp < actor.maxHp) actor.hp++;
-          else addSoulHearts(actor, 1);
+          else if (actor.maxHp === 0 && (actor.soulHearts || 0) < 8) addSoulHearts(actor, 1);
         }
       }
       casted = true;
 
     // ================= 2. БАСТИОН (СТРАЖ КОЛОКОЛА) =================
     } else if (slot.id === "bell_aegis") {
-      actor.bkbTimer = 3.8 + (lvl - 1) * 1.2;
-      actor.bkbSpeedBonus = lvl === 1 ? 1.0 : lvl === 2 ? 1.2 : 1.3;
+      actor.bkbTimer = 2.1 + tier * 0.55;
+      actor.bkbSpeedBonus = 1 + tier * 0.125;
       addVfx({
         kind: "bell_aegis",
         x: actor.x,
         y: actor.y,
-        r: 85,
+        r: 105,
         color: "#e9c46a",
-        life: 0.78,
-        maxLife: 0.78,
+        life: 1.2,
+        maxLife: 1.2,
       });
       castDur = 0.56;
       this.spawnParticles(actor.x, actor.y, "#e9c46a", 24, 170);
-      this.addFloatText(actor.x, actor.y - 26, `НАБАТ Ур.${lvl}!`, "#e9c46a");
-      if (lvl >= 3) {
+      if (lvl >= 5) {
         this.shockwaves.push({
           x: actor.x,
           y: actor.y,
           r: 16,
-          maxR: 165,
+          maxR: 155,
           color: "#e9c46a",
           life: 0.32,
           maxLife: 0.32,
         });
         for (const e of room.enemies) {
           const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
-          if (d < 165 && !e.immobile) {
-            e.vx += ((e.x - actor.x) / d) * 310;
-            e.vy += ((e.y - actor.y) / d) * 310;
+          if (d < 155 && !e.immobile) {
+            e.vx += ((e.x - actor.x) / d) * 260;
+            e.vy += ((e.y - actor.y) / d) * 260;
           }
         }
       }
       casted = true;
     } else if (slot.id === "iron_toll") {
-      const rad = 195 + (lvl - 1) * 65;
-      const dmg = (17 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.45) * ddMult;
+      const rad = 155 + tier * 38;
+      const dmg = (11 + actor.damage * 1.6) * (1 + tier * 0.26) * ddMult;
       addVfx({
         kind: "iron_toll",
         x: actor.x,
         y: actor.y,
         r: rad,
         color: "#f4a261",
-        life: 0.88,
-        maxLife: 0.88,
+        life: 1.15,
+        maxLife: 1.15,
       });
       castDur = 0.58;
       this.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        r: 14,
+        r: 18,
         maxR: rad,
         color: "#f4a261",
         life: 0.42,
         maxLife: 0.42,
       });
-      if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, rad, "#f4a261");
+      this.shake(4.2, 0.16);
+      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, rad, "#f4a261");
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (!e) continue;
         const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
         if (d < rad + e.r) {
-          e.slowTimer = 3.0 + lvl * 0.7;
-          if (lvl >= 3) e.armorBroken = true;
+          e.slowTimer = 2.6 + (1 + tier) * 0.5;
+          if (lvl >= 5) e.armorBroken = true;
           if (!e.immobile) {
-            const kb = e.isBoss ? 120 : 340;
+            const kb = e.isBoss ? 95 : 290;
             e.vx += ((e.x - actor.x) / d) * kb;
             e.vy += ((e.y - actor.y) / d) * kb;
           }
-          this.damageEnemy(e, dmg, "#f4a261", false);
+          this.damageEnemy(e, dmg, "#f4a261", false, actor);
         }
       }
-      this.shake(4.4, 0.16);
       casted = true;
     } else if (slot.id === "bastion_oath") {
-      const count = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
-      const dmg = (15 + actor.damage * 2.3) * (1 + (lvl - 1) * 0.25) * ddMult;
+      const count = lvl >= 5 ? 5 : lvl >= 3 ? 4 : 3;
+      const dmg = (9 + actor.damage * 1.45) * (1 + tier * 0.2) * ddMult;
+      const vId = nextVolleyId();
       for (let k = 0; k < count; k++) {
         const off = (k - (count - 1) / 2) * 0.17;
         const a = baseA + off;
@@ -3691,95 +4291,98 @@ class Game {
           y: actor.y + Math.sin(a) * 16,
           vx: Math.cos(a) * 470,
           vy: Math.sin(a) * 470,
-          r: 12,
-          life: 1.05,
+          r: 11,
+          life: 1.0,
           bounces: 0,
           hitSet: new Set(),
-          isSoulSpear: true,
-          piercing: lvl >= 2,
-          armorBreak: lvl >= 2,
-          knockback: 260,
+          isSoulSpear: lvl >= 3,
+          armorBreak: lvl >= 3,
+          knockback: 210,
           color: "#e9c46a",
           shape: "boulder",
           bonusDmg: dmg,
+          useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "bastion_oath",
         x: actor.x,
         y: actor.y,
-        r: 90,
+        r: 84,
         angle: baseA,
         color: "#e9c46a",
-        life: 0.5,
-        maxLife: 0.5,
+        life: 0.75,
+        maxLife: 0.75,
       });
       castDur = 0.46;
-      if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer, 3.5);
+      if (lvl >= 5) actor.counterTimer = Math.max(actor.counterTimer, 2.4);
       casted = true;
 
     // ================= 3. ХРОНАР (ЧАСОВЩИК) =================
     } else if (slot.id === "time_snare") {
-      const dur = 2.2 + (lvl - 1) * 0.9;
+      const dur = 1.4 + tier * 0.45;
       this.timeFreezeTimer = Math.max(this.timeFreezeTimer, dur);
       addVfx({
         kind: "time_snare",
         x: actor.x,
         y: actor.y,
-        r: 230,
+        r: 255,
         color: "#72efdd",
-        life: 1.1,
-        maxLife: 1.1,
+        life: 1.55,
+        maxLife: 1.55,
       });
-      castDur = 0.62;
+      castDur = 0.6;
       this.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        r: 18,
+        r: 20,
         maxR: 380,
         color: "#72efdd",
         life: 0.45,
         maxLife: 0.45,
       });
-      if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 900, "#72efdd");
-      const dmg = lvl >= 3 ? (16 + actor.damage * 2.5) * ddMult : 0;
+      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 900, "#72efdd");
+      const dmg = lvl >= 5 ? (9 + actor.damage * 1.4) * ddMult : 0;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (!e) continue;
-        e.slowTimer = Math.max(e.slowTimer || 0, dur + 2.0);
-        if (dmg > 0) this.damageEnemy(e, dmg, "#72efdd", false);
+        e.slowTimer = Math.max(e.slowTimer || 0, dur + 1.4);
+        if (dmg > 0) this.damageEnemy(e, dmg, "#72efdd", false, actor);
       }
-      this.addFloatText(actor.x, actor.y - 28, `СТАЗИС ${dur.toFixed(1)}с`, "#72efdd");
       casted = true;
     } else if (slot.id === "pendulum_ray") {
-      const angles = lvl >= 3 ? [-0.24, 0, 0.24] : [0];
+      const angles = lvl >= 5 ? [-0.22, 0, 0.22] : [0];
+      const vId = nextVolleyId();
+      const bDmgScale = lvl >= 5 ? 0.38 : 0.34 + tier * 0.06;
       for (const off of angles) {
         this.beams.push({
           ownerSlot: actor.slot || 0,
           angle: baseA + off,
           maxLen: 1100,
-          width: lvl >= 2 ? 32 : 24,
-          life: 0.5 + lvl * 0.08,
-          maxLife: 0.5 + lvl * 0.08,
+          width: lvl >= 3 ? 24 : 20,
+          life: 0.36 + tier * 0.05,
+          maxLife: 0.36 + tier * 0.05,
           tickTimer: 0,
           points: null,
           style: "pendulum",
+          dmgScale: bDmgScale,
+          armorBreak: lvl >= 3,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "pendulum_ray",
         x: actor.x,
         y: actor.y,
-        r: 90,
+        r: 96,
         angle: baseA,
         color: "#ffd166",
-        life: 0.58 + lvl * 0.06,
-        maxLife: 0.58 + lvl * 0.06,
+        life: 0.72 + tier * 0.06,
+        maxLife: 0.72 + tier * 0.06,
       });
-      castDur = 0.56;
-      if (lvl >= 2) {
-        for (const e of room.enemies) e.armorBroken = true;
-      }
+      castDur = 0.52;
       casted = true;
     } else if (slot.id === "clock_rewind") {
       const sx = actor.x,
@@ -3794,8 +4397,8 @@ class Game {
         tx = clamp(actor.x - Math.cos(baseA) * 140, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
         ty = clamp(actor.y - Math.sin(baseA) * 140, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
       }
-      const rad = 115 + (lvl - 1) * 35;
-      const dmg = (16 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.4) * ddMult;
+      const rad = 95 + tier * 24;
+      const dmg = (10 + actor.damage * 1.5) * (1 + tier * 0.24) * ddMult;
       this.shockwaves.push({
         x: sx,
         y: sy,
@@ -3808,21 +4411,22 @@ class Game {
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (e && Math.hypot(e.x - sx, e.y - sy) < rad + e.r) {
-          e.slowTimer = 3.0;
-          this.damageEnemy(e, dmg, "#90e0ef", false);
+          e.slowTimer = 2.6;
+          this.damageEnemy(e, dmg, "#90e0ef", false, actor);
         }
       }
-      actor.x = tx;
-      actor.y = ty;
+      const safeRew = findSafeDropPos(room, tx, ty, actor.r);
+      actor.x = safeRew.x;
+      actor.y = safeRew.y;
       pushOutOfObstacles(actor, room);
-      actor.stamina = actor.maxStamina;
-      if (lvl >= 2) {
-        actor.rollCd = 0;
-        clearShotsInRadius(actor.x, actor.y, 130, "#90e0ef");
-      }
+      actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.6);
       if (lvl >= 3) {
-        actor.invuln = Math.max(actor.invuln, 0.7);
-        actor.mana = Math.min(actor.maxMana, actor.mana + 25);
+        actor.rollCd = 0;
+        clearShotsInRadius(actor.x, actor.y, 110, "#90e0ef");
+      }
+      if (lvl >= 5) {
+        actor.invuln = Math.max(actor.invuln, 0.45);
+        manaRefund += 14;
       }
       addVfx({
         kind: "clock_rewind",
@@ -3832,114 +4436,117 @@ class Game {
         y: actor.y,
         r: rad,
         color: "#90e0ef",
-        life: 0.72,
-        maxLife: 0.72,
+        life: 1.0,
+        maxLife: 1.0,
       });
       castDur = 0.52;
       this.spawnParticles(actor.x, actor.y, "#ffd166", 18, 150);
-      this.addFloatText(actor.x, actor.y - 26, "ОТКАТ ВРЕМЕНИ!", "#90e0ef");
       casted = true;
 
-    // ================= 4. ПИРИЯ (СТЕКЛОДУВ ПЕПЛА) =================
+    // ================= 4. ПИРИЯ (СТЕКЛОДУВ) =================
     } else if (slot.id === "molten_lance") {
-      const angles =
-        lvl === 1 ? [0] : lvl === 2 ? [-0.2, 0, 0.2] : [-0.32, -0.16, 0, 0.16, 0.32];
-      const dmg = (15 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.3) * ddMult;
+      const angles = lvl >= 5 ? [-0.2, 0, 0.2] : lvl >= 3 ? [-0.12, 0.12] : [0];
+      const dmg = (10 + actor.damage * 1.55) * (1 + tier * 0.22) * ddMult;
+      const vId = nextVolleyId();
       for (const off of angles) {
         const a = baseA + off;
         this.tears.push({
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 16,
           y: actor.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 610,
-          vy: Math.sin(a) * 610,
-          r: 10,
-          life: 1.35,
+          vx: Math.cos(a) * 580,
+          vy: Math.sin(a) * 580,
+          r: 9.5,
+          life: 1.25,
           bounces: 0,
           hitSet: new Set(),
           isSoulSpear: true,
           burn: true,
-          forceCrit: lvl >= 3,
-          explodeOnEnd: { r: 85, dmg: dmg * 0.7, color: "#ff7b00" },
+          explodeOnEnd: { r: 68, dmg: dmg * 0.48, color: "#ff7b00" },
           color: "#ff7b00",
           shape: "lance",
           bonusDmg: dmg,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "molten_lance",
         x: actor.x,
         y: actor.y,
-        r: 85,
+        r: 94,
         angle: baseA,
         color: "#ff7b00",
-        life: 0.48,
-        maxLife: 0.48,
+        life: 0.72,
+        maxLife: 0.72,
       });
       castDur = 0.46;
       casted = true;
     } else if (slot.id === "cinder_ring") {
-      const count = lvl === 1 ? 8 : lvl === 2 ? 12 : 16;
-      const dmg = (13 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.3) * ddMult;
+      const count = [6, 7, 9, 10, 12][clamp(lvl - 1, 0, 4)];
+      const dmg = (8 + actor.damage * 1.3) * (1 + tier * 0.22) * ddMult;
+      const vId = nextVolleyId();
       this.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        r: 12,
-        maxR: 130 + lvl * 25,
+        r: 14,
+        maxR: 115 + (1 + tier) * 20,
         color: "#ff595e",
         life: 0.34,
         maxLife: 0.34,
       });
-      if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 175, "#ff7b00");
+      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 145, "#ff7b00");
       for (let k = 0; k < count; k++) {
         const a = (Math.PI * 2 * k) / count;
         this.tears.push({
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 14,
           y: actor.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 460,
-          vy: Math.sin(a) * 460,
-          r: 8,
-          life: 1.0,
-          bounces: lvl >= 3 ? 2 : lvl >= 2 ? 1 : 0,
+          vx: Math.cos(a) * 430,
+          vy: Math.sin(a) * 430,
+          r: 8.5,
+          life: 0.95,
+          bounces: lvl >= 5 ? 2 : lvl >= 3 ? 1 : 0,
           hitSet: new Set(),
           burn: true,
-          color: "#ff9f1c",
+          color: "#ff595e",
           shape: "shard",
           bonusDmg: dmg,
           useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "cinder_ring",
         x: actor.x,
         y: actor.y,
-        r: 130 + lvl * 25,
+        r: 122 + (1 + tier) * 22,
         color: "#ff595e",
-        life: 0.68,
-        maxLife: 0.68,
+        life: 0.98,
+        maxLife: 0.98,
       });
       castDur = 0.52;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
-        if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 130 + lvl * 25 + e.r) {
-          e.burnTimer = 4.0 + lvl;
+        if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 115 + (1 + tier) * 20 + e.r) {
+          e.burnTimer = 3.2 + (1 + tier) * 0.6;
         }
       }
       casted = true;
     } else if (slot.id === "kiln_overdrive") {
-      const dur = 4.5 + (lvl - 1) * 1.5;
+      const dur = 2.6 + tier * 0.65;
       actor.ddTimer = Math.max(actor.ddTimer, dur);
-      if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, dur);
-      const rad = 140 + lvl * 35;
+      if (lvl >= 3) actor.hasteTimer = Math.max(actor.hasteTimer, dur);
+      const rad = 120 + (1 + tier) * 24;
       addVfx({
         kind: "kiln_overdrive",
         x: actor.x,
         y: actor.y,
         r: rad,
         color: "#ffb703",
-        life: 0.82,
-        maxLife: 0.82,
+        life: 1.25,
+        maxLife: 1.25,
       });
       castDur = 0.58;
       this.shockwaves.push({
@@ -3954,17 +4561,17 @@ class Game {
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
-          e.burnTimer = 4.5;
-          if (lvl >= 3) this.damageEnemy(e, (20 + actor.damage * 2.5) * ddMult, "#ffb703", true);
+          e.burnTimer = 3.5;
+          if (lvl >= 5) this.damageEnemy(e, (10 + actor.damage * 1.5) * ddMult, "#ffb703", false, actor);
         }
       }
-      this.addFloatText(actor.x, actor.y - 28, `ПЕРЕКАЛ ${dur.toFixed(0)}с!`, "#ffb703");
       casted = true;
 
     // ================= 5. ВЕРЕСК (ТКАЧ ТЕРНИЙ) =================
     } else if (slot.id === "briar_volley") {
-      const count = lvl === 1 ? 5 : lvl === 2 ? 7 : 9;
-      const dmg = (10 + actor.damage * 1.9) * (1 + (lvl - 1) * 0.25) * ddMult;
+      const count = 3 + lvl;
+      const dmg = (7 + actor.damage * 1.25) * (1 + tier * 0.2) * ddMult;
+      const vId = nextVolleyId();
       for (let k = 0; k < count; k++) {
         const off = (k - (count - 1) / 2) * 0.14;
         const a = baseA + off;
@@ -3972,46 +4579,57 @@ class Game {
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 14,
           y: actor.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 510,
-          vy: Math.sin(a) * 510,
+          vx: Math.cos(a) * 490,
+          vy: Math.sin(a) * 490,
           r: 8,
-          life: 1.05,
+          life: 1.0,
           bounces: 0,
           hitSet: new Set(),
-          isSoulSpear: lvl >= 2,
-          spearHoming: lvl >= 3,
+          isSoulSpear: lvl >= 3,
+          spearHoming: lvl >= 5,
+          armorBreak: lvl >= 5,
           poison: true,
-          armorBreak: lvl >= 3,
           color: "#70e000",
           shape: "thorn",
           bonusDmg: dmg,
           useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "briar_volley",
         x: actor.x,
         y: actor.y,
-        r: 90,
+        r: 92,
         angle: baseA,
         color: "#70e000",
-        life: 0.45,
-        maxLife: 0.45,
+        life: 0.75,
+        maxLife: 0.75,
       });
       castDur = 0.44;
       casted = true;
     } else if (slot.id === "spore_bloom") {
-      if (room.enemies.length === 0) return;
       const sorted = room.enemies
-        .slice()
+        .filter((e) => e && e.jumpHeight <= 35)
         .sort(
           (a, b) =>
             Math.hypot(a.x - actor.x, a.y - actor.y) -
             Math.hypot(b.x - actor.x, b.y - actor.y),
         );
-      const targets = sorted.slice(0, lvl);
-      const rad = 105 + (lvl - 1) * 28;
-      const dmg = (18 + actor.damage * 2.8) * (1 + (lvl - 1) * 0.4) * ddMult;
+      const maxTargets = lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1;
+      const targets =
+        sorted.length > 0
+          ? sorted.slice(0, maxTargets)
+          : [
+              {
+                x: clamp(actor.x + Math.cos(baseA) * 165, WALL_X + 36, CANVAS_W - WALL_X - 36),
+                y: clamp(actor.y + Math.sin(baseA) * 165, WALL_Y + 36, CANVAS_H - WALL_Y - 36),
+              },
+            ];
+      const rad = 86 + tier * 18;
+      const dmg = (11 + actor.damage * 1.7) * (1 + tier * 0.24) * ddMult;
+      const bloomHits = new Map();
       for (const tgt of targets) {
         const tx = tgt.x,
           ty = tgt.y;
@@ -4021,66 +4639,70 @@ class Game {
           y: ty,
           r: rad,
           color: "#b5e48c",
-          life: 0.92,
-          maxLife: 0.92,
+          life: 1.38,
+          maxLife: 1.38,
         });
         castDur = 0.54;
         this.shockwaves.push({
           x: tx,
           y: ty,
-          r: 10,
+          r: 12,
           maxR: rad,
           color: "#b5e48c",
           life: 0.4,
           maxLife: 0.4,
         });
-        this.spawnParticles(tx, ty, "#70e000", 18, 150);
+        this.spawnParticles(tx, ty, "#80ed99", 16, 150);
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
-            e.poisonTimer = 5.0 + lvl;
-            e.slowTimer = 3.2;
-            if (lvl >= 3) e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#b5e48c", false);
+            const cnt = bloomHits.get(e) || 0;
+            bloomHits.set(e, cnt + 1);
+            e.poisonTimer = 4.0 + (1 + tier) * 0.7;
+            e.slowTimer = 2.8;
+            if (lvl >= 5) e.armorBroken = true;
+            this.damageEnemy(e, dmg * (cnt === 0 ? 1 : 0.45), "#b5e48c", false, actor);
           }
         }
       }
       casted = true;
     } else if (slot.id === "root_carapace") {
       actor.mantleActive = true;
-      actor.regenTimer = Math.max(actor.regenTimer, 5 + (lvl - 1) * 2);
+      actor.regenTimer = Math.max(actor.regenTimer, 2.8 + tier * 0.9);
       addVfx({
         kind: "root_carapace",
         x: actor.x,
         y: actor.y,
-        r: 95,
+        r: 112,
         color: "#52b788",
-        life: 0.82,
-        maxLife: 0.82,
+        life: 1.24,
+        maxLife: 1.24,
       });
       castDur = 0.56;
       this.spawnParticles(actor.x, actor.y, "#52b788", 22, 160);
-      this.addFloatText(actor.x, actor.y - 26, "ПАНЦИРЬ КОРНЕЙ!", "#80ed99");
-      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 210, "#52b788");
-      if (lvl >= 2) {
-        const spikes = lvl >= 3 ? 10 : 6;
+      if (lvl >= 5) clearShotsInRadius(actor.x, actor.y, 185, "#52b788");
+      if (lvl >= 3) {
+        const spikes = lvl >= 5 ? 8 : lvl >= 4 ? 6 : 5;
+        const vId = nextVolleyId();
         for (let k = 0; k < spikes; k++) {
           const a = (Math.PI * 2 * k) / spikes;
           this.tears.push({
             ownerSlot: actor.slot || 0,
             x: actor.x + Math.cos(a) * 16,
             y: actor.y + Math.sin(a) * 16,
-            vx: Math.cos(a) * 440,
-            vy: Math.sin(a) * 440,
+            vx: Math.cos(a) * 430,
+            vy: Math.sin(a) * 430,
             r: 8,
-            life: 0.9,
+            life: 0.85,
             bounces: 0,
             hitSet: new Set(),
             poison: true,
             color: "#52b788",
             shape: "thorn",
-            bonusDmg: (14 + actor.damage * 2.0) * ddMult,
+            bonusDmg: (8 + actor.damage * 1.2) * ddMult,
             useBonusDmg: true,
+            ddApplied: true,
+            volleyId: vId,
           });
         }
       }
@@ -4090,69 +4712,75 @@ class Game {
     } else if (slot.id === "prism_blink") {
       const sx = actor.x,
         sy = actor.y;
-      const dist = 175 + (lvl - 1) * 45;
+      const dist = 155 + tier * 32;
       const nx = clamp(actor.x + Math.cos(baseA) * dist, WALL_X + actor.r + 4, CANVAS_W - WALL_X - actor.r - 4);
       const ny = clamp(actor.y + Math.sin(baseA) * dist, WALL_Y + actor.r + 4, CANVAS_H - WALL_Y - actor.r - 4);
+      const safePos = findSafeDropPos(room, nx, ny, actor.r);
+      const blastR = 82 + (1 + tier) * 18;
       this.shockwaves.push({
         x: sx,
         y: sy,
         r: 10,
-        maxR: 95 + lvl * 22,
+        maxR: blastR,
         color: "#34d399",
         life: 0.3,
         maxLife: 0.3,
       });
-      const dmg = (15 + actor.damage * 2.5) * (1 + (lvl - 1) * 0.35) * ddMult;
+      const dmg = (10 + actor.damage * 1.6) * (1 + tier * 0.24) * ddMult;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
-        if (e && Math.hypot(e.x - sx, e.y - sy) < 95 + lvl * 22 + e.r) {
-          this.damageEnemy(e, dmg, "#34d399", true);
+        if (e && Math.hypot(e.x - sx, e.y - sy) < blastR + e.r) {
+          this.damageEnemy(e, dmg, "#34d399", false, actor);
         }
       }
-      if (lvl >= 2) {
-        const sc = lvl >= 3 ? 6 : 4;
+      if (lvl >= 3) {
+        const sc = lvl >= 5 ? 5 : lvl >= 4 ? 4 : 3;
+        const vId = nextVolleyId();
         for (let k = 0; k < sc; k++) {
           const a = (Math.PI * 2 * k) / sc;
           this.tears.push({
             ownerSlot: actor.slot || 0,
             x: sx,
             y: sy,
-            vx: Math.cos(a) * 500,
-            vy: Math.sin(a) * 500,
-            r: 7.5,
-            life: 0.9,
+            vx: Math.cos(a) * 460,
+            vy: Math.sin(a) * 460,
+            r: 8,
+            life: 0.85,
             bounces: 1,
             hitSet: new Set(),
-            spearHoming: lvl >= 3,
+            spearHoming: lvl >= 5,
             color: "#6ee7b7",
             shape: "mirror",
-            bonusDmg: dmg * 0.65,
+            bonusDmg: dmg * 0.45,
             useBonusDmg: true,
+            ddApplied: true,
+            volleyId: vId,
           });
         }
       }
-      actor.x = nx;
-      actor.y = ny;
+      actor.x = safePos.x;
+      actor.y = safePos.y;
       pushOutOfObstacles(actor, room);
-      actor.counterTimer = Math.max(actor.counterTimer, 3.5);
-      actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.7 : lvl >= 2 ? 0.45 : 0.25);
+      actor.counterTimer = Math.max(actor.counterTimer, 2.4);
+      actor.invuln = Math.max(actor.invuln, 0.22 + tier * 0.12);
       addVfx({
         kind: "prism_blink",
         sx,
         sy,
         x: actor.x,
         y: actor.y,
-        r: 95,
+        r: blastR,
         color: "#34d399",
-        life: 0.62,
-        maxLife: 0.62,
+        life: 0.92,
+        maxLife: 0.92,
       });
       castDur = 0.44;
       this.spawnParticles(actor.x, actor.y, "#6ee7b7", 18, 160);
       casted = true;
     } else if (slot.id === "shard_fan") {
-      const count = lvl === 1 ? 6 : lvl === 2 ? 9 : 12;
-      const dmg = (11 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.25) * ddMult;
+      const count = 4 + lvl;
+      const dmg = (7 + actor.damage * 1.25) * (1 + tier * 0.2) * ddMult;
+      const vId = nextVolleyId();
       for (let k = 0; k < count; k++) {
         const off = (k - (count - 1) / 2) * 0.12;
         const a = baseA + off;
@@ -4160,76 +4788,75 @@ class Game {
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 14,
           y: actor.y + Math.sin(a) * 14,
-          vx: Math.cos(a) * 580,
-          vy: Math.sin(a) * 580,
-          r: 7.5,
-          life: 1.05,
-          bounces: lvl >= 2 ? 2 : 1,
+          vx: Math.cos(a) * 550,
+          vy: Math.sin(a) * 550,
+          r: 8,
+          life: 1.0,
+          bounces: lvl >= 3 ? 2 : 1,
           hitSet: new Set(),
-          isSoulSpear: lvl >= 3,
-          forceCrit: lvl >= 3,
-          color: "#a7f3d0",
+          isSoulSpear: lvl >= 5,
+          color: "#6ee7b7",
           shape: "mirror",
           bonusDmg: dmg,
           useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "shard_fan",
         x: actor.x,
         y: actor.y,
-        r: 95,
+        r: 96,
         angle: baseA,
         color: "#6ee7b7",
-        life: 0.46,
-        maxLife: 0.46,
+        life: 0.74,
+        maxLife: 0.74,
       });
       castDur = 0.46;
       casted = true;
     } else if (slot.id === "refraction") {
-      const dur = 4.5 + (lvl - 1) * 1.5;
+      const dur = 2.6 + tier * 0.65;
       actor.refractTimer = Math.max(actor.refractTimer || 0, dur);
       actor.hasteTimer = Math.max(actor.hasteTimer, dur);
-      clearShotsInRadius(actor.x, actor.y, 175 + lvl * 35, "#6ee7b7");
-      if (lvl >= 2) {
-        actor.counterTimer = Math.max(actor.counterTimer, 4.0);
+      clearShotsInRadius(actor.x, actor.y, 150 + (1 + tier) * 26, "#6ee7b7");
+      if (lvl >= 3) {
+        actor.counterTimer = Math.max(actor.counterTimer, 2.4);
         for (const e of room.enemies) {
           const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
           if (d < 165 && !e.immobile) {
-            e.vx += ((e.x - actor.x) / d) * 260;
-            e.vy += ((e.y - actor.y) / d) * 260;
+            e.vx += ((e.x - actor.x) / d) * 230;
+            e.vy += ((e.y - actor.y) / d) * 230;
           }
         }
       }
-      if (lvl >= 3) {
-        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.5);
+      if (lvl >= 5) {
+        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.3);
       }
       addVfx({
         kind: "refraction",
         x: actor.x,
         y: actor.y,
-        r: 110,
-        color: "#6ee7b7",
-        life: 0.82,
-        maxLife: 0.82,
+        r: 138,
+        color: "#a7f3d0",
+        life: 1.26,
+        maxLife: 1.26,
       });
       castDur = 0.54;
-      this.addFloatText(actor.x, actor.y - 26, `ПРЕЛОМЛЕНИЕ ${dur.toFixed(0)}с!`, "#6ee7b7");
       casted = true;
 
     // ================= 7. ГРОМОБОЙ (МЕХАНИК ИСКР) =================
     } else if (slot.id === "arc_pylon") {
-      if (room.enemies.length === 0) return;
-      const maxTargets = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
-      const dmg = (20 + actor.damage * 3.2) * (1 + (lvl - 1) * 0.45) * ddMult;
+      const maxTargets = [3, 3, 4, 5, 6][clamp(lvl - 1, 0, 4)];
+      const dmg = (12 + actor.damage * 1.9) * (1 + tier * 0.26) * ddMult;
       let prevX = actor.x,
         prevY = actor.y;
       const hit = new Set();
       for (let step = 0; step < maxTargets; step++) {
         let best = null,
-          bestD = Infinity;
+          bestD = 360;
         for (const e of room.enemies) {
-          if (!e || hit.has(e) || e.jumpHeight > 30) continue;
+          if (!e || hit.has(e) || e.hp <= 0) continue;
           const d = Math.hypot(e.x - prevX, e.y - prevY);
           if (d < bestD) {
             bestD = d;
@@ -4246,23 +4873,37 @@ class Game {
           x2: bx,
           y2: by,
           color: "#38bdf8",
-          width: 4 + lvl,
-          life: 0.34,
+          width: 3.6,
+          life: 0.32,
         });
-        if (lvl >= 2) best.slowTimer = Math.max(best.slowTimer || 0, 2.0);
-        if (lvl >= 3) best.armorBroken = true;
-        this.damageEnemy(best, dmg * (1 - step * 0.08), "#38bdf8", step === 0);
+        if (lvl >= 3) best.slowTimer = Math.max(best.slowTimer || 0, 2.0);
+        if (lvl >= 5) best.armorBroken = true;
+        this.damageEnemy(best, dmg * (1 - step * 0.1), "#38bdf8", false, actor);
         prevX = bx;
         prevY = by;
+      }
+      if (hit.size === 0) {
+        const fx = clamp(actor.x + Math.cos(baseA) * 210, WALL_X + 24, CANVAS_W - WALL_X - 24);
+        const fy = clamp(actor.y + Math.sin(baseA) * 210, WALL_Y + 24, CANVAS_H - WALL_Y - 24);
+        this.lightningArcs.push({
+          x1: actor.x,
+          y1: actor.y,
+          x2: fx,
+          y2: fy,
+          color: "#38bdf8",
+          width: 3.6,
+          life: 0.32,
+        });
+        this.spawnParticles(fx, fy, "#38bdf8", 10, 120);
       }
       addVfx({
         kind: "arc_pylon",
         x: actor.x,
         y: actor.y,
-        r: 110,
+        r: 118,
         color: "#38bdf8",
-        life: 0.72,
-        maxLife: 0.72,
+        life: 1.08,
+        maxLife: 1.08,
       });
       castDur = 0.52;
       casted = true;
@@ -4270,28 +4911,28 @@ class Game {
       const tgt = findNearestEnemy(40);
       const cx = tgt ? tgt.x : actor.x + Math.cos(baseA) * 160;
       const cy = tgt ? tgt.y : actor.y + Math.sin(baseA) * 160;
-      const rad = 220 + (lvl - 1) * 80;
-      const dmg = (17 + actor.damage * 2.5) * (1 + (lvl - 1) * 0.45) * ddMult;
+      const rad = 175 + tier * 45;
+      const dmg = (10 + actor.damage * 1.6) * (1 + tier * 0.26) * ddMult;
       addVfx({
         kind: "magnetic_pulse",
         x: cx,
         y: cy,
-        r: rad * 0.78,
+        r: rad * 0.94,
         color: "#60a5fa",
-        life: 0.82,
-        maxLife: 0.82,
+        life: 1.2,
+        maxLife: 1.2,
       });
       castDur = 0.54;
       this.shockwaves.push({
         x: cx,
         y: cy,
-        r: 14,
+        r: 16,
         maxR: rad,
         color: "#60a5fa",
         life: 0.4,
         maxLife: 0.4,
       });
-      if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#60a5fa");
+      if (lvl >= 3) clearShotsInRadius(cx, cy, rad, "#60a5fa");
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (!e) continue;
@@ -4299,82 +4940,85 @@ class Game {
           dy = cy - e.y;
         const d = Math.hypot(dx, dy) || 1;
         if (d < rad + e.r) {
-          if (!e.immobile && d > 24) {
-            const pull = e.isBoss ? 140 : 380;
+          if (!e.immobile) {
+            const pull = e.isBoss ? 110 : 320;
             e.vx += (dx / d) * pull;
             e.vy += (dy / d) * pull;
           }
-          if (lvl >= 3) e.armorBroken = true;
-          this.damageEnemy(e, dmg, "#60a5fa", lvl >= 3);
+          if (lvl >= 5) e.armorBroken = true;
+          this.damageEnemy(e, dmg, "#60a5fa", false, actor);
         }
       }
       casted = true;
     } else if (slot.id === "overcharge_coil") {
-      const count = lvl === 1 ? 4 : lvl === 2 ? 6 : 8;
-      const dmg = (14 + actor.damage * 2.2) * (1 + (lvl - 1) * 0.28) * ddMult;
+      const count = [4, 4, 5, 6, 7][clamp(lvl - 1, 0, 4)];
+      const dmg = (9 + actor.damage * 1.4) * (1 + tier * 0.22) * ddMult;
+      const vId = nextVolleyId();
       for (let k = 0; k < count; k++) {
         const a = baseA + (Math.PI * 2 * k) / count;
         this.tears.push({
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 18,
           y: actor.y + Math.sin(a) * 18,
-          vx: Math.cos(a) * 310,
-          vy: Math.sin(a) * 310,
+          vx: Math.cos(a) * 280,
+          vy: Math.sin(a) * 280,
           r: 11,
-          life: 1.7,
+          life: 1.5,
           bounces: 1,
           hitSet: new Set(),
           isSoulSpear: true,
-          spearHoming: lvl >= 2,
-          slow: lvl >= 2,
+          spearHoming: lvl >= 3,
+          slow: lvl >= 3,
           color: "#7dd3fc",
           shape: "orb_bolt",
           bonusDmg: dmg,
+          useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "overcharge_coil",
         x: actor.x,
         y: actor.y,
-        r: 115,
+        r: 118,
         color: "#7dd3fc",
-        life: 0.62,
-        maxLife: 0.62,
+        life: 0.98,
+        maxLife: 0.98,
       });
       castDur = 0.52;
-      if (lvl >= 3) {
-        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.4);
+      if (lvl >= 5) {
+        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.25);
       }
       casted = true;
 
     // ================= 8. АСТРА (ЗВЕЗДОЧЁТ) =================
     } else if (slot.id === "gravity_well") {
       const tgt = findNearestEnemy(40);
-      if (!tgt) return;
-      const cx = tgt.x,
-        cy = tgt.y;
-      const rad = 165 + (lvl - 1) * 55;
-      const dmg = (20 + actor.damage * 3.0) * (1 + (lvl - 1) * 0.45) * ddMult;
+      const cx = tgt ? tgt.x : clamp(actor.x + Math.cos(baseA) * 175, WALL_X + 36, CANVAS_W - WALL_X - 36);
+      const cy = tgt ? tgt.y : clamp(actor.y + Math.sin(baseA) * 175, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
+      const rad = 140 + tier * 36;
+      const dmg = (12 + actor.damage * 1.8) * (1 + tier * 0.26) * ddMult;
       addVfx({
         kind: "gravity_well",
         x: cx,
         y: cy,
-        r: rad * 0.85,
+        r: rad * 0.96,
         color: "#c77dff",
-        life: 1.0,
-        maxLife: 1.0,
+        life: 1.35,
+        maxLife: 1.35,
       });
       castDur = 0.58;
       this.shockwaves.push({
         x: cx,
         y: cy,
-        r: 14,
+        r: 16,
         maxR: rad,
         color: "#c77dff",
         life: 0.42,
         maxLife: 0.42,
       });
-      if (lvl >= 2) clearShotsInRadius(cx, cy, rad, "#c77dff");
+      if (lvl >= 3) clearShotsInRadius(cx, cy, rad, "#c77dff");
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (!e) continue;
@@ -4382,65 +5026,73 @@ class Game {
           dy = cy - e.y;
         const d = Math.hypot(dx, dy) || 1;
         if (d < rad + e.r) {
-          if (!e.immobile && d > 18) {
-            const pull = e.isBoss ? 120 : 340;
+          if (!e.immobile) {
+            const pull = e.isBoss ? 105 : 290;
             e.vx += (dx / d) * pull;
             e.vy += (dy / d) * pull;
           }
-          if (lvl >= 3) e.armorBroken = true;
-          this.damageEnemy(e, dmg, "#c77dff", lvl >= 3);
+          if (lvl >= 5) e.armorBroken = true;
+          this.damageEnemy(e, dmg, "#c77dff", false, actor);
         }
       }
       casted = true;
     } else if (slot.id === "comet_rain") {
-      if (room.enemies.length === 0) return;
-      const hits = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
-      const rad = 82 + (lvl - 1) * 20;
-      const dmg = (15 + actor.damage * 2.4) * (1 + (lvl - 1) * 0.25) * ddMult;
+      const hits = [3, 3, 4, 5, 6][clamp(lvl - 1, 0, 4)];
+      const rad = 70 + tier * 14;
+      const dmg = (10 + actor.damage * 1.55) * (1 + tier * 0.22) * ddMult;
+      const cometHits = new Map();
+      const baseCx = clamp(actor.x + Math.cos(baseA) * 165, WALL_X + 48, CANVAS_W - WALL_X - 48);
+      const baseCy = clamp(actor.y + Math.sin(baseA) * 165, WALL_Y + 48, CANVAS_H - WALL_Y - 48);
       for (let k = 0; k < hits; k++) {
-        if (room.enemies.length === 0) break;
-        const tgt = room.enemies[randInt(0, room.enemies.length - 1)];
-        const tx = tgt.x + randRange(-18, 18);
-        const ty = tgt.y + randRange(-18, 18);
+        const tgt = room.enemies.length > 0 ? room.enemies[randInt(0, room.enemies.length - 1)] : null;
+        const tx = tgt
+          ? tgt.x + randRange(-20, 20)
+          : clamp(baseCx + randRange(-75, 75), WALL_X + 36, CANVAS_W - WALL_X - 36);
+        const ty = tgt
+          ? tgt.y + randRange(-20, 20)
+          : clamp(baseCy + randRange(-65, 65), WALL_Y + 36, CANVAS_H - WALL_Y - 36);
         addVfx({
           kind: "comet_rain",
           x: tx,
           y: ty,
           r: rad,
           color: "#f5c451",
-          life: 0.78 + k * 0.06,
-          maxLife: 0.78 + k * 0.06,
+          life: 1.08 + k * 0.08,
+          maxLife: 1.08 + k * 0.08,
         });
         castDur = 0.6;
         this.shockwaves.push({
           x: tx,
           y: ty,
-          r: 8,
+          r: 10,
           maxR: rad,
           color: "#f5c451",
           life: 0.34,
           maxLife: 0.34,
         });
-        this.spawnParticles(tx, ty, "#f5c451", 12, 140);
+        this.spawnParticles(tx, ty, "#ffd166", 12, 145);
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
           if (e && Math.hypot(e.x - tx, e.y - ty) < rad + e.r) {
-            if (lvl >= 2) e.burnTimer = 3.5;
-            this.damageEnemy(e, dmg, "#f5c451", lvl >= 3);
+            const ch = cometHits.get(e) || 0;
+            cometHits.set(e, ch + 1);
+            const cScale = ch === 0 ? 1 : ch === 1 ? 0.45 : 0.25;
+            if (lvl >= 3) e.burnTimer = 3.0;
+            this.damageEnemy(e, dmg * cScale, "#f5c451", false, actor);
           }
         }
       }
-      this.shake(4.6, 0.18);
       casted = true;
     } else if (slot.id === "eclipse_nova") {
-      const count = lvl === 1 ? 10 : lvl === 2 ? 14 : 18;
-      const dmg = (12 + actor.damage * 2.0) * (1 + (lvl - 1) * 0.28) * ddMult;
-      clearShotsInRadius(actor.x, actor.y, 260 + lvl * 45, "#e0aaff");
+      const count = [8, 9, 11, 12, 14][clamp(lvl - 1, 0, 4)];
+      const dmg = (8 + actor.damage * 1.3) * (1 + tier * 0.22) * ddMult;
+      const vId = nextVolleyId();
+      clearShotsInRadius(actor.x, actor.y, 215 + (1 + tier) * 35, "#e0aaff");
       this.shockwaves.push({
         x: actor.x,
         y: actor.y,
-        r: 14,
-        maxR: 210,
+        r: 18,
+        maxR: 215 + (1 + tier) * 35,
         color: "#e0aaff",
         life: 0.38,
         maxLife: 0.38,
@@ -4451,39 +5103,41 @@ class Game {
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 16,
           y: actor.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * 440,
-          vy: Math.sin(a) * 440,
+          vx: Math.cos(a) * 410,
+          vy: Math.sin(a) * 410,
           r: 8.5,
-          life: 1.25,
+          life: 1.15,
           bounces: 0,
           hitSet: new Set(),
-          isSoulSpear: lvl >= 3,
+          isSoulSpear: lvl >= 5,
           spearHoming: true,
           color: "#e0aaff",
           shape: "star",
           bonusDmg: dmg,
           useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
       addVfx({
         kind: "eclipse_nova",
         x: actor.x,
         y: actor.y,
-        r: 205,
+        r: 185,
         color: "#e0aaff",
-        life: 0.88,
-        maxLife: 0.88,
+        life: 1.28,
+        maxLife: 1.28,
       });
       castDur = 0.58;
-      if (lvl >= 2) actor.hasteTimer = Math.max(actor.hasteTimer, 3.5);
-      if (lvl >= 3) actor.mana = Math.min(actor.maxMana, actor.mana + 25);
+      if (lvl >= 3) actor.hasteTimer = Math.max(actor.hasteTimer, 2.2);
+      if (lvl >= 5) manaRefund += 14;
       casted = true;
+
     // ================= 9. ВЬЮГА (ЛЕДЯНОЙ РЫЦАРЬ) =================
     } else if (slot.id === "glacier_lance") {
-      // Ледяной хребет: волна-домино из 5/7/9 шипов вдоль линии
-      const cnt = lvl === 1 ? 5 : lvl === 2 ? 7 : 9;
-      const range = 320 + (lvl - 1) * 75;
-      const dmg = (15 + actor.damage * 2.45) * (1 + (lvl - 1) * 0.38) * ddMult;
+      const cnt = [4, 5, 5, 6, 7][clamp(lvl - 1, 0, 4)];
+      const range = 250 + tier * 45;
+      const dmg = (10 + actor.damage * 1.6) * (1 + tier * 0.24) * ddMult;
       addVfx({
         kind: "glacier_lance",
         x: actor.x,
@@ -4493,30 +5147,29 @@ class Game {
         count: cnt,
         lvl,
         color: "#72efdd",
-        life: 0.85 + cnt * 0.04,
-        maxLife: 0.85 + cnt * 0.04,
+        life: 0.96 + cnt * 0.05,
+        maxLife: 0.96 + cnt * 0.05,
         sim: {
           type: "ice_ridge",
           ownerSlot: actor.slot || 0,
+          angle: baseA,
           step: 0,
           maxSteps: cnt,
           nextT: 0,
+          range,
           dmg,
           lvl,
-          range,
-          angle: baseA,
           hitSet: new Set(),
         },
       });
       castDur = 0.48;
       casted = true;
     } else if (slot.id === "blizzard_ward") {
-      // Вихрь Бурана: живая аура-торнадо вокруг героя на 3.2/4.2/5.2с
-      const rad = 145 + (lvl - 1) * 32;
-      const dur = 3.2 + (lvl - 1) * 1.0;
-      const tickDmg = (6 + actor.damage * 1.1) * (1 + (lvl - 1) * 0.34) * ddMult;
-      clearShotsInRadius(actor.x, actor.y, rad + 24, "#90e0ef");
-      if (lvl >= 2) actor.mantleActive = true;
+      const rad = 120 + tier * 24;
+      const dur = 2.6 + tier * 0.55;
+      const tickDmg = (3.4 + actor.damage * 0.6) * (1 + tier * 0.22) * ddMult;
+      clearShotsInRadius(actor.x, actor.y, rad + 18, "#90e0ef");
+      if (lvl >= 3) actor.mantleActive = true;
       this.spawnParticles(actor.x, actor.y, "#90e0ef", 18, 150);
       addVfx({
         kind: "blizzard_ward",
@@ -4524,13 +5177,13 @@ class Game {
         y: actor.y,
         r: rad,
         lvl,
-        color: "#72efdd",
+        color: "#4cc9f0",
         life: dur,
         maxLife: dur,
         sim: {
           type: "blizzard_aura",
           ownerSlot: actor.slot || 0,
-          tickCd: 0.05,
+          tickCd: 0.08,
           rad,
           dmg: tickDmg,
           lvl,
@@ -4539,22 +5192,32 @@ class Game {
       castDur = 0.5;
       casted = true;
     } else if (slot.id === "permafrost_fall") {
-      // Ледяная тюрьма: запирает 1/2/3 врагов в ледяных клетках (стазис), затем раскалывает их!
-      if (room.enemies.length === 0) return;
-      const hits = lvl;
-      const rad = 74 + (lvl - 1) * 18;
-      const cageDur = 1.45 + (lvl - 1) * 0.35;
-      const shatterDmg = (22 + actor.damage * 3.15) * (1 + (lvl - 1) * 0.42) * ddMult;
+      const hits = lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1;
+      const rad = 64 + tier * 12;
+      const cageDur = 1.15 + tier * 0.22;
+      const shatterDmg = (13 + actor.damage * 1.95) * (1 + tier * 0.26) * ddMult;
       const targets = room.enemies
-        .slice()
+        .filter((e) => e && e.jumpHeight <= 35)
         .sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y));
-      for (let k = 0; k < Math.min(hits, targets.length); k++) {
-        const tgt = targets[k];
+      const useList =
+        targets.length > 0
+          ? targets.slice(0, hits)
+          : [
+              {
+                x: clamp(actor.x + Math.cos(baseA) * 165, WALL_X + 36, CANVAS_W - WALL_X - 36),
+                y: clamp(actor.y + Math.sin(baseA) * 165, WALL_Y + 36, CANVAS_H - WALL_Y - 36),
+                _dummy: true,
+              },
+            ];
+      for (let k = 0; k < useList.length; k++) {
+        const tgt = useList[k];
         if (!tgt) continue;
         const tx = tgt.x, ty = tgt.y;
-        tgt.freezeTimer = Math.max(tgt.freezeTimer || 0, tgt.isBoss ? cageDur * 0.55 : cageDur);
-        tgt.slowTimer = Math.max(tgt.slowTimer || 0, cageDur + 2.5);
-        this.spawnParticles(tx, ty, "#caf0f8", 16, 130);
+        if (!tgt._dummy) {
+          tgt.freezeTimer = Math.max(tgt.freezeTimer || 0, tgt.isBoss ? cageDur * 0.45 : cageDur);
+          tgt.slowTimer = Math.max(tgt.slowTimer || 0, cageDur + 1.8);
+        }
+        this.spawnParticles(tx, ty, "#caf0f8", 14, 130);
         addVfx({
           kind: "permafrost_fall",
           x: tx,
@@ -4567,7 +5230,7 @@ class Game {
           sim: {
             type: "ice_prison",
             ownerSlot: actor.slot || 0,
-            rad: rad + 26,
+            rad: rad + 20,
             dmg: shatterDmg,
             lvl,
           },
@@ -4575,65 +5238,66 @@ class Game {
       }
       castDur = 0.54;
       casted = true;
+
     // ================= 10. САНГВИН (ЖНЕЦ КРОВИ) =================
     } else if (slot.id === "crimson_scythe") {
-      // Жатва Косы: широкий ближний взмах (210°/300°/360°), крит по <40% HP + коса-бумеранг на 3 ур.
-      const rad = 138 + (lvl - 1) * 24;
-      const dmg = (19 + actor.damage * 2.95) * (1 + (lvl - 1) * 0.4) * ddMult;
-      const halfArc = lvl === 1 ? Math.PI * 0.6 : lvl === 2 ? Math.PI * 0.85 : Math.PI + 0.1;
+      const rad = 112 + tier * 18;
+      const dmg = (12 + actor.damage * 1.85) * (1 + tier * 0.25) * ddMult;
+      const halfArc = lvl >= 5 ? Math.PI + 0.1 : Math.PI * (0.6 + tier * 0.2);
       clearShotsInRadius(actor.x, actor.y, rad, "#ff2a5f");
-      this.spawnParticles(actor.x + Math.cos(baseA) * 44, actor.y + Math.sin(baseA) * 44, "#ff2a5f", 20, 170);
+      this.spawnParticles(actor.x + Math.cos(baseA) * 40, actor.y + Math.sin(baseA) * 40, "#ff2a5f", 20, 170);
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
-        if (!e) continue;
+        if (!e || e.jumpHeight > 30) continue;
         const dx = e.x - actor.x, dy = e.y - actor.y;
         const d = Math.hypot(dx, dy);
-        if (d < rad + e.r) {
-          let diff = Math.atan2(dy, dx) - baseA;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          if (Math.abs(diff) <= halfArc || d < 46) {
-            const lowHpCrit = e.hp / Math.max(1, e.maxHp) < 0.4;
-            if (lvl >= 2) e.armorBroken = true;
-            this.damageEnemy(e, lowHpCrit ? dmg * 1.55 : dmg, "#ff2a5f", lowHpCrit, actor);
-            if (!e.isBoss && !e.immobile && d > 1) {
-              e.vx += (dx / d) * 165;
-              e.vy += (dy / d) * 165;
-            }
+        if (d > rad + e.r) continue;
+        let diff = Math.atan2(dy, dx) - baseA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= halfArc || d < 36) {
+          const lowHpBonus = e.hp / Math.max(1, e.maxHp) < 0.4;
+          if (lvl >= 3) e.armorBroken = true;
+          this.damageEnemy(e, lowHpBonus ? dmg * 1.35 : dmg, "#ff2a5f", lowHpBonus, actor);
+          if (!e.immobile && d > 1) {
+            const kb = e.isBoss ? 55 : 175;
+            e.vx += (dx / d) * kb;
+            e.vy += (dy / d) * kb;
           }
         }
       }
-      if (lvl >= 3) {
+      if (lvl >= 5) {
         this.tears.push({
           ownerSlot: actor.slot || 0,
-          x: actor.x + Math.cos(baseA) * 20,
-          y: actor.y + Math.sin(baseA) * 20,
-          vx: Math.cos(baseA) * 520,
-          vy: Math.sin(baseA) * 520,
+          x: clamp(actor.x + Math.cos(baseA) * 20, WALL_X + 34, CANVAS_W - WALL_X - 34),
+          y: clamp(actor.y + Math.sin(baseA) * 20, WALL_Y + 34, CANVAS_H - WALL_Y - 34),
+          vx: Math.cos(baseA) * 470,
+          vy: Math.sin(baseA) * 470,
           r: 15,
-          life: 1.25,
-          maxLife: 1.25,
+          life: 1.15,
+          maxLife: 1.15,
           bounces: 0,
           hitSet: new Set(),
           isSoulSpear: true,
+          piercing: true,
           boomerang: true,
           forceBoomerang: true,
-          armorBreak: true,
+          boomReturned: false,
           color: "#ff2a5f",
           shape: "scythe",
-          bonusDmg: dmg * 0.72,
+          bonusDmg: dmg * 0.55,
           useBonusDmg: true,
+          ddApplied: true,
         });
       }
-      addVfx({ kind: "crimson_scythe", x: actor.x, y: actor.y, r: rad, angle: baseA, lvl, color: "#ff2a5f", life: 0.42, maxLife: 0.42 });
+      addVfx({ kind: "crimson_scythe", x: actor.x, y: actor.y, r: rad, angle: baseA, lvl, color: "#ff2a5f", life: 0.68, maxLife: 0.68 });
       castDur = 0.44;
       casted = true;
     } else if (slot.id === "sanguine_call") {
-      // Кровавые узы: цепи-лучи к 3/5/7 ближайшим врагам
-      const rad = 250 + (lvl - 1) * 55;
-      const maxLinks = lvl === 1 ? 3 : lvl === 2 ? 5 : 7;
-      const dmg = (17 + actor.damage * 2.75) * (1 + (lvl - 1) * 0.45) * ddMult;
-      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, rad * 0.75, "#ff2a5f");
+      const rad = 195 + tier * 35;
+      const maxLinks = lvl >= 5 ? 5 : lvl >= 3 ? 4 : 3;
+      const dmg = (10 + actor.damage * 1.6) * (1 + tier * 0.24) * ddMult;
+      if (lvl >= 5) clearShotsInRadius(actor.x, actor.y, rad * 0.72, "#ff2a5f");
       const candidates = room.enemies
         .filter((e) => e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r)
         .sort((a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y))
@@ -4643,70 +5307,70 @@ class Game {
       for (const e of candidates) {
         linkPts.push({ x: e.x, y: e.y });
         if (e.isBoss) hitBoss = true;
-        e.slowTimer = Math.max(e.slowTimer || 0, 3.2);
-        if (lvl >= 2) {
+        e.slowTimer = Math.max(e.slowTimer || 0, 2.6);
+        if (lvl >= 3) {
           e.armorBroken = true;
           const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
           if (!e.isBoss && !e.immobile && d > 52) {
-            e.x += ((actor.x - e.x) / d) * 52;
-            e.y += ((actor.y - e.y) / d) * 52;
+            e.x += ((actor.x - e.x) / d) * 48;
+            e.y += ((actor.y - e.y) / d) * 48;
             pushOutOfObstacles(e, room);
           }
         }
         this.spawnParticles(e.x, e.y, "#ff2a5f", 10, 110);
-        this.damageEnemy(e, dmg, "#ff2a5f", lvl >= 3, actor);
+        this.damageEnemy(e, dmg, "#ff2a5f", false, actor);
       }
       if (candidates.length >= 2 || hitBoss) {
-        const heal = lvl >= 3 ? 2 : 1;
         if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
-          actor.hp = Math.min(actor.maxHp, actor.hp + heal);
-        } else {
-          addSoulHearts(actor, heal);
+          actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+        } else if (actor.maxHp === 0 && (actor.soulHearts || 0) < 8) {
+          addSoulHearts(actor, 1);
         }
-        this.addFloatText(actor.x, actor.y - 30, "+КРОВЬ", "#ff4d6d");
       }
-      addVfx({ kind: "sanguine_call", x: actor.x, y: actor.y, r: rad, pts: linkPts, lvl, color: "#ff2a5f", life: 0.68, maxLife: 0.68 });
+      addVfx({ kind: "sanguine_call", x: actor.x, y: actor.y, r: rad, pts: linkPts, lvl, color: "#ff2a5f", life: 1.05, maxLife: 1.05 });
       castDur = 0.54;
       casted = true;
     } else if (slot.id === "bat_swarm") {
-      // Кровавый рой: стая самонаводящихся нетопырей БЕЗ рывка — возвращают ману и ускоряют шаг
-      const bats = lvl === 1 ? 5 : lvl === 2 ? 7 : 10;
-      const dmg = (11 + actor.damage * 1.85) * (1 + (lvl - 1) * 0.3) * ddMult;
-      actor.hasteTimer = Math.max(actor.hasteTimer || 0, 2.8 + lvl * 0.9);
-      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 140, "#ff4d6d");
+      const bats = 3 + lvl;
+      const dmg = (7 + actor.damage * 1.25) * (1 + tier * 0.2) * ddMult;
+      const vId = nextVolleyId();
+      actor.hasteTimer = Math.max(actor.hasteTimer || 0, 2.0 + tier * 0.45);
+      if (lvl >= 5) clearShotsInRadius(actor.x, actor.y, 125, "#ff4d6d");
       for (let k = 0; k < bats; k++) {
         const a = (Math.PI * 2 * k) / bats + baseA;
         this.tears.push({
           ownerSlot: actor.slot || 0,
           x: actor.x + Math.cos(a) * 16,
           y: actor.y + Math.sin(a) * 16,
-          vx: Math.cos(a) * (390 + lvl * 28),
-          vy: Math.sin(a) * (390 + lvl * 28),
+          vx: Math.cos(a) * 410,
+          vy: Math.sin(a) * 410,
           r: 8.5,
-          life: 1.55,
+          life: 1.4,
           bounces: 0,
           hitSet: new Set(),
-          isSoulSpear: lvl >= 3,
+          isSoulSpear: lvl >= 5,
           spearHoming: true,
-          poison: lvl >= 3,
-          manaOnHit: 4,
+          poison: lvl >= 5,
+          manaOnHit: 2,
           color: "#ff4d6d",
           shape: "bat",
           bonusDmg: dmg,
           useBonusDmg: true,
+          ddApplied: true,
+          volleyId: vId,
         });
       }
-      addVfx({ kind: "bat_swarm", x: actor.x, y: actor.y, r: 105, lvl, color: "#ff4d6d", life: 0.72, maxLife: 0.72 });
+      addVfx({ kind: "bat_swarm", x: actor.x, y: actor.y, r: 122, lvl, color: "#ff4d6d", life: 1.08, maxLife: 1.08 });
       castDur = 0.46;
       casted = true;
+
     // ================= 11. МОНОЛИТ (РУННЫЙ ГОЛЕМ) =================
     } else if (slot.id === "seismic_slam") {
-      // Тектонический разлом: 3/4/5 расходящихся трещин по полу, подбрасывают врагов вдоль линий
-      const fissures = lvl === 1 ? 3 : lvl === 2 ? 4 : 5;
-      const range = 295 + (lvl - 1) * 45;
-      const span = 0.48 + (lvl - 1) * 0.12;
-      const dmg = (20 + actor.damage * 3.0) * (1 + (lvl - 1) * 0.42) * ddMult;
-      if (lvl >= 2) clearShotsInRadius(actor.x, actor.y, 175 + lvl * 30, "#f4a261");
+      const fissures = lvl >= 5 ? 5 : lvl >= 3 ? 4 : 3;
+      const range = 235 + tier * 32;
+      const span = 0.44 + tier * 0.1;
+      const dmg = (12 + actor.damage * 1.9) * (1 + tier * 0.25) * ddMult;
+      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 145 + (1 + tier) * 22, "#f4a261");
       const hitSet = new Set();
       for (let fi = 0; fi < fissures; fi++) {
         const frac = fissures === 1 ? 0 : fi / (fissures - 1) - 0.5;
@@ -4715,45 +5379,43 @@ class Game {
         for (let s = 1; s <= 4; s++) {
           const px = actor.x + fx * (s * range * 0.24);
           const py = actor.y + fy * (s * range * 0.24);
-          if (!this.isPointInPit(room, px, py, 2)) {
-            this.spawnParticles(px, py, "#f4a261", 4, 110);
+          if (px > WALL_X + 12 && px < CANVAS_W - WALL_X - 12 && py > WALL_Y + 12 && py < CANVAS_H - WALL_Y - 12) {
+            this.spawnParticles(px, py, "#ffd166", 3, 95);
           }
         }
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
-          if (!e || hitSet.has(e)) continue;
-          if (e.flying && this.isPointInPit(room, e.x, e.y, 0)) continue;
+          if (!e || hitSet.has(e) || e.jumpHeight > 30) continue;
           const ex = e.x - actor.x, ey = e.y - actor.y;
           const proj = ex * fx + ey * fy;
-          if (proj < -12 || proj > range + e.r) continue;
+          if (proj < -10 || proj > range + e.r) continue;
           const perp = Math.abs(ex * (-fy) + ey * fx);
-          if (perp < 32 + e.r) {
+          if (perp <= 26 + e.r) {
             hitSet.add(e);
-            if (!e.isBoss && !e.immobile) {
-              e.jumpHeight = Math.max(e.jumpHeight || 0, 12);
-              e.jumpVel = 155;
-              e.vx += fx * 240;
-              e.vy += fy * 240;
+            if (!e.immobile) {
+              const kb = e.isBoss ? 75 : 220;
+              e.vx += fx * kb;
+              e.vy += fy * kb;
+              if (!e.isBoss) e.jumpVel = Math.max(e.jumpVel || 0, 145);
             }
-            if (lvl >= 2) e.armorBroken = true;
-            this.damageEnemy(e, dmg, "#f4a261", lvl >= 3, actor);
+            if (lvl >= 3) e.armorBroken = true;
+            this.damageEnemy(e, dmg, "#f4a261", false, actor);
           }
         }
       }
-      addVfx({ kind: "seismic_slam", x: actor.x, y: actor.y, r: range, angle: baseA, count: fissures, lvl, color: "#f4a261", life: 0.78, maxLife: 0.78 });
+      addVfx({ kind: "seismic_slam", x: actor.x, y: actor.y, r: range, angle: baseA, count: fissures, lvl, color: "#f4a261", life: 1.05, maxLife: 1.05 });
       castDur = 0.54;
-      this.shake(4.8, 0.18);
+      this.shake(4.5, 0.16);
       casted = true;
     } else if (slot.id === "rune_bastion") {
-      // Рунный обелиск: призывает живую турель-обелиск на 4.5/6.0/7.5с (всегда на твёрдый пол, не в яму!)
-      const rawOx = clamp(actor.x + Math.cos(baseA) * 95, WALL_X + 32, CANVAS_W - WALL_X - 32);
-      const rawOy = clamp(actor.y + Math.sin(baseA) * 95, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+      const rawOx = clamp(actor.x + Math.cos(baseA) * 90, WALL_X + 32, CANVAS_W - WALL_X - 32);
+      const rawOy = clamp(actor.y + Math.sin(baseA) * 90, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
       const safeOb = findSafeDropPos(room, rawOx, rawOy, 20);
       const ox = safeOb.x;
       const oy = safeOb.y;
-      const dur = 4.5 + (lvl - 1) * 1.5;
-      const shotDmg = (11 + actor.damage * 1.95) * (1 + (lvl - 1) * 0.32) * ddMult;
-      const defRad = 125 + (lvl - 1) * 28;
+      const dur = 3.6 + tier * 0.8;
+      const shotDmg = (6 + actor.damage * 1.05) * (1 + tier * 0.22) * ddMult;
+      const defRad = 88 + tier * 16;
       clearShotsInRadius(ox, oy, defRad, "#ffd166");
       this.spawnParticles(ox, oy, "#ffd166", 18, 130);
       addVfx({
@@ -4768,7 +5430,8 @@ class Game {
         sim: {
           type: "rune_obelisk",
           ownerSlot: actor.slot || 0,
-          fireCd: 0.15,
+          fireCd: 0.22,
+          clearCd: 0.55,
           dmg: shotDmg,
           defRad,
           lvl,
@@ -4777,78 +5440,74 @@ class Game {
       castDur = 0.48;
       casted = true;
     } else if (slot.id === "titan_shell") {
-      // Каменный таран: бронированный рывок вперёд, сметает пули и оглушает врагов на пути!
       const sx = actor.x, sy = actor.y;
-      const dist = 215 + (lvl - 1) * 45;
+      const dist = 180 + tier * 30;
       const tx = clamp(actor.x + dirX * dist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
       const ty = clamp(actor.y + dirY * dist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
-      const dmg = (18 + actor.damage * 2.8) * (1 + (lvl - 1) * 0.4) * ddMult;
-      const laneW = 54 + (lvl - 1) * 12;
+      const dmg = (11 + actor.damage * 1.75) * (1 + tier * 0.24) * ddMult;
+      const laneW = 46 + tier * 8;
       const segX = tx - sx, segY = ty - sy;
       const segLen = Math.hypot(segX, segY) || 1;
       const ux = segX / segLen, uy = segY / segLen;
-
-      // Сметаем снаряды вдоль всей полосы тарана
       for (let i = this.enemyShots.length - 1; i >= 0; i--) {
         const s = this.enemyShots[i];
         const px = s.x - sx, py = s.y - sy;
         const proj = clamp(px * ux + py * uy, 0, segLen);
         const distS = Math.hypot(px - ux * proj, py - uy * proj);
-        if (distS < laneW + 22) {
+        if (distS < laneW + 14) {
           this.spawnParticles(s.x, s.y, "#ffd166", 3, 80);
           this.enemyShots.splice(i, 1);
         }
       }
-
-      // Протаскиваем и оглушаем врагов на пути
+      const dashHit = new Set();
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
-        if (!e) continue;
+        if (!e || e.jumpHeight > 30) continue;
         const px = e.x - sx, py = e.y - sy;
         const proj = clamp(px * ux + py * uy, 0, segLen);
         const distE = Math.hypot(px - ux * proj, py - uy * proj);
         if (distE < laneW + e.r) {
-          if (!e.isBoss && !e.immobile) {
-            e.x = clamp(tx + ux * (e.r + 22), WALL_X + e.r + 4, CANVAS_W - WALL_X - e.r - 4);
-            e.y = clamp(ty + uy * (e.r + 22), WALL_Y + e.r + 4, CANVAS_H - WALL_Y - e.r - 4);
-            pushOutOfObstacles(e, room);
-            e.freezeTimer = Math.max(e.freezeTimer || 0, 1.2 + lvl * 0.3);
-          } else {
-            e.slowTimer = Math.max(e.slowTimer || 0, 3.0);
+          dashHit.add(e);
+          if (!e.immobile) {
+            const side = px * (-uy) + py * ux >= 0 ? 1 : -1;
+            e.vx += (-uy * side * 170) + ux * 150;
+            e.vy += (ux * side * 170) + uy * 150;
+            if (!e.isBoss) e.freezeTimer = Math.max(e.freezeTimer || 0, 0.75 + tier * 0.18);
           }
-          if (lvl >= 2) e.armorBroken = true;
-          this.damageEnemy(e, dmg, "#e9c46a", lvl >= 3, actor);
+          e.slowTimer = Math.max(e.slowTimer || 0, 2.5);
+          if (lvl >= 3) e.armorBroken = true;
+          this.damageEnemy(e, dmg, "#e9c46a", false, actor);
         }
       }
-
-      actor.x = tx;
-      actor.y = ty;
+      const safePos = findSafeDropPos(room, tx, ty, actor.r);
+      actor.x = safePos.x;
+      actor.y = safePos.y;
       pushOutOfObstacles(actor, room);
-      actor.invuln = Math.max(actor.invuln, 0.55 + lvl * 0.15);
-      if (lvl >= 2) actor.counterTimer = Math.max(actor.counterTimer || 0, 4.5);
-      if (lvl >= 3) {
-        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.3);
-        this.shockwaves.push({ x: actor.x, y: actor.y, r: 14, maxR: 155, color: "#ffd166", life: 0.34, maxLife: 0.34 });
+      actor.invuln = Math.max(actor.invuln, 0.35 + tier * 0.1);
+      if (lvl >= 3) actor.counterTimer = Math.max(actor.counterTimer || 0, 2.4);
+      if (lvl >= 5) {
+        actor.stamina = Math.min(actor.maxStamina, actor.stamina + actor.maxStamina * 0.25);
+        this.shockwaves.push({ x: actor.x, y: actor.y, r: 14, maxR: 118, color: "#ffd166", life: 0.34, maxLife: 0.34 });
         for (let i = room.enemies.length - 1; i >= 0; i--) {
           const e = room.enemies[i];
-          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 155 + e.r) {
-            this.damageEnemy(e, dmg * 0.55, "#ffd166", true, actor);
+          if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < 118 + e.r) {
+            this.damageEnemy(e, dmg * (dashHit.has(e) ? 0.35 : 0.65), "#ffd166", false, actor);
           }
         }
       }
-      addVfx({ kind: "titan_shell", sx, sy, x: actor.x, y: actor.y, r: laneW, angle: baseA, lvl, color: "#e9c46a", life: 0.62, maxLife: 0.62 });
+      addVfx({ kind: "titan_shell", sx, sy, x: actor.x, y: actor.y, r: laneW, angle: baseA, lvl, color: "#e9c46a", life: 0.94, maxLife: 0.94 });
       castDur = 0.5;
-      this.shake(4.2, 0.16);
+      this.shake(4.0, 0.15);
       casted = true;
+
     // ================= 12. НУЛЬ (ВЕСТНИК БЕЗДНЫ) =================
     } else if (slot.id === "void_rift") {
-      // Разрез Реальности: живая вертикальная трещина пространства на 2.4/3.2/4.0с
       const tgt = findNearestEnemy(45);
-      const cx = tgt ? tgt.x : clamp(actor.x + Math.cos(baseA) * 185, WALL_X + 36, CANVAS_W - WALL_X - 36);
-      const cy = tgt ? tgt.y : clamp(actor.y + Math.sin(baseA) * 185, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
-      const rad = 92 + (lvl - 1) * 22;
-      const dur = 2.4 + (lvl - 1) * 0.8;
-      const tickDmg = (9 + actor.damage * 1.45) * (1 + (lvl - 1) * 0.38) * ddMult;
+      const cx = tgt ? tgt.x : clamp(actor.x + Math.cos(baseA) * 175, WALL_X + 36, CANVAS_W - WALL_X - 36);
+      const cy = tgt ? tgt.y : clamp(actor.y + Math.sin(baseA) * 175, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
+      const rad = 78 + tier * 16;
+      const dur = 2.0 + tier * 0.45;
+      const tickDmg = (4.5 + actor.damage * 0.75) * (1 + tier * 0.22) * ddMult;
       this.spawnParticles(cx, cy, "#ff4d6d", 16, 150);
       addVfx({
         kind: "void_rift",
@@ -4863,7 +5522,7 @@ class Game {
         sim: {
           type: "reality_tear",
           ownerSlot: actor.slot || 0,
-          tickCd: 0.04,
+          tickCd: 0.08,
           rad,
           dmg: tickDmg,
           lvl,
@@ -4872,13 +5531,13 @@ class Game {
       castDur = 0.52;
       casted = true;
     } else if (slot.id === "null_step") {
-      // Инверсия Бездны: скачок + отражает вражеские пули обратно во врагов + мина на 3 ур.
       const sx = actor.x, sy = actor.y;
-      const dashDist = 210 + (lvl - 1) * 40;
+      const dashDist = 175 + tier * 28;
       const tx = clamp(actor.x + dirX * dashDist, WALL_X + actor.r + 6, CANVAS_W - WALL_X - actor.r - 6);
       const ty = clamp(actor.y + dirY * dashDist, WALL_Y + actor.r + 6, CANVAS_H - WALL_Y - actor.r - 6);
-      const reflRad = 155 + (lvl - 1) * 30;
-      const reflDmg = (14 + actor.damage * 2.2) * (lvl >= 3 ? 1.8 : 1.0) * ddMult;
+      const reflRad = 130 + tier * 20;
+      const reflDmg = (10 + actor.damage * 1.5) * (1 + tier * 0.225) * ddMult;
+      const vId = nextVolleyId();
       const reflectNear = (px, py) => {
         let cnt = 0;
         for (let i = this.enemyShots.length - 1; i >= 0; i--) {
@@ -4894,8 +5553,8 @@ class Game {
               y: s.y,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd,
-              r: 9,
-              life: 1.35,
+              r: 8.5,
+              life: 1.25,
               bounces: 0,
               hitSet: new Set(),
               isSoulSpear: true,
@@ -4904,6 +5563,8 @@ class Game {
               shape: "star",
               bonusDmg: reflDmg,
               useBonusDmg: true,
+              ddApplied: true,
+              volleyId: vId,
             });
             this.spawnParticles(s.x, s.y, "#e0aaff", 5, 95);
             this.enemyShots.splice(i, 1);
@@ -4913,56 +5574,54 @@ class Game {
         return cnt;
       };
       const reflected = reflectNear(sx, sy) + reflectNear(tx, ty);
-      actor.x = tx;
-      actor.y = ty;
-      actor.invuln = Math.max(actor.invuln, lvl >= 2 ? 0.55 : 0.35);
-      if (reflected > 0) {
-        this.addFloatText(actor.x, actor.y - 30, `ИНВЕРСИЯ ×${reflected}`, "#ff4d6d");
-      }
-      if (lvl >= 3) {
+      const safePos = findSafeDropPos(room, tx, ty, actor.r);
+      actor.x = safePos.x;
+      actor.y = safePos.y;
+      actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.42 : 0.28);
+      if (lvl >= 5) {
         addVfx({
           kind: "null_step_mine",
           x: sx,
           y: sy,
-          r: 130,
+          r: 105,
           lvl,
           color: "#ff4d6d",
-          life: 1.05,
-          maxLife: 1.05,
+          life: 1.0,
+          maxLife: 1.0,
           sim: {
             type: "void_mine",
             ownerSlot: actor.slot || 0,
-            rad: 135,
-            dmg: (20 + actor.damage * 2.9) * ddMult,
+            rad: 105,
+            dmg: (13 + actor.damage * 1.9) * ddMult,
           },
         });
       }
-      addVfx({ kind: "null_step", sx, sy, x: actor.x, y: actor.y, r: reflRad, angle: baseA, lvl, color: "#e0aaff", life: 0.65, maxLife: 0.65 });
+      addVfx({ kind: "null_step", sx, sy, x: actor.x, y: actor.y, r: reflRad, angle: baseA, lvl, color: "#e0aaff", life: 0.98, maxLife: 0.98 });
       castDur = 0.44;
       casted = true;
     } else if (slot.id === "oblivion_ray") {
-      // Коллапс Небытия: медленно летящий вращающийся крест из 2/3/4 лезвий пустоты
-      const blades = lvl === 1 ? 2 : lvl === 2 ? 3 : 4;
-      const rad = 82 + (lvl - 1) * 18;
-      const tickDmg = (11 + actor.damage * 1.85) * (1 + (lvl - 1) * 0.36) * ddMult;
-      const spd = 215;
+      const blades = lvl >= 5 ? 4 : lvl >= 3 ? 3 : 2;
+      const rad = 70 + tier * 14;
+      const tickDmg = (5.5 + actor.damage * 0.92) * (1 + tier * 0.22) * ddMult;
+      const spd = 225;
+      const bPad = Math.round(rad * 1.04);
       addVfx({
         kind: "oblivion_ray",
-        x: actor.x + Math.cos(baseA) * 34,
-        y: actor.y + Math.sin(baseA) * 34,
+        x: clamp(actor.x + Math.cos(baseA) * 34, WALL_X + bPad, CANVAS_W - WALL_X - bPad),
+        y: clamp(actor.y + Math.sin(baseA) * 34, WALL_Y + bPad, CANVAS_H - WALL_Y - bPad),
         r: rad,
         angle: baseA,
         count: blades,
         lvl,
         color: "#c77dff",
-        life: 2.15 + lvl * 0.25,
-        maxLife: 2.15 + lvl * 0.25,
+        life: 1.75 + tier * 0.3,
+        maxLife: 1.75 + tier * 0.3,
         sim: {
           type: "void_cross",
           ownerSlot: actor.slot || 0,
           vx: Math.cos(baseA) * spd,
           vy: Math.sin(baseA) * spd,
-          tickCd: 0.04,
+          tickCd: 0.08,
           rad,
           dmg: tickDmg,
           lvl,
@@ -4977,14 +5636,19 @@ class Game {
       if (this.isTutorial && this.tutorial && actor.slot === 0) {
         this.tutorial.castCount = (this.tutorial.castCount || 0) + 1;
       }
+      actor.attackFaceX = dirX;
+      actor.attackFaceY = dirY;
+      actor.faceX = dirX;
+      actor.faceY = dirY;
       actor.castAbilityId = slot.id;
       actor.castMaxAnim = castDur;
       actor.castAnim = castDur;
       actor.shootAnim = Math.max(actor.shootAnim || 0, 0.16);
       actor.shootHand = -(actor.shootHand || 1);
       this.flashLight(def.color || "#ffd166", 0.22);
-      actor.mana = Math.max(0, actor.mana - reqMana);
-      const lvlCdFactor = 1 - (lvl - 1) * 0.14;
+      actor.mana = Math.min(actor.maxMana, Math.max(0, actor.mana - reqMana) + manaRefund);
+      actor.manaRegenDelay = actor.melee ? 0.6 : 1.1;
+      const lvlCdFactor = 1 - (lvl - 1) * 0.04;
       const tfCd =
         actor.synergies &&
         actor.synergies.has("thunder_fortress") &&
@@ -5020,7 +5684,7 @@ class Game {
       this.spawnParticles(actor.x, actor.y, "#80ed99", 24, 170);
       this.addFloatText(actor.x, actor.y - 26, "ОБНУЛЕНИЕ КД!", "#80ed99");
     } else if (u.id === "ash_grimoire") {
-      const bonusSouls = Math.max(25, Math.round(this.player.nextLevelSouls * 0.45));
+      const bonusSouls = Math.max(20, Math.round(this.player.nextLevelSouls * 0.3));
       this.gainSouls(bonusSouls);
       sfx.item();
       this.spawnParticles(actor.x, actor.y, "#ffd166", 22, 160);
@@ -5039,7 +5703,7 @@ class Game {
         this.spawnParticles(target.x, target.y, "#ffd166", 24, 170);
         this.damageEnemy(target, 9999, "#ffd166", true);
         const cg = addCoins(this.player, 5);
-        this.gainSouls(30);
+        this.gainSouls(15);
         sfx.coin();
         this.addFloatText(
           actor.x,
@@ -5143,6 +5807,7 @@ class Game {
 
   // --- ОБНОВЛЕНИЕ ---
   update(dt) {
+    if (this._floorTransitionPending) return;
     if (this.netRole === "client") {
       if (this.roomTransition > 0) {
         this.roomTransition = Math.max(0, this.roomTransition - dt);
@@ -5231,9 +5896,15 @@ class Game {
     }
     if (p.shootCd > 0) p.shootCd -= dt;
     if (p.shootAnim > 0) p.shootAnim = Math.max(0, p.shootAnim - dt);
+    if ((p.attackComboTimer || 0) > 0) {
+      p.attackComboTimer = Math.max(0, p.attackComboTimer - dt);
+      if (p.attackComboTimer <= 0) p.attackCombo = 0;
+    }
+    if (p.brimFireTimer > 0) p.brimFireTimer = Math.max(0, p.brimFireTimer - dt);
     if (p.castAnim > 0) p.castAnim = Math.max(0, p.castAnim - dt);
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
     if (p.hurtBlink > 0) p.hurtBlink = Math.max(0, p.hurtBlink - dt);
+    if (p.hurtAnim > 0) p.hurtAnim = Math.max(0, p.hurtAnim - dt);
     if (p.rollCd > 0) p.rollCd -= dt;
     if (p.counterTimer > 0) p.counterTimer = Math.max(0, p.counterTimer - dt);
     if (p.dodgeProcCd > 0) p.dodgeProcCd = Math.max(0, p.dodgeProcCd - dt);
@@ -5275,8 +5946,16 @@ class Game {
     }
 
     const pRegenMult = (p.poisonTimer || 0) > 0 && p.bkbTimer <= 0 ? 0.5 : 1;
-    p.stamina = Math.min(p.maxStamina, p.stamina + p.staminaRegen * pRegenMult * dt);
-    p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * pRegenMult * dt);
+    if ((p.staminaRegenDelay || 0) > 0) {
+      p.staminaRegenDelay = Math.max(0, p.staminaRegenDelay - dt);
+    } else {
+      p.stamina = Math.min(p.maxStamina, p.stamina + p.staminaRegen * pRegenMult * dt);
+    }
+    if ((p.manaRegenDelay || 0) > 0) {
+      p.manaRegenDelay = Math.max(0, p.manaRegenDelay - dt);
+    } else {
+      p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * pRegenMult * dt);
+    }
 
     const pDrinking = this.tickDrinkFor(p, dt);
     if (pDrinking) {
@@ -5312,8 +5991,15 @@ class Game {
         const ty = (my / mlen) * p.speed * haste;
         p.vx += (tx - p.vx) * Math.min(1, dt * 13);
         p.vy += (ty - p.vy) * Math.min(1, dt * 13);
-        p.faceX = mx / mlen;
-        p.faceY = my / mlen;
+        const pAtkLocked =
+          (p.brimFireTimer || 0) > 0 ||
+          p.brimCharging ||
+          (p.shootAnim || 0) > 0 ||
+          (p.castAnim || 0) > 0;
+        if (!pAtkLocked) {
+          p.faceX = mx / mlen;
+          p.faceY = my / mlen;
+        }
       } else {
         p.vx *= Math.pow(0.002, dt);
         p.vy *= Math.pow(0.002, dt);
@@ -5342,7 +6028,11 @@ class Game {
     // Стрельба зарядами или зарядка Термолуча (во время выпивания Нектара и кувырка стрельба на паузе)
     const rawSh = pDrinking || p.rollTimer > 0 ? { sx: 0, sy: 0 } : getShootInput();
     const { sx, sy } = rawSh;
-    if (sx !== 0 || sy !== 0) {
+    const pAiming = !pDrinking && p.rollTimer <= 0 && (sx !== 0 || sy !== 0 || p.brimCharging || (p.brimFireTimer || 0) > 0 || (p.shootAnim || 0) > 0.02);
+    p.shootStance = pAiming
+      ? Math.min(1, (p.shootStance || 0) + dt * 11)
+      : Math.max(0, (p.shootStance || 0) - dt * 3.4);
+    if ((sx !== 0 || sy !== 0) && (p.brimFireTimer || 0) <= 0) {
       const slen = Math.hypot(sx, sy);
       p.faceX = sx / slen;
       p.faceY = sy / slen;
@@ -5354,7 +6044,12 @@ class Game {
           dy = sy / slen;
         p.faceX = dx;
         p.faceY = dy;
+        p.attackFaceX = dx;
+        p.attackFaceY = dy;
         p.shootCd = 0.42;
+        p.shootMaxAnim = 0.24;
+        p.shootAnim = 0.24;
+        p.shootHand = -(p.shootHand || 1);
         this.tears.push({
           x: p.x + dx * 14,
           y: p.y + dy * 14,
@@ -5368,18 +6063,33 @@ class Game {
         });
         sfx.tear();
       }
-    } else if (p.brimstone) {
+    } else if (p.brimstone && !p.melee) {
+      if (p.flywheel) {
+        if (sx !== 0 || sy !== 0) {
+          p.flywheelSpin = Math.min(1, (p.flywheelSpin || 0) + dt * 0.48);
+        } else {
+          p.flywheelSpin = Math.max(0, (p.flywheelSpin || 0) - dt * 0.75);
+        }
+      }
+      const cTierPb = this.getComboTier();
+      const comboFrPb = cTierPb === 3 ? 1.26 : cTierPb === 2 ? 1.18 : cTierPb === 1 ? 1.1 : 1;
+      const anchorFrPb = p.anchorStance && Math.hypot(p.vx, p.vy) < 18 ? 1.35 : 1;
+      const flyFrPb = p.flywheel ? 1 + (p.flywheelSpin || 0) * 0.65 : 1;
+      const burnFrPb = (p.burnTimer || 0) > 0 && p.bkbTimer <= 0 ? 0.85 : 1;
+      const effFrPb = p.fireRate * comboFrPb * anchorFrPb * flyFrPb * burnFrPb;
       const chargeTime =
         Math.max(
-          0.28,
-          ((p.brimstone === "short" ? 0.52 : 0.68) * (p.chargeMult || 1)) / (p.fireRate / 2.6),
+          0.24,
+          ((p.brimstone === "volt" ? 0.46 : p.brimstone === "short" ? 0.52 : 0.68) * (p.chargeMult || 1)) / (effFrPb / 2.6),
         ) * (p.hasteTimer > 0 ? 0.8 : 1);
       if (sx !== 0 || sy !== 0) {
         const slen = Math.hypot(sx, sy);
         p.brimDirX = sx / slen;
         p.brimDirY = sy / slen;
-        p.faceX = p.brimDirX;
-        p.faceY = p.brimDirY;
+        if ((p.brimFireTimer || 0) <= 0) {
+          p.faceX = p.brimDirX;
+          p.faceY = p.brimDirY;
+        }
         p.brimCharging = true;
         p.brimCharge = Math.min(1, p.brimCharge + dt / chargeTime);
       } else if (p.brimCharging) {
@@ -5403,6 +6113,8 @@ class Game {
           dy = sy / slen;
         p.faceX = dx;
         p.faceY = dy;
+        p.attackFaceX = dx;
+        p.attackFaceY = dy;
         const cTierPf = this.getComboTier();
         const comboFrP = cTierPf === 3 ? 1.26 : cTierPf === 2 ? 1.18 : cTierPf === 1 ? 1.1 : 1;
         const anchorFrP = p.anchorStance && Math.hypot(p.vx, p.vy) < 18 ? 1.35 : 1;
@@ -5411,44 +6123,71 @@ class Game {
         p.shootCd =
           (1 / (p.fireRate * comboFrP * anchorFrP * flyFrP * burnFrP)) *
           (p.hasteTimer > 0 ? 0.8 : 1);
-        p.shootAnim = 0.16;
-        p.shootHand = -(p.shootHand || 1);
-        const baseA = Math.atan2(dy, dx);
-        const angles = getShotAngles(p.multiShot);
-        const sizeMult =
-          p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1;
-        const shortR = p.shortRange && !(p.synergies && p.synergies.has("prism_volley"));
-        const tLife = p.boomerang ? 1.25 : shortR ? 0.48 : 0.95;
-        const dynamoReady = p.dynamoBoots && (p.dynamoCharge || 0) >= 0.98;
-        if (dynamoReady) p.dynamoCharge = 0;
-        for (const off of angles) {
-          const a = baseA + off;
-          this.tears.push({
-            x: p.x + Math.cos(a) * 14,
-            y: p.y + Math.sin(a) * 14,
-            vx: Math.cos(a) * p.tearSpeed + p.vx * 0.28,
-            vy: Math.sin(a) * p.tearSpeed + p.vy * 0.28,
-            r: p.tearSize * sizeMult,
-            baseR: p.tearSize * sizeMult,
-            life: tLife,
-            maxLife: tLife,
-            bounces: p.glueRicochet ? 3 : p.bouncing ? 2 : 0,
-            glueBounce: !!p.glueRicochet,
-            boomerang: !!p.boomerang,
-            boomReturned: false,
-            forceCrit: dynamoReady,
-            color: dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : null,
-            hitSet: new Set(),
-          });
+        if (p.melee) {
+          const wallHitP = this.getMeleeWallBlock(p, dx, dy, room);
+          if (wallHitP) {
+            p.shootCd = clamp(p.shootCd, 0.22, 0.32);
+            p.shootAnim = 0;
+            this.spawnParticles(wallHitP.x, wallHitP.y, "#e2e8f0", 7, 130);
+            this.spawnParticles(wallHitP.x, wallHitP.y, "#ffd166", 4, 100);
+            sfx.wallClang(p.melee.style);
+          } else {
+            p.attackCombo = (p.attackComboTimer || 0) > 0 ? ((p.attackCombo || 0) + 1) % 3 : 0;
+            p.attackComboTimer = 0.92;
+            p.attackCounter = (p.attackCounter || 0) + 1;
+            const pFinisher = p.attackCombo === 2;
+            p.shootMaxAnim = clamp(p.shootCd * (pFinisher ? 1.05 : 0.96), 0.2, 0.34);
+            p.shootAnim = p.shootMaxAnim;
+            p.shootHand = -(p.shootHand || 1);
+            this.performMeleeAttack(p, dx, dy, room, false);
+            this.triggerPostAttackSynergies(p, dx, dy, room, true);
+          }
+        } else {
+          p.attackCombo = (p.attackComboTimer || 0) > 0 ? ((p.attackCombo || 0) + 1) % 3 : 0;
+          p.attackComboTimer = 0.92;
+          p.attackCounter = (p.attackCounter || 0) + 1;
+          const pFinisher = p.attackCombo === 2;
+          p.shootMaxAnim = clamp(p.shootCd * (pFinisher ? 1.05 : 0.96), 0.2, 0.34);
+          p.shootAnim = p.shootMaxAnim;
+          p.shootHand = -(p.shootHand || 1);
+          const baseA = Math.atan2(dy, dx);
+          const angles = getShotAngles(p.multiShot);
+          const sizeMult =
+            p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1;
+          const shortR = p.shortRange && !(p.synergies && p.synergies.has("prism_volley"));
+          const tLife = p.boomerang ? (shortR ? 1.12 : 1.9) : shortR ? 0.48 : 0.95;
+          const dynamoReady = p.dynamoBoots && (p.dynamoCharge || 0) >= 0.98;
+          if (dynamoReady) p.dynamoCharge = 0;
+          for (const off of angles) {
+            const a = baseA + off;
+            this.tears.push({
+              x: p.x + Math.cos(a) * 14,
+              y: p.y + Math.sin(a) * 14,
+              vx: Math.cos(a) * p.tearSpeed + p.vx * 0.28,
+              vy: Math.sin(a) * p.tearSpeed + p.vy * 0.28,
+              r: p.tearSize * sizeMult,
+              baseR: p.tearSize * sizeMult,
+              life: tLife,
+              maxLife: tLife,
+              bounces: p.glueRicochet ? 3 : p.bouncing ? 2 : 0,
+              glueBounce: !!p.glueRicochet,
+              boomerang: !!p.boomerang,
+              boomReturned: false,
+              forceCrit: dynamoReady,
+              color: dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : null,
+              hitSet: new Set(),
+            });
+          }
+          this.spawnParticles(
+            p.x + Math.cos(baseA) * 16,
+            p.y + Math.sin(baseA) * 16,
+            dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : getActorBoltColor(p, this),
+            3,
+            75,
+          );
+          this.triggerPostAttackSynergies(p, dx, dy, room, false);
+          sfx.tear(getActorCharId(p, this));
         }
-        this.spawnParticles(
-          p.x + Math.cos(baseA) * 16,
-          p.y + Math.sin(baseA) * 16,
-          dynamoReady ? "#38bdf8" : p.glueRicochet ? "#f4a261" : getActorBoltColor(p, this),
-          3,
-          75,
-        );
-        sfx.tear();
       }
     }
 
@@ -5837,7 +6576,21 @@ class Game {
       const e = barrelEnemies[i];
       if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
         e.burnTimer = Math.max(e.burnTimer || 0, 3.5);
-        this.damageEnemy(e, dmg, "#ff7b00", true);
+        this.damageEnemy(e, dmg, "#ff7b00", true, this.player);
+      }
+    }
+
+    if (this.roomGraceTimer <= 0) {
+      for (const pl of this.getLivingPlayers()) {
+        if (
+          Math.hypot(pl.x - bx, pl.y - by) < R * 0.72 &&
+          pl.rollTimer <= 0 &&
+          pl.bkbTimer <= 0
+        ) {
+          if (pl.slot === 0)
+            this.hurtPlayer(1, "Подорвался на пороховой бочке");
+          else this.hurtRemotePlayer(pl, 1);
+        }
       }
     }
 
@@ -5894,7 +6647,7 @@ class Game {
     for (let k = 0; k < waveCount; k++) {
       const [ex, ey] = corners[k % corners.length];
       const e = createEnemy(
-        pool[randInt(0, pool.length - 1)],
+        pickFloorEnemyKind(pool, room.enemies, 1, 0.14),
         ex,
         ey,
         this.floorIndex,
@@ -5952,7 +6705,10 @@ class Game {
       if (!nextTarget) break;
       visited.add(nextTarget);
       const jumpDmg = baseDmg * (isBeam ? 0.65 : 0.9);
-      this.damageEnemy(nextTarget, jumpDmg, "#4cc9f0", false);
+      this.damageEnemy(nextTarget, jumpDmg, "#4cc9f0", false, owner);
+      if (nextTarget.burnTimer > 0 && owner.synergies && owner.synergies.has("volcanic_tempest")) {
+        this.triggerVolcanicEruption(nextTarget.x, nextTarget.y, owner, baseDmg, room);
+      }
       this.lightningArcs.push({
         x1: cur.x,
         y1: cur.y,
@@ -5988,11 +6744,23 @@ class Game {
       life: 0.28,
       maxLife: 0.28,
     });
-    this.spawnParticles(e.x, e.y, "#caf0f8", 12, 130);
+    this.shockwaves.push({
+      x: e.x,
+      y: e.y,
+      r: 6,
+      maxR: Math.round(rad * 0.62),
+      color: "#ffffff",
+      life: 0.2,
+      maxLife: 0.2,
+    });
+    this.spawnParticles(e.x, e.y, "#caf0f8", 14, 145);
     for (let i = room.enemies.length - 1; i >= 0; i--) {
       const other = room.enemies[i];
       if (other && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
-        this.damageEnemy(other, blastDmg, "#72efdd", false);
+        if (!other.isBoss && !other.immobile) {
+          other.stunTimer = Math.max(other.stunTimer || 0, 0.25);
+        }
+        this.damageEnemy(other, blastDmg, "#72efdd", false, owner);
       }
     }
   }
@@ -6019,7 +6787,10 @@ class Game {
         other.jumpHeight <= 22 &&
         Math.hypot(other.x - x, other.y - y) < rad + other.r
       ) {
-        this.damageEnemy(other, baseDmg * 0.72, "#9ef01a", false);
+        this.damageEnemy(other, baseDmg * 0.72, "#9ef01a", false, owner);
+        if (other.burnTimer > 0 && owner.synergies && owner.synergies.has("volcanic_tempest")) {
+          this.triggerVolcanicEruption(other.x, other.y, owner, baseDmg, room);
+        }
       }
     }
     if (allowCluster && hasCluster) {
@@ -6095,8 +6866,9 @@ class Game {
     for (let i = room.enemies.length - 1; i >= 0; i--) {
       const e = room.enemies[i];
       if (e && Math.hypot(e.x - actor.x, e.y - actor.y) < rad + e.r) {
-        e.slowTimer = Math.max(e.slowTimer, 3.6);
-        this.damageEnemy(e, 10 + this.getEffectiveDamage(actor) * 1.4, "#72efdd", false);
+        e.freezeTimer = Math.max(e.freezeTimer || 0, e.isBoss ? 1.1 : 2.2);
+        e.slowTimer = Math.max(e.slowTimer || 0, 3.8);
+        this.damageEnemy(e, 10 + this.getEffectiveDamage(actor) * 1.4, "#72efdd", false, actor);
       }
     }
   }
@@ -6136,11 +6908,864 @@ class Game {
             Math.hypot(e.x - bx, e.y - by) < e.r + 14
           ) {
             e._orbCd = 0.28;
-            this.damageEnemy(e, bladeDmg, "#e5e5e5", false);
+            this.damageEnemy(e, bladeDmg, "#e5e5e5", false, pl);
           }
         }
       }
     }
+  }
+
+  // --- ПРОВЕРКА ПРЕПЯТСТВИЙ (КАМНИ БЛОКИРУЮТ АТАКИ БЕЗ МАСКИ ФАНТОМА) ---
+  raycastRock(originX, originY, dx, dy, maxDist, room) {
+    if (!room || !room.obstacles) return null;
+    let bestDist = maxDist;
+    let bestWall = null;
+    for (let i = 0; i < room.obstacles.length; i++) {
+      const o = room.obstacles[i];
+      if (!o || o.kind !== "rock") continue;
+      const minX = o.x + 2;
+      const maxX = o.x + o.w - 2;
+      const minY = o.y + 2;
+      const maxY = o.y + o.h - 2;
+      let tmin = 0;
+      let tmax = bestDist;
+      let hitAxis = "X";
+      if (Math.abs(dx) < 1e-6) {
+        if (originX < minX || originX > maxX) continue;
+      } else {
+        let tx1 = (minX - originX) / dx;
+        let tx2 = (maxX - originX) / dx;
+        if (tx1 > tx2) {
+          const tmp = tx1;
+          tx1 = tx2;
+          tx2 = tmp;
+        }
+        if (tx1 > tmin) {
+          tmin = tx1;
+          hitAxis = "X";
+        }
+        if (tx2 < tmax) tmax = tx2;
+        if (tmin > tmax) continue;
+      }
+      if (Math.abs(dy) < 1e-6) {
+        if (originY < minY || originY > maxY) continue;
+      } else {
+        let ty1 = (minY - originY) / dy;
+        let ty2 = (maxY - originY) / dy;
+        if (ty1 > ty2) {
+          const tmp = ty1;
+          ty1 = ty2;
+          ty2 = tmp;
+        }
+        if (ty1 > tmin) {
+          tmin = ty1;
+          hitAxis = "Y";
+        }
+        if (ty2 < tmax) tmax = ty2;
+        if (tmin > tmax) continue;
+      }
+      if (tmin >= 4 && tmin < bestDist) {
+        bestDist = tmin;
+        bestWall = hitAxis;
+      }
+    }
+    return bestWall ? { dist: bestDist, hitWall: bestWall } : null;
+  }
+
+  hasClearSight(room, x0, y0, x1, y1) {
+    if (!room || !room.obstacles) return true;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 12) return true;
+    const hit = this.raycastRock(x0, y0, dx / len, dy / len, len - 6, room);
+    return !hit;
+  }
+
+  // Проверка удара ближним оружием прямо в стену комнаты или камень вплотную:
+  // если впереди на дистанции замаха глухая стена и перед ней нет врага/бочки — удар и его эффект полностью отменяются!
+  getMeleeWallBlock(actor, dx, dy, room) {
+    if (!actor || !actor.melee || actor.spectral || !room) return null;
+    const blockDist = actor.melee.style === "lance" ? 50 : 44;
+    let bestDist = blockDist;
+    let hitType = null;
+
+    // 1. Периметр комнаты
+    if (dx > 0.0001) {
+      const d = (CANVAS_W - WALL_X - actor.x) / dx;
+      if (d >= 0 && d < bestDist) { bestDist = d; hitType = "wall"; }
+    } else if (dx < -0.0001) {
+      const d = (WALL_X - actor.x) / dx;
+      if (d >= 0 && d < bestDist) { bestDist = d; hitType = "wall"; }
+    }
+    if (dy > 0.0001) {
+      const d = (CANVAS_H - WALL_Y - actor.y) / dy;
+      if (d >= 0 && d < bestDist) { bestDist = d; hitType = "wall"; }
+    } else if (dy < -0.0001) {
+      const d = (WALL_Y - actor.y) / dy;
+      if (d >= 0 && d < bestDist) { bestDist = d; hitType = "wall"; }
+    }
+
+    // 2. Каменные препятствия внутри комнаты (летающий герой бьёт над ними, но о внешние стены комнаты всё равно стучит!)
+    if (!actor.flying) {
+      const rockHit = this.raycastRock(actor.x, actor.y, dx, dy, bestDist, room);
+      if (rockHit && rockHit.dist < bestDist) {
+        bestDist = rockHit.dist;
+        hitType = "rock";
+      }
+    }
+    if (!hitType) return null;
+
+    // Если прямо между героем и стеной стоит враг или бочка — разрешаем удар!
+    for (const e of room.enemies || []) {
+      if (!e || e.hp <= 0 || e.jumpHeight > 22) continue;
+      const vx = e.x - actor.x;
+      const vy = e.y - actor.y;
+      const proj = vx * dx + vy * dy;
+      const perp = Math.abs(vx * -dy + vy * dx);
+      if (proj > -6 && proj - e.r < bestDist - 2 && perp < e.r + 22) {
+        return null;
+      }
+    }
+    for (const o of room.obstacles || []) {
+      if (!o || o.kind !== "barrel") continue;
+      const vx = o.x + o.w * 0.5 - actor.x;
+      const vy = o.y + o.h * 0.5 - actor.y;
+      const proj = vx * dx + vy * dy;
+      const perp = Math.abs(vx * -dy + vy * dx);
+      if (proj > -6 && proj - 20 < bestDist - 2 && perp < 34) {
+        return null;
+      }
+    }
+
+    const hitD = Math.max(actor.r + 2, bestDist);
+    return {
+      x: clamp(actor.x + dx * hitD, WALL_X, CANVAS_W - WALL_X),
+      y: clamp(actor.y + dy * hitD, WALL_Y, CANVAS_H - WALL_Y),
+      dist: hitD,
+      hitType,
+    };
+  }
+
+  // --- ВСПОМОГАТЕЛЬНЫЕ ЭФФЕКТЫ НОВЫХ СИНЕРГИЙ ПРЕДМЕТОВ ---
+  spawnThornRing(actor, count = 6, dmgScale = 1.0) {
+    if (!actor) return;
+    for (let k = 0; k < count; k++) {
+      const a = (Math.PI * 2 * k) / count + (actor.attackCombo || 0) * 0.25;
+      this.tears.push({
+        ownerSlot: actor.slot || 0,
+        x: actor.x + Math.cos(a) * 16,
+        y: actor.y + Math.sin(a) * 16,
+        vx: Math.cos(a) * 430,
+        vy: Math.sin(a) * 430,
+        r: 7,
+        baseR: 7,
+        life: 0.62,
+        maxLife: 0.62,
+        bounces: 0,
+        hitSet: new Set(),
+        poison: true,
+        shape: "thorn",
+        color: "#80ed99",
+        bonusDmg: (8 + actor.damage * 1.15) * dmgScale,
+        useBonusDmg: true,
+        isSplit: true,
+      });
+    }
+    this.shockwaves.push({
+      x: actor.x,
+      y: actor.y,
+      r: 10,
+      maxR: 62,
+      color: "#80ed99",
+      life: 0.2,
+      maxLife: 0.2,
+    });
+  }
+
+  triggerVolcanicEruption(x, y, owner, baseDmg, room) {
+    if (!owner || !room) return;
+    if ((this._volcanicCd || 0) > performance.now()) return;
+    this._volcanicCd = performance.now() + 260;
+    const rad = 108;
+    const ddMult = owner.ddTimer > 0 ? 2 : 1;
+    this.shockwaves.push({
+      x,
+      y,
+      r: 12,
+      maxR: rad,
+      color: "#ff6b00",
+      life: 0.3,
+      maxLife: 0.3,
+    });
+    this.spawnParticles(x, y, "#ff9f1c", 18, 185);
+    for (let i = room.enemies.length - 1; i >= 0; i--) {
+      const en = room.enemies[i];
+      if (en && en.hp > 0 && en.jumpHeight <= 22 && Math.hypot(en.x - x, en.y - y) < rad + en.r) {
+        en.burnTimer = Math.max(en.burnTimer || 0, 3.8);
+        this.damageEnemy(en, baseDmg * 0.55 * ddMult, "#ff6b00", false, owner);
+      }
+    }
+  }
+
+  triggerOnHitSynergies(e, owner, baseDmg, isCrit, room, isMelee = false, wasDynamo = false, hitBehindRock = false) {
+    if (!e || !owner || !owner.synergies || owner.synergies.size === 0 || !room) return;
+    const syn = owner.synergies;
+    const ddMult = owner.ddTimer > 0 ? 2 : 1;
+
+    if (isCrit && syn.has("crimson_reaper")) {
+      e.armorBroken = true;
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: 8,
+        maxR: 72,
+        color: "#ff2a5f",
+        life: 0.22,
+        maxLife: 0.22,
+      });
+    }
+
+    if (isCrit && syn.has("vampiric_nova")) {
+      const bRad = 94;
+      owner.mana = Math.min(owner.maxMana, (owner.mana || 0) + 8);
+      owner.stamina = Math.min(owner.maxStamina, (owner.stamina || 0) + 10);
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: 10,
+        maxR: bRad,
+        color: "#ff2a5f",
+        life: 0.26,
+        maxLife: 0.26,
+      });
+      this.spawnParticles(e.x, e.y, "#ff4d6d", 14, 165);
+      for (let i = room.enemies.length - 1; i >= 0; i--) {
+        const other = room.enemies[i];
+        if (other && other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < bRad + other.r) {
+          this.damageEnemy(other, baseDmg * 0.45 * ddMult, "#ff2a5f", false, owner);
+        }
+      }
+    }
+
+    if (isCrit && e.slowTimer > 0 && syn.has("frostbite_shatter")) {
+      e.freezeTimer = Math.max(e.freezeTimer || 0, e.isBoss ? 0.4 : 1.1);
+      const fRad = 108;
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: 10,
+        maxR: fRad,
+        color: "#38bdf8",
+        life: 0.28,
+        maxLife: 0.28,
+      });
+      this.spawnParticles(e.x, e.y, "#caf0f8", 16, 170);
+      this.addFloatText(e.x, e.y - e.r - 18, "РАСКОЛ!", "#72efdd");
+      for (let i = room.enemies.length - 1; i >= 0; i--) {
+        const other = room.enemies[i];
+        if (other && other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < fRad + other.r) {
+          other.slowTimer = Math.max(other.slowTimer || 0, 2.8);
+          this.damageEnemy(other, baseDmg * 0.65 * ddMult, "#38bdf8", false, owner);
+        }
+      }
+    }
+
+    if (syn.has("phantom_executioner")) {
+      e.armorBroken = true;
+      if (hitBehindRock) {
+        this.damageEnemy(e, baseDmg * 0.35 * ddMult, "#a855f7", false, owner);
+        this.spawnParticles(e.x, e.y, "#c084fc", 10, 140);
+      }
+      if ((owner.attackCombo || 0) === 2 && (e._phSlashCd || 0) < performance.now()) {
+        e._phSlashCd = performance.now() + 340;
+        const pRad = 86;
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y,
+          r: 8,
+          maxR: pRad,
+          color: "#a855f7",
+          life: 0.24,
+          maxLife: 0.24,
+        });
+        for (let i = room.enemies.length - 1; i >= 0; i--) {
+          const other = room.enemies[i];
+          if (other && other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < pRad + other.r) {
+            this.damageEnemy(other, baseDmg * 0.42 * ddMult, "#a855f7", false, owner);
+          }
+        }
+      }
+    }
+
+    if (syn.has("plasma_vortex") && (e._vortexCd || 0) < performance.now()) {
+      e._vortexCd = performance.now() + 450;
+      const vRad = 135;
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: vRad,
+        maxR: 16,
+        color: "#c084fc",
+        life: 0.24,
+        maxLife: 0.24,
+      });
+      for (let i = room.enemies.length - 1; i >= 0; i--) {
+        const other = room.enemies[i];
+        if (!other || other === e || other.hp <= 0 || other.immobile || other.isBoss) continue;
+        const vx = e.x - other.x;
+        const vy = e.y - other.y;
+        const vd = Math.hypot(vx, vy);
+        if (vd > 16 && vd < vRad + other.r) {
+          const pull = (1 - vd / (vRad + other.r)) * 185;
+          other.vx += (vx / vd) * pull;
+          other.vy += (vy / vd) * pull;
+        }
+      }
+    }
+
+    if (wasDynamo && syn.has("running_storm")) {
+      const visited = new Set([e]);
+      let cur = e;
+      for (let step = 0; step < 3; step++) {
+        let nextT = null, bestD = 230;
+        for (const other of room.enemies) {
+          if (!other || visited.has(other) || other.hp <= 0) continue;
+          const d = Math.hypot(other.x - cur.x, other.y - cur.y);
+          if (d < bestD) { bestD = d; nextT = other; }
+        }
+        if (!nextT) break;
+        visited.add(nextT);
+        this.damageEnemy(nextT, baseDmg * 0.85 * ddMult, "#34d399", false, owner);
+        this.lightningArcs.push({
+          x1: cur.x, y1: cur.y, x2: nextT.x, y2: nextT.y,
+          color: "#34d399", width: 3.4, life: 0.26,
+        });
+        cur = nextT;
+      }
+    }
+  }
+
+  triggerPostAttackSynergies(actor, dx, dy, room, isMelee = false) {
+    if (!actor || !actor.synergies || actor.synergies.size === 0 || !room) return;
+    const syn = actor.synergies;
+    const cnt = actor.attackCounter || 0;
+    const ddMult = actor.ddTimer > 0 ? 2 : 1;
+    const effDmg = this.getEffectiveDamage(actor);
+
+    if (syn.has("seismic_quake") && cnt > 0 && cnt % 3 === 0) {
+      const qDist = isMelee ? 68 : 84;
+      const qx = clamp(actor.x + dx * qDist, WALL_X + 24, CANVAS_W - WALL_X - 24);
+      const qy = clamp(actor.y + dy * qDist, WALL_Y + 24, CANVAS_H - WALL_Y - 24);
+      const qRad = 132;
+      this.shockwaves.push({ x: qx, y: qy, r: 14, maxR: qRad, color: "#f59e0b", life: 0.34, maxLife: 0.34 });
+      this.shockwaves.push({ x: qx, y: qy, r: 8, maxR: Math.round(qRad * 0.58), color: "#ffe066", life: 0.22, maxLife: 0.22 });
+      this.spawnParticles(qx, qy, "#f59e0b", 18, 175);
+      if (actor.slot === 0) this.shake(4.0, 0.14);
+      for (let i = room.enemies.length - 1; i >= 0; i--) {
+        const en = room.enemies[i];
+        if (en && en.hp > 0 && en.jumpHeight <= 22 && Math.hypot(en.x - qx, en.y - qy) < qRad + en.r) {
+          if (!en.isBoss && !en.immobile) en.stunTimer = Math.max(en.stunTimer || 0, 0.9);
+          else en.slowTimer = Math.max(en.slowTimer || 0, 1.8);
+          this.damageEnemy(en, effDmg * 0.75 * ddMult, "#f59e0b", false, actor);
+        }
+      }
+    }
+
+    if (isMelee && syn.has("thorn_juggernaut") && cnt > 0 && cnt % 3 === 0) {
+      this.spawnThornRing(actor, 6, 0.85);
+    }
+
+    if (syn.has("chrono_echo") && cnt > 0 && cnt % 4 === 0) {
+      if (this.abilityVfx.length > 36) this.abilityVfx.shift();
+      this.abilityVfx.push({
+        kind: "time_snare",
+        x: actor.x,
+        y: actor.y,
+        r: 75,
+        angle: Math.atan2(dy, dx),
+        color: "#72efdd",
+        life: 0.26,
+        maxLife: 0.26,
+        sim: {
+          type: isMelee ? "melee_chrono_echo" : "ranged_chrono_echo",
+          ownerSlot: actor.slot || 0,
+          delay: 0.17,
+          dx,
+          dy,
+          done: false,
+        },
+      });
+    }
+  }
+
+  // --- ПОЛНОЦЕННЫЙ БЛИЖНИЙ БОЙ СО СТАКОМ ВСЕХ ПРЕДМЕТОВ И СИНЕРГИЙ ---
+  performMeleeAttack(actor, dx, dy, room, isEcho = false) {
+    if (!actor || !actor.melee || !room) return;
+    const m = actor.melee;
+    const syn = actor.synergies;
+    const hasPrismVolley = !!(syn && syn.has("prism_volley"));
+    const hasAshTitan = !!(syn && syn.has("ash_titan"));
+    const hasBloodWhirl = !!(syn && syn.has("blood_whirl"));
+    const hasAmberPrism = !!(syn && syn.has("amber_prism"));
+    const hasFate = !!(syn && syn.has("fate_dice"));
+    const isFurnace = !!(actor.brimstone || actor.beamBurst);
+    const comboStep = isEcho ? 1 : (actor.attackCombo || 0);
+    const isFinisher = !isEcho && comboStep === 2;
+
+    let baseA = Math.atan2(dy, dx);
+    const extraShots = Math.max(0, (actor.multiShot || 1) - 1);
+
+    if (isEcho && this.getMeleeWallBlock(actor, dx, dy, room)) return;
+
+    // 1. Расчёт дальности и угла дуги (компактные стартовые радиусы + честный стак предметов)
+    const sizeScale = clamp(1 + Math.max(0, (actor.tearSize || 7) - 7) * 0.036, 0.88, 1.34);
+    const speedReach = clamp(1 + ((actor.tearSpeed || 430) - 430) / 430 * 0.18, 0.92, 1.2);
+    const titanMult = hasAshTitan ? 1.18 : 1;
+    const shortMult = actor.shortRange ? (hasPrismVolley ? 1.12 : 0.82) : 1;
+    const prismRangeMult = actor.growingTears ? 1.14 : 1;
+    const homingRangeMult = actor.homing ? 1.14 : 1;
+    const pierceRangeMult = actor.piercing ? 1.12 : 1;
+    const spectralRangeMult = actor.spectral ? 1.16 : 1;
+    const furnaceRangeMult = isFurnace ? 1.16 : 1;
+    const echoRangeMult = isEcho ? 1.08 : 1;
+
+    const range = Math.round(
+      clamp(
+        (m.range || 88) *
+          sizeScale *
+          speedReach *
+          titanMult *
+          shortMult *
+          prismRangeMult *
+          homingRangeMult *
+          pierceRangeMult *
+          spectralRangeMult *
+          furnaceRangeMult *
+          echoRangeMult *
+          (isFinisher ? 1.1 : 1),
+        64,
+        215,
+      ),
+    );
+    // multiShot: 3 -> широкая дуга, 4+ -> круговой 360° вихрь!
+    const arc =
+      extraShots >= 3
+        ? Math.PI * 2
+        : Math.min(Math.PI * 2, (m.arc || 2.2) + extraShots * 0.48 + (isFurnace ? 0.35 : 0));
+    const halfArc = arc * 0.5;
+
+    // Магнитный Компас (homing): сильный доворот удара (до ±68°) на ближайшего врага впереди + магнитная стяжка!
+    if (actor.homing && !isEcho && room.enemies.length > 0) {
+      let bestTarget = null;
+      let bestScore = Infinity;
+      for (const e of room.enemies) {
+        if (!e || e.hp <= 0 || e.jumpHeight > 22) continue;
+        const d = Math.hypot(e.x - actor.x, e.y - actor.y);
+        if (d > range + e.r + 125) continue;
+        let diff = Math.atan2(e.y - actor.y, e.x - actor.x) - baseA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 1.25) {
+          const score = d + Math.abs(diff) * 75;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = e;
+          }
+        }
+      }
+      if (bestTarget) {
+        let diff = Math.atan2(bestTarget.y - actor.y, bestTarget.x - actor.x) - baseA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        baseA += clamp(diff, -1.12, 1.12);
+        actor.attackFaceX = Math.cos(baseA);
+        actor.attackFaceY = Math.sin(baseA);
+        actor.faceX = actor.attackFaceX;
+        actor.faceY = actor.attackFaceY;
+      }
+    }
+
+    const aimX = Math.cos(baseA);
+    const aimY = Math.sin(baseA);
+    const dynamoReady = !isEcho && actor.dynamoBoots && (actor.dynamoCharge || 0) >= 0.98;
+    if (dynamoReady) actor.dynamoCharge = 0;
+    const isCounter = !isEcho && (actor.counterTimer || 0) > 0;
+    if (isCounter) actor.counterTimer = 0;
+
+    const ddMult = actor.ddTimer > 0 ? 2 : 1;
+    const effDmg = this.getEffectiveDamage(actor);
+    const echoDmgMult = isEcho ? (hasBloodWhirl ? 0.8 : 0.65) : 1;
+    // Стак урона от multiShot, piercing, spectral, prism_volley
+    const stackDmgMult =
+      (m.dmgMult || 1.1) *
+      (1 + extraShots * 0.22) *
+      (actor.piercing ? 1.16 : 1) *
+      (actor.spectral ? 1.15 : 1) *
+      (actor.shortRange && hasPrismVolley ? 1.25 : 1) *
+      (isFinisher ? 1.18 : 1) *
+      echoDmgMult;
+    const critMult =
+      (syn && syn.has("crimson_reaper") ? 3.2 : 2.5) +
+      (actor.critBonusMult || 0);
+    const cTier = this.getComboTier();
+    const comboCrit = cTier === 3 ? 0.14 : cTier === 2 ? 0.06 : 0;
+    const fxCol = dynamoReady
+      ? "#38bdf8"
+      : isFurnace
+        ? "#ff7b00"
+        : actor.glueRicochet
+          ? "#f4a261"
+          : m.color || getActorBoltColor(actor, this);
+
+    const inArc = (tx, ty, targetR, maxR = range, checkWall = true) => {
+      const vx = tx - actor.x;
+      const vy = ty - actor.y;
+      const d = Math.hypot(vx, vy);
+      if (d > maxR + targetR) return false;
+      if (checkWall && !actor.spectral && !actor.flying && !this.hasClearSight(room, actor.x, actor.y, tx, ty)) {
+        return false;
+      }
+      if (arc >= Math.PI * 1.98 || d <= actor.r + targetR + 24) return true;
+      let diff = Math.atan2(vy, vx) - baseA;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const angPad = Math.atan2(targetR * 0.65, Math.max(24, d));
+      return Math.abs(diff) <= halfArc + angPad;
+    };
+
+    // Если удар прошёл рядом с камнем на средней дистанции, всё равно даём слабую искру на камне
+    if (!actor.spectral && !actor.flying && !isEcho) {
+      const rockHit = this.raycastRock(actor.x, actor.y, aimX, aimY, range * 0.78, room);
+      if (rockHit) {
+        this.spawnParticles(actor.x + aimX * rockHit.dist, actor.y + aimY * rockHit.dist, "#cbd5e1", 4, 90);
+      }
+    }
+
+    // 1.5. Магнитный Компас (homing): подтягивает врагов в переднем секторе (до +58px за краем дуги) прямо под удар!
+    if (actor.homing && !isEcho && this.timeFreezeTimer <= 0) {
+      const pullMaxR = range + 58;
+      let pulledAny = false;
+      for (const e of room.enemies) {
+        if (!e || e.hp <= 0 || e.immobile || e.jumpHeight > 22 || (e.freezeTimer || 0) > 0) continue;
+        const vx = e.x - actor.x;
+        const vy = e.y - actor.y;
+        const d = Math.hypot(vx, vy);
+        if (d <= range * 0.65 || d > pullMaxR + e.r) continue;
+        let diff = Math.atan2(vy, vx) - baseA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) > Math.min(Math.PI, halfArc + 0.38)) continue;
+        if (!actor.spectral && !actor.flying && !this.hasClearSight(room, actor.x, actor.y, e.x, e.y)) continue;
+        const stepP = e.isBoss ? 12 : Math.min(34, Math.max(16, (d - range * 0.68) * 0.65));
+        e.x = clamp(e.x - (vx / d) * stepP, WALL_X + e.r, CANVAS_W - WALL_X - e.r);
+        e.y = clamp(e.y - (vy / d) * stepP, WALL_Y + e.r, CANVAS_H - WALL_Y - e.r);
+        if (!e.flying) pushOutOfObstacles(e, room);
+        this.spawnParticles(e.x, e.y, "#c77dff", 4, 85);
+        pulledAny = true;
+      }
+      if (pulledAny) {
+        this.shockwaves.push({
+          x: actor.x + aimX * (range * 0.55),
+          y: actor.y + aimY * (range * 0.55),
+          r: Math.round(range * 0.72),
+          maxR: 16,
+          color: "#c77dff",
+          life: 0.16,
+          maxLife: 0.16,
+        });
+      }
+    }
+
+    // 2. Урон всем врагам в дуге / коридоре удара
+    let hitCount = 0;
+    const enemySnap = room.enemies.slice();
+    for (let j = enemySnap.length - 1; j >= 0; j--) {
+      const e = enemySnap[j];
+      if (!e || e.hp <= 0 || !room.enemies.includes(e) || e.jumpHeight > 22) continue;
+      if (!inArc(e.x, e.y, e.r)) continue;
+      hitCount++;
+
+      const distToE = Math.hypot(e.x - actor.x, e.y - actor.y);
+      // Призма (growingTears): свит-спот по внешней половине удара даёт до +45% урона!
+      let prismSweet = 1;
+      if (actor.growingTears && distToE >= range * 0.46) {
+        const edgeFrac = clamp((distToE - range * 0.46) / Math.max(20, range * 0.54), 0, 1);
+        prismSweet = 1 + 0.15 + edgeFrac * 0.3;
+      }
+
+      let dmg = effDmg * stackDmgMult * prismSweet * ddMult;
+      let isCrit = false;
+      if (isCounter) {
+        dmg *= critMult * 1.35;
+        isCrit = true;
+        this.spawnParticles(e.x, e.y, "#72efdd", 14, 160);
+        this.addFloatText(e.x, e.y - e.r - 22, "КОНТРАТАКА!", "#72efdd");
+      } else if (dynamoReady || Math.random() < actor.critChance + comboCrit) {
+        dmg *= critMult;
+        isCrit = true;
+      } else if (!hasFate && actor.dudChance > 0 && Math.random() < actor.dudChance) {
+        dmg *= 0.5;
+      }
+
+      if (actor.desolator) {
+        if (e.champion === "armored" && (e.champShieldTimer || 0) > 0 && !e.armorBroken) {
+          e.champShieldTimer = 0;
+          this.spawnParticles(e.x, e.y, "#7dd3fc", 16, 175);
+          this.addFloatText(e.x, e.y - e.r - 16, "ЩИТ ПРОБИТ!", "#7dd3fc");
+        }
+        e.armorBroken = true;
+      }
+      if (e.armorBroken) dmg *= 1.3;
+      // Хрустальная Игла (piercing): пробивает половину снижения урона у бронированных чемпионов!
+      if (actor.piercing && e.champion === "armored" && !e.armorBroken) {
+        dmg *= 1.35;
+      }
+
+      if (actor.skadi || actor.glueRicochet) e.slowTimer = Math.max(e.slowTimer || 0, actor.glueRicochet ? 3.2 : 2.6);
+      if (actor.pyro || isFurnace) e.burnTimer = Math.max(e.burnTimer || 0, 3.2);
+      if (actor.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
+
+      this.damageEnemy(e, dmg, prismSweet > 1.25 ? "#ffe066" : isCrit ? "#ffbe0b" : fxCol, isCrit, actor);
+      if (isCrit && actor.mirrorSustain) {
+        actor._mirageCrits = (actor._mirageCrits || 0) + 1;
+        if (actor._mirageCrits >= 8) {
+          actor._mirageCrits = 0;
+          this.triggerMirageVeilHeal(actor);
+        }
+      }
+      this.spawnParticles(e.x, e.y, prismSweet > 1.25 ? "#ffe066" : fxCol, prismSweet > 1.25 ? 10 : 7, 130);
+
+      if (!e.immobile && this.timeFreezeTimer <= 0 && (e.freezeTimer || 0) <= 0) {
+        const kx = e.x - actor.x;
+        const ky = e.y - actor.y;
+        const klen = Math.hypot(kx, ky) || 1;
+        const armMult =
+          e.champion === "armored" && !e.armorBroken
+            ? (e.champShieldTimer || 0) > 0
+              ? 0.1
+              : 0.3
+            : 1;
+        if (actor.homing && !actor.heavyKnockback) {
+          // Магнитный Компас: ощутимо подтягивает врага в центр дуги удара (на дистанцию ~46px)
+          const idealX = actor.x + aimX * Math.min(54, range * 0.56);
+          const idealY = actor.y + aimY * Math.min(54, range * 0.56);
+          const pxP = idealX - e.x;
+          const pyP = idealY - e.y;
+          const pDist = Math.hypot(pxP, pyP) || 1;
+          const pullStep = Math.min(e.isBoss ? 14 : 34, pDist * (e.isBoss ? 0.22 : 0.48)) * armMult;
+          if (pDist > 12) {
+            e.x = clamp(e.x + (pxP / pDist) * pullStep, WALL_X + e.r, CANVAS_W - WALL_X - e.r);
+            e.y = clamp(e.y + (pyP / pDist) * pullStep, WALL_Y + e.r, CANVAS_H - WALL_Y - e.r);
+            if (!e.flying) pushOutOfObstacles(e, room);
+            e.vx = e.vx * 0.4 + (pxP / pDist) * (e.isBoss ? 40 : 125) * armMult;
+            e.vy = e.vy * 0.4 + (pyP / pDist) * (e.isBoss ? 40 : 125) * armMult;
+            this.spawnParticles(e.x, e.y, "#c77dff", 5, 95);
+          }
+        } else {
+          const kbBase =
+            ((m.knockback || 110) +
+              (actor.heavyKnockback ? 65 : 0) +
+              (actor.bouncing || actor.glueRicochet ? 42 : 0)) *
+            (actor.homing ? 0.35 : 1);
+          const kb = (e.isBoss ? Math.min(95, kbBase * 0.28) : kbBase) * armMult;
+          e.vx += (kx / klen) * kb;
+          e.vy += (ky / klen) * kb;
+        }
+      }
+
+      const hitThroughRock = !!actor.spectral && !this.hasClearSight(room, actor.x, actor.y, e.x, e.y);
+      this.triggerThermalShock(e, actor, effDmg, room);
+      this.triggerChainLightning(e, actor, effDmg, room, false);
+      this.triggerOnHitSynergies(e, actor, effDmg, isCrit, room, true, dynamoReady, hitThroughRock);
+      if (actor.explosive && !isEcho) {
+        this.triggerExplosiveImpact(e.x, e.y, actor, effDmg, room, true);
+      }
+
+      // Янтарный Клей (glueRicochet / bouncing): вязкая янтарная волна отскока (+35% урона по соседям и смола!)
+      if ((actor.glueRicochet || actor.bouncing) && !isEcho) {
+        const gRad = actor.glueRicochet ? 96 : 76;
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y,
+          r: 8,
+          maxR: gRad,
+          color: "#f4a261",
+          life: 0.22,
+          maxLife: 0.22,
+        });
+        for (let oi = room.enemies.length - 1; oi >= 0; oi--) {
+          const other = room.enemies[oi];
+          if (other && other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < gRad + other.r) {
+            if (actor.glueRicochet) other.slowTimer = Math.max(other.slowTimer || 0, 3.0);
+            this.damageEnemy(other, effDmg * 0.35 * ddMult, "#f4a261", false, actor);
+          }
+        }
+      }
+
+      // Семя Раскола (splitShot): вторичная ударная волна раскола вокруг каждой цели (без лишних пуль!)
+      if (actor.splitShot && !isEcho) {
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y,
+          r: 8,
+          maxR: 70,
+          color: fxCol,
+          life: 0.22,
+          maxLife: 0.22,
+        });
+        for (let oi = room.enemies.length - 1; oi >= 0; oi--) {
+          const other = room.enemies[oi];
+          if (other && other !== e && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) < 70 + other.r) {
+            this.damageEnemy(other, effDmg * 0.45 * ddMult, fxCol, false, actor);
+          }
+        }
+      }
+    }
+
+    // 2.5. Возврат ресурсов ближникам за попадание + Кровавая Жатва Сангвина по сериям ударов (работает и на боссах!)
+    if (hitCount > 0 && !isEcho) {
+      actor.stamina = Math.min(actor.maxStamina, (actor.stamina || 0) + 3);
+      actor.mana = Math.min(actor.maxMana, (actor.mana || 0) + 2.5);
+      if (actor.bloodHarvest) {
+        actor._bloodHits = (actor._bloodHits || 0) + hitCount;
+        const needHits = actor.leechEnhanced ? 10 : 14;
+        if (actor._bloodHits >= needHits) {
+          actor._bloodHits = 0;
+          if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
+            actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+            this.spawnParticles(actor.x, actor.y, "#ff2a5f", 10, 120);
+            this.addFloatText(actor.x, actor.y - 24, "+0.5♥ ЖАТВА", "#ff4d6d");
+          } else if ((actor.soulHearts || 0) < 4) {
+            if (addSoulHearts(actor, 1) > 0) {
+              this.addFloatText(actor.x, actor.y - 24, "+0.5 ДУШИ", "#4cc9f0");
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Сердце Горнила (kiln_heart / beamBurst) в ближнем бою: Пылающий Удар Горнила с плазменной вспышкой!
+    if (isFurnace && !isEcho) {
+      const fDist = range * 0.68;
+      const fx = clamp(actor.x + aimX * fDist, WALL_X + 20, CANVAS_W - WALL_X - 20);
+      const fy = clamp(actor.y + aimY * fDist, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
+      const bRad = hasAmberPrism ? 108 : 88;
+      this.shockwaves.push({
+        x: fx,
+        y: fy,
+        r: 12,
+        maxR: bRad,
+        color: hasAmberPrism ? "#f4a261" : "#ff7b00",
+        life: 0.26,
+        maxLife: 0.26,
+      });
+      this.spawnParticles(fx, fy, "#ff9f1c", 14, 155);
+      for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
+        const en = room.enemies[ei];
+        if (en && en.hp > 0 && en.jumpHeight <= 22 && Math.hypot(en.x - fx, en.y - fy) < bRad + en.r) {
+          en.burnTimer = Math.max(en.burnTimer || 0, 3.5);
+          if (hasAmberPrism) en.slowTimer = Math.max(en.slowTimer || 0, 3.0);
+          this.damageEnemy(en, effDmg * 0.42 * ddMult, "#ff9f1c", false, actor);
+        }
+      }
+    }
+
+    // 4. Разрушение взрывных бочек в дуге удара
+    const obsSnap = room.obstacles.slice();
+    for (let oi = obsSnap.length - 1; oi >= 0; oi--) {
+      const o = obsSnap[oi];
+      if (!o || o.kind !== "barrel" || !room.obstacles.includes(o)) continue;
+      const bcx = o.x + o.w * 0.5;
+      const bcy = o.y + o.h * 0.5;
+      if (inArc(bcx, bcy, 22)) {
+        o.hp = (o.hp ?? 2) - (m.style === "hammer" || m.style === "bell" || isFurnace ? 2 : 1);
+        this.spawnParticles(bcx, bcy, "#ff9f1c", 8, 120);
+        sfx.hit();
+        if (o.hp <= 0) {
+          const idxNow = room.obstacles.indexOf(o);
+          if (idxNow !== -1) room.obstacles.splice(idxNow, 1);
+          this.explodeBarrel(bcx, bcy, room);
+        }
+      }
+    }
+
+    // 5. Детонация уже взведённых бомб при ударе вплотную
+    if (this.bombs.length > 0) {
+      const bSnap = this.bombs.slice();
+      for (let bi = bSnap.length - 1; bi >= 0; bi--) {
+        const bm = bSnap[bi];
+        if (!bm || !this.bombs.includes(bm)) continue;
+        if ((bm.armTimer || 0) > 0 && Math.hypot(actor.x - bm.x, actor.y - bm.y) <= 44) continue;
+        if (inArc(bm.x, bm.y, 17)) {
+          const curIdx = this.bombs.indexOf(bm);
+          if (curIdx !== -1) this.bombs.splice(curIdx, 1);
+          this.explodeBomb(bm.x, bm.y, room);
+        }
+      }
+    }
+
+    // 6. Сбивание вражеских снарядов (молот, колокол, кинжалы, или любой ближник с Маской Фантома / Горнилом)
+    if ((m.cutShots || actor.spectral || isFurnace) && this.enemyShots.length > 0) {
+      for (let si = this.enemyShots.length - 1; si >= 0; si--) {
+        const s = this.enemyShots[si];
+        if (!s) continue;
+        if (inArc(s.x, s.y, s.r || 7, range * 0.92)) {
+          this.spawnParticles(s.x, s.y, fxCol, 5, 110);
+          this.enemyShots.splice(si, 1);
+        }
+      }
+    }
+
+    // 7. Объёмный 3D-эффект взмаха/укола + отложенный обратный эхо-удар от Серпа Бумеранга (boomerang_sickle)!
+    const vfxDur = clamp((actor.shootMaxAnim || 0.24) * (isEcho ? 0.88 : 0.95), 0.18, 0.3);
+    const swingHand = (actor.shootHand || 1) * (isEcho ? -1 : 1);
+    if (this.abilityVfx.length > 36) this.abilityVfx.shift();
+    const slashVfx = {
+      kind: "melee_slash",
+      style: m.style,
+      ownerSlot: actor.slot || 0,
+      followOwner: true,
+      x: actor.x,
+      y: actor.y,
+      r: range,
+      angle: baseA,
+      arc,
+      hand: swingHand,
+      count: 1 + extraShots,
+      comboStep,
+      isEcho: !!isEcho,
+      spectral: !!actor.spectral,
+      fiery: isFurnace,
+      color: fxCol,
+      life: vfxDur,
+      maxLife: vfxDur,
+    };
+    if (actor.boomerang && !isEcho) {
+      slashVfx.sim = {
+        type: "melee_echo",
+        ownerSlot: actor.slot || 0,
+        delay: hasBloodWhirl ? 0.095 : 0.15,
+        dx: aimX,
+        dy: aimY,
+        done: false,
+      };
+    }
+    this.abilityVfx.push(slashVfx);
+
+    if ((m.style === "hammer" || m.style === "bell") && hitCount > 0 && !isEcho) {
+      this.shockwaves.push({
+        x: actor.x + aimX * (range * 0.62),
+        y: actor.y + aimY * (range * 0.62),
+        r: 10,
+        maxR: Math.round(range * 0.56),
+        color: fxCol,
+        life: 0.2,
+        maxLife: 0.2,
+      });
+      if (actor.slot === 0) this.shake(2.6, 0.08);
+    }
+    sfx.melee(m.style);
   }
 
   // --- BRIMSTONE (С ПОДДЕРЖКОЙ ИСКРИВЛЯЮЩЕЙСЯ АВТОНАВОДКИ И РИКОШЕТА) ---
@@ -6149,11 +7774,19 @@ class Game {
     const angles = getShotAngles(p.multiShot);
     const baseAngle = Math.atan2(dy, dx);
     const isFull = p.brimstone === "full";
+    const isVolt = p.brimstone === "volt";
+    const isVoltHero = isVolt || getActorCharId(p, this) === "volt_smith";
     const sizeMult =
-      p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1;
-    const maxLen = isFull ? 1100 : 220;
-    const width = (isFull ? 28 : 22) * sizeMult;
-    const duration = isFull ? 0.56 : 0.44;
+      (p.synergies && p.synergies.has("ash_titan") ? 1.4 : 1) *
+      (1 + Math.max(0, (p.tearSize || 7) - 7) * 0.045);
+    const shortR = p.shortRange && !(p.synergies && p.synergies.has("prism_volley"));
+    const maxLen = Math.round((isFull ? 1100 : isVolt ? 340 : 220) * (shortR ? 0.52 : 1));
+    const width = (isFull ? 28 : isVolt ? 18 : 22) * sizeMult;
+    const duration = (isFull ? 0.56 : isVolt ? 0.38 : 0.44) * (p.boomerang ? 1.28 : 1);
+    const dynamoReady = p.dynamoBoots && (p.dynamoCharge || 0) >= 0.98;
+    if (dynamoReady) p.dynamoCharge = 0;
+    const isCounterBeam = p.counterTimer > 0;
+    if (isCounterBeam) p.counterTimer = 0;
     for (const off of angles) {
       this.beams.push({
         angle: baseAngle + off,
@@ -6163,13 +7796,25 @@ class Game {
         maxLife: duration,
         tickTimer: 0,
         points: null,
+        dmgScale: isVolt ? 0.4 : 0.42,
+        style: isVoltHero ? "volt" : null,
+        forceCrit: dynamoReady,
+        isCounter: isCounterBeam,
       });
     }
-    p.shootAnim = 0.22;
-    sfx.brimstone();
+    p.attackFaceX = dx;
+    p.attackFaceY = dy;
+    p.faceX = dx;
+    p.faceY = dy;
+    p.brimFireMax = duration;
+    p.brimFireTimer = duration;
+    p.shootMaxAnim = 0.28;
+    p.shootAnim = 0.28;
+    p.shootHand = 1;
+    sfx.brimstone(isVoltHero ? "volt" : null);
   }
 
-  getBeamEnd(originX, originY, angle, maxLen) {
+  getBeamEnd(originX, originY, angle, maxLen, room = null, spectral = false) {
     const dx = Math.cos(angle),
       dy = Math.sin(angle);
     let dist = maxLen;
@@ -6200,6 +7845,13 @@ class Game {
         hitWall = "Y";
       }
     }
+    if (!spectral && room) {
+      const rockHit = this.raycastRock(originX, originY, dx, dy, dist, room);
+      if (rockHit && rockHit.dist < dist) {
+        dist = rockHit.dist;
+        hitWall = rockHit.hitWall;
+      }
+    }
     dist = Math.max(12, dist);
     return {
       x: originX + dx * dist,
@@ -6217,9 +7869,10 @@ class Game {
     homing,
     room,
     ricochet = false,
+    spectral = false,
   ) {
     if (!homing || !room || room.enemies.length === 0) {
-      const end = this.getBeamEnd(ox, oy, angle, maxLen);
+      const end = this.getBeamEnd(ox, oy, angle, maxLen, room, spectral);
       const pts = [
         { x: ox, y: oy },
         { x: end.x, y: end.y },
@@ -6237,6 +7890,8 @@ class Game {
             curY + Math.sin(curA) * 4,
             curA,
             rem,
+            room,
+            spectral,
           );
           pts.push({ x: nxt.x, y: nxt.y });
           curX = nxt.x;
@@ -6277,13 +7932,18 @@ class Game {
       const ny = cy + Math.sin(dirA) * step;
       const hitX = nx <= WALL_X || nx >= CANVAS_W - WALL_X;
       const hitY = ny <= WALL_Y || ny >= CANVAS_H - WALL_Y;
-      if (hitX || hitY) {
+      let hitRockAxis = null;
+      if (!spectral && room && room.obstacles && !hitX && !hitY) {
+        const rh = this.raycastRock(cx, cy, Math.cos(dirA), Math.sin(dirA), step + 2, room);
+        if (rh) hitRockAxis = rh.hitWall;
+      }
+      if (hitX || hitY || hitRockAxis) {
         cx = clamp(nx, WALL_X, CANVAS_W - WALL_X);
         cy = clamp(ny, WALL_Y, CANVAS_H - WALL_Y);
         pts.push({ x: cx, y: cy });
         if (ricochet && !bounced && maxLen - traveled > 60) {
           bounced = true;
-          dirA = hitX ? Math.PI - dirA : -dirA;
+          dirA = (hitX || hitRockAxis === "X") ? Math.PI - dirA : -dirA;
           traveled += step;
           continue;
         }
@@ -6310,7 +7970,7 @@ class Game {
       const ox = owner.x + Math.cos(b.angle) * 14;
       const oy = owner.y + Math.sin(b.angle) * 14;
       const canRicochet =
-        owner.synergies && owner.synergies.has("amber_prism");
+        !!(owner.glueRicochet || owner.bouncing || (owner.synergies && owner.synergies.has("amber_prism")));
       const pts = this.computeBrimstonePath(
         ox,
         oy,
@@ -6319,6 +7979,7 @@ class Game {
         owner.homing,
         room,
         canRicochet,
+        !!(owner.spectral || owner.flying),
       );
       b.points = pts;
       const end = pts[pts.length - 1];
@@ -6414,30 +8075,107 @@ class Game {
             }
           }
           if (hit) {
-            let dmg = effDmg * 0.42 * ddMult;
+            let dmg = effDmg * (b.dmgScale || 0.42) * ddMult;
+            // Призма (growingTears) для лучей: чем дальше враг по лучу, тем выше урон (до +40%)
+            if (owner.growingTears) {
+              const distB = Math.hypot(e.x - owner.x, e.y - owner.y);
+              if (distB > 85) {
+                dmg *= 1 + clamp((distB - 85) / 260, 0, 1) * 0.4;
+              }
+            }
+            // Серп Бумеранга (boomerang) для лучей: усиленный возвратный импульс во второй половине луча (+24% урона)
+            if (owner.boomerang && b.life < b.maxLife * 0.45) {
+              dmg *= 1.24;
+            }
+            if (b.armorBreak) e.armorBroken = true;
+            if (b.volleyId) {
+              const nowTick = Math.floor(performance.now() / 65);
+              const vKey = `${b.volleyId}_${nowTick}`;
+              if (!e._beamTickHits) e._beamTickHits = new Map();
+              const bh = e._beamTickHits.get(vKey) || 0;
+              e._beamTickHits.set(vKey, bh + 1);
+              if (e._beamTickHits.size > 6) e._beamTickHits.delete(e._beamTickHits.keys().next().value);
+              if (bh > 0) dmg *= bh === 1 ? 0.42 : 0.25;
+            }
             let isCrit = false;
-            if (owner.counterTimer > 0) {
+            const hasFateB = owner.synergies && owner.synergies.has("fate_dice");
+            if (b.isCounter) {
               dmg *= critMult * 1.25;
               isCrit = true;
-            } else if (Math.random() < owner.critChance + comboCritB) {
+            } else if (b.forceCrit || Math.random() < owner.critChance + comboCritB) {
               dmg *= critMult;
               isCrit = true;
+            } else if (!hasFateB && owner.dudChance > 0 && Math.random() < owner.dudChance) {
+              dmg *= 0.5;
             }
-            if (owner.desolator) e.armorBroken = true;
+            if (owner.desolator) {
+              if (e.champion === "armored" && (e.champShieldTimer || 0) > 0 && !e.armorBroken) {
+                e.champShieldTimer = 0;
+                this.spawnParticles(e.x, e.y, "#7dd3fc", 14, 165);
+                this.addFloatText(e.x, e.y - e.r - 16, "ЩИТ ПРОБИТ!", "#7dd3fc");
+              }
+              e.armorBroken = true;
+            }
             if (e.armorBroken) dmg *= 1.3;
-            if (owner.skadi) e.slowTimer = 2.6;
-            if (owner.pyro) e.burnTimer = 3.0;
-            if (owner.poison) e.poisonTimer = 4.0;
+            if (owner.piercing && e.champion === "armored" && !e.armorBroken) {
+              dmg *= 1.35;
+            }
+            if (owner.skadi || owner.glueRicochet) e.slowTimer = Math.max(e.slowTimer || 0, owner.glueRicochet ? 3.0 : 2.6);
+            if (owner.pyro) e.burnTimer = Math.max(e.burnTimer || 0, 3.0);
+            if (owner.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
             this.damageEnemy(
               e,
               dmg,
               isCrit ? "#ffbe0b" : beamPal.mid,
               isCrit,
+              owner,
             );
+            if (
+              owner.heavyKnockback &&
+              !e.immobile &&
+              this.timeFreezeTimer <= 0 &&
+              (e.freezeTimer || 0) <= 0
+            ) {
+              const kbB = e.isBoss ? 22 : 68;
+              e.vx += Math.cos(b.angle) * kbB;
+              e.vy += Math.sin(b.angle) * kbB;
+            }
+            const bThruRock = !!owner.spectral && !this.hasClearSight(room, owner.x, owner.y, e.x, e.y);
             this.triggerThermalShock(e, owner, effDmg * 0.9, room);
             this.triggerChainLightning(e, owner, effDmg, room, true);
+            this.triggerOnHitSynergies(e, owner, effDmg * 0.85, isCrit, room, false, !!b.forceCrit, bThruRock);
+            // Алхимическая Мортира (explosive) в луче: взрыв прямо на задетом враге (с КД 0.2с на луч)
+            if (owner.explosive && (b._expCd || 0) <= 0) {
+              b._expCd = 0.2;
+              this.triggerExplosiveImpact(e.x, e.y, owner, effDmg * 0.72, room, false);
+            }
+            // Семя Раскола (splitShot) в луче: 2 боковых осколка вылетают из поражённой цели!
+            if (owner.splitShot && (b._splitCd || 0) <= 0) {
+              b._splitCd = 0.22;
+              for (const sOff of [-1.25, 1.25]) {
+                const sa = b.angle + sOff;
+                this.tears.push({
+                  ownerSlot: owner.slot || 0,
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(sa) * 340,
+                  vy: Math.sin(sa) * 340,
+                  r: 5.5,
+                  baseR: 5.5,
+                  life: 0.42,
+                  maxLife: 0.42,
+                  bounces: 0,
+                  hitSet: new Set([e]),
+                  isSplit: true,
+                  dmgMult: 0.48,
+                  color: beamPal.mid,
+                });
+              }
+            }
           }
         }
+        if ((b._expCd || 0) > 0) b._expCd -= 0.075;
+        if ((b._splitCd || 0) > 0) b._splitCd -= 0.075;
         if (owner.beamBurst) {
           const bRad = canRicochet ? 85 : 68;
           if (Math.random() < 0.55) {
@@ -6494,6 +8232,14 @@ class Game {
     for (let i = this.abilityVfx.length - 1; i >= 0; i--) {
       const av = this.abilityVfx[i];
       av.life -= dt;
+      if (av.followOwner) {
+        const fSlot = av.ownerSlot ?? (av.sim ? av.sim.ownerSlot : 0) ?? 0;
+        const fOwner = fSlot === 0 ? this.player : this.getPlayerBySlot(fSlot) || this.player;
+        if (fOwner && fOwner.alive !== false && !fOwner.isGhost) {
+          av.x = fOwner.x;
+          av.y = fOwner.y;
+        }
+      }
       const sim = runSim ? av.sim : null;
       if (sim) {
         const owner =
@@ -6501,94 +8247,150 @@ class Game {
             ? this.player
             : this.getPlayerBySlot(sim.ownerSlot) || this.player;
 
-        if (sim.type === "ice_ridge") {
+        if (sim.type === "melee_echo") {
+          sim.delay -= dt;
+          if (!sim.done && sim.delay <= 0 && owner && owner.alive && !owner.isGhost && owner.melee) {
+            sim.done = true;
+            this.performMeleeAttack(owner, sim.dx, sim.dy, room, true);
+          }
+        } else if (sim.type === "melee_chrono_echo") {
+          sim.delay -= dt;
+          if (!sim.done && sim.delay <= 0 && owner && owner.alive && !owner.isGhost && owner.melee) {
+            sim.done = true;
+            this.performMeleeAttack(owner, sim.dx, sim.dy, room, true);
+            for (const en of room.enemies) {
+              if (en && Math.hypot(en.x - owner.x, en.y - owner.y) < 165 + en.r) {
+                en.slowTimer = Math.max(en.slowTimer || 0, 2.5);
+              }
+            }
+            this.shockwaves.push({ x: owner.x, y: owner.y, r: 14, maxR: 135, color: "#72efdd", life: 0.28, maxLife: 0.28 });
+          }
+        } else if (sim.type === "ranged_chrono_echo") {
+          sim.delay -= dt;
+          if (!sim.done && sim.delay <= 0 && owner && owner.alive && !owner.isGhost) {
+            sim.done = true;
+            const bA = Math.atan2(sim.dy, sim.dx);
+            const angles = getShotAngles(owner.multiShot);
+            for (const off of angles) {
+              const a = bA + off;
+              this.tears.push({
+                ownerSlot: owner.slot || 0,
+                x: owner.x + Math.cos(a) * 16,
+                y: owner.y + Math.sin(a) * 16,
+                vx: Math.cos(a) * (owner.tearSpeed || 430) * 1.15,
+                vy: Math.sin(a) * (owner.tearSpeed || 430) * 1.15,
+                r: (owner.tearSize || 7) * 1.05,
+                baseR: (owner.tearSize || 7) * 1.05,
+                life: 0.85,
+                maxLife: 0.85,
+                bounces: 0,
+                piercing: true,
+                slow: true,
+                dmgMult: 0.85,
+                color: "#72efdd",
+                isSplit: true,
+                hitSet: new Set(),
+              });
+            }
+            this.shockwaves.push({ x: owner.x, y: owner.y, r: 10, maxR: 92, color: "#72efdd", life: 0.24, maxLife: 0.24 });
+            sfx.tear();
+          }
+        } else if (sim.type === "ice_ridge") {
           sim.nextT -= dt;
           while (sim.step < sim.maxSteps && sim.nextT <= 0) {
             const frac = sim.maxSteps <= 1 ? 1 : sim.step / (sim.maxSteps - 1);
-            const d = 42 + frac * (sim.range - 42);
+            const d = 40 + frac * (sim.range - 40);
             const sx = clamp(av.x + Math.cos(sim.angle) * d, WALL_X + 14, CANVAS_W - WALL_X - 14);
             const sy = clamp(av.y + Math.sin(sim.angle) * d, WALL_Y + 14, CANVAS_H - WALL_Y - 14);
             if (!this.isPointInPit(room, sx, sy, 2)) {
-              const hitR = 40 + (sim.step === sim.maxSteps - 1 && sim.lvl >= 3 ? 44 : 0);
-              clearShots(sx, sy, hitR + 12, "#72efdd");
+              const hitR = 36 + (sim.step === sim.maxSteps - 1 && sim.lvl >= 5 ? 34 : 0);
+              clearShots(sx, sy, hitR + 10, "#72efdd");
               this.spawnParticles(sx, sy, "#caf0f8", 7, 115);
-              if (sim.step === sim.maxSteps - 1 && sim.lvl >= 3) {
-                this.shockwaves.push({ x: sx, y: sy, r: 10, maxR: 105, color: "#72efdd", life: 0.32, maxLife: 0.32 });
+              if (sim.step === sim.maxSteps - 1 && sim.lvl >= 5) {
+                this.shockwaves.push({ x: sx, y: sy, r: 10, maxR: 88, color: "#72efdd", life: 0.3, maxLife: 0.3 });
               }
               for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
                 const e = room.enemies[ei];
                 if (!e || sim.hitSet.has(e)) continue;
                 if (Math.hypot(e.x - sx, e.y - sy) < hitR + e.r) {
                   sim.hitSet.add(e);
-                  e.slowTimer = Math.max(e.slowTimer || 0, 3.6 + sim.lvl * 0.6);
-                  if (sim.lvl >= 2) e.armorBroken = true;
-                  const isTipBurst = sim.step === sim.maxSteps - 1 && sim.lvl >= 3;
-                  this.damageEnemy(e, isTipBurst ? sim.dmg * 1.4 : sim.dmg, "#72efdd", isTipBurst, owner);
+                  e.slowTimer = Math.max(e.slowTimer || 0, 2.8 + (1 + (sim.lvl - 1) * 0.5) * 0.5);
+                  if (sim.lvl >= 3) e.armorBroken = true;
+                  const isTipBurst = sim.step === sim.maxSteps - 1 && sim.lvl >= 5;
+                  this.damageEnemy(e, isTipBurst ? sim.dmg * 1.25 : sim.dmg, "#72efdd", false, owner);
                 }
               }
             }
             sim.step++;
-            sim.nextT += 0.068;
+            sim.nextT += 0.064;
           }
         } else if (sim.type === "blizzard_aura") {
           if (owner && owner.alive !== false && !owner.isGhost) {
             av.x = owner.x;
             av.y = owner.y;
           }
-          clearShots(av.x, av.y, sim.rad + 14, "#90e0ef");
           sim.tickCd -= dt;
           if (sim.tickCd <= 0) {
-            sim.tickCd = 0.38;
+            sim.tickCd = 0.45;
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
-              if (!e) continue;
+              if (!e || e.jumpHeight > 30) continue;
               if (Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
-                e.slowTimer = Math.max(e.slowTimer || 0, 2.8);
+                e.slowTimer = Math.max(e.slowTimer || 0, 2.4);
                 this.damageEnemy(e, sim.dmg, "#72efdd", false, owner);
               }
             }
           }
-          if (av.life <= 0 && sim.lvl >= 3) {
-            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 35, color: "#72efdd", life: 0.34, maxLife: 0.34 });
-            for (let k = 0; k < 8; k++) {
-              const a = (Math.PI * 2 * k) / 8;
+          if (av.life <= 0 && sim.lvl >= 5) {
+            clearShots(av.x, av.y, sim.rad + 14, "#90e0ef");
+            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 28, color: "#72efdd", life: 0.34, maxLife: 0.34 });
+            this._volleySeq = (this._volleySeq || 0) + 1;
+            const vIdB = `v_${this._volleySeq}`;
+            for (let k = 0; k < 6; k++) {
+              const a = (Math.PI * 2 * k) / 6;
               this.tears.push({
                 ownerSlot: sim.ownerSlot || 0,
-                x: av.x + Math.cos(a) * 16,
-                y: av.y + Math.sin(a) * 16,
-                vx: Math.cos(a) * 470,
-                vy: Math.sin(a) * 470,
-                r: 8.5,
-                life: 0.95,
+                x: av.x + Math.cos(a) * 18,
+                y: av.y + Math.sin(a) * 18,
+                vx: Math.cos(a) * 430,
+                vy: Math.sin(a) * 430,
+                r: 8,
+                life: 0.78,
                 bounces: 0,
                 hitSet: new Set(),
                 isSoulSpear: true,
                 slow: true,
                 color: "#72efdd",
-                shape: "shard",
-                bonusDmg: sim.dmg * 1.75,
+                shape: "lance",
+                bonusDmg: sim.dmg * 1.45,
                 useBonusDmg: true,
+                ddApplied: true,
+                volleyId: vIdB,
               });
             }
           }
         } else if (sim.type === "ice_prison") {
           if (av.life <= 0) {
             this.shockwaves.push({ x: av.x, y: av.y, r: 10, maxR: sim.rad, color: "#90e0ef", life: 0.34, maxLife: 0.34 });
-            this.spawnParticles(av.x, av.y, "#caf0f8", 22, 175);
+            this.spawnParticles(av.x, av.y, "#caf0f8", 20, 170);
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
               if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
-                if (sim.lvl >= 2) e.armorBroken = true;
-                e.slowTimer = Math.max(e.slowTimer || 0, 3.6);
-                this.damageEnemy(e, sim.dmg, "#90e0ef", sim.lvl >= 3, owner);
+                if (sim.lvl >= 3) e.armorBroken = true;
+                e.slowTimer = Math.max(e.slowTimer || 0, 2.8);
+                this.damageEnemy(e, sim.dmg, "#90e0ef", false, owner);
               }
             }
           }
         } else if (sim.type === "rune_obelisk") {
-          clearShots(av.x, av.y, sim.defRad, "#ffd166");
+          sim.clearCd = (sim.clearCd ?? 0.55) - dt;
+          if (sim.clearCd <= 0) {
+            sim.clearCd = 0.55;
+            clearShots(av.x, av.y, sim.defRad, "#ffd166");
+          }
           sim.fireCd -= dt;
           if (sim.fireCd <= 0 && room.enemies.length > 0) {
-            sim.fireCd = sim.lvl >= 2 ? 0.46 : 0.6;
+            sim.fireCd = sim.lvl >= 3 ? 0.68 : 0.82;
             let best = null, bestD = Infinity;
             for (const e of room.enemies) {
               if (!e || e.jumpHeight > 30) continue;
@@ -6598,34 +8400,35 @@ class Game {
                 best = e;
               }
             }
-            if (best && bestD < 520) {
+            if (best && bestD < 460) {
               const a = Math.atan2(best.y - av.y, best.x - av.x);
               this.tears.push({
                 ownerSlot: sim.ownerSlot || 0,
                 x: av.x + Math.cos(a) * 16,
                 y: av.y + Math.sin(a) * 16,
-                vx: Math.cos(a) * 510,
-                vy: Math.sin(a) * 510,
-                r: 8.5,
-                life: 1.15,
-                bounces: sim.lvl >= 3 ? 2 : 0,
+                vx: Math.cos(a) * 490,
+                vy: Math.sin(a) * 490,
+                r: 8,
+                life: 1.05,
+                bounces: sim.lvl >= 5 ? 2 : 0,
                 hitSet: new Set(),
-                isSoulSpear: sim.lvl === 2,
-                piercing: sim.lvl >= 2,
-                slow: sim.lvl >= 2,
+                isSoulSpear: (sim.lvl >= 5 && sim.lvl < 5),
+                piercing: sim.lvl >= 3,
+                slow: sim.lvl >= 3,
                 color: "#ffd166",
                 shape: "boulder",
                 bonusDmg: sim.dmg,
                 useBonusDmg: true,
+                ddApplied: true,
               });
               this.spawnParticles(av.x, av.y, "#ffd166", 4, 80);
             }
           }
         } else if (sim.type === "reality_tear") {
-          if (sim.lvl >= 2) clearShots(av.x, av.y, sim.rad + 14, "#c77dff");
           sim.tickCd -= dt;
           if (sim.tickCd <= 0) {
-            sim.tickCd = 0.4;
+            sim.tickCd = 0.48;
+            if (sim.lvl >= 3) clearShots(av.x, av.y, sim.rad + 10, "#c77dff");
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
               if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
@@ -6634,66 +8437,89 @@ class Game {
               }
             }
           }
-          if (av.life <= 0 && sim.lvl >= 3) {
-            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 55, color: "#ff4d6d", life: 0.36, maxLife: 0.36 });
-            this.spawnParticles(av.x, av.y, "#ff4d6d", 20, 175);
+          if (av.life <= 0 && sim.lvl >= 5) {
+            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad + 42, color: "#ff4d6d", life: 0.34, maxLife: 0.34 });
+            this.spawnParticles(av.x, av.y, "#ff4d6d", 18, 165);
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
-              if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + 55 + e.r) {
-                this.damageEnemy(e, sim.dmg * 1.9, "#ff4d6d", true, owner);
+              if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + 42 + e.r) {
+                this.damageEnemy(e, sim.dmg * 1.45, "#ff4d6d", false, owner);
               }
             }
-            for (let k = 0; k < 6; k++) {
-              const a = (Math.PI * 2 * k) / 6;
+            this._volleySeq = (this._volleySeq || 0) + 1;
+            const vIdV = `v_${this._volleySeq}`;
+            for (let k = 0; k < 4; k++) {
+              const a = (Math.PI * 2 * k) / 4;
               this.tears.push({
                 ownerSlot: sim.ownerSlot || 0,
                 x: av.x,
                 y: av.y,
-                vx: Math.cos(a) * 430,
-                vy: Math.sin(a) * 430,
-                r: 8,
-                life: 0.85,
+                vx: Math.cos(a) * 420,
+                vy: Math.sin(a) * 420,
+                r: 7.5,
+                life: 0.78,
                 bounces: 0,
                 hitSet: new Set(),
                 isSoulSpear: true,
                 spearHoming: true,
                 color: "#e0aaff",
                 shape: "shard",
-                bonusDmg: sim.dmg * 0.9,
+                bonusDmg: sim.dmg * 0.6,
                 useBonusDmg: true,
+                ddApplied: true,
+                volleyId: vIdV,
               });
             }
           }
         } else if (sim.type === "void_mine") {
           if (av.life <= 0) {
-            clearShots(av.x, av.y, sim.rad + 20, "#ff4d6d");
-            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad, color: "#ff4d6d", life: 0.36, maxLife: 0.36 });
-            this.spawnParticles(av.x, av.y, "#e0aaff", 22, 180);
+            clearShots(av.x, av.y, sim.rad + 14, "#ff4d6d");
+            this.shockwaves.push({ x: av.x, y: av.y, r: 12, maxR: sim.rad, color: "#ff4d6d", life: 0.34, maxLife: 0.34 });
+            this.spawnParticles(av.x, av.y, "#e0aaff", 20, 165);
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
               if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
                 e.armorBroken = true;
-                this.damageEnemy(e, sim.dmg, "#ff4d6d", true, owner);
+                this.damageEnemy(e, sim.dmg, "#ff4d6d", false, owner);
               }
             }
           }
         } else if (sim.type === "void_cross") {
+          const bouncePad = Math.round((sim.rad || av.r || 70) * 1.04);
+          const minX = WALL_X + bouncePad;
+          const maxX = CANVAS_W - WALL_X - bouncePad;
+          const minY = WALL_Y + bouncePad;
+          const maxY = CANVAS_H - WALL_Y - bouncePad;
           av.x += sim.vx * dt;
           av.y += sim.vy * dt;
           av.angle = (av.angle || 0) + 7.5 * dt;
-          if (av.x < WALL_X + 20 || av.x > CANVAS_W - WALL_X - 20) sim.vx *= -1;
-          if (av.y < WALL_Y + 20 || av.y > CANVAS_H - WALL_Y - 20) sim.vy *= -1;
-          av.x = clamp(av.x, WALL_X + 20, CANVAS_W - WALL_X - 20);
-          av.y = clamp(av.y, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
-          if (sim.lvl >= 2) clearShots(av.x, av.y, sim.rad + 14, "#c77dff");
+          if (av.x < minX) {
+            av.x = minX;
+            sim.vx = Math.abs(sim.vx);
+            this.spawnParticles(WALL_X + 4, av.y, "#c77dff", 7, 130);
+          } else if (av.x > maxX) {
+            av.x = maxX;
+            sim.vx = -Math.abs(sim.vx);
+            this.spawnParticles(CANVAS_W - WALL_X - 4, av.y, "#c77dff", 7, 130);
+          }
+          if (av.y < minY) {
+            av.y = minY;
+            sim.vy = Math.abs(sim.vy);
+            this.spawnParticles(av.x, WALL_Y + 4, "#ff4d6d", 7, 130);
+          } else if (av.y > maxY) {
+            av.y = maxY;
+            sim.vy = -Math.abs(sim.vy);
+            this.spawnParticles(av.x, CANVAS_H - WALL_Y - 4, "#ff4d6d", 7, 130);
+          }
           sim.tickCd -= dt;
           if (sim.tickCd <= 0) {
-            sim.tickCd = 0.24;
+            sim.tickCd = 0.34;
+            if (sim.lvl >= 3) clearShots(av.x, av.y, sim.rad + 10, "#c77dff");
             for (let ei = room.enemies.length - 1; ei >= 0; ei--) {
               const e = room.enemies[ei];
               if (e && Math.hypot(e.x - av.x, e.y - av.y) < sim.rad + e.r) {
-                if (sim.lvl >= 2) e.armorBroken = true;
-                this.damageEnemy(e, sim.dmg, "#c77dff", sim.lvl >= 3, owner);
+                if (sim.lvl >= 3) e.armorBroken = true;
+                this.damageEnemy(e, sim.dmg, "#c77dff", false, owner);
               }
             }
           }
@@ -6739,6 +8565,7 @@ class Game {
 
       if (
         (shooter.homing || t.spearHoming) &&
+        !t.boomReturned &&
         room.enemies.length > 0
       ) {
         let target = null,
@@ -6766,11 +8593,17 @@ class Game {
       }
 
       if (t.boomerang && (t.forceBoomerang || !t.isSoulSpear) && !t.isGhostTear) {
-        const halfL = (t.maxLife || 1.25) * 0.52;
-        if (t.life > halfL) {
-          const drag = Math.pow(0.18, dt);
-          t.vx *= drag;
-          t.vy *= drag;
+        const maxL = t.maxLife || 1.9;
+        const halfL = maxL * 0.5;
+        if (!t.boomReturned && t.life > halfL) {
+          // Летит на полную нормальную дальность и плавно тормозит только перед разворотом
+          const outElapsed = maxL - t.life;
+          const outDur = maxL - halfL;
+          if (outElapsed > outDur * 0.68) {
+            const drag = Math.pow(0.03, dt);
+            t.vx *= drag;
+            t.vy *= drag;
+          }
         } else {
           if (!t.boomReturned) {
             t.boomReturned = true;
@@ -6778,14 +8611,14 @@ class Game {
           }
           const retSpd =
             shooter.synergies && shooter.synergies.has("blood_whirl")
-              ? 590
-              : 450;
+              ? 720
+              : 560;
           const rdx = shooter.x - t.x;
           const rdy = shooter.y - t.y;
           const rd = Math.hypot(rdx, rdy) || 1;
-          t.vx += ((rdx / rd) * retSpd - t.vx) * Math.min(1, dt * 8);
-          t.vy += ((rdy / rd) * retSpd - t.vy) * Math.min(1, dt * 8);
-          if (rd < shooter.r + 12) t.life = 0;
+          t.vx += ((rdx / rd) * retSpd - t.vx) * Math.min(1, dt * 12);
+          t.vy += ((rdy / rd) * retSpd - t.vy) * Math.min(1, dt * 12);
+          if (rd < shooter.r + 14) t.life = 0;
         }
       }
 
@@ -6801,20 +8634,56 @@ class Game {
           this.spawnParticles(t.x, t.y, "#f4a261", 6, 95);
         }
       };
-      if (t.x - t.r < WALL_X || t.x + t.r > CANVAS_W - WALL_X) {
-        if (t.bounces > 0 && !t.isSoulSpear) {
-          t.vx *= -1;
+      // Для отскакивающих и возвращающихся снарядов используем полный визуальный радиус, чтобы они касались стены и отскакивали без обрезки!
+      const canWallBounce = (t.bounces || 0) > 0;
+      const canBoomRebound = !!(t.boomerang && !t.boomReturned && (t.forceBoomerang || !t.isSoulSpear));
+      const visWallMult =
+        t.shape === "scythe"
+          ? 2.2
+          : t.shape === "mirror" || t.shape === "shard"
+            ? 1.9
+            : t.shape === "orb_bolt"
+              ? 1.6
+              : t.shape === "boulder"
+                ? 1.4
+                : 1.35;
+      const wallR = canWallBounce || canBoomRebound ? Math.max(t.r, Math.round(t.r * visWallMult)) : t.r;
+      const hitWallX = t.x - wallR < WALL_X || t.x + wallR > CANVAS_W - WALL_X;
+      const hitWallY = t.y - wallR < WALL_Y || t.y + wallR > CANVAS_H - WALL_Y;
+      if (hitWallX) {
+        if (canWallBounce) {
+          const hitLeft = t.x - wallR < WALL_X;
+          t.vx = hitLeft ? Math.abs(t.vx) : -Math.abs(t.vx);
           t.bounces--;
-          t.x = clamp(t.x, WALL_X + t.r, CANVAS_W - WALL_X - t.r);
+          t.x = clamp(t.x, WALL_X + wallR, CANVAS_W - WALL_X - wallR);
+          this.spawnParticles(hitLeft ? WALL_X + 3 : CANVAS_W - WALL_X - 3, t.y, t.color || "#ffd166", 4, 85);
           onGlueBounce();
+        } else if (canBoomRebound) {
+          const hitLeft = t.x - wallR < WALL_X;
+          t.boomReturned = true;
+          t.hitSet.clear();
+          t.life = Math.min(t.life, (t.maxLife || 1.9) * 0.5);
+          t.x = clamp(t.x, WALL_X + wallR, CANVAS_W - WALL_X - wallR);
+          this.spawnParticles(hitLeft ? WALL_X + 3 : CANVAS_W - WALL_X - 3, t.y, t.color || "#ff2a5f", 6, 105);
+          t.vx = (hitLeft ? 1 : -1) * Math.abs(t.vx) * 0.55;
         } else dead = true;
       }
-      if (t.y - t.r < WALL_Y || t.y + t.r > CANVAS_H - WALL_Y) {
-        if (t.bounces > 0 && !t.isSoulSpear) {
-          t.vy *= -1;
+      if (hitWallY) {
+        if ((t.bounces || 0) > 0) {
+          const hitTop = t.y - wallR < WALL_Y;
+          t.vy = hitTop ? Math.abs(t.vy) : -Math.abs(t.vy);
           t.bounces--;
-          t.y = clamp(t.y, WALL_Y + t.r, CANVAS_H - WALL_Y - t.r);
+          t.y = clamp(t.y, WALL_Y + wallR, CANVAS_H - WALL_Y - wallR);
+          this.spawnParticles(t.x, hitTop ? WALL_Y + 3 : CANVAS_H - WALL_Y - 3, t.color || "#ffd166", 4, 85);
           onGlueBounce();
+        } else if (t.boomerang && !t.boomReturned && (t.forceBoomerang || !t.isSoulSpear)) {
+          const hitTop = t.y - wallR < WALL_Y;
+          t.boomReturned = true;
+          t.hitSet.clear();
+          t.life = Math.min(t.life, (t.maxLife || 1.9) * 0.5);
+          t.y = clamp(t.y, WALL_Y + wallR, CANVAS_H - WALL_Y - wallR);
+          this.spawnParticles(t.x, hitTop ? WALL_Y + 3 : CANVAS_H - WALL_Y - 3, t.color || "#ff2a5f", 6, 105);
+          t.vy = (hitTop ? 1 : -1) * Math.abs(t.vy) * 0.55;
         } else dead = true;
       }
       if (!dead && !t.isGhostTear) {
@@ -6859,8 +8728,10 @@ class Game {
       if (
         !dead &&
         !shooter.spectral &&
+        !shooter.flying &&
         !t.isSoulSpear &&
-        !t.isGhostTear
+        !t.isGhostTear &&
+        !t.boomReturned
       ) {
         for (const o of room.obstacles) {
           if (
@@ -6868,10 +8739,23 @@ class Game {
             circleRectCollide(t.x, t.y, t.r, o.x, o.y, o.w, o.h)
           ) {
             if (t.bounces > 0) {
-              t.vx *= -1;
-              t.vy *= -1;
+              const cx = o.x + o.w / 2;
+              const cy = o.y + o.h / 2;
+              const dxo = (t.x - cx) / Math.max(1, o.w / 2);
+              const dyo = (t.y - cy) / Math.max(1, o.h / 2);
+              if (Math.abs(dxo) > Math.abs(dyo)) {
+                t.vx = -t.vx;
+                t.x += Math.sign(dxo || 1) * (t.r + 2);
+              } else {
+                t.vy = -t.vy;
+                t.y += Math.sign(dyo || 1) * (t.r + 2);
+              }
               t.bounces--;
               onGlueBounce();
+            } else if (t.boomerang && !t.boomReturned) {
+              t.boomReturned = true;
+              t.hitSet.clear();
+              t.life = Math.min(t.life, (t.maxLife || 1.9) * 0.5);
             } else dead = true;
             break;
           }
@@ -6897,7 +8781,18 @@ class Game {
               (t.isGhostTear ? 0.5 : 1) *
               (t.dmgMult || 1) *
               (t.growMult || 1) *
-              ddMult;
+              (t.ddApplied ? 1 : ddMult);
+            if (t.volleyId) {
+              if (!e._volleyHits) e._volleyHits = new Map();
+              const prevHits = e._volleyHits.get(t.volleyId) || 0;
+              e._volleyHits.set(t.volleyId, prevHits + 1);
+              if (e._volleyHits.size > 8) {
+                const firstKey = e._volleyHits.keys().next().value;
+                e._volleyHits.delete(firstKey);
+              }
+              const vScale = prevHits === 0 ? 1 : prevHits === 1 ? 0.42 : prevHits === 2 ? 0.24 : 0.14;
+              dmg *= vScale;
+            }
             let isCrit = false;
             const cTierT = this.getComboTier();
             const comboCritT = cTierT === 3 ? 0.14 : cTierT === 2 ? 0.06 : 0;
@@ -6922,6 +8817,9 @@ class Game {
               e.armorBroken = true;
             }
             if (e.armorBroken) dmg *= 1.3;
+            if ((shooter.piercing || t.piercing) && e.champion === "armored" && !e.armorBroken) {
+              dmg *= 1.35;
+            }
             if (shooter.skadi || t.slow || t.glueBounce) e.slowTimer = Math.max(e.slowTimer || 0, 2.6);
             if (shooter.pyro || t.burn) e.burnTimer = Math.max(e.burnTimer || 0, 3.2);
             if (shooter.poison || t.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
@@ -6950,8 +8848,25 @@ class Game {
               e.vy += (t.vy / klen) * kb;
             }
 
+            const tThruRock = !!shooter.spectral && !this.hasClearSight(room, shooter.x, shooter.y, e.x, e.y);
             this.triggerThermalShock(e, shooter, effDmg, room);
             this.triggerChainLightning(e, shooter, effDmg, room, false);
+            this.triggerOnHitSynergies(e, shooter, effDmg, isCrit, room, false, !!t.forceCrit, tThruRock);
+            if (shooter.explosive && !t.isSplit && !t.isGhostTear) {
+              this.triggerExplosiveImpact(
+                t.x,
+                t.y,
+                shooter,
+                effDmg,
+                room,
+                true,
+              );
+              t._explodedOnHit = true;
+            }
+            if (shooter.splitShot && !t._splitDone) {
+              t._splitDone = true;
+              this.triggerSplitTears(t, shooter, e);
+            }
 
             if (!shooter.piercing && !t.isSoulSpear && !t.piercing) {
               dead = true;
@@ -6978,11 +8893,11 @@ class Game {
             const en = room.enemies[ei];
             if (en && Math.hypot(en.x - t.x, en.y - t.y) < ex.r + en.r) {
               en.burnTimer = Math.max(en.burnTimer || 0, 3.5);
-              this.damageEnemy(en, ex.dmg, ex.color || "#ff7b00", false);
+              this.damageEnemy(en, ex.dmg, ex.color || "#ff7b00", false, shooter);
             }
           }
         }
-        if (shooter.explosive && !t.isSplit && !t.isGhostTear) {
+        if (shooter.explosive && !t.isSplit && !t.isGhostTear && !t._explodedOnHit) {
           this.triggerExplosiveImpact(
             t.x,
             t.y,
@@ -6992,7 +8907,8 @@ class Game {
             true,
           );
         }
-        if (hitEnemyObj || t.life > 0) {
+        if (!t._splitDone && (hitEnemyObj || t.life > 0)) {
+          t._splitDone = true;
           this.triggerSplitTears(t, shooter, hitEnemyObj);
         }
         this.spawnParticles(
@@ -7039,25 +8955,60 @@ class Game {
     });
     this.spawnParticles(e.x, e.y, "#cbd5e1", 12, 145);
     sfx.mobAbility("champ_armored_pulse");
-    const baseOff = Math.random() < 0.5 ? 0 : Math.PI / 4;
-    for (let k = 0; k < 4; k++) {
-      const a = baseOff + (Math.PI * 2 * k) / 4;
-      this.enemyShots.push({
-        x: e.x,
-        y: e.y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        r: 7.5,
-        color: "#7dd3fc",
-        shape: "octa",
-        life: 2.3,
-      });
-    }
+    this.spawnBossZone({
+      x: e.x,
+      y: e.y,
+      r: 86,
+      timer: 0.46,
+      active: 0.2,
+      color: "#7dd3fc",
+      fromBoss: false,
+      cause: "Сбит импульсом бронированного врага",
+    });
     sfx.hit();
   }
 
   damageEnemy(e, dmg, color = "#fff", isCrit = false, attacker = null) {
     if (!e || e.hp <= 0 || (e.burrowed || 0) > 0) return;
+    const roomCur = this.currentRoom;
+    // Прерывание луча Инквизитора ударом в спину
+    if (e.isBoss && e.backstabBreak && attacker && (attacker.x !== undefined)) {
+      const faceX = Math.sin(e._visFaceA ?? 0);
+      const faceY = Math.cos(e._visFaceA ?? 0);
+      const toAtkX = attacker.x - e.x;
+      const toAtkY = attacker.y - e.y;
+      const toAtkLen = Math.hypot(toAtkX, toAtkY) || 1;
+      const dotBehind = (toAtkX / toAtkLen) * faceX + (toAtkY / toAtkLen) * faceY;
+      if (dotBehind < -0.18) {
+        e.backstabBreak = false;
+        e.stunTimer = Math.max(e.stunTimer || 0, 1.1);
+        e.actType = null;
+        if (this.hazards) {
+          this.hazards = this.hazards.filter((hz) => !(hz.kind === "beam" && hz.owner === e));
+        }
+        this.spawnParticles(e.x, e.y, "#ffd166", 20, 180);
+        this.addFloatText(e.x, e.y - e.r - 16, "ПРЕРВАНО В СПИНУ!", "#ffd166");
+        sfx.crit();
+      }
+    }
+    // Активные щиты босса (Яйца-резонаторы Матриарха / Пилоны Архитектора)
+    if (e.isBoss && roomCur && roomCur.enemies) {
+      const hasShieldNode = roomCur.enemies.some((n) => n && n.hp > 0 && n.shieldsBoss && n.ownerBoss === e);
+      e.bossShielded = hasShieldNode;
+      if (hasShieldNode) {
+        dmg *= 0.42;
+        if (!e._shieldTextCd || e._shieldTextCd <= 0) {
+          e._shieldTextCd = 0.9;
+          this.addFloatText(e.x, e.y - e.r - 12, "ЩИТ!", "#72efdd");
+        }
+        this.spawnParticles(e.x, e.y, "#72efdd", 4, 95);
+      }
+    }
+    // Окно уязвимости при оглушении (+25% урона)
+    if ((e.stunTimer || 0) > 0) {
+      dmg *= 1.25;
+      if (Math.random() < 0.45) this.spawnParticles(e.x, e.y, "#ffd166", 4, 110);
+    }
     if (e.champion === "armored" && !e.armorBroken) {
       if ((e.champShieldTimer || 0) > 0) {
         if (isCrit) {
@@ -7102,6 +9053,9 @@ class Game {
         e.hp = 0;
         this.spawnParticles(e.x, e.y, "#ff2a5f", 16, 170);
         this.addFloatText(e.x, e.y - e.r - 12, "КАЗНЬ!", "#ff2a5f");
+        if (execOwner.synergies && execOwner.synergies.has("vampiric_nova")) {
+          this.triggerOnHitSynergies(e, execOwner, this.getEffectiveDamage(execOwner), true, this.currentRoom, !!execOwner.melee, false, false);
+        }
       }
     }
     if (isCrit) {
@@ -7135,6 +9089,46 @@ class Game {
   }
 
   onEnemyKilled(e, room) {
+    if (e._isBossConstruct) {
+      const colC = e.nodeColor || "#ffd166";
+      this.spawnParticles(e.x, e.y, colC, 18, 165);
+      this.shockwaves.push({
+        x: e.x,
+        y: e.y,
+        r: 10,
+        maxR: Math.max(70, e.r * 3.2),
+        color: colC,
+        life: 0.3,
+        maxLife: 0.3,
+      });
+      if (e.kind === "boss_egg" && !e._hatched) {
+        sfx.bombExplode();
+        this.addFloatText(e.x, e.y - 24, "КЛАДКА РАЗБИТА!", "#80ed99");
+        const boss = e.ownerBoss;
+        if (boss && boss.hp > 0 && room.enemies.includes(boss)) {
+          const distB = Math.hypot(boss.x - e.x, boss.y - e.y);
+          if (e.shieldsBoss || distB < 185) {
+            boss.stunTimer = Math.max(boss.stunTimer || 0, 0.85);
+            this.damageEnemy(boss, Math.max(14, Math.round(boss.maxHp * 0.035)), "#80ed99", true);
+          }
+        }
+      } else if (e.kind === "boss_pylon") {
+        sfx.crit();
+        this.shake(4.5, 0.2);
+        this.addFloatText(e.x, e.y - 26, "ПИЛОН СЛОМАН!", "#4cc9f0");
+        const boss = e.ownerBoss;
+        if (boss && boss.hp > 0 && room.enemies.includes(boss)) {
+          boss.stunTimer = Math.max(boss.stunTimer || 0, 1.0);
+          this.damageEnemy(boss, Math.max(18, Math.round(boss.maxHp * 0.04)), "#4cc9f0", true);
+        }
+      } else if (e.kind === "boss_mirage") {
+        this.addFloatText(e.x, e.y - 22, "МИРАЖ!", "#c77dff");
+        sfx.enemy("cultist", "death");
+      } else {
+        sfx.hit();
+      }
+      return;
+    }
     this.kills++;
     this.combo = (this.combo || 0) + 1;
     this.comboTimer = 4.6;
@@ -7150,11 +9144,17 @@ class Game {
       this.addFloatText(this.player.x, this.player.y - 36, lbl, col, "combo");
       this.spawnParticles(this.player.x, this.player.y, col, 14, 140);
     }
-    let sMult = 1;
-    for (const pl of this.getLivingPlayers()) {
-      if ((pl.soulMult || 1) > sMult) sMult = pl.soulMult;
+    // Души выпадают реже: 100% с боссов, 75% с чемпионов, 45% с обычных врагов!
+    const soulDropChance = e.isBoss ? 1.0 : e.champion ? 0.75 : 0.45;
+    if ((e.souls || 0) > 0 && Math.random() < soulDropChance) {
+      let sMult = 1;
+      for (const pl of this.getLivingPlayers()) {
+        if ((pl.soulMult || 1) > sMult) sMult = pl.soulMult;
+      }
+      const gainedS = Math.max(1, Math.round(e.souls * sMult));
+      this.gainSouls(gainedS);
+      this.spawnParticles(e.x, e.y, "#72efdd", e.isBoss ? 14 : 5, 115);
     }
-    this.gainSouls(Math.round(e.souls * sMult));
 
     // Синергия «Чумной рой»: ядовитый взрыв при смерти отравленного врага
     if (
@@ -7186,46 +9186,50 @@ class Game {
     if (e.isBoss) sfx.boss(e, "death");
     else sfx.enemy(e.kind, "death");
 
-    // Смертельный залп Подрывника, Магмового слизня, Ткача бездны и Алого чемпиона
+    if (e.kind === "bomber") {
+      this.detonateBomber(e, room);
+    }
+
+    // При гибели босса автоматически убираем все его конструкты, опасные зоны и шальные снаряды
+    if (e.isBoss && room && room.enemies) {
+      e.burrowed = 0;
+      e.backstabBreak = false;
+      for (let ci = room.enemies.length - 1; ci >= 0; ci--) {
+        if (room.enemies[ci] && room.enemies[ci]._isBossConstruct) {
+          room.enemies.splice(ci, 1);
+        }
+      }
+      this.hazards = [];
+      this.enemyShots = [];
+    }
+
+    // Посмертная опасная зона (вместо булетхелл-кольца из 6–8 пуль!)
     if (
-      e.kind === "bomber" ||
       e.kind === "magma_slime" ||
       e.kind === "abyss_weaver" ||
       e.champion === "crimson"
     ) {
-      const ringCount = e.champion === "crimson" ? 8 : 6;
-      const shotSpd = 215 * (1 + Math.min(0.4, this.floorIndex * 0.08));
-      const burstCol =
-        e.kind === "magma_slime"
-          ? "#ff7b00"
-          : e.kind === "abyss_weaver"
-            ? "#c77dff"
-            : "#ff4d6d";
-      this.shockwaves.push({
+      const isMagma = e.kind === "magma_slime";
+      const isWeaver = e.kind === "abyss_weaver";
+      const burstCol = isMagma ? "#ff7b00" : isWeaver ? "#c77dff" : "#ff4d6d";
+      sfx.mobAbility("enemy_death_burst", isWeaver ? 1.15 : isMagma ? 0.85 : 1.0);
+      this.spawnBossZone({
         x: e.x,
         y: e.y,
-        r: 10,
-        maxR: 92,
+        r: isMagma ? 58 : isWeaver ? 74 : 80,
+        timer: isMagma ? 0.35 : 0.62,
+        active: isMagma ? 1.55 : 0.24,
+        puddle: isMagma,
         color: burstCol,
-        life: 0.28,
-        maxLife: 0.28,
+        fromBoss: false,
+        cause: isMagma
+          ? "Сгорел в луже магмового слизня"
+          : isWeaver
+            ? "Поглощён разломом Ткача бездны"
+            : "Погиб от кровавой вспышки чемпиона",
       });
-      sfx.mobAbility("enemy_death_burst", e.kind === "abyss_weaver" ? 1.15 : e.kind === "magma_slime" ? 0.85 : 1.0);
-      for (let k = 0; k < ringCount; k++) {
-        const a = (Math.PI * 2 * k) / ringCount;
-        this.enemyShots.push({
-          x: e.x,
-          y: e.y,
-          vx: Math.cos(a) * shotSpd,
-          vy: Math.sin(a) * shotSpd,
-          r: 7,
-          color: burstCol,
-          burn: e.kind === "magma_slime",
-          life: 2.2,
-        });
-      }
     }
-    if (this.dyingEnemies.length < 24) {
+    if (e.kind !== "bomber" && this.dyingEnemies.length < 24) {
       this.dyingEnemies.push({
         kind: e.kind,
         bossStyle: e.bossStyle,
@@ -7282,7 +9286,13 @@ class Game {
     for (const pl of this.getLivingPlayers()) {
       if (!pl.vampire) continue;
       pl.vampCounter = (pl.vampCounter || 0) + 1;
-      const needKills = pl.leechEnhanced ? 8 : 10;
+      const needKills = pl.bloodHarvest
+        ? pl.leechEnhanced
+          ? 3
+          : 5
+        : pl.leechEnhanced
+          ? 6
+          : 10;
       if (pl.vampCounter >= needKills) {
         pl.vampCounter = 0;
         const healAmt =
@@ -7315,10 +9325,14 @@ class Game {
     );
     const greedCoinMult =
       this.activePacts && this.activePacts.has("greed") ? 0.5 : 1;
+    let teamCoinBonus = 0;
+    for (const pl of this.getLivingPlayers()) {
+      teamCoinBonus += pl.coinBonus || 0;
+    }
     const coinChance =
       (0.11 +
         (e.champion ? 0.1 : 0) +
-        this.player.coinBonus +
+        teamCoinBonus +
         (hasGoldFever ? 0.14 : 0) +
         (this.floorModId === "gold_rush" ? 0.12 : 0)) *
       greedCoinMult;
@@ -7357,7 +9371,7 @@ class Game {
       for (let k = 0; k < 4; k++) {
         const [ex, ey] = corners[k];
         const en = createEnemy(
-          pool2[randInt(0, pool2.length - 1)],
+          pickFloorEnemyKind(pool2, room.enemies, 1, 0.14),
           ex,
           ey,
           this.floorIndex,
@@ -7385,6 +9399,7 @@ class Game {
 
     if (room.enemies.length === 0 && !room.cleared) {
       room.cleared = true;
+      this.hazards = [];
       sfx.doorOpen();
       setTimeout(() => {
         if (window.game === this && gameState === STATE.PLAYING) {
@@ -7403,9 +9418,10 @@ class Game {
         // Очищаем оставшиеся зоны и лазеры поверженного босса
         this.hazards = [];
         const reward = pickRandomItem(this, "boss");
+        const bPedPos = findNonOverlappingLootPos(room, CANVAS_W / 2 - 90, CANVAS_H / 2 + 10, { isBig: true });
         room.pedestals.push({
-          x: CANVAS_W / 2 - 90,
-          y: CANVAS_H / 2 + 10,
+          x: bPedPos.x,
+          y: bPedPos.y,
           item: reward,
           price: 0,
           taken: false,
@@ -7415,11 +9431,21 @@ class Game {
           x: CANVAS_W / 2 - 20,
           y: CANVAS_H / 2 + 48,
         });
-        room.trapdoor = {
-          x: CANVAS_W / 2 + 110,
-          y: CANVAS_H / 2 + 10,
-          readyTimer: 1.2,
-        };
+        if (room.trapdoor) {
+          room.trapdoor.closed = false;
+          room.trapdoor.openAnim = 0;
+          room.trapdoor.readyTimer = 1.25;
+        } else {
+          room.trapdoor = {
+            x: CANVAS_W / 2 + 110,
+            y: CANVAS_H / 2 + 10,
+            closed: false,
+            openAnim: 0,
+            readyTimer: 1.25,
+          };
+        }
+        this.spawnParticles(room.trapdoor.x, room.trapdoor.y, "#d8c3a5", 18, 130);
+        this.spawnParticles(room.trapdoor.x, room.trapdoor.y, "#ffd166", 12, 115);
         this.reviveGhosts();
         if (this.activePacts && this.activePacts.has("fragile")) {
           for (const pl of this.getAllPlayers()) {
@@ -7433,7 +9459,7 @@ class Game {
             (trialsProfile.flawlessBosses || 0) + 1;
           unlockFeat("flawless_boss", this.runUnlocks);
           addCoins(this.player, 2);
-          this.gainSouls(25);
+          this.gainSouls(16);
           addSafePickup(room, { kind: "soul_heart", x: CANVAS_W / 2, y: CANVAS_H / 2 - 58 });
           this.addFloatText(CANVAS_W / 2, CANVAS_H / 2 - 80, "БЕЗУПРЕЧНЫЙ БОСС! +2$ +ДУША", "#72efdd");
         }
@@ -7462,9 +9488,10 @@ class Game {
         trialsProfile.cryptsCleared = (trialsProfile.cryptsCleared || 0) + 1;
         unlockFeat("crypt_1", this.runUnlocks);
         const reward = pickRandomItem(this, "crypt");
+        const cPedPos = findNonOverlappingLootPos(room, CANVAS_W / 2 - 60, CANVAS_H / 2 + 10, { isBig: true });
         room.pedestals.push({
-          x: CANVAS_W / 2 - 60,
-          y: CANVAS_H / 2 + 10,
+          x: cPedPos.x,
+          y: cPedPos.y,
           item: reward,
           price: 0,
           taken: false,
@@ -7483,9 +9510,10 @@ class Game {
         room.altar.state = "done";
         sfx.item();
         const reward = pickRandomItem(this, "altar");
+        const aPedPos = findNonOverlappingLootPos(room, CANVAS_W / 2, CANVAS_H / 2 + 24, { isBig: true });
         room.pedestals.push({
-          x: CANVAS_W / 2,
-          y: CANVAS_H / 2 + 24,
+          x: aPedPos.x,
+          y: aPedPos.y,
           item: reward,
           price: 0,
           taken: false,
@@ -7515,13 +9543,17 @@ class Game {
         }
         if (flawless) {
           const gotCoin = Math.random() < 0.5 ? addCoins(this.player, 1) : 0;
-          this.gainSouls(10);
-          this.addFloatText(
-            this.player.x,
-            this.player.y - 34,
-            gotCoin > 0 ? "БЕЗУПРЕЧНО! +1$ +10 ДУШ" : "БЕЗУПРЕЧНО! +10 ДУШ",
-            "#72efdd",
-          );
+          const gotSouls = Math.random() < 0.35 ? 6 : 0;
+          if (gotSouls > 0) this.gainSouls(gotSouls);
+          const fTxt =
+            gotCoin > 0 && gotSouls > 0
+              ? "БЕЗУПРЕЧНО! +1$ +6 ДУШ"
+              : gotCoin > 0
+                ? "БЕЗУПРЕЧНО! +1$"
+                : gotSouls > 0
+                  ? "БЕЗУПРЕЧНО! +6 ДУШ"
+                  : "БЕЗУПРЕЧНО!";
+          this.addFloatText(this.player.x, this.player.y - 34, fTxt, "#72efdd");
         }
         // Сбалансированная таблица добычи (~38% обычных комнат и ~26% безупречных — без награды)
         const champBonus = this.floorModId === "champion_call" ? 0.03 : 0;
@@ -7555,6 +9587,55 @@ class Game {
         }
       }
     }
+  }
+
+  triggerMirageVeilHeal(actor) {
+    if (!actor || !actor.mirrorSustain || actor.isGhost) return;
+    if ((actor._mirageRoomHeals || 0) >= 2) return;
+    actor._mirageRoomHeals = (actor._mirageRoomHeals || 0) + 1;
+    if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
+      actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+      this.spawnParticles(actor.x, actor.y, "#34d399", 12, 130);
+      this.addFloatText(actor.x, actor.y - 24, "+0.5♥ ЗЕРКАЛО", "#34d399");
+    } else if ((actor.soulHearts || 0) < 4) {
+      if (addSoulHearts(actor, 1) > 0) {
+        this.spawnParticles(actor.x, actor.y, "#6ee7b7", 12, 130);
+        this.addFloatText(actor.x, actor.y - 24, "+0.5 ДУШИ", "#6ee7b7");
+      }
+    }
+  }
+
+  triggerPerfectDodge(pl, fxX, fxY, label = "ИДЕАЛЬНЫЙ ПЕРЕКАТ!") {
+    if (!pl || pl.isGhost || (pl.dodgeProcCd || 0) > 0) return false;
+    pl.dodgeProcCd = 0.42;
+    pl.rollCd = 0;
+    pl.staminaRegenDelay = 0;
+    pl.stamina = Math.min(pl.maxStamina, pl.stamina + (pl.melee ? 20 : 18));
+    pl.mana = Math.min(pl.maxMana, pl.mana + (pl.melee ? 18 : 16));
+    pl.counterTimer = 3.0;
+    if (this.isTutorial && this.tutorial && pl.slot === 0) {
+      this.tutorial.perfectRolls = (this.tutorial.perfectRolls || 0) + 1;
+    }
+    if (pl.mirrorSustain) {
+      pl._mirageDodges = (pl._mirageDodges || 0) + 1;
+      if (pl._mirageDodges >= 3) {
+        pl._mirageDodges = 0;
+        this.triggerMirageVeilHeal(pl);
+      }
+    }
+    sfx.secret();
+    this.shockwaves.push({
+      x: pl.x,
+      y: pl.y,
+      r: 10,
+      maxR: 68,
+      color: "#72efdd",
+      life: 0.24,
+      maxLife: 0.24,
+    });
+    this.spawnParticles(fxX, fxY, "#72efdd", 14, 150);
+    this.addFloatText(pl.x, pl.y - 28, label, "#72efdd", "dodge");
+    return true;
   }
 
   updateEnemyShots(dt, room) {
@@ -7729,33 +9810,7 @@ class Game {
               dead = true;
             } else if (pl.rollTimer > 0) {
               // Идеальный перекат сквозь вражеский снаряд!
-              if ((pl.dodgeProcCd || 0) <= 0) {
-                pl.dodgeProcCd = 0.35;
-                pl.rollCd = 0;
-                pl.stamina = Math.min(pl.maxStamina, pl.stamina + 24);
-                pl.mana = Math.min(pl.maxMana, pl.mana + 22);
-                pl.counterTimer = 3.0;
-                if (this.isTutorial && this.tutorial && pl.slot === 0) {
-                  this.tutorial.perfectRolls = (this.tutorial.perfectRolls || 0) + 1;
-                }
-                sfx.secret();
-                this.shockwaves.push({
-                  x: pl.x,
-                  y: pl.y,
-                  r: 10,
-                  maxR: 68,
-                  color: "#72efdd",
-                  life: 0.24,
-                  maxLife: 0.24,
-                });
-                this.spawnParticles(s.x, s.y, "#72efdd", 14, 150);
-                this.addFloatText(
-                  pl.x,
-                  pl.y - 28,
-                  "ИДЕАЛЬНЫЙ ПЕРЕКАТ!",
-                  "#72efdd",
-                  "dodge",
-                );
+              if (this.triggerPerfectDodge(pl, s.x, s.y, "ИДЕАЛЬНЫЙ ПЕРЕКАТ!")) {
                 dead = true;
               }
             } else {
@@ -7791,6 +9846,41 @@ class Game {
     const titanDmg =
       this.activePacts && this.activePacts.has("titan") ? 2 : 1;
 
+    const getEffectiveBeamLen = (hz) => {
+      const dx = Math.cos(hz.angle);
+      const dy = Math.sin(hz.angle);
+      let effLen = hz.len || 1100;
+      // Обрезаем луч точно по стенам комнаты, чтобы он никогда не обрывался в пустоте
+      if (dx > 0.0001) {
+        const d = (CANVAS_W - WALL_X - hz.x) / dx;
+        if (d > 8 && d < effLen) effLen = d;
+      } else if (dx < -0.0001) {
+        const d = (WALL_X - hz.x) / dx;
+        if (d > 8 && d < effLen) effLen = d;
+      }
+      if (dy > 0.0001) {
+        const d = (CANVAS_H - WALL_Y - hz.y) / dy;
+        if (d > 8 && d < effLen) effLen = d;
+      } else if (dy < -0.0001) {
+        const d = (WALL_Y - hz.y) / dy;
+        if (d > 8 && d < effLen) effLen = d;
+      }
+      if (hz.blockedByIce && room && room.enemies) {
+        for (const blk of room.enemies) {
+          if (!blk || blk.hp <= 0 || blk.kind !== "boss_ice_wall") continue;
+          const ox = blk.x - hz.x;
+          const oy = blk.y - hz.y;
+          const proj = ox * dx + oy * dy;
+          if (proj < 12 || proj > effLen) continue;
+          const perp = Math.abs(ox * dy - oy * dx);
+          if (perp < blk.r + (hz.w || 22) * 0.42) {
+            effLen = Math.min(effLen, Math.max(16, proj - blk.r * 0.55));
+          }
+        }
+      }
+      return Math.max(12, effLen);
+    };
+
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const hz = this.hazards[i];
       if (!hz) continue;
@@ -7819,45 +9909,351 @@ class Game {
         continue;
       }
 
+      if (hz.kind === "line_wave") {
+        // Бегущая ударная волна (волна шлака, ледяной вал, разрез клинка) — можно перекатиться СКВОЗЬ!
+        if (hz.timer > 0) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            hz.timer = 0;
+            sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_5"), "zone_pop");
+            this.spawnParticles(hz.x, hz.y, hz.color || "#ff7b00", 10, 140);
+          }
+        } else {
+          hz.active -= dt;
+          const spd = hz.speed || 360;
+          const nx = Math.cos(hz.angle);
+          const ny = Math.sin(hz.angle);
+          hz.x += nx * spd * dt;
+          hz.y += ny * spd * dt;
+          if (hz.dropPuddle) {
+            hz._puddleCd = (hz._puddleCd || 0) - dt;
+            if (hz._puddleCd <= 0) {
+              hz._puddleCd = 0.24;
+              this.spawnBossZone({
+                x: hz.x,
+                y: hz.y,
+                r: 36,
+                timer: 0.08,
+                active: 1.2,
+                puddle: true,
+                color: hz.color || "#ff595e",
+                owner: hz.owner,
+                cause: hz.cause || "Сгорел в следе волны",
+              });
+            }
+          }
+          if (Math.random() < dt * 22) {
+            this.spawnParticles(hz.x, hz.y, hz.color || "#ff9f1c", 1, 95);
+          }
+          const halfW = (hz.w || 92) * 0.5;
+          const halfThick = (hz.len || 28) * 0.5;
+          for (const pl of living) {
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
+            const relX = pl.x - hz.x;
+            const relY = pl.y - hz.y;
+            const along = relX * nx + relY * ny;
+            const across = -relX * ny + relY * nx;
+            if (Math.abs(along) < halfThick + pl.r * 0.72 && Math.abs(across) < halfW + pl.r * 0.55) {
+              if (pl.rollTimer > 0) {
+                this.triggerPerfectDodge(pl, pl.x, pl.y, "КОНТРПЕРЕКАТ!");
+                continue;
+              }
+              const dmg = hz.fromBoss ? titanDmg : 1;
+              if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Сметён ударной волной");
+              else this.hurtRemotePlayer(pl, dmg);
+            }
+          }
+          // Волновые снаряды останавливаются о каменные стены/блоки внутри комнаты (и взрывают бочки)!
+          let hitObstacle = false;
+          if (room && room.obstacles) {
+            const waveCheckR = Math.max(12, Math.min(24, halfThick * 0.85));
+            for (let oi = room.obstacles.length - 1; oi >= 0; oi--) {
+              const o = room.obstacles[oi];
+              if (!o || (o.kind !== "rock" && o.kind !== "barrel")) continue;
+              if (circleRectCollide(hz.x, hz.y, waveCheckR, o.x, o.y, o.w, o.h)) {
+                hitObstacle = true;
+                this.spawnParticles(hz.x, hz.y, hz.color || "#ff9f1c", 10, 125);
+                if (o.kind === "barrel") {
+                  const bcx = o.x + o.w * 0.5;
+                  const bcy = o.y + o.h * 0.5;
+                  room.obstacles.splice(oi, 1);
+                  this.explodeBarrel(bcx, bcy, room);
+                }
+                break;
+              }
+            }
+          }
+          const outWall =
+            hz.x < WALL_X - 12 ||
+            hz.x > CANVAS_W - WALL_X + 12 ||
+            hz.y < WALL_Y - 12 ||
+            hz.y > CANVAS_H - WALL_Y + 12;
+          if (hz.active <= 0 || outWall || hitObstacle) {
+            this.hazards.splice(i, 1);
+          }
+        }
+        continue;
+      }
+
+      if (hz.kind === "orb_hazard") {
+        // Крупный физический объект арены (валун, циркулярная пила, вращающаяся коса, самонаводящаяся сфера)
+        if (hz.timer > 0) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            hz.timer = 0;
+            sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_3"), "attack");
+          }
+        } else {
+          hz.active -= dt;
+          hz.age = (hz.age || 0) + dt;
+          hz.angle = (hz.angle || 0) + (hz.rotSpeed || 8.5) * dt;
+          if (hz.boomAt && !hz._boomed && hz.age >= hz.boomAt) {
+            hz._boomed = true;
+            if (hz.owner && hz.owner.hp > 0) {
+              const rdx = hz.owner.x - hz.x;
+              const rdy = hz.owner.y - hz.y;
+              const rd = Math.hypot(rdx, rdy) || 1;
+              const spd = Math.hypot(hz.vx || 0, hz.vy || 0) || 320;
+              hz.vx = (rdx / rd) * spd * 1.1;
+              hz.vy = (rdy / rd) * spd * 1.1;
+            } else {
+              hz.vx = -(hz.vx || 0);
+              hz.vy = -(hz.vy || 0);
+            }
+          }
+          if (hz.homing && living.length > 0) {
+            const tgt = this.getTargetPlayer(hz.x, hz.y);
+            const hdx = tgt.x - hz.x;
+            const hdy = tgt.y - hz.y;
+            const hd = Math.hypot(hdx, hdy) || 1;
+            const wantSpd = hz.speed || 175;
+            hz.vx += ((hdx / hd) * wantSpd - (hz.vx || 0)) * Math.min(1, dt * 3.4);
+            hz.vy += ((hdy / hd) * wantSpd - (hz.vy || 0)) * Math.min(1, dt * 3.4);
+          }
+          hz.x += (hz.vx || 0) * dt;
+          hz.y += (hz.vy || 0) * dt;
+          const pad = hz.r || 24;
+          const wallPad = Math.round(pad * (hz.style === "scythe" ? 1.55 : hz.style === "saw" || hz.style === "hammer" ? 1.35 : 1.2));
+          let hitWall = false;
+          if (hz.x < WALL_X + wallPad) {
+            hz.x = WALL_X + wallPad;
+            if ((hz.bounces || 0) > 0) { hz.vx = Math.abs(hz.vx || 0); hz.bounces--; this.spawnParticles(WALL_X + 4, hz.y, hz.color || "#ffd166", 6, 110); } else hitWall = true;
+          } else if (hz.x > CANVAS_W - WALL_X - wallPad) {
+            hz.x = CANVAS_W - WALL_X - wallPad;
+            if ((hz.bounces || 0) > 0) { hz.vx = -Math.abs(hz.vx || 0); hz.bounces--; this.spawnParticles(CANVAS_W - WALL_X - 4, hz.y, hz.color || "#ffd166", 6, 110); } else hitWall = true;
+          }
+          if (hz.y < WALL_Y + wallPad) {
+            hz.y = WALL_Y + wallPad;
+            if ((hz.bounces || 0) > 0) { hz.vy = Math.abs(hz.vy || 0); hz.bounces--; this.spawnParticles(hz.x, WALL_Y + 4, hz.color || "#ffd166", 6, 110); } else hitWall = true;
+          } else if (hz.y > CANVAS_H - WALL_Y - wallPad) {
+            hz.y = CANVAS_H - WALL_Y - wallPad;
+            if ((hz.bounces || 0) > 0) { hz.vy = -Math.abs(hz.vy || 0); hz.bounces--; this.spawnParticles(hz.x, CANVAS_H - WALL_Y - 4, hz.color || "#ffd166", 6, 110); } else hitWall = true;
+          }
+          if (Math.random() < dt * 14) {
+            this.spawnParticles(hz.x, hz.y, hz.color || "#f5c451", 1, 75);
+          }
+          for (const pl of living) {
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
+            if (Math.hypot(pl.x - hz.x, pl.y - hz.y) < pad + pl.r * 0.65) {
+              if (pl.rollTimer > 0) {
+                this.triggerPerfectDodge(pl, hz.x, hz.y, "ИДЕАЛЬНЫЙ ПЕРЕКАТ!");
+                continue;
+              }
+              const dmg = hz.fromBoss ? titanDmg : 1;
+              if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Сбит снарядом-механизмом босса");
+              else this.hurtRemotePlayer(pl, dmg);
+            }
+          }
+          if (hz.active <= 0 || hitWall) {
+            if (hz.explodeOnEnd) {
+              this.spawnBossZone({
+                x: hz.x,
+                y: hz.y,
+                r: hz.explodeR || 76,
+                timer: 0.42,
+                active: 0.24,
+                color: hz.color || "#c77dff",
+                owner: hz.owner,
+                cause: hz.cause || "Поглощён взрывом сферы",
+              });
+            }
+            this.spawnParticles(hz.x, hz.y, hz.color || "#ffd166", 12, 135);
+            this.hazards.splice(i, 1);
+          }
+        }
+        continue;
+      }
+
+      if (hz.kind === "cone") {
+        if (hz.followOwner) {
+          if (!hz.owner || hz.owner.hp <= 0 || !room.enemies.includes(hz.owner)) {
+            this.hazards.splice(i, 1);
+            continue;
+          }
+          hz.x = hz.owner.x;
+          hz.y = hz.owner.y;
+        }
+        if (hz.timer > 0) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            hz.timer = 0;
+            sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_5"), "zone_pop");
+            this.shake(hz.fromBoss ? 3.8 : 2.0, 0.14);
+            const rC = hz.r || 150;
+            for (let k = -2; k <= 2; k++) {
+              const a = hz.angle + (k / 2) * ((hz.arc || 1.3) * 0.48);
+              this.spawnParticles(hz.x + Math.cos(a) * rC * 0.62, hz.y + Math.sin(a) * rC * 0.62, hz.color || "#ff9f1c", 4, 130);
+            }
+          }
+        } else {
+          hz.active -= dt;
+          const rC = hz.r || 150;
+          const halfArc = (hz.arc || 1.3) * 0.5;
+          for (const pl of living) {
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
+            const d = Math.hypot(pl.x - hz.x, pl.y - hz.y);
+            if (d < rC + pl.r * 0.45) {
+              const angToPl = Math.atan2(pl.y - hz.y, pl.x - hz.x);
+              const diff = Math.atan2(Math.sin(angToPl - hz.angle), Math.cos(angToPl - hz.angle));
+              if (Math.abs(diff) <= halfArc + 0.08 || d < pl.r + 16) {
+                if (pl.rollTimer > 0) {
+                  this.triggerPerfectDodge(pl, pl.x, pl.y, "КОНТРПЕРЕКАТ!");
+                  continue;
+                }
+                const dmg = hz.fromBoss ? titanDmg : 1;
+                if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Попал под размах удара");
+                else this.hurtRemotePlayer(pl, dmg);
+              }
+            }
+          }
+          if (hz.active <= 0) {
+            this.hazards.splice(i, 1);
+          }
+        }
+        continue;
+      }
+
+      if (hz.kind === "donut") {
+        if (hz.followOwner && hz.owner && hz.owner.hp > 0 && room.enemies.includes(hz.owner)) {
+          hz.x = hz.owner.x;
+          hz.y = hz.owner.y;
+        }
+        if (hz.timer > 0) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            hz.timer = 0;
+            sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_2"), "zone_pop");
+            this.shake(hz.fromBoss ? 4.4 : 2.2, 0.16);
+            this.shockwaves.push({
+              x: hz.x,
+              y: hz.y,
+              r: hz.innerR || 75,
+              maxR: (hz.r || 210) * 1.04,
+              color: hz.color || "#72efdd",
+              life: 0.3,
+              maxLife: 0.3,
+            });
+          }
+        } else {
+          hz.active -= dt;
+          const inR = hz.innerR || 75;
+          const outR = hz.r || 210;
+          for (const pl of living) {
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
+            const d = Math.hypot(pl.x - hz.x, pl.y - hz.y);
+            if (d > inR - pl.r * 0.2 && d < outR + pl.r * 0.4) {
+              if (pl.rollTimer > 0) {
+                this.triggerPerfectDodge(pl, pl.x, pl.y, "КОНТРПЕРЕКАТ!");
+                continue;
+              }
+              const dmg = hz.fromBoss ? titanDmg : 1;
+              if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Попал в ударное кольцо босса");
+              else this.hurtRemotePlayer(pl, dmg);
+            }
+          }
+          if (hz.active <= 0) {
+            this.hazards.splice(i, 1);
+          }
+        }
+        continue;
+      }
+
+      if (hz.kind === "safe_nova") {
+        if (hz.timer > 0) {
+          hz.timer -= dt;
+          if (hz.timer <= 0) {
+            hz.timer = 0;
+            sfx.boss(hz.bossKey || "final_delirium", "zone_pop");
+            this.shake(6.0, 0.26);
+            this.flashLight(hz.color || "#c77dff", 0.25);
+            this.shockwaves.push({
+              x: CANVAS_W / 2,
+              y: CANVAS_H / 2,
+              r: 24,
+              maxR: 540,
+              color: hz.color || "#c77dff",
+              life: 0.38,
+              maxLife: 0.38,
+            });
+          }
+        } else {
+          hz.active -= dt;
+          const safes = hz.safes || [];
+          for (const pl of living) {
+            if (pl.bkbTimer > 0 || pl.rollTimer > 0 || this.roomGraceTimer > 0) continue;
+            const isSafe = safes.some((sf) => Math.hypot(pl.x - sf.x, pl.y - sf.y) <= (sf.r || 68) + pl.r * 0.35);
+            if (!isSafe) {
+              const dmg = hz.fromBoss ? titanDmg : 1;
+              if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Стёрт волной Архива Безумия");
+              else this.hurtRemotePlayer(pl, dmg);
+            }
+          }
+          if (hz.active <= 0) {
+            this.hazards.splice(i, 1);
+          }
+        }
+        continue;
+      }
+
       if (hz.kind === "zone") {
         if (hz.timer > 0) {
           hz.timer -= dt;
           if (hz.timer <= 0) {
             hz.timer = 0;
-            sfx.boss(hz.bossKey || "tier_0", "zone_pop");
-            this.spawnParticles(hz.x, hz.y, hz.color || "#ff4d6d", 14, 150);
-            this.shockwaves.push({
-              x: hz.x,
-              y: hz.y,
-              r: 10,
-              maxR: (hz.r || 50) * 1.15,
-              color: hz.color || "#ff4d6d",
-              life: 0.28,
-              maxLife: 0.28,
-            });
-            if (hz.burstCount > 0) {
-              const off = hz.burstOffset || 0;
-              for (let k = 0; k < hz.burstCount; k++) {
-                const a = off + (Math.PI * 2 * k) / hz.burstCount;
-                this.enemyShots.push({
-                  x: hz.x,
-                  y: hz.y,
-                  vx: Math.cos(a) * (hz.burstSpeed || 240),
-                  vy: Math.sin(a) * (hz.burstSpeed || 240),
-                  r: 7.5,
-                  color: hz.color || "#ff7b00",
-                  life: 2.3,
-                  fromBoss: true,
-                });
-              }
+            if (!hz.slowOnly && !hz.hasteOnly) {
+              sfx.boss(hz.bossKey || "tier_0", "zone_pop");
+              this.spawnParticles(hz.x, hz.y, hz.color || "#ff4d6d", 14, 150);
+              this.shockwaves.push({
+                x: hz.x,
+                y: hz.y,
+                r: 10,
+                maxR: (hz.r || 50) * 1.15,
+                color: hz.color || "#ff4d6d",
+                life: 0.28,
+                maxLife: 0.28,
+              });
             }
           }
         } else {
           hz.active -= dt;
           for (const pl of living) {
-            if (pl.bkbTimer > 0 || pl.rollTimer > 0 || this.roomGraceTimer > 0) continue;
-            if (hz.puddle && pl.flying) continue;
             if (Math.hypot(pl.x - hz.x, pl.y - hz.y) < (hz.r || 48) + pl.r * 0.45) {
+              if (hz.hasteOnly) {
+                pl.hasteTimer = Math.max(pl.hasteTimer || 0, 0.55);
+                continue;
+              }
+              if (hz.slowOnly) {
+                if (pl.bkbTimer <= 0 && !pl.flying) {
+                  pl.slowTimer = Math.max(pl.slowTimer || 0, 0.45);
+                }
+                continue;
+              }
+              if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
+              if (hz.puddle && pl.flying) continue;
+              if (pl.rollTimer > 0) {
+                if (!hz.puddle) this.triggerPerfectDodge(pl, pl.x, pl.y, "КОНТРПЕРЕКАТ!");
+                continue;
+              }
               const dmg = hz.fromBoss ? titanDmg : 1;
               if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Попал в опасную зону босса");
               else this.hurtRemotePlayer(pl, dmg);
@@ -7880,20 +10276,32 @@ class Game {
           hz.y = hz.owner.y;
         }
         if (hz.timer > 0) {
+          if (hz.trackPlayer && hz.timer > (hz.maxTimer || 0.6) * 0.52 && living.length > 0) {
+            const tp = this.getTargetPlayer(hz.x, hz.y);
+            const wantA = Math.atan2(tp.y - hz.y, tp.x - hz.x);
+            const diffA = Math.atan2(Math.sin(wantA - hz.angle), Math.cos(wantA - hz.angle));
+            hz.angle += clamp(diffA, -2.6 * dt, 2.6 * dt);
+            if (hz.owner) hz.owner.atkAngle = hz.angle;
+          }
           hz.timer -= dt;
           if (hz.timer <= 0) {
             hz.timer = 0;
+            if (hz.owner) hz.owner.atkStrike = Math.max(hz.owner.atkStrike || 0, 0.28);
             sfx.boss(hz.bossKey || (hz.owner ? hz.owner : "tier_6"), "beam_fire");
           }
         } else {
           hz.active -= dt;
           if (hz.rotSpeed) hz.angle += hz.rotSpeed * dt;
-          const len = hz.len || 680;
+          if (hz.followOwner && hz.owner && !hz.noFaceLock) {
+            hz.owner.atkAngle = hz.angle;
+            hz.owner.atkStrike = Math.max(hz.owner.atkStrike || 0, 0.14);
+          }
+          const len = getEffectiveBeamLen(hz);
           const x2 = hz.x + Math.cos(hz.angle) * len;
           const y2 = hz.y + Math.sin(hz.angle) * len;
           const halfW = (hz.w || 22) * 0.5;
           for (const pl of living) {
-            if (pl.bkbTimer > 0 || pl.rollTimer > 0 || this.roomGraceTimer > 0) continue;
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) continue;
             const abx = x2 - hz.x,
               aby = y2 - hz.y;
             const lenSq = abx * abx + aby * aby || 1;
@@ -7901,6 +10309,10 @@ class Game {
             const cx = hz.x + abx * proj;
             const cy = hz.y + aby * proj;
             if (Math.hypot(pl.x - cx, pl.y - cy) < halfW + pl.r * 0.72) {
+              if (pl.rollTimer > 0) {
+                this.triggerPerfectDodge(pl, cx, cy, "КОНТРПЕРЕКАТ!");
+                continue;
+              }
               const dmg = hz.fromBoss ? titanDmg : 1;
               if (pl.slot === 0) this.hurtPlayer(dmg, hz.cause || "Испепелён лучом босса");
               else this.hurtRemotePlayer(pl, dmg);
@@ -8020,11 +10432,12 @@ class Game {
       }
     }
 
+    const bombDmg = 48 + this.floorIndex * 14;
     const bombEnemies = room.enemies.slice();
     for (let i = bombEnemies.length - 1; i >= 0; i--) {
       const e = bombEnemies[i];
       if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
-        this.damageEnemy(e, 45, "#ff7b00", true);
+        this.damageEnemy(e, bombDmg, "#ff7b00", true, this.player);
       }
     }
 
@@ -8039,6 +10452,90 @@ class Game {
         else this.hurtRemotePlayer(pl, 1);
       }
     }
+  }
+
+  detonateBomber(e, room) {
+    if (!e || e._bomberExploded) return;
+    e._bomberExploded = true;
+    const bx = e.x;
+    const by = e.y;
+    const R = 96;
+
+    sfx.bombExplode();
+    this.shake(5.5, 0.22);
+    this.flashLight("#ff7b00", 0.24);
+    this.shockwaves.push({
+      x: bx,
+      y: by,
+      r: 14,
+      maxR: R * 1.15,
+      color: "#ff595e",
+      life: 0.32,
+      maxLife: 0.32,
+    });
+    this.spawnParticles(bx, by, "#ff7b00", 26, 220);
+    this.spawnParticles(bx, by, "#ffd166", 14, 150);
+    room.decals.push({
+      x: bx,
+      y: by,
+      r: 30,
+      color: "#140c0e",
+      alpha: 0.46,
+    });
+
+    // Разрушает камни и запускает цепную реакцию бочек и заложенных бомб
+    const chainBarrels = [];
+    for (let i = room.obstacles.length - 1; i >= 0; i--) {
+      const o = room.obstacles[i];
+      if (!o || !circleRectCollide(bx, by, R, o.x, o.y, o.w, o.h)) continue;
+      if (o.kind === "rock") {
+        room.obstacles.splice(i, 1);
+      } else if (o.kind === "barrel") {
+        room.obstacles.splice(i, 1);
+        chainBarrels.push({ x: o.x + o.w / 2, y: o.y + o.h / 2 });
+      }
+    }
+    const chainBombs = [];
+    for (let i = this.bombs.length - 1; i >= 0; i--) {
+      const ob = this.bombs[i];
+      if (ob && Math.hypot(ob.x - bx, ob.y - by) < R + 16) {
+        this.bombs.splice(i, 1);
+        chainBombs.push({ x: ob.x, y: ob.y });
+      }
+    }
+    for (const cb of chainBarrels) this.explodeBarrel(cb.x, cb.y, room);
+    for (const cb of chainBombs) this.explodeBomb(cb.x, cb.y, room);
+
+    // Урон игрокам в радиусе взрыва
+    if (this.roomGraceTimer <= 0) {
+      for (const pl of this.getLivingPlayers()) {
+        if (
+          Math.hypot(pl.x - bx, pl.y - by) < R * 0.85 &&
+          pl.rollTimer <= 0 &&
+          pl.bkbTimer <= 0
+        ) {
+          if (pl.slot === 0) this.hurtPlayer(1, "Подорван Подрывником");
+          else this.hurtRemotePlayer(pl, 1);
+        }
+      }
+    }
+
+    // Урон соседним врагам
+    const nearEnemies = room.enemies.slice();
+    for (let i = nearEnemies.length - 1; i >= 0; i--) {
+      const other = nearEnemies[i];
+      if (
+        other &&
+        other !== e &&
+        other.hp > 0 &&
+        Math.hypot(other.x - bx, other.y - by) < R + other.r
+      ) {
+        this.damageEnemy(other, 22, "#ff7b00", false);
+      }
+    }
+
+    // Оставляет короткий след тлеющего пепла вместо кольца пуль
+    this.spawnParticles(bx, by, "#ff595e", 18, 210);
   }
 
   updateEnemies(dt, room) {
@@ -8083,6 +10580,17 @@ class Game {
       if (e.slowTimer > 0) e.slowTimer -= dt;
       if (e._orbCd > 0) e._orbCd -= dt;
       if (e._shockCd > 0) e._shockCd -= dt;
+      if ((e._shieldTextCd || 0) > 0) e._shieldTextCd -= dt;
+      if (e.slamWindup > 0) e.slamWindup = Math.max(0, e.slamWindup - dt);
+      if ((e.atkStrike || 0) > 0) e.atkStrike = Math.max(0, e.atkStrike - dt);
+      if ((e.phase2Anim || 0) > 0) e.phase2Anim = Math.max(0, e.phase2Anim - dt);
+      if ((e.atkWindup || 0) > 0) {
+        e.atkWindup -= dt;
+        if (e.atkWindup <= 0) {
+          e.atkWindup = 0;
+          e.atkStrike = Math.max(e.atkStrike || 0, 0.28);
+        }
+      }
       if (e.burnTimer > 0) {
         e.burnTimer -= dt;
         e.hp -= 2.5 * dt;
@@ -8119,6 +10627,87 @@ class Game {
         e.vx = e._stasisVel.vx;
         e.vy = e._stasisVel.vy;
         delete e._stasisVel;
+      }
+      if ((e.stunTimer || 0) > 0) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+        e.vx *= Math.pow(0.05, dt);
+        e.vy *= Math.pow(0.05, dt);
+        if (Math.random() < dt * 8) {
+          this.spawnParticles(e.x, e.y - 10, "#ffd166", 1, 55);
+        }
+        continue;
+      }
+      if (e._isBossConstruct) {
+        e.vx = 0;
+        e.vy = 0;
+        if (e.nodeTimer !== undefined) {
+          e.nodeTimer -= dt;
+          if (e.kind === "boss_pylon") {
+            e.shootTimer = (e.shootTimer || 1.6) - dt * (e.slowTimer > 0 ? 0.55 : 1);
+            if (e.shootTimer <= 0) {
+              e.shootTimer = 2.6;
+              const tp = this.getTargetPlayer(e.x, e.y);
+              this.spawnBossBeam({
+                x: e.x,
+                y: e.y,
+                angle: Math.atan2(tp.y - e.y, tp.x - e.x),
+                len: 1100,
+                w: 16,
+                timer: 0.72,
+                active: 0.35,
+                beamY: 1.55,
+                trackPlayer: true,
+                color: "#4cc9f0",
+                owner: e,
+                followOwner: true,
+                cause: "Пронзён лучом рунного пилона",
+              });
+            }
+          } else if (e.kind === "boss_mirage") {
+            e.shootTimer = (e.shootTimer || 1.2) - dt;
+            if (e.shootTimer <= 0) {
+              e.shootTimer = 2.1;
+              const tp = this.getTargetPlayer(e.x, e.y);
+              this.spawnBossCone({
+                x: e.x,
+                y: e.y,
+                r: 135,
+                angle: Math.atan2(tp.y - e.y, tp.x - e.x),
+                arc: 1.15,
+                timer: 0.65,
+                active: 0.22,
+                color: "#c77dff",
+                owner: e,
+                followOwner: true,
+                cause: "Рассечён миражом Архива",
+              });
+            }
+          }
+          if (e.nodeTimer <= 0) {
+            const idxC = room.enemies.indexOf(e);
+            if (idxC !== -1) room.enemies.splice(idxC, 1);
+            if (e.kind === "boss_egg") {
+              e._hatched = true;
+              this.spawnParticles(e.x, e.y, "#80ed99", 14, 130);
+              if (room.enemies.length < 5) {
+                room.enemies.push(createEnemy("fly", e.x, e.y, this.floorIndex, 1, false));
+              }
+              this.spawnBossZone({
+                x: e.x,
+                y: e.y,
+                r: 52,
+                timer: 0.12,
+                active: 1.45,
+                puddle: true,
+                color: "#80ed99",
+                cause: "Разъеден кислотой лопнувшего кокона",
+              });
+            } else {
+              this.spawnParticles(e.x, e.y, e.nodeColor || "#72efdd", 12, 110);
+            }
+          }
+        }
+        continue;
       }
       e._airSlowScaled = false;
 
@@ -8233,27 +10822,55 @@ class Game {
           ((gy / gLen) * e.speed * boost * slowMult - e.vy) *
           Math.min(1, dt * 8);
       } else if (e.kind === "hollow") {
-        // Полый рыцарь: караульный марш по осям комнаты (X/Y) + мощный рывок, когда цель выходит на линию удара
-        if (e.dashWindup > 0) {
+        // Полый рыцарь: караульный марш, рывок с немедленным замахом и размахом двуручника (синхронизированная анимация!)
+        if ((e.atkWindup || 0) > 0 || (e.atkStrike || 0) > 0) {
+          e.vx *= Math.pow(0.008, dt);
+          e.vy *= Math.pow(0.008, dt);
+        } else if (e.dashWindup > 0) {
           e.dashWindup -= dt;
           e.vx *= 0.82;
           e.vy *= 0.82;
           if (e.dashWindup <= 0) {
-            e.dashTimer = 0.36;
+            e.dashTimer = 0.32;
             e.dashX = dx / dist;
             e.dashY = dy / dist;
             sfx.enemy("hollow", "attack");
           }
         } else if (e.dashTimer > 0) {
           e.dashTimer -= dt;
-          e.vx = e.dashX * e.speed * 2.65 * slowMult;
-          e.vy = e.dashY * e.speed * 2.65 * slowMult;
+          e.vx = e.dashX * e.speed * 2.75 * slowMult;
+          e.vy = e.dashY * e.speed * 2.75 * slowMult;
           if (Math.random() < dt * 20)
             this.spawnParticles(e.x, e.y, "#ff9f1c", 1, 50);
-          if (e.dashTimer <= 0) {
-            e.aiTimer = 0.55; // короткая передышка после рывка
+          const hitWallH = this.isPointBlockedForEnemy(room, e.x + e.dashX * 22, e.y + e.dashY * 22, e.r, false);
+          if (hitWallH) {
+            e.dashTimer = 0;
+            e.stunTimer = 0.55;
+            this.spawnParticles(e.x, e.y, "#ffd166", 10, 120);
+            this.addFloatText(e.x, e.y - 24, "УДАР!", "#ffd166");
+          } else if (dist < 92 || e.dashTimer <= 0) {
+            e.dashTimer = 0;
+            e.aiTimer = 0.45;
             e.patrolDx = 0;
             e.patrolDy = 0;
+            if (dist < 145) {
+              e.vx *= 0.15;
+              e.vy *= 0.15;
+              this.spawnBossCone({
+                x: e.x,
+                y: e.y,
+                r: 118,
+                angle: Math.atan2(dy, dx),
+                arc: 1.3,
+                timer: 0.24,
+                active: 0.18,
+                color: "#ff9f1c",
+                owner: e,
+                followOwner: true,
+                fromBoss: false,
+                cause: "Рассечён мечом Полого рыцаря",
+              });
+            }
           }
         } else {
           e.aiTimer = (e.aiTimer || 0) - dt;
@@ -8316,11 +10933,33 @@ class Game {
           const alignedAxis = Math.abs(dx) < 58 || Math.abs(dy) < 58;
           if (
             e.shootTimer <= 0 &&
-            (dist < 235 || (alignedAxis && dist < 320)) &&
+            dist < 115 &&
             hasLineOfSight(room, e.x, e.y, target.x, target.y)
           ) {
-            e.dashWindup = 0.4;
-            e.shootTimer = 2.4;
+            e.shootTimer = 1.65;
+            e.vx *= 0.15;
+            e.vy *= 0.15;
+            this.spawnBossCone({
+              x: e.x,
+              y: e.y,
+              r: 122,
+              angle: Math.atan2(dy, dx),
+              arc: 1.35,
+              timer: 0.36,
+              active: 0.18,
+              color: "#ff9f1c",
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Рассечён мечом Полого рыцаря",
+            });
+          } else if (
+            e.shootTimer <= 0 &&
+            (dist < 245 || (alignedAxis && dist < 330)) &&
+            hasLineOfSight(room, e.x, e.y, target.x, target.y)
+          ) {
+            e.dashWindup = 0.3;
+            e.shootTimer = 1.85;
             sfx.mobAbility("enemy_dash_windup", 0.9);
           }
         }
@@ -8367,10 +11006,15 @@ class Game {
             moveX = smart.x;
             moveY = smart.y;
           } else if (tooClose) {
-            const perpX = (-dy / dist) * e.strafeDir;
-            const perpY = (dx / dist) * e.strafeDir;
-            moveX = -dx / dist + perpX * 0.75;
-            moveY = -dy / dist + perpY * 0.75;
+            const mvSp = this.computeRangedMove(room, e, smart, dist, canShoot, {
+              minDist: 165,
+              maxDist: 320,
+              strafe: 0.85,
+              back: 0.75,
+              chaseMult: 1.18,
+            });
+            moveX = mvSp.x;
+            moveY = mvSp.y;
           } else if (hasLineOfSight(room, e.x, e.y, e.roamX, e.roamY, e.r + 3)) {
             moveX = (e.roamX - e.x) / rDist;
             moveY = (e.roamY - e.y) / rDist;
@@ -8409,70 +11053,69 @@ class Game {
           e.shootTimer = Math.max(e.shootTimer, 0.52);
         }
       } else if (e.kind === "clotty") {
-        // Сгусток: самостоятельное блуждание по комнате (не гонится за игроком!), меняет курс у стен/камней и стреляет крестом
+        // Сгусток: огибает камни и ямы по полю путей (smart), выходит на чистую линию огня и только тогда атакует волной/залпом!
+        const canShootCl = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 12);
         e.aiTimer = (e.aiTimer || 0) - dt;
-        const blockedAhead =
-          (e.patrolDx === 0 && e.patrolDy === 0) ||
-          this.isPointBlockedForEnemy(
-            room,
-            e.x + e.patrolDx * 28,
-            e.y + e.patrolDy * 28,
-            e.r,
-            false,
-          );
-        if (e.aiTimer <= 0 || blockedAhead) {
-          e.aiTimer = randRange(0.95, 1.85);
-          const allDirs = [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-            [0.71, 0.71],
-            [-0.71, 0.71],
-            [0.71, -0.71],
-            [-0.71, -0.71],
-          ];
-          const picked = this.pickClearDirection(room, e, allDirs);
-          e.patrolDx = picked.x;
-          e.patrolDy = picked.y;
+        if (e.aiTimer <= 0) {
+          e.aiTimer = randRange(1.2, 2.0);
+          e.strafeDir *= -1;
         }
-        // Небольшая пульсирующая походка сгустка (толкается рывками)
-        const stride = 0.65 + Math.max(0, Math.sin(nowSec * 5.2 + e.animOffset)) * 0.6;
-        e.vx +=
-          (e.patrolDx * e.speed * stride * slowMult - e.vx) * Math.min(1, dt * 6);
-        e.vy +=
-          (e.patrolDy * e.speed * stride * slowMult - e.vy) * Math.min(1, dt * 6);
-        e.shootTimer -= dt * slowMult * (e.cdRate || 1);
-        if (e.shootTimer <= 0) {
-          e.shootTimer = 1.9;
-          e.shootAnim = 0.24;
+        const stride = 0.68 + Math.max(0, Math.sin(nowSec * 5.2 + e.animOffset)) * 0.56;
+        if ((e.atkWindup || 0) > 0 || (e.atkStrike || 0) > 0) {
+          e.vx *= Math.pow(0.05, dt);
+          e.vy *= Math.pow(0.05, dt);
+        } else {
+          const mv = this.computeRangedMove(room, e, smart, dist, canShootCl, {
+            minDist: 135,
+            maxDist: 265,
+            strafe: 0.82,
+            back: 0.55,
+            chaseMult: 1.16,
+          });
+          const spdCl = e.speed * stride * mv.mult * slowMult;
+          e.vx += (mv.x * spdCl - e.vx) * Math.min(1, dt * 6.5);
+          e.vy += (mv.y * spdCl - e.vy) * Math.min(1, dt * 6.5);
+        }
+        if (canShootCl) {
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+        } else {
+          e.shootTimer = Math.max(e.shootTimer, 0.52);
+        }
+        if (canShootCl && e.shootTimer <= 0) {
+          e.shootTimer = randRange(1.5, 1.85);
+          e.shootAnim = 0.26;
           sfx.enemy("clotty", "attack");
           e.shotToggle = (e.shotToggle + 1) % 2;
-          const dirs =
-            e.shotToggle === 0
-              ? [
-                  [1, 0],
-                  [-1, 0],
-                  [0, 1],
-                  [0, -1],
-                ]
-              : [
-                  [0.71, 0.71],
-                  [-0.71, 0.71],
-                  [0.71, -0.71],
-                  [-0.71, -0.71],
-                ];
-          dirs.forEach(([sx, sy]) => {
-            this.enemyShots.push({
+          const aimA = Math.atan2(dy, dx);
+          if (e.shotToggle === 0) {
+            // Кровавая ударная волна по полу к игроку (только при чистой линии видимости!)
+            this.spawnBossLineWave({
               x: e.x,
               y: e.y,
-              vx: sx * 230,
-              vy: sy * 230,
-              r: 7,
-              color: "#ff4d6d",
-              life: 2.2,
+              angle: aimA,
+              w: 62,
+              len: 20,
+              speed: 260,
+              timer: 0.38,
+              active: 1.1,
+              color: "#e63946",
+              owner: e,
+              fromBoss: false,
+              cause: "Смят кровавой волной Сгустка",
             });
-          });
+          } else {
+            for (const off of [-0.14, 0.14]) {
+              this.enemyShots.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(aimA + off) * 255,
+                vy: Math.sin(aimA + off) * 255,
+                r: 8,
+                color: "#ff4d6d",
+                life: 2.2,
+              });
+            }
+          }
         }
       } else if (e.kind === "hopper") {
         // Паук-прыгун: точная параболическая траектория (замедление масштабирует и высоту, и горизонталь одинаково)
@@ -8565,33 +11208,61 @@ class Game {
             dirX = alt.x;
             dirY = alt.y;
           }
-          e.vx += (dirX * e.speed * slowMult - e.vx) * Math.min(1, dt * 5.5);
-          e.vy += (dirY * e.speed * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          const cultLosMove = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+          if (!cultLosMove) {
+            e.vx += (smart.x * e.speed * 1.14 * slowMult - e.vx) * Math.min(1, dt * 6.5);
+            e.vy += (smart.y * e.speed * 1.14 * slowMult - e.vy) * Math.min(1, dt * 6.5);
+          } else {
+            e.vx += (dirX * e.speed * slowMult - e.vx) * Math.min(1, dt * 5.5);
+            e.vy += (dirY * e.speed * slowMult - e.vy) * Math.min(1, dt * 5.5);
+          }
         }
         const cultLos = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
         if (!cultLos) {
-          e.vx += (smart.x * e.speed * 1.12 * slowMult - e.vx) * Math.min(1, dt * 6);
-          e.vy += (smart.y * e.speed * 1.12 * slowMult - e.vy) * Math.min(1, dt * 6);
           e.shootTimer = Math.max(e.shootTimer, 0.52);
         } else {
           e.shootTimer -= dt * slowMult * (e.cdRate || 1);
           if (e.shootTimer <= 0) {
-            e.shootTimer = 1.8;
-            e.shootAnim = 0.26;
-            const baseA = Math.atan2(
-              target.y + target.vy * 0.2 - e.y,
-              target.x + target.vx * 0.2 - e.x,
-            );
-            for (const off of [-0.22, 0, 0.22]) {
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(baseA + off) * 265,
-                vy: Math.sin(baseA + off) * 265,
-                r: 7,
+            e.shootTimer = 1.65;
+            e.shootAnim = 0.28;
+            e.shotToggle = (e.shotToggle + 1) % 2;
+            if (e.shotToggle === 0) {
+              this.spawnBossZone({
+                x: target.x,
+                y: target.y,
+                r: 48,
+                timer: 0.62,
+                active: 0.22,
                 color: "#ff4d6d",
-                life: 2.5,
+                fromBoss: false,
+                cause: "Сожжён ритуалом Культиста",
               });
+              this.spawnBossZone({
+                x: target.x + (target.vx || 0) * 0.42,
+                y: target.y + (target.vy || 0) * 0.42,
+                r: 48,
+                timer: 0.88,
+                active: 0.22,
+                color: "#c77dff",
+                fromBoss: false,
+                cause: "Сожжён ритуалом Культиста",
+              });
+            } else {
+              const baseA = Math.atan2(
+                target.y + target.vy * 0.18 - e.y,
+                target.x + target.vx * 0.18 - e.x,
+              );
+              for (const off of [-0.12, 0.12]) {
+                this.enemyShots.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(baseA + off) * 295,
+                  vy: Math.sin(baseA + off) * 295,
+                  r: 7.5,
+                  color: "#ff4d6d",
+                  life: 2.4,
+                });
+              }
             }
             sfx.enemy("cultist", "attack");
           }
@@ -8602,38 +11273,40 @@ class Game {
         e.vy = 0;
         e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         if (e.shootTimer <= 0) {
-          e.shootAnim = 0.26;
+          e.shootAnim = 0.28;
           sfx.enemy("turret", "attack");
-          e.shotToggle = (e.shotToggle + 1) % 3;
-          if (e.shotToggle === 2) {
-            e.shootTimer = 1.35;
-            const aimPl = living.length > 1 ? living[randInt(0, living.length - 1)] : target;
-            const baseA = Math.atan2(aimPl.y - e.y, aimPl.x - e.x);
+          e.shotToggle = (e.shotToggle + 1) % 2;
+          const aimPl = living.length > 1 ? living[randInt(0, living.length - 1)] : target;
+          const baseA = Math.atan2(aimPl.y - e.y, aimPl.x - e.x);
+          if (e.shotToggle === 0) {
+            e.shootTimer = 2.35;
+            this.spawnBossBeam({
+              x: e.x,
+              y: e.y,
+              angle: baseA,
+              len: 1100,
+              w: 18,
+              timer: 0.62,
+              active: 0.34,
+              beamY: 1.55,
+              trackPlayer: true,
+              color: "#c77dff",
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Пробит лучом Обелиска",
+            });
+          } else {
+            e.shootTimer = 1.4;
             for (const off of [-0.14, 0.14]) {
               this.enemyShots.push({
                 x: e.x,
                 y: e.y,
-                vx: Math.cos(baseA + off) * 265,
-                vy: Math.sin(baseA + off) * 265,
-                r: 7.5,
+                vx: Math.cos(baseA + off) * 305,
+                vy: Math.sin(baseA + off) * 305,
+                r: 8,
                 color: "#f5c451",
-                life: 2.6,
-                overRocks: true,
-              });
-            }
-          } else {
-            e.shootTimer = 1.5;
-            const arms = this.floorIndex >= 2 ? 6 : 4;
-            const baseOff = e.shotToggle * 0.39 + nowSec * 0.4;
-            for (let k = 0; k < arms; k++) {
-              const a = baseOff + (Math.PI * 2 * k) / arms;
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 235,
-                vy: Math.sin(a) * 235,
-                r: 7.5,
-                color: "#c77dff",
+                bounces: 1,
                 life: 2.6,
                 overRocks: true,
               });
@@ -8641,45 +11314,77 @@ class Game {
           }
         }
       } else if (e.kind === "bomber") {
-        // Подрывник: бежит наперерез (с упреждением по курсу героя) резким зигзагом и панически ускоряется вблизи
-        e.aiTimer = (e.aiTimer || 0) - dt;
-        if (e.aiTimer <= 0) {
-          e.aiTimer = randRange(0.45, 0.85);
-          e.strafeDir *= -1;
-        }
-        const leadT = clamp(dist / 260, 0.15, 0.72);
-        const predX = clamp(
-          target.x + (target.vx || 0) * leadT,
-          WALL_X + e.r + 8,
-          CANVAS_W - WALL_X - e.r - 8,
-        );
-        const predY = clamp(
-          target.y + (target.vy || 0) * leadT,
-          WALL_Y + e.r + 8,
-          CANVAS_H - WALL_Y - e.r - 8,
-        );
-        let dirX, dirY;
-        if (hasLineOfSight(room, e.x, e.y, predX, predY, e.r + 3)) {
-          const pdx = predX - e.x;
-          const pdy = predY - e.y;
-          const pLen = Math.hypot(pdx, pdy) || 1;
-          const zig = dist < 130 ? 0.12 : 0.48;
-          dirX = pdx / pLen - (pdy / pLen) * zig * e.strafeDir;
-          dirY = pdy / pLen + (pdx / pLen) * zig * e.strafeDir;
+        // Подрывник: бежит наперерез, при сближении поджигает короткий фитиль и взрывается
+        if ((e.bomberFuse || 0) > 0) {
+          e.bomberFuse -= dt * slowMult;
+          const pullX = dx / dist;
+          const pullY = dy / dist;
+          e.vx += (pullX * e.speed * 0.35 * slowMult - e.vx) * Math.min(1, dt * 8);
+          e.vy += (pullY * e.speed * 0.35 * slowMult - e.vy) * Math.min(1, dt * 8);
+          if (Math.random() < dt * 28) {
+            this.spawnParticles(e.x, e.y, "#ffd166", 1, 75);
+          }
+          if (e.bomberFuse <= 0) {
+            const idx = room.enemies.indexOf(e);
+            if (idx !== -1) room.enemies.splice(idx, 1);
+            this.detonateBomber(e, room);
+            this.onEnemyKilled(e, room);
+            continue;
+          }
         } else {
-          dirX = smart.x;
-          dirY = smart.y;
+          e.aiTimer = (e.aiTimer || 0) - dt;
+          if (e.aiTimer <= 0) {
+            e.aiTimer = randRange(0.55, 0.95);
+            e.strafeDir *= -1;
+          }
+          const leadT = clamp(dist / 260, 0.15, 0.72);
+          const predX = clamp(
+            target.x + (target.vx || 0) * leadT,
+            WALL_X + e.r + 8,
+            CANVAS_W - WALL_X - e.r - 8,
+          );
+          const predY = clamp(
+            target.y + (target.vy || 0) * leadT,
+            WALL_Y + e.r + 8,
+            CANVAS_H - WALL_Y - e.r - 8,
+          );
+          let dirX, dirY;
+          if (hasLineOfSight(room, e.x, e.y, predX, predY, e.r + 3)) {
+            const pdx = predX - e.x;
+            const pdy = predY - e.y;
+            const pLen = Math.hypot(pdx, pdy) || 1;
+            const zig = dist < 130 ? 0.12 : 0.45;
+            dirX = pdx / pLen - (pdy / pLen) * zig * e.strafeDir;
+            dirY = pdy / pLen + (pdx / pLen) * zig * e.strafeDir;
+          } else {
+            dirX = smart.x;
+            dirY = smart.y;
+          }
+          const bLen = Math.hypot(dirX, dirY) || 1;
+          const boost = dist < 155 ? 1.38 : 1.05;
+          e.vx +=
+            ((dirX / bLen) * e.speed * boost * slowMult - e.vx) *
+            Math.min(1, dt * 8.5);
+          e.vy +=
+            ((dirY / bLen) * e.speed * boost * slowMult - e.vy) *
+            Math.min(1, dt * 8.5);
+          if (Math.random() < dt * (dist < 155 ? 18 : 10))
+            this.spawnParticles(e.x, e.y, "#ff7b00", 1, 45);
+          // Запускаем фитиль, когда Подрывник добежал до любого живого игрока
+          let armTrigger = dist < e.r + target.r + 34;
+          if (!armTrigger && living.length > 1) {
+            for (const pl of living) {
+              if (Math.hypot(pl.x - e.x, pl.y - e.y) < e.r + pl.r + 34) {
+                armTrigger = true;
+                break;
+              }
+            }
+          }
+          if (armTrigger && this.roomGraceTimer <= 0) {
+            e.bomberFuse = 0.65;
+            sfx.bombPlace();
+          }
         }
-        const bLen = Math.hypot(dirX, dirY) || 1;
-        const boost = dist < 155 ? 1.38 : 1.05;
-        e.vx +=
-          ((dirX / bLen) * e.speed * boost * slowMult - e.vx) *
-          Math.min(1, dt * 8.5);
-        e.vy +=
-          ((dirY / bLen) * e.speed * boost * slowMult - e.vy) *
-          Math.min(1, dt * 8.5);
-        if (Math.random() < dt * (dist < 155 ? 18 : 10))
-          this.spawnParticles(e.x, e.y, "#ff7b00", 1, 45);
       } else if (e.kind === "cave_bat") {
         // Пещерная мышь: пикирует дугой и пускает 2 изогнутых ультразвуковых дуги
         e.aiTimer = (e.aiTimer || 0) - dt;
@@ -8734,20 +11439,22 @@ class Game {
           const hitAhead = this.isPointBlockedForEnemy(room, e.x + e.dashX * 22, e.y + e.dashY * 22, e.r, false);
           if (e.dashTimer <= 0 || hitAhead) {
             e.dashTimer = 0;
-            e.shootTimer = randRange(2.1, 2.8);
-            this.spawnParticles(e.x, e.y, "#adb5bd", 10, 120);
-            for (let k = 0; k < 4; k++) {
-              const a = Math.PI / 4 + (Math.PI * 2 * k) / 4;
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 215,
-                vy: Math.sin(a) * 215,
-                r: 7,
-                color: "#d4a373",
-                shape: "box",
-                life: 1.9,
-              });
+            e.shootTimer = randRange(1.6, 2.15);
+            this.spawnParticles(e.x, e.y, "#adb5bd", 12, 130);
+            this.spawnBossZone({
+              x: e.x,
+              y: e.y,
+              r: 62,
+              timer: 0.36,
+              active: 0.2,
+              color: "#d4a373",
+              fromBoss: false,
+              cause: "Раздавлен ударом Каменного жука",
+            });
+            if (hitAhead) {
+              e.stunTimer = 0.72;
+              this.shake(2.6, 0.12);
+              this.addFloatText(e.x, e.y - 24, "ОГЛУШЁН!", "#ffd166");
             }
           }
         } else {
@@ -8762,49 +11469,50 @@ class Game {
       } else if (e.kind === "spore_shroom") {
         // Споровик: выходит на видимость к игроку (обходя углы по полю путей!) и выпускает кольцо из 6 ядовитых спор
         const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
-        const away = !canShoot ? 1.0 : dist < 175 ? -1 : dist > 300 ? 0.65 : 0;
-        const strafeW = canShoot && smart.direct ? 0.65 : 0;
-        const mx = smart.x * away - smart.y * e.strafeDir * strafeW;
-        const my = smart.y * away + smart.x * e.strafeDir * strafeW;
-        const mLen = Math.hypot(mx, my) || 1;
-        e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
-        e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+        const mvSpore = this.computeRangedMove(room, e, smart, dist, canShoot, {
+          minDist: 175,
+          maxDist: 300,
+          strafe: 0.78,
+          back: 0.75,
+          chaseMult: 1.15,
+        });
+        e.vx += (mvSpore.x * e.speed * mvSpore.mult * slowMult - e.vx) * Math.min(1, dt * 5.8);
+        e.vy += (mvSpore.y * e.speed * mvSpore.mult * slowMult - e.vy) * Math.min(1, dt * 5.8);
         if (canShoot) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.52);
         if (canShoot && e.shootTimer <= 0) {
-          e.shootTimer = randRange(2.0, 2.6);
-          e.shootAnim = 0.25;
+          e.shootTimer = randRange(1.75, 2.25);
+          e.shootAnim = 0.26;
           e.strafeDir *= -1;
-          const off = Math.random() * 0.6;
-          for (let k = 0; k < 6; k++) {
-            const a = off + (Math.PI * 2 * k) / 6;
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(a) * 165,
-              vy: Math.sin(a) * 165,
-              r: 7.5,
-              color: "#70e000",
-              poison: true,
-              life: 2.6,
-            });
-          }
+          this.spawnBossZone({
+            x: target.x + (target.vx || 0) * 0.26,
+            y: target.y + (target.vy || 0) * 0.26,
+            r: 66,
+            timer: 0.56,
+            active: 1.65,
+            puddle: true,
+            color: "#70e000",
+            fromBoss: false,
+            cause: "Отравлен облаком Споровика",
+          });
           sfx.enemy("spore_shroom", "attack");
         }
       } else if (e.kind === "bone_archer") {
         // Костяной лучник: выходит на чистую линию огня, держит дистанцию и стреляет быстрой стрелой
         const canShoot = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 7);
-        const wantDist = !canShoot ? 0.95 : dist < 210 ? -0.95 : dist > 350 ? 0.75 : 0.05;
         if (canShoot && e.shootTimer < 0.44) {
           e.vx *= Math.pow(0.05, dt);
           e.vy *= Math.pow(0.05, dt);
         } else {
-          const strafeBa = canShoot && smart.direct ? 0.7 : 0;
-          const mx = smart.x * wantDist - smart.y * e.strafeDir * strafeBa;
-          const my = smart.y * wantDist + smart.x * e.strafeDir * strafeBa;
-          const mLen = Math.hypot(mx, my) || 1;
-          e.vx += ((mx / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 6.5);
-          e.vy += ((my / mLen) * e.speed * (canShoot ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 6.5);
+          const mvBa = this.computeRangedMove(room, e, smart, dist, canShoot, {
+            minDist: 205,
+            maxDist: 345,
+            strafe: 0.78,
+            back: 0.78,
+            chaseMult: 1.15,
+          });
+          e.vx += (mvBa.x * e.speed * mvBa.mult * slowMult - e.vx) * Math.min(1, dt * 6.5);
+          e.vy += (mvBa.y * e.speed * mvBa.mult * slowMult - e.vy) * Math.min(1, dt * 6.5);
         }
         if (canShoot) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.55);
@@ -8835,11 +11543,12 @@ class Game {
           e.strafeDir *= -1;
           if (e.aiMode === "phase") sfx.enemy("crypt_wraith", "move");
         }
-        const mult = e.aiMode === "phase" ? 1.48 : 0.78;
-        const mx = (dx / dist) * (dist > 220 ? 0.6 : -0.35) - (dy / dist) * e.strafeDir * 0.9;
-        const my = (dy / dist) * (dist > 220 ? 0.6 : -0.35) + (dx / dist) * e.strafeDir * 0.9;
-        const mLen = Math.hypot(mx, my) || 1;
         const canShootW = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+        const mult = e.aiMode === "phase" ? 1.48 : canShootW ? 0.78 : 1.1;
+        const pullW = !canShootW ? 0.85 : dist > 220 ? 0.6 : -0.35;
+        const mx = (dx / dist) * pullW - (dy / dist) * e.strafeDir * (canShootW ? 0.9 : 0.55);
+        const my = (dy / dist) * pullW + (dx / dist) * e.strafeDir * (canShootW ? 0.9 : 0.55);
+        const mLen = Math.hypot(mx, my) || 1;
         e.vx += ((mx / mLen) * e.speed * mult * slowMult - e.vx) * Math.min(1, dt * 6);
         e.vy += ((my / mLen) * e.speed * mult * slowMult - e.vy) * Math.min(1, dt * 6);
         if (canShootW) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
@@ -8912,41 +11621,64 @@ class Game {
           sfx.enemy("chrono_tick", "attack");
         }
       } else if (e.kind === "deep_leech") {
-        // Глубинная пиявка: извилисто рвётся к герою и сбрасывает за собой кислотные капли
-        const slither = smart.direct ? Math.sin(nowSec * 9 + e.animOffset) * 0.55 : 0;
+        // Глубинная пиявка: плавно извивается к герою и плюётся из пасти вперёд веером кислотных капель
+        const slither = smart.direct ? Math.sin(nowSec * 3.4 + e.animOffset) * 0.28 : 0;
         const mx = smart.x - smart.y * slither;
         const my = smart.y + smart.x * slither;
         const mLen = Math.hypot(mx, my) || 1;
-        const spd = e.speed * (dist < 180 ? 1.25 : 1.0) * slowMult;
+        const canSpit = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 7);
+        const spitWind = canSpit && dist < 340 && e.shootTimer < 0.28;
+        const spd = e.speed * (spitWind ? 0.35 : dist < 180 ? 1.2 : 1.0) * slowMult;
         e.vx += ((mx / mLen) * spd - e.vx) * Math.min(1, dt * 8);
         e.vy += ((my / mLen) * spd - e.vy) * Math.min(1, dt * 8);
-        e.shootTimer -= dt * slowMult * (e.cdRate || 1);
-        if (e.shootTimer <= 0) {
-          e.shootTimer = randRange(1.45, 2.0);
-          const backA = Math.atan2(-e.vy || -dy, -e.vx || -dx);
-          for (const off of [-0.45, 0, 0.45]) {
+        if (canSpit && dist < 360) {
+          e.shootTimer -= dt * slowMult * (e.cdRate || 1);
+        } else {
+          e.shootTimer = Math.max(e.shootTimer, 0.45);
+        }
+        if (canSpit && dist < 360 && e.shootTimer <= 0) {
+          e.shootTimer = randRange(1.65, 2.2);
+          e.shootAnim = 0.26;
+          const aimA = Math.atan2(dy, dx);
+          const mouthDist = e.r + 9;
+          const spread = [-0.28, 0, 0.28];
+          for (let k = 0; k < spread.length; k++) {
+            const off = spread[k];
+            const shotA = aimA + off;
+            const shotSpd = off === 0 ? 235 : 205;
+            const sideShift = (k - 1) * 7;
+            const perpX = -Math.sin(aimA) * sideShift;
+            const perpY = Math.cos(aimA) * sideShift;
             this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(backA + off) * 115,
-              vy: Math.sin(backA + off) * 115,
-              r: 7,
+              x: e.x + Math.cos(aimA) * mouthDist + perpX,
+              y: e.y + Math.sin(aimA) * mouthDist + perpY,
+              vx: Math.cos(shotA) * shotSpd,
+              vy: Math.sin(shotA) * shotSpd,
+              r: off === 0 ? 5.8 : 4.8,
               color: "#80ed99",
+              shape: "drop",
               poison: true,
-              life: 2.4,
+              life: 1.9,
             });
           }
+          this.spawnParticles(
+            e.x + Math.cos(aimA) * mouthDist,
+            e.y + Math.sin(aimA) * mouthDist,
+            "#9ef01a",
+            6,
+            95,
+          );
           sfx.enemy("deep_leech", "attack");
         }
       } else if (e.kind === "frost_wisp") {
         // Ледяной огонёк: летает по орбите и выпускает раскалывающийся в полёте ледяной осколок
+        const canShootFw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
         const perpX = (-dy / dist) * e.strafeDir;
         const perpY = (dx / dist) * e.strafeDir;
-        const pull = dist > 260 ? 0.55 : dist < 150 ? -0.55 : 0;
-        const mx = (dx / dist) * pull + perpX * 0.9;
-        const my = (dy / dist) * pull + perpY * 0.9;
+        const pull = !canShootFw ? 0.85 : dist > 260 ? 0.55 : dist < 150 ? -0.55 : 0;
+        const mx = (dx / dist) * pull + perpX * (canShootFw ? 0.9 : 0.55);
+        const my = (dy / dist) * pull + perpY * (canShootFw ? 0.9 : 0.55);
         const mLen = Math.hypot(mx, my) || 1;
-        const canShootFw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
         e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
         e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
         if (canShootFw) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
@@ -8975,27 +11707,50 @@ class Game {
           sfx.enemy("frost_wisp", "attack");
         }
       } else if (e.kind === "ice_golem") {
-        // Ледяной голем: медленно наступает и запускает тройную волну ледяных глыб (замедляют)
-        const canShootIg = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 9);
-        e.vx += (smart.x * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
-        e.vy += (smart.y * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+        // Ледяной голем: вблизи поднимает кулаки и обрушивает ледяной конус, издалека — пускает ледяной вал
+        const canShootIg = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 12);
+        if ((e.atkWindup || 0) > 0 || (e.atkStrike || 0) > 0) {
+          e.vx *= Math.pow(0.01, dt);
+          e.vy *= Math.pow(0.01, dt);
+        } else {
+          e.vx += (smart.x * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
+          e.vy += (smart.y * e.speed * (canShootIg ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
+        }
         if (canShootIg) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.52);
         if (canShootIg && e.shootTimer <= 0) {
-          e.shootTimer = randRange(2.0, 2.6);
-          e.shootAnim = 0.28;
-          const baseA = Math.atan2(dy, dx);
-          for (const off of [-0.32, 0, 0.32]) {
-            this.enemyShots.push({
+          e.shootTimer = randRange(1.75, 2.25);
+          e.shootAnim = 0.3;
+          const aimA = Math.atan2(dy, dx);
+          if (dist < 165) {
+            this.spawnBossCone({
               x: e.x,
               y: e.y,
-              vx: Math.cos(baseA + off) * 225,
-              vy: Math.sin(baseA + off) * 225,
-              r: 9,
+              r: 142,
+              angle: aimA,
+              arc: 1.35,
+              timer: 0.46,
+              active: 0.22,
               color: "#72efdd",
-              shape: "box",
-              slow: true,
-              life: 2.4,
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Заморожен ударом Ледяного голема",
+            });
+          } else {
+            this.spawnBossLineWave({
+              x: e.x,
+              y: e.y,
+              angle: aimA,
+              w: 74,
+              len: 22,
+              speed: 285,
+              timer: 0.42,
+              active: 1.3,
+              color: "#72efdd",
+              owner: e,
+              fromBoss: false,
+              cause: "Смят ледяным валом Голема",
             });
           }
           sfx.enemy("ice_golem", "attack");
@@ -9006,43 +11761,40 @@ class Game {
         e.vy = 0;
         e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         if (e.shootTimer <= 0) {
-          e.shootAnim = 0.26;
+          e.shootAnim = 0.28;
           e.shotToggle = (e.shotToggle + 1) % 2;
           sfx.enemy("glacier_turret", "attack");
           if (e.shotToggle === 0) {
-            e.shootTimer = 1.45;
-            const aimA = Math.atan2(target.y + (target.vy || 0) * 0.2 - e.y, target.x + (target.vx || 0) * 0.2 - e.x);
-            for (const off of [-0.18, 0, 0.18]) {
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(aimA + off) * 270,
-                vy: Math.sin(aimA + off) * 270,
-                r: 7.5,
-                color: "#72efdd",
-                shape: "octa",
-                slow: true,
-                overRocks: true,
-                life: 2.6,
-              });
-            }
+            e.shootTimer = 2.35;
+            const aimA = Math.atan2(target.y - e.y, target.x - e.x);
+            this.spawnBossBeam({
+              x: e.x,
+              y: e.y,
+              angle: aimA,
+              len: 1100,
+              w: 18,
+              timer: 0.6,
+              active: 0.36,
+              beamY: 1.55,
+              trackPlayer: true,
+              color: "#72efdd",
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Пробит лучом Ледяного шпиля",
+            });
           } else {
             e.shootTimer = 1.55;
-            for (let k = 0; k < 4; k++) {
-              const a = Math.PI / 4 + (Math.PI * 2 * k) / 4;
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 240,
-                vy: Math.sin(a) * 240,
-                r: 7.5,
-                color: "#4cc9f0",
-                shape: "octa",
-                slow: true,
-                overRocks: true,
-                life: 2.6,
-              });
-            }
+            this.spawnBossZone({
+              x: target.x + (target.vx || 0) * 0.22,
+              y: target.y + (target.vy || 0) * 0.22,
+              r: 58,
+              timer: 0.6,
+              active: 0.24,
+              color: "#4cc9f0",
+              fromBoss: false,
+              cause: "Пронзён шипом Ледяного шпиля",
+            });
           }
         }
       } else if (e.kind === "snow_stalker") {
@@ -9058,18 +11810,16 @@ class Game {
             e.dashY = Math.sin(a);
             e.strafeDir *= -1;
             sfx.enemy("snow_stalker", "attack");
-            for (const off of [-0.35, 0.35]) {
-              this.enemyShots.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a + off) * 230,
-                vy: Math.sin(a + off) * 230,
-                r: 6.5,
-                color: "#90e0ef",
-                slow: true,
-                life: 1.7,
-              });
-            }
+            this.spawnBossZone({
+              x: e.x,
+              y: e.y,
+              r: 44,
+              timer: 0.15,
+              active: 2.6,
+              slowOnly: true,
+              color: "#90e0ef",
+              fromBoss: false,
+            });
           }
         } else if (e.dashTimer > 0) {
           e.dashTimer -= dt;
@@ -9090,45 +11840,70 @@ class Game {
           }
         }
       } else if (e.kind === "cinder_imp") {
-        // Угольный бес: шустро скачет вокруг и мечет дуговые огненные угли (поджигают)
+        // Угольный бес: плавно парит на средней дистанции, облетает стены и мечет дуговые угли (поджигают)
         e.aiTimer = (e.aiTimer || 0) - dt;
         if (e.aiTimer <= 0) {
-          e.aiTimer = randRange(0.75, 1.35);
+          e.aiTimer = randRange(1.5, 2.4);
           e.strafeDir *= -1;
         }
         const canShootCi = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
-        const pull = !canShootCi ? 0.95 : dist < 160 ? -0.7 : dist > 300 ? 0.7 : 0.1;
-        const strafeCi = canShootCi && smart.direct ? 0.9 : 0;
-        const mx = smart.x * pull - smart.y * e.strafeDir * strafeCi;
-        const my = smart.y * pull + smart.x * e.strafeDir * strafeCi;
+        // Непрерывное приближение/отход без ступенчатых рывков на порогах 160 и 300 px
+        const mvCi = this.computeRangedMove(room, e, smart, dist, canShootCi, {
+          minDist: 175,
+          maxDist: 270,
+          strafe: 0.86,
+          back: 0.52,
+          chaseMult: 1.12,
+        });
+        let mx = mvCi.x;
+        let my = mvCi.y;
+
+        // Мягкое отталкивание от стен, чтобы бес не залипал и не дёргался спиной в стене
+        const wallPad = 68;
+        const leftD = e.x - (WALL_X + e.r);
+        const rightD = CANVAS_W - WALL_X - e.r - e.x;
+        const topD = e.y - (WALL_Y + e.r);
+        const botD = CANVAS_H - WALL_Y - e.r - e.y;
+        if (leftD < wallPad) mx += (1 - leftD / wallPad) * 1.15;
+        if (rightD < wallPad) mx -= (1 - rightD / wallPad) * 1.15;
+        if (topD < wallPad) my += (1 - topD / wallPad) * 1.15;
+        if (botD < wallPad) my -= (1 - botD / wallPad) * 1.15;
+
         const mLen = Math.hypot(mx, my) || 1;
-        e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 8.5);
-        e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 8.5);
+        e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 5.2);
+        e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 5.2);
         if (canShootCi) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.5);
         if (canShootCi && e.shootTimer <= 0) {
-          e.shootTimer = randRange(1.45, 1.95);
-          e.shootAnim = 0.22;
+          e.shootTimer = randRange(1.45, 1.9);
+          e.shootAnim = 0.26;
           const baseA = Math.atan2(dy, dx);
+          e.atkAngle = baseA;
+          e.atkStrike = 0.24;
+          const shotSpd = 285;
+          const curveRate = e.strafeDir * 0.56;
+          // Точный угол упреждения дуги: снаряд летит по дуге и гарантированно попадает в стоячую (AFK) цель!
+          const chordArg = clamp((curveRate * dist) / (2 * shotSpd), -0.62, 0.62);
+          const launchA = baseA - Math.asin(chordArg);
           this.enemyShots.push({
-            x: e.x,
-            y: e.y,
-            vx: Math.cos(baseA) * 280,
-            vy: Math.sin(baseA) * 280,
-            r: 7,
+            x: e.x + Math.cos(baseA) * 14,
+            y: e.y + Math.sin(baseA) * 14,
+            vx: Math.cos(launchA) * shotSpd,
+            vy: Math.sin(launchA) * shotSpd,
+            r: 7.5,
             color: "#ff7b00",
             burn: true,
-            curve: e.strafeDir * 0.45,
-            life: 2.3,
+            curve: curveRate,
+            life: 2.4,
           });
           sfx.enemy("cinder_imp", "attack");
         }
       } else if (e.kind === "slag_brute") {
-        // Шлаковый громила: выходит на видимость, замахивается молотом и обрушивает огненную волну + 5 искр
-        const canShootSb = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 9);
-        if (canShootSb && e.shootTimer < 0.42) {
-          e.vx *= Math.pow(0.08, dt);
-          e.vy *= Math.pow(0.08, dt);
+        // Шлаковый громила: замахивается молотом (полная 3D-анимация) и бьёт конусом вблизи или огненной волной издалека
+        const canShootSb = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 12);
+        if ((e.atkWindup || 0) > 0 || (e.atkStrike || 0) > 0) {
+          e.vx *= Math.pow(0.01, dt);
+          e.vy *= Math.pow(0.01, dt);
         } else {
           e.vx += (smart.x * e.speed * (canShootSb ? 1 : 1.15) * slowMult - e.vx) * Math.min(1, dt * 5.5);
           e.vy += (smart.y * e.speed * (canShootSb ? 1 : 1.15) * slowMult - e.vy) * Math.min(1, dt * 5.5);
@@ -9136,28 +11911,38 @@ class Game {
         if (canShootSb) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.55);
         if (canShootSb && e.shootTimer <= 0) {
-          e.shootTimer = randRange(2.1, 2.75);
-          e.shootAnim = 0.28;
-          this.shockwaves.push({
-            x: e.x,
-            y: e.y,
-            r: 10,
-            maxR: 92,
-            color: "#ff7b00",
-            life: 0.3,
-            maxLife: 0.3,
-          });
-          const baseA = Math.atan2(dy, dx);
-          for (const off of [-0.44, -0.22, 0, 0.22, 0.44]) {
-            this.enemyShots.push({
+          e.shootTimer = randRange(1.7, 2.2);
+          e.shootAnim = 0.32;
+          const aimA = Math.atan2(dy, dx);
+          if (dist < 165) {
+            this.spawnBossCone({
               x: e.x,
               y: e.y,
-              vx: Math.cos(baseA + off) * 235,
-              vy: Math.sin(baseA + off) * 235,
-              r: 7.5,
-              color: "#ff9f1c",
-              burn: true,
-              life: 2.1,
+              r: 145,
+              angle: aimA,
+              arc: 1.4,
+              timer: 0.44,
+              active: 0.22,
+              color: "#ff7b00",
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Сокрушён молотом Шлакового громилы",
+            });
+          } else {
+            this.spawnBossLineWave({
+              x: e.x,
+              y: e.y,
+              angle: aimA,
+              w: 78,
+              len: 24,
+              speed: 310,
+              timer: 0.42,
+              active: 1.3,
+              color: "#ff7b00",
+              owner: e,
+              fromBoss: false,
+              cause: "Смят огненной волной Громилы",
             });
           }
           sfx.enemy("slag_brute", "attack");
@@ -9192,23 +11977,42 @@ class Game {
         e.vy = 0;
         e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         if (e.shootTimer <= 0) {
-          e.shootTimer = 1.48;
-          e.shootAnim = 0.26;
-          e.shotToggle = (e.shotToggle + 1) % 6;
-          const baseOff = e.shotToggle * 0.34;
-          for (let k = 0; k < 6; k++) {
-            const a = baseOff + (Math.PI * 2 * k) / 6;
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(a) * 235,
-              vy: Math.sin(a) * 235,
-              r: 7.5,
-              color: k % 2 === 0 ? "#ff7b00" : "#ff9f1c",
-              burn: true,
-              overRocks: true,
-              life: 2.6,
+          e.shootAnim = 0.28;
+          e.shotToggle = (e.shotToggle + 1) % 2;
+          if (e.shotToggle === 0) {
+            e.shootTimer = 1.65;
+            this.spawnBossZone({
+              x: target.x + (target.vx || 0) * 0.22,
+              y: target.y + (target.vy || 0) * 0.22,
+              r: 58,
+              timer: 0.6,
+              active: 1.45,
+              puddle: true,
+              color: "#ff7b00",
+              fromBoss: false,
+              cause: "Обожжён лавой Жаровни горна",
             });
+          } else {
+            e.shootTimer = 2.55;
+            const aimA = Math.atan2(dy, dx);
+            for (const off of [0, Math.PI]) {
+              this.spawnBossBeam({
+                x: e.x,
+                y: e.y,
+                angle: aimA + off + 0.45,
+                rotSpeed: 0.88,
+                len: 1100,
+                w: 18,
+                timer: 0.6,
+                active: 0.95,
+                beamY: 1.25,
+                color: "#ff7b00",
+                owner: e,
+                followOwner: true,
+                fromBoss: false,
+                cause: "Опалён огненным лучом Жаровни",
+              });
+            }
           }
           sfx.enemy("forge_brazier", "attack");
         }
@@ -9231,13 +12035,15 @@ class Game {
           sfx.enemy("shadow_acolyte", "move");
         } else {
           const saLos = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
-          const pullS = !saLos ? 0.92 : dist > 260 ? 0.55 : -0.3;
-          const strafeSa = saLos && smart.direct ? 0.85 : 0;
-          const mx = smart.x * pullS - smart.y * e.strafeDir * strafeSa;
-          const my = smart.y * pullS + smart.x * e.strafeDir * strafeSa;
-          const mLen = Math.hypot(mx, my) || 1;
-          e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6.5);
-          e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6.5);
+          const mvSa = this.computeRangedMove(room, e, smart, dist, saLos, {
+            minDist: 170,
+            maxDist: 270,
+            strafe: 0.88,
+            back: 0.45,
+            chaseMult: 1.14,
+          });
+          e.vx += (mvSa.x * e.speed * mvSa.mult * slowMult - e.vx) * Math.min(1, dt * 6.5);
+          e.vy += (mvSa.y * e.speed * mvSa.mult * slowMult - e.vy) * Math.min(1, dt * 6.5);
         }
         const canShootSa = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
         if (canShootSa) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
@@ -9304,22 +12110,28 @@ class Game {
         if (canShootCm) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.52);
         if (canShootCm && e.shootTimer <= 0) {
-          e.shootTimer = randRange(2.1, 2.75);
-          e.shootAnim = 0.26;
-          const baseA = Math.atan2(dy, dx);
-          for (const off of [-0.7, 0, 0.7]) {
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(baseA + off) * 185,
-              vy: Math.sin(baseA + off) * 185,
-              r: 7,
-              color: "#f5c451",
-              retargetAt: 0.65,
-              retargetSpeed: 295,
-              life: 2.8,
-            });
-          }
+          e.shootTimer = randRange(1.65, 2.15);
+          e.shootAnim = 0.28;
+          this.spawnBossZone({
+            x: target.x,
+            y: target.y,
+            r: 52,
+            timer: 0.58,
+            active: 0.24,
+            color: "#f5c451",
+            fromBoss: false,
+            cause: "Очищен пламенем Монаха с кадилом",
+          });
+          this.spawnBossZone({
+            x: target.x + (target.vx || 0) * 0.4,
+            y: target.y + (target.vy || 0) * 0.4,
+            r: 52,
+            timer: 0.82,
+            active: 0.24,
+            color: "#ffd166",
+            fromBoss: false,
+            cause: "Очищен пламенем Монаха с кадилом",
+          });
           sfx.enemy("censer_monk", "attack");
         }
       } else if (e.kind === "stained_idol") {
@@ -9328,32 +12140,53 @@ class Game {
         e.vy = 0;
         e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         if (e.shootTimer <= 0) {
-          e.shootTimer = 1.65;
-          e.shootAnim = 0.26;
-          const aimA = Math.atan2(dy, dx);
-          const cols = ["#ffd166", "#c77dff", "#4cc9f0", "#ff758f", "#80ed99"];
-          [-0.4, -0.2, 0, 0.2, 0.4].forEach((off, idx) => {
-            this.enemyShots.push({
+          e.shootAnim = 0.28;
+          const canWaveIdol = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 12);
+          e.shotToggle = (e.shotToggle + 1) % 2;
+          if (e.shotToggle === 0 || !canWaveIdol) {
+            e.shootTimer = 2.35;
+            this.spawnBossBeam({
               x: e.x,
               y: e.y,
-              vx: Math.cos(aimA + off) * 245,
-              vy: Math.sin(aimA + off) * 245,
-              r: 7,
-              color: cols[idx],
-              shape: "octa",
-              overRocks: true,
-              life: 2.6,
+              angle: Math.atan2(dy, dx),
+              len: 1100,
+              w: 20,
+              timer: 0.6,
+              active: 0.38,
+              beamY: 1.5,
+              trackPlayer: true,
+              color: "#ffd166",
+              owner: e,
+              followOwner: true,
+              fromBoss: false,
+              cause: "Ослеплён лучом Витражного идола",
             });
-          });
+          } else {
+            e.shootTimer = 1.65;
+            this.spawnBossLineWave({
+              x: e.x,
+              y: e.y,
+              angle: Math.atan2(dy, dx),
+              w: 84,
+              len: 22,
+              speed: 310,
+              timer: 0.42,
+              active: 1.5,
+              color: "#c77dff",
+              owner: e,
+              fromBoss: false,
+              cause: "Поражён витражной волной идола",
+            });
+          }
           sfx.enemy("stained_idol", "attack");
         }
       } else if (e.kind === "void_eye") {
         // Око пустоты: парит на дистанции и выпускает 3 ускоряющихся разряда Бездны
-        const pull = dist > 280 ? 0.6 : dist < 175 ? -0.65 : 0;
-        const mx = (dx / dist) * pull - (dy / dist) * e.strafeDir * 0.8;
-        const my = (dy / dist) * pull + (dx / dist) * e.strafeDir * 0.8;
-        const mLen = Math.hypot(mx, my) || 1;
         const canShootVe = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
+        const pull = !canShootVe ? 0.85 : dist > 280 ? 0.6 : dist < 175 ? -0.65 : 0;
+        const mx = (dx / dist) * pull - (dy / dist) * e.strafeDir * (canShootVe ? 0.8 : 0.55);
+        const my = (dy / dist) * pull + (dx / dist) * e.strafeDir * (canShootVe ? 0.8 : 0.55);
+        const mLen = Math.hypot(mx, my) || 1;
         e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
         e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
         if (canShootVe) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
@@ -9392,6 +12225,8 @@ class Game {
             e.x = nx;
             e.y = ny;
             e.blinkCd = 3.2;
+            e.dashTimer = 0.28;
+            e.shootAnim = 0.26;
             this.spawnParticles(e.x, e.y, "#e0aaff", 12, 140);
             sfx.enemy("rift_hound", "attack");
           }
@@ -9405,13 +12240,15 @@ class Game {
       } else if (e.kind === "abyss_weaver") {
         // Ткач бездны: кружит вокруг героя, выпускает 2 самонаводящиеся сферы и взрывается кольцом при гибели
         const canShootAw = hasShotLineOfSight(room, e.x, e.y, target.x, target.y, 8);
-        const pullAw = !canShootAw ? 0.92 : dist > 250 ? 0.5 : -0.35;
-        const strafeAw = canShootAw && smart.direct ? 0.85 : 0;
-        const mx = smart.x * pullAw - smart.y * e.strafeDir * strafeAw;
-        const my = smart.y * pullAw + smart.x * e.strafeDir * strafeAw;
-        const mLen = Math.hypot(mx, my) || 1;
-        e.vx += ((mx / mLen) * e.speed * slowMult - e.vx) * Math.min(1, dt * 6);
-        e.vy += ((my / mLen) * e.speed * slowMult - e.vy) * Math.min(1, dt * 6);
+        const mvAw = this.computeRangedMove(room, e, smart, dist, canShootAw, {
+          minDist: 165,
+          maxDist: 260,
+          strafe: 0.88,
+          back: 0.48,
+          chaseMult: 1.14,
+        });
+        e.vx += (mvAw.x * e.speed * mvAw.mult * slowMult - e.vx) * Math.min(1, dt * 6);
+        e.vy += (mvAw.y * e.speed * mvAw.mult * slowMult - e.vy) * Math.min(1, dt * 6);
         if (canShootAw) e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         else e.shootTimer = Math.max(e.shootTimer, 0.52);
         if (canShootAw && e.shootTimer <= 0) {
@@ -9439,23 +12276,28 @@ class Game {
         e.vy = 0;
         e.shootTimer -= dt * slowMult * (e.cdRate || 1);
         if (e.shootTimer <= 0) {
-          e.shootTimer = 1.6;
-          e.shootAnim = 0.26;
-          const aimA = Math.atan2(dy, dx);
-          for (const off of [-0.36, 0, 0.36]) {
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(aimA + off) * 255,
-              vy: Math.sin(aimA + off) * 255,
-              r: 7.5,
-              color: "#c77dff",
-              shape: "octa",
-              bounces: 1,
-              overRocks: true,
-              life: 2.8,
-            });
-          }
+          e.shootTimer = 2.35;
+          e.shootAnim = 0.28;
+          this.spawnBossPull({
+            x: e.x,
+            y: e.y,
+            r: 180,
+            force: 120,
+            active: 0.65,
+            color: "#c77dff",
+            owner: e,
+            followOwner: true,
+          });
+          this.spawnBossZone({
+            x: target.x + (target.vx || 0) * 0.2,
+            y: target.y + (target.vy || 0) * 0.2,
+            r: 58,
+            timer: 0.62,
+            active: 0.24,
+            color: "#c77dff",
+            fromBoss: false,
+            cause: "Смят разломом Монолита бездны",
+          });
           sfx.enemy("void_obelisk", "attack");
         }
       }
@@ -9485,6 +12327,35 @@ class Game {
       }
 
       if (e.bossStyle !== "ancient" && !e.immobile) {
+        // Универсальная анти-застревательная страховка для ВСЕХ подвижных обычных мобов:
+        // если моб не в атаке/паузе и почти не сдвинулся за 0.42с — выводим его из угла/кармана!
+        const checkStuck =
+          !e.isBoss &&
+          !e.isFinalBoss &&
+          e.kind !== "hopper" &&
+          (e.jumpHeight || 0) <= 2 &&
+          (e.atkWindup || 0) <= 0 &&
+          (e.atkStrike || 0) <= 0 &&
+          (e.dashWindup || 0) <= 0 &&
+          (e.dashTimer || 0) <= 0 &&
+          (e.stunTimer || 0) <= 0 &&
+          (e.freezeTimer || 0) <= 0 &&
+          !(e.kind === "chrono_tick" && e.aiMode === "pause") &&
+          !(e.kind === "spitter" && e.shootTimer < 0.36 && dist < 440) &&
+          !(e.kind === "bone_archer" && e.shootTimer < 0.46) &&
+          dist > e.r + target.r + 14;
+
+        if ((e._unstuckTimer || 0) > 0) {
+          e._unstuckTimer = Math.max(0, e._unstuckTimer - dt);
+          if (checkStuck) {
+            const uSpd = e.speed * 1.12 * slowMult;
+            e.vx += ((e._unstuckX || smart.x) * uSpd - e.vx) * Math.min(1, dt * 10);
+            e.vy += ((e._unstuckY || smart.y) * uSpd - e.vy) * Math.min(1, dt * 10);
+          }
+        }
+
+        const preMoveX = e.x;
+        const preMoveY = e.y;
         this.moveEntityWithObstacles(
           e,
           moveDt,
@@ -9494,6 +12365,62 @@ class Game {
         );
         if (!e.flying && (!e.jumpHeight || e.jumpHeight <= 0)) {
           pushOutOfObstacles(e, room);
+        }
+
+        if (checkStuck) {
+          if (e._stuckRefX === undefined) {
+            e._stuckRefX = preMoveX;
+            e._stuckRefY = preMoveY;
+            e._stuckCheckT = 0;
+          }
+          e._stuckCheckT = (e._stuckCheckT || 0) + dt;
+          if (e._stuckCheckT >= 0.42) {
+            const moved = Math.hypot(e.x - e._stuckRefX, e.y - e._stuckRefY);
+            e._stuckRefX = e.x;
+            e._stuckRefY = e.y;
+            e._stuckCheckT = 0;
+            if (moved < 11) {
+              e.strafeDir = -(e.strafeDir || 1);
+              e.roamX = null;
+              e.roamY = null;
+              e.patrolDx = 0;
+              e.patrolDy = 0;
+              const perpA = [-smart.y * e.strafeDir, smart.x * e.strafeDir];
+              const perpB = [smart.y * e.strafeDir, -smart.x * e.strafeDir];
+              const cands = [
+                [smart.x, smart.y],
+                [smart.x * 0.7 + perpA[0] * 0.7, smart.y * 0.7 + perpA[1] * 0.7],
+                perpA,
+                perpB,
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+              ];
+              let pickX = smart.x;
+              let pickY = smart.y;
+              for (const [cx, cy] of cands) {
+                const cl = Math.hypot(cx, cy) || 1;
+                const nx = cx / cl;
+                const ny = cy / cl;
+                if (
+                  !this.isPointBlockedForEnemy(room, e.x + nx * 28, e.y + ny * 28, e.r, e.flying) &&
+                  !this.isPointBlockedForEnemy(room, e.x + nx * 50, e.y + ny * 50, e.r, e.flying)
+                ) {
+                  pickX = nx;
+                  pickY = ny;
+                  break;
+                }
+              }
+              e._unstuckX = pickX;
+              e._unstuckY = pickY;
+              e._unstuckTimer = 0.6;
+            }
+          }
+        } else {
+          e._stuckRefX = e.x;
+          e._stuckRefY = e.y;
+          e._stuckCheckT = 0;
         }
       }
     }
@@ -9575,25 +12502,35 @@ class Game {
         const dist = Math.hypot(dx, dy) || 0.001;
         const minDist = a.r + pl.r;
         if (dist < minDist) {
-          if (this.roomGraceTimer <= 0) {
+          const overlap = minDist - dist;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          if (a.noContactDmg) {
+            // Конструкты (ледяные столбы, яйца, пилоны) твёрдо отталкивают игрока без урона
+            pl.x = clamp(pl.x - nx * overlap, WALL_X + pl.r, CANVAS_W - WALL_X - pl.r);
+            pl.y = clamp(pl.y - ny * overlap, WALL_Y + pl.r, CANVAS_H - WALL_Y - pl.r);
+            if (!pl.flying) pushOutOfObstacles(pl, room);
+            continue;
+          }
+          const wasInvuln = (pl.invuln || 0) > 0;
+          if (this.roomGraceTimer <= 0 && (a.stunTimer || 0) <= 0) {
             const contactDmg =
               a.isBoss && this.activePacts && this.activePacts.has("titan") ? 2 : 1;
             if (pl.slot === 0)
               this.hurtPlayer(contactDmg, `Повержен врагом: ${a.name || a.kind}`);
             else this.hurtRemotePlayer(pl, contactDmg);
           }
-          const overlap = minDist - dist;
-          a.x = clamp(
-            a.x + (dx / dist) * overlap,
-            WALL_X + a.r,
-            CANVAS_W - WALL_X - a.r,
-          );
-          a.y = clamp(
-            a.y + (dy / dist) * overlap,
-            WALL_Y + a.r,
-            CANVAS_H - WALL_Y - a.r,
-          );
-          if (!a.flying) pushOutOfObstacles(a, room);
+          // Запрещаем толкать телом ЛЮБЫХ мобов и башни:
+          // башни всегда твёрдо выталкивают игрока; подвижных мобов игрок не сдвигает (при получении удара мягко отскакивает сам, а в окне неуязвимости не застревает в углу)
+          if (a.immobile) {
+            pl.x = clamp(pl.x - nx * overlap, WALL_X + pl.r, CANVAS_W - WALL_X - pl.r);
+            pl.y = clamp(pl.y - ny * overlap, WALL_Y + pl.r, CANVAS_H - WALL_Y - pl.r);
+            if (!pl.flying) pushOutOfObstacles(pl, room);
+          } else if (!wasInvuln) {
+            pl.x = clamp(pl.x - nx * overlap * 0.72, WALL_X + pl.r, CANVAS_W - WALL_X - pl.r);
+            pl.y = clamp(pl.y - ny * overlap * 0.72, WALL_Y + pl.r, CANVAS_H - WALL_Y - pl.r);
+            if (!pl.flying) pushOutOfObstacles(pl, room);
+          }
         }
       }
     }
@@ -9648,8 +12585,14 @@ class Game {
     const x = clamp(opts.x, WALL_X + 36, CANVAS_W - WALL_X - 36);
     const y = clamp(opts.y, WALL_Y + 36, CANVAS_H - WALL_Y - 36);
     const t = opts.timer ?? 0.78;
-    const a = opts.active ?? (opts.puddle ? 3.2 : 0.28);
-    if (t >= 0.35) sfx.boss(opts.owner || "tier_0", "zone_warn");
+    const a = opts.active ?? (opts.puddle ? 1.55 : opts.slowOnly || opts.hasteOnly ? 2.4 : 0.28);
+    if (opts.owner && t >= 0.25 && t <= 1.25 && !opts.slowOnly && !opts.hasteOnly) {
+      const wDur = Math.min(0.65, t);
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, wDur);
+      opts.owner.atkMaxWindup = Math.max(0.15, wDur);
+      opts.owner.atkKind = "cast";
+    }
+    if (t >= 0.35 && !opts.slowOnly && !opts.hasteOnly) sfx.boss(opts.owner || "tier_0", "zone_warn");
     this.hazards.push({
       kind: "zone",
       bossKey: opts.owner ? _getBossKey(opts.owner) : null,
@@ -9661,18 +12604,232 @@ class Game {
       active: a,
       maxActive: a,
       puddle: !!opts.puddle,
+      slowOnly: !!opts.slowOnly,
+      hasteOnly: !!opts.hasteOnly,
+      style: opts.style || null,
       color: opts.color || "#ff4d6d",
       burstCount: opts.burstCount || 0,
       burstSpeed: opts.burstSpeed || 240,
       burstOffset: opts.burstOffset || 0,
       cause: opts.cause || "Попал в атаку босса",
+      fromBoss: opts.fromBoss !== false,
+    });
+  }
+
+  spawnBossCone(opts) {
+    const t = opts.timer ?? 0.62;
+    const a = opts.active ?? 0.22;
+    if (opts.owner) {
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, t);
+      opts.owner.atkMaxWindup = Math.max(0.12, t);
+      opts.owner.atkAngle = opts.angle || 0;
+      opts.owner.atkKind = "cone";
+      opts.owner.slamWindup = Math.max(opts.owner.slamWindup || 0, t);
+    }
+    if (t > 0.15) sfx.boss(opts.owner || "tier_5", "zone_warn");
+    this.hazards.push({
+      kind: "cone",
+      bossKey: opts.owner ? _getBossKey(opts.owner) : null,
+      x: opts.x,
+      y: opts.y,
+      r: opts.r || 155,
+      angle: opts.angle || 0,
+      arc: opts.arc || 1.3,
+      timer: t,
+      maxTimer: t,
+      active: a,
+      maxActive: a,
+      color: opts.color || "#ff9f1c",
+      followOwner: !!opts.followOwner,
+      owner: opts.owner || null,
+      cause: opts.cause || "Попал под размах босса",
+      fromBoss: opts.fromBoss !== false,
+    });
+  }
+
+  spawnBossDonut(opts) {
+    const t = opts.timer ?? 0.82;
+    const a = opts.active ?? 0.26;
+    if (opts.owner && t <= 0.95) {
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, t);
+      opts.owner.atkMaxWindup = Math.max(0.15, t);
+      opts.owner.atkKind = "slam";
+      opts.owner.slamWindup = Math.max(opts.owner.slamWindup || 0, t);
+    }
+    if (t > 0.15) sfx.boss(opts.owner || "tier_2", "zone_warn");
+    this.hazards.push({
+      kind: "donut",
+      bossKey: opts.owner ? _getBossKey(opts.owner) : null,
+      x: opts.x,
+      y: opts.y,
+      innerR: opts.innerR || 82,
+      r: opts.r || 225,
+      timer: t,
+      maxTimer: t,
+      active: a,
+      maxActive: a,
+      color: opts.color || "#72efdd",
+      followOwner: !!opts.followOwner,
+      owner: opts.owner || null,
+      cause: opts.cause || "Накрыт ударным кольцом босса",
+      fromBoss: opts.fromBoss !== false,
+    });
+  }
+
+  spawnBossSafeNova(opts) {
+    const t = opts.timer ?? 1.28;
+    const a = opts.active ?? 0.24;
+    if (opts.owner) {
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, Math.min(1.15, t));
+      opts.owner.atkMaxWindup = Math.max(0.25, Math.min(1.15, t));
+      opts.owner.atkKind = "nova";
+    }
+    sfx.boss(opts.owner || "final_delirium", "beam_warn");
+    this.hazards.push({
+      kind: "safe_nova",
+      bossKey: opts.owner ? _getBossKey(opts.owner) : null,
+      x: CANVAS_W / 2,
+      y: CANVAS_H / 2,
+      r: 520,
+      safes: opts.safes || [],
+      timer: t,
+      maxTimer: t,
+      active: a,
+      maxActive: a,
+      color: opts.color || "#c77dff",
+      cause: opts.cause || "Стёрт волной Архива Безумия",
       fromBoss: true,
     });
   }
 
+  spawnBossLineWave(opts) {
+    const t = opts.timer ?? 0.44;
+    const a = opts.active ?? 1.75;
+    if (opts.owner) {
+      const fromOwner =
+        Math.hypot((opts.x ?? opts.owner.x) - opts.owner.x, (opts.y ?? opts.owner.y) - opts.owner.y) < 75;
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, t);
+      opts.owner.atkMaxWindup = Math.max(0.12, t);
+      if (fromOwner && !opts.noFaceLock) {
+        opts.owner.atkAngle = opts.angle || 0;
+      }
+      opts.owner.atkKind = "wave";
+      opts.owner.slamWindup = Math.max(opts.owner.slamWindup || 0, t);
+    }
+    if (t > 0.12) sfx.boss(opts.owner || "tier_5", "zone_warn");
+    this.hazards.push({
+      kind: "line_wave",
+      bossKey: opts.owner ? _getBossKey(opts.owner) : null,
+      x: opts.x,
+      y: opts.y,
+      angle: opts.angle || 0,
+      w: opts.w || 92,
+      len: opts.len || 26,
+      speed: opts.speed || 365,
+      timer: t,
+      maxTimer: t,
+      active: a,
+      maxActive: a,
+      dropPuddle: !!opts.dropPuddle,
+      color: opts.color || "#ff7b00",
+      owner: opts.owner || null,
+      cause: opts.cause || "Сметён ударной волной босса",
+      fromBoss: opts.fromBoss !== false,
+    });
+  }
+
+  spawnBossOrbHazard(opts) {
+    const t = opts.timer ?? 0.34;
+    const a = opts.active ?? 4.2;
+    if (opts.owner) {
+      opts.owner.shootAnim = Math.max(opts.owner.shootAnim || 0, 0.28);
+      if (t >= 0.22 && (opts.owner.atkWindup || 0) <= 0.05) {
+        opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, Math.min(0.42, t));
+        opts.owner.atkMaxWindup = Math.max(0.15, Math.min(0.42, t));
+        opts.owner.atkKind = "cast";
+      }
+    }
+    this.hazards.push({
+      kind: "orb_hazard",
+      bossKey: opts.owner ? _getBossKey(opts.owner) : null,
+      x: clamp(opts.x, WALL_X + 26, CANVAS_W - WALL_X - 26),
+      y: clamp(opts.y, WALL_Y + 26, CANVAS_H - WALL_Y - 26),
+      vx: opts.vx || 0,
+      vy: opts.vy || 0,
+      r: opts.r || 24,
+      speed: opts.speed || 260,
+      angle: opts.angle || 0,
+      rotSpeed: opts.rotSpeed ?? 9.0,
+      bounces: opts.bounces || 0,
+      boomAt: opts.boomAt || 0,
+      homing: !!opts.homing,
+      explodeOnEnd: !!opts.explodeOnEnd,
+      explodeR: opts.explodeR || 78,
+      style: opts.style || "saw",
+      timer: t,
+      maxTimer: t,
+      active: a,
+      maxActive: a,
+      color: opts.color || "#f5c451",
+      owner: opts.owner || null,
+      cause: opts.cause || "Сбит снарядом босса",
+      fromBoss: opts.fromBoss !== false,
+    });
+  }
+
+  spawnBossConstruct(room, owner, kind, x, y, opts = {}) {
+    const cx = clamp(x, WALL_X + 42, CANVAS_W - WALL_X - 42);
+    const cy = clamp(y, WALL_Y + 42, CANVAS_H - WALL_Y - 42);
+    const hp = Math.max(1, Math.round(opts.hp || 32));
+    const node = {
+      id: `bc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      name: opts.name || "Конструкт",
+      x: cx,
+      y: cy,
+      vx: 0,
+      vy: 0,
+      r: opts.r || 20,
+      hp,
+      maxHp: hp,
+      speed: 0,
+      souls: 0,
+      immobile: true,
+      flying: false,
+      hitFlash: 0,
+      slowTimer: 0,
+      poisonTimer: 0,
+      burnTimer: 0,
+      jumpHeight: 0,
+      jumpVel: 0,
+      shootTimer: opts.shootTimer ?? 1.1,
+      animOffset: Math.random() * 6.28,
+      _isBossConstruct: true,
+      ownerBoss: owner || null,
+      shieldsBoss: !!opts.shieldsBoss,
+      noContactDmg: opts.noContactDmg !== false,
+      nodeTimer: opts.duration ?? 7.0,
+      nodeMaxTimer: opts.duration ?? 7.0,
+      nodeColor: opts.color || "#72efdd",
+    };
+    room.enemies.push(node);
+    this.spawnParticles(cx, cy, node.nodeColor, 12, 120);
+    return node;
+  }
+
   spawnBossBeam(opts) {
-    const t = opts.timer ?? 0.7;
-    const a = opts.active ?? 0.95;
+    const t = opts.timer ?? 0.62;
+    const a = opts.active ?? 0.9;
+    if (opts.owner && t > 0.1) {
+      const wDur = Math.min(0.85, t);
+      const nearOwner =
+        !!opts.followOwner ||
+        Math.hypot((opts.x ?? opts.owner.x) - opts.owner.x, (opts.y ?? opts.owner.y) - opts.owner.y) < 55;
+      opts.owner.atkWindup = Math.max(opts.owner.atkWindup || 0, wDur);
+      opts.owner.atkMaxWindup = Math.max(0.15, wDur);
+      if (nearOwner && !opts.noFaceLock) opts.owner.atkAngle = opts.angle || 0;
+      opts.owner.atkKind = "beam";
+    }
     if (t > 0.15) sfx.boss(opts.owner || "tier_6", "beam_warn");
     this.hazards.push({
       kind: "beam",
@@ -9681,7 +12838,7 @@ class Game {
       y: opts.y,
       angle: opts.angle || 0,
       rotSpeed: opts.rotSpeed || 0,
-      len: opts.len || 740,
+      len: opts.len || 1100,
       w: opts.w || 22,
       timer: t,
       maxTimer: t,
@@ -9689,13 +12846,21 @@ class Game {
       maxActive: a,
       color: opts.color || "#ff4d6d",
       followOwner: !!opts.followOwner,
+      noFaceLock: !!opts.noFaceLock,
+      ground: !!opts.ground,
+      blockedByIce: !!opts.blockedByIce,
+      trackPlayer: !!opts.trackPlayer,
+      beamY: opts.beamY || (opts.ground ? 0.16 : 0.92),
       owner: opts.owner || null,
       cause: opts.cause || "Испепелён лучом босса",
-      fromBoss: true,
+      fromBoss: opts.fromBoss !== false,
     });
   }
 
   spawnBossPull(opts) {
+    if (opts.owner) {
+      opts.owner.shootAnim = Math.max(opts.owner.shootAnim || 0, 0.34);
+    }
     sfx.boss(opts.owner || "tier_7", "pull");
     this.hazards.push({
       kind: "pull",
@@ -9703,8 +12868,8 @@ class Game {
       y: opts.y,
       r: opts.r || 240,
       force: opts.force ?? 170,
-      active: opts.active || 1.6,
-      maxActive: opts.active || 1.6,
+      active: opts.active || 1.4,
+      maxActive: opts.active || 1.4,
       color: opts.color || "#c77dff",
       followOwner: !!opts.followOwner,
       owner: opts.owner || null,
@@ -9713,35 +12878,35 @@ class Game {
 
   triggerBossPhase2(b, ringColor = "#ff4d6d") {
     const p2Thresh =
-      this.activePacts && this.activePacts.has("titan") ? 0.7 : 0.5;
+      this.activePacts && this.activePacts.has("titan") ? 0.7 : 0.55;
     if (b.phase2 || b.hp > b.maxHp * p2Thresh) return;
     b.phase2 = true;
+    b.phase2Anim = 0.85;
     b.speed *= 1.18;
+    b.phaseTimer = Math.min(b.phaseTimer || 0.5, 0.45);
     this.shake(6.5, 0.28);
     sfx.boss(b, "phase2");
     this.shockwaves.push({
       x: b.x,
       y: b.y,
       r: 16,
-      maxR: 240,
+      maxR: 250,
       color: ringColor,
       life: 0.42,
       maxLife: 0.42,
     });
-    this.spawnParticles(b.x, b.y, ringColor, 30, 210);
+    this.spawnParticles(b.x, b.y, ringColor, 32, 220);
     this.addFloatText(b.x, b.y - b.r - 12, "ФАЗА II: ЯРОСТЬ!", ringColor);
-    for (let k = 0; k < 12; k++) {
-      const a = (Math.PI * 2 * k) / 12;
-      this.spawnBossShot({
-        x: b.x,
-        y: b.y,
-        vx: Math.cos(a) * 230,
-        vy: Math.sin(a) * 230,
-        r: 8,
-        color: ringColor,
-        life: 2.5,
-      });
-    }
+    this.spawnBossPull({
+      x: b.x,
+      y: b.y,
+      r: 260,
+      force: -275,
+      active: 0.42,
+      color: ringColor,
+      followOwner: true,
+      owner: b,
+    });
   }
 
   tickBossActiveAction(b, dt, p, room, slowMult) {
@@ -9749,32 +12914,93 @@ class Game {
     b.actTimer -= dt;
     const d = b.actData || {};
 
+    if (b.actType === "lunge_cone") {
+      // Резкий выпад к цели -> мгновенный конусный размах (никогда не бьёт в пустоту издалека!)
+      const toP = Math.atan2(p.y - b.y, p.x - b.x);
+      const distP = Math.hypot(p.x - b.x, p.y - b.y);
+      if (b.actStep === 0) {
+        const spd = (d.spd || 465) * slowMult;
+        b.vx = Math.cos(toP) * spd;
+        b.vy = Math.sin(toP) * spd;
+        b.atkAngle = toP;
+        if (Math.random() < dt * 18) this.spawnParticles(b.x, b.y, d.color || "#ff9f1c", 1, 80);
+        if (b.actTimer <= 0 || distP < (d.stopDist || 112)) {
+          b.actStep = 1;
+          b.actTimer = (d.warn || 0.42) + 0.14;
+          b.vx *= 0.2;
+          b.vy *= 0.2;
+          this.spawnBossCone({
+            x: b.x,
+            y: b.y,
+            r: d.coneR || 170,
+            angle: toP,
+            arc: d.arc || 1.45,
+            timer: d.warn || 0.42,
+            active: 0.22,
+            color: d.color || "#ff9f1c",
+            followOwner: true,
+            owner: b,
+            cause: d.cause || "Рассечён выпадом босса",
+          });
+          if (d.followDonut) {
+            this.spawnBossDonut({
+              x: b.x,
+              y: b.y,
+              innerR: 88,
+              r: 245,
+              timer: (d.warn || 0.42) + 0.46,
+              active: 0.26,
+              color: d.donutColor || d.color || "#ffccd5",
+              followOwner: true,
+              owner: b,
+              cause: d.cause || "Накрыт обратной волной босса",
+            });
+            b.actTimer += 0.32;
+          }
+        }
+      } else {
+        b.vx *= 0.78;
+        b.vy *= 0.78;
+        if (b.actTimer <= 0) {
+          if ((d.strikesLeft || 0) > 0) {
+            d.strikesLeft--;
+            b.actStep = 0;
+            b.actTimer = 0.34;
+          } else {
+            b.actType = null;
+          }
+        }
+      }
+      return true;
+    }
+
     if (b.actType === "burrow") {
-      // Обсидиановый Бурильщик: подкоп под землю и выныривание под игроком
+      // Обсидиановый Бурильщик: подкоп -> выныривание -> 2 катящихся обсидиановых валуна (и повторный подкоп в Фазе II!)
       if (b.actStep === 0) {
         b.burrowed = Math.max(0.05, b.actTimer);
         const dx = p.x - b.x,
           dy = p.y - b.y;
         const dist = Math.hypot(dx, dy) || 1;
-        const spd = (b.phase2 ? 275 : 230) * slowMult;
+        const spd = (b.phase2 ? 320 : 265) * slowMult;
         b.vx = (dx / dist) * spd;
         b.vy = (dy / dist) * spd;
-        if (Math.random() < dt * 16) {
-          this.spawnParticles(b.x, b.y, "#a68a64", 2, 70);
+        if (Math.random() < dt * 20) {
+          this.spawnParticles(b.x, b.y, "#a68a64", 2, 75);
         }
         if (b.actTimer <= 0) {
           b.actStep = 1;
-          b.actTimer = 0.55;
-          b.burrowed = 0.55;
+          b.actTimer = 0.46;
+          b.burrowed = 0.46;
           b.vx = 0;
           b.vy = 0;
           this.spawnBossZone({
             x: b.x,
             y: b.y,
-            r: 68,
-            timer: 0.52,
-            active: 0.25,
+            r: 84,
+            timer: 0.44,
+            active: 0.24,
             color: "#ff7b00",
+            owner: b,
             cause: "Протаранен буром из-под земли",
           });
         }
@@ -9784,68 +13010,488 @@ class Game {
         b.vy = 0;
         if (b.actTimer <= 0) {
           b.burrowed = 0;
-          b.actType = null;
           pushOutOfObstacles(b, room);
-          this.shake(5.5, 0.2);
+          this.shake(5.5, 0.22);
           sfx.boss(b, "burrow_out");
-          const cnt = b.phase2 ? 12 : 8;
-          for (let k = 0; k < cnt; k++) {
-            const a = (Math.PI * 2 * k) / cnt;
-            this.spawnBossShot({
+          const baseA = Math.atan2(p.y - b.y, p.x - b.x);
+          for (const off of [-0.55, 0.55]) {
+            this.spawnBossOrbHazard({
               x: b.x,
               y: b.y,
-              vx: Math.cos(a) * 265,
-              vy: Math.sin(a) * 265,
-              r: 8.5,
+              vx: Math.cos(baseA + off) * 310,
+              vy: Math.sin(baseA + off) * 310,
+              r: 22,
+              bounces: 1,
+              active: 2.8,
+              style: "boulder",
               color: "#f4a261",
-              shape: "box",
-              life: 2.5,
+              owner: b,
+              cause: "Раздавлен валуном Бурильщика",
             });
+          }
+          if ((d.popsLeft || 0) > 0) {
+            d.popsLeft--;
+            b.actStep = 0;
+            b.actTimer = 0.85;
+            b.burrowed = 0.85;
+            sfx.boss(b, "burrow_in");
+          } else {
+            b.actType = null;
           }
         }
       }
       return true;
     }
 
-    if (b.actType === "drill_drift") {
-      // Бурильщик: таранный дрифт с отскоком от стен и боковыми осколками
-      b.vx = d.dx * d.spd * slowMult;
-      b.vy = d.dy * d.spd * slowMult;
-      d.emit = (d.emit || 0) - dt;
-      if (d.emit <= 0) {
-        d.emit = 0.14;
-        const perp = Math.atan2(d.dy, d.dx) + Math.PI / 2;
-        for (const s of [-1, 1]) {
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(perp) * 185 * s,
-            vy: Math.sin(perp) * 185 * s,
-            r: 7.5,
-            color: "#ff9f1c",
-            shape: "box",
-            life: 2.0,
-          });
+    if (b.actType === "drill_ram") {
+      // Таран с рикошетом и оглушением о стену/камень (быстрее и опаснее!)
+      if (b.actStep === 0) {
+        b.vx *= 0.78;
+        b.vy *= 0.78;
+        b.atkAngle = Math.atan2(p.y - b.y, p.x - b.x);
+        if (b.actTimer <= 0) {
+          const toP = Math.atan2(p.y + (p.vy || 0) * 0.16 - b.y, p.x + (p.vx || 0) * 0.16 - b.x);
+          d.dx = Math.cos(toP);
+          d.dy = Math.sin(toP);
+          b.atkAngle = toP;
+          b.actStep = 1;
+          b.actTimer = 1.65;
+          sfx.boss(b, "drill_drift");
+        }
+      } else {
+        b.vx = d.dx * (d.spd || 455) * slowMult;
+        b.vy = d.dy * (d.spd || 455) * slowMult;
+        b.atkAngle = Math.atan2(d.dy, d.dx);
+        if (Math.random() < dt * 24) {
+          this.spawnParticles(b.x, b.y, "#ff9f1c", 1, 95);
+        }
+        let crashed = false;
+        const hitLeft = b.x <= WALL_X + b.r + 6;
+        const hitRight = b.x >= CANVAS_W - WALL_X - b.r - 6;
+        const hitTop = b.y <= WALL_Y + b.r + 6;
+        const hitBot = b.y >= CANVAS_H - WALL_Y - b.r - 6;
+        const hitX = hitLeft || hitRight;
+        const hitY = hitTop || hitBot;
+        if (hitX || hitY) {
+          if (d.bouncesLeft > 0) {
+            d.bouncesLeft--;
+            // Отводим бурильщика от стены на 14px и не даём направлению смотреть обратно в ту же стену
+            if (hitLeft) b.x = WALL_X + b.r + 16;
+            if (hitRight) b.x = CANVAS_W - WALL_X - b.r - 16;
+            if (hitTop) b.y = WALL_Y + b.r + 16;
+            if (hitBot) b.y = CANVAS_H - WALL_Y - b.r - 16;
+            let aim = Math.atan2(p.y - b.y, p.x - b.x);
+            let ndx = Math.cos(aim);
+            let ndy = Math.sin(aim);
+            if (hitLeft && ndx < 0.25) ndx = 0.45;
+            if (hitRight && ndx > -0.25) ndx = -0.45;
+            if (hitTop && ndy < 0.25) ndy = 0.45;
+            if (hitBot && ndy > -0.25) ndy = -0.45;
+            const nLen = Math.hypot(ndx, ndy) || 1;
+            d.dx = ndx / nLen;
+            d.dy = ndy / nLen;
+            b.atkAngle = Math.atan2(d.dy, d.dx);
+            this.spawnParticles(b.x, b.y, "#ff9f1c", 12, 150);
+            sfx.boss(b, "drill_bounce");
+            this.shake(4.2, 0.14);
+          } else {
+            crashed = true;
+          }
+        } else if (room && room.obstacles) {
+          for (let oi = room.obstacles.length - 1; oi >= 0; oi--) {
+            const o = room.obstacles[oi];
+            if (o && o.kind === "rock" && circleRectCollide(b.x + d.dx * 16, b.y + d.dy * 16, b.r + 4, o.x, o.y, o.w, o.h)) {
+              room.obstacles.splice(oi, 1);
+              this.spawnParticles(o.x + o.w / 2, o.y + o.h / 2, "#d4a373", 14, 150);
+              crashed = true;
+              break;
+            }
+          }
+        }
+        if (crashed) {
+          b.actType = null;
+          b.vx = 0;
+          b.vy = 0;
+          b.stunTimer = 0.95;
+          this.shake(6.2, 0.22);
+          sfx.bombExplode();
+          this.spawnParticles(b.x, b.y, "#ffd166", 20, 180);
+          this.addFloatText(b.x, b.y - b.r - 14, "БУР ЗАКЛИНИЛО!", "#ffd166");
+          return true;
+        }
+        if (b.actTimer <= 0) {
+          b.actType = null;
+          b.vx *= 0.25;
+          b.vy *= 0.25;
         }
       }
-      if (b.x <= WALL_X + b.r + 4 || b.x >= CANVAS_W - WALL_X - b.r - 4) {
-        d.dx = -d.dx;
-        sfx.boss(b, "drill_bounce");
+      return true;
+    }
+
+    if (b.actType === "hammer_combo") {
+      // Кузнец Шлака: 2 наступающих выпада молотом + сокрушительный удар с волной -> короткое окно оглушения!
+      const toP = Math.atan2(p.y - b.y, p.x - b.x);
+      if (b.actStep < 2) {
+        const moveS = b.speed * (b.actTimer > 0.34 ? 2.15 : 0.45) * slowMult;
+        b.vx += (Math.cos(toP) * moveS - b.vx) * Math.min(1, dt * 8);
+        b.vy += (Math.sin(toP) * moveS - b.vy) * Math.min(1, dt * 8);
+        if (b.actTimer <= 0) {
+          b.slamWindup = 0.4;
+          this.spawnBossCone({
+            x: b.x,
+            y: b.y,
+            r: 185,
+            angle: toP,
+            arc: 1.45,
+            timer: 0.44,
+            active: 0.22,
+            color: "#ff7b00",
+            followOwner: true,
+            owner: b,
+            cause: "Смят молотом Кузнеца Шлака",
+          });
+          b.actStep++;
+          b.actTimer = 0.66;
+        }
+      } else if (b.actStep === 2) {
+        b.vx *= 0.8;
+        b.vy *= 0.8;
+        if (b.actTimer <= 0) {
+          b.slamWindup = 0.56;
+          this.spawnBossZone({
+            x: b.x + Math.cos(toP) * 62,
+            y: b.y + Math.sin(toP) * 62,
+            r: 118,
+            timer: 0.54,
+            active: 0.26,
+            color: "#ff595e",
+            owner: b,
+            cause: "Раздавлен наковальней Кузнеца",
+          });
+          this.spawnBossLineWave({
+            x: b.x,
+            y: b.y,
+            angle: toP,
+            w: 96,
+            len: 28,
+            speed: 375,
+            timer: 0.54,
+            active: 1.5,
+            color: "#ff7b00",
+            owner: b,
+            cause: "Сметён волной молота Кузнеца",
+          });
+          b.actStep = 3;
+          b.actTimer = 0.64;
+        }
+      } else {
+        b.vx *= 0.75;
+        b.vy *= 0.75;
+        if (b.actTimer <= 0) {
+          b.actType = null;
+          b.stunTimer = 0.95;
+          this.addFloatText(b.x, b.y - b.r - 14, "МОЛОТ УВЯЗ!", "#ffd166");
+        }
       }
-      if (b.y <= WALL_Y + b.r + 4 || b.y >= CANVAS_H - WALL_Y - b.r - 4) {
-        d.dy = -d.dy;
-        sfx.boss(b, "drill_bounce");
+      return true;
+    }
+
+    if (b.actType === "solaris_combo") {
+      // Солярис: дуэльная соулслайк-серия с рывками подшага — 2 быстрых взмаха + огненный выпад-полоса!
+      const toP = Math.atan2(p.y - b.y, p.x - b.x);
+      if (b.actStep < 2) {
+        const dashBoost = b.actTimer > 0.32 ? 2.65 : 0.42;
+        b.vx += (Math.cos(toP) * b.speed * dashBoost * slowMult - b.vx) * Math.min(1, dt * 10);
+        b.vy += (Math.sin(toP) * b.speed * dashBoost * slowMult - b.vy) * Math.min(1, dt * 10);
+        if (b.actTimer <= 0) {
+          this.spawnBossCone({
+            x: b.x,
+            y: b.y,
+            r: 195,
+            angle: toP,
+            arc: 1.55,
+            timer: 0.4,
+            active: 0.22,
+            color: "#ffb703",
+            followOwner: true,
+            owner: b,
+            cause: "Разрублен двуручником Соляриса",
+          });
+          b.actStep++;
+          b.actTimer = 0.58;
+        }
+      } else if (b.actStep === 2) {
+        b.vx *= 0.8;
+        b.vy *= 0.8;
+        if (b.actTimer <= 0) {
+          this.spawnBossBeam({
+            x: b.x,
+            y: b.y,
+            angle: toP,
+            len: 1100,
+            w: 34,
+            timer: 0.46,
+            active: 0.34,
+            ground: true,
+            color: "#ff7b00",
+            owner: b,
+            cause: "Пронзён выпадом Соляриса",
+          });
+          b.actStep = 3;
+          b.actTimer = 0.58;
+        }
+      } else {
+        b.vx *= 0.75;
+        b.vy *= 0.75;
+        if (b.actTimer <= 0) {
+          b.actType = null;
+          b.stunTimer = 0.65;
+        }
       }
+      return true;
+    }
+
+    if (b.actType === "chrono_rewind") {
+      // Часовщик: золотой якорь -> стремительный рывок-рассечение -> возврат со взрывом и волной
+      if (b.actStep === 0) {
+        b.vx = d.dx * (d.spd || 450) * slowMult;
+        b.vy = d.dy * (d.spd || 450) * slowMult;
+        b.atkAngle = Math.atan2(d.dy, d.dx);
+        if (b.actTimer <= 0) {
+          b.actStep = 1;
+          b.actTimer = 0.68;
+          b.vx = 0;
+          b.vy = 0;
+          this.spawnBossCone({
+            x: b.x,
+            y: b.y,
+            r: 165,
+            angle: Math.atan2(p.y - b.y, p.x - b.x),
+            arc: 1.4,
+            timer: 0.42,
+            active: 0.2,
+            color: "#f5c451",
+            followOwner: true,
+            owner: b,
+            cause: "Рассечён маятником Часовщика",
+          });
+          this.spawnBossZone({
+            x: b.ghostX,
+            y: b.ghostY,
+            r: 96,
+            timer: 0.66,
+            active: 0.26,
+            color: "#72efdd",
+            owner: b,
+            cause: "Накрыт временным откатом Часовщика",
+          });
+        }
+      } else {
+        b.vx *= 0.8;
+        b.vy *= 0.8;
+        if (b.actTimer <= 0) {
+          this.spawnParticles(b.x, b.y, "#f5c451", 16, 140);
+          if (b.ghostX !== undefined && b.ghostY !== undefined) {
+            b.x = b.ghostX;
+            b.y = b.ghostY;
+          }
+          delete b.ghostX;
+          delete b.ghostY;
+          sfx.boss(b, "blink");
+          this.spawnParticles(b.x, b.y, "#72efdd", 18, 160);
+          b.actType = null;
+        }
+      }
+      return true;
+    }
+
+    if (b.actType === "blink_cleave") {
+      // Быстрая серия блинков на фланг с чётким конусным размахом
+      b.vx *= 0.8;
+      b.vy *= 0.8;
       if (b.actTimer <= 0) {
+        this.spawnParticles(b.x, b.y, d.color || "#34d399", 16, 145);
+        const ang = Math.atan2(p.y - b.y, p.x - b.x) + (b.actStep % 2 === 0 ? 1.5 : -1.5);
+        const distB = d.blinkDist || 112;
+        b.x = clamp(p.x + Math.cos(ang) * distB, WALL_X + b.r + 16, CANVAS_W - WALL_X - b.r - 16);
+        b.y = clamp(p.y + Math.sin(ang) * distB, WALL_Y + b.r + 16, CANVAS_H - WALL_Y - b.r - 16);
+        pushOutOfObstacles(b, room);
+        sfx.boss(b, "blink");
+        this.spawnBossCone({
+          x: b.x,
+          y: b.y,
+          r: d.coneR || 178,
+          angle: Math.atan2(p.y - b.y, p.x - b.x),
+          arc: d.arc || 1.55,
+          timer: d.warn || 0.44,
+          active: 0.22,
+          color: d.color || "#34d399",
+          followOwner: true,
+          owner: b,
+          cause: d.cause || "Рассечён ударом из тени",
+        });
+        b.actStep++;
+        if (b.actStep >= (d.count || 2)) {
+          b.actType = null;
+        } else {
+          b.actTimer = d.interval || 0.68;
+        }
+      }
+      return true;
+    }
+
+    if (b.actType === "sword_pins") {
+      // Инквизитор: 5–6 парящих мечей быстро прорезают линии через путь игрока
+      b.vx *= 0.86;
+      b.vy *= 0.86;
+      if (b.actTimer <= 0) {
+        const sideA = (Math.PI * 2 * b.actStep) / (d.count || 5) + 0.4;
+        const sx = clamp(p.x + Math.cos(sideA) * 215, WALL_X + 32, CANVAS_W - WALL_X - 32);
+        const sy = clamp(p.y + Math.sin(sideA) * 175, WALL_Y + 32, CANVAS_H - WALL_Y - 32);
+        const aimA = Math.atan2(p.y + (p.vy || 0) * 0.16 - sy, p.x + (p.vx || 0) * 0.16 - sx);
+        this.spawnParticles(sx, sy, d.color || "#f5c451", 10, 110);
+        this.spawnBossBeam({
+          x: sx,
+          y: sy,
+          angle: aimA,
+          len: 1100,
+          w: 20,
+          timer: 0.5,
+          active: 0.26,
+          ground: true,
+          color: d.color || "#f5c451",
+          owner: b,
+          cause: "Пронзён парящим мечом Инквизитора",
+        });
+        b.actStep++;
+        if (b.actStep >= (d.count || 5)) {
+          b.actType = null;
+        } else {
+          b.actTimer = d.interval || 0.24;
+        }
+      }
+      return true;
+    }
+
+    if (b.actType === "widow_prism") {
+      // Хрустальная Вдова: ставит 2 ледяных столба-укрытия и пускает быстрый широкий призменный луч!
+      b.vx *= 0.82;
+      b.vy *= 0.82;
+      if (b.actStep === 0 && b.actTimer <= 0) {
+        const toP = Math.atan2(p.y - b.y, p.x - b.x);
+        const midX = (b.x + p.x) * 0.5;
+        const midY = (b.y + p.y) * 0.5;
+        const perpX = -Math.sin(toP);
+        const perpY = Math.cos(toP);
+        const existingWalls = room.enemies.filter((x) => x && x.kind === "boss_ice_wall").length;
+        if (existingWalls < 3) {
+          for (const ws of [1, -1]) {
+            let wx = clamp(midX + perpX * 78 * ws, WALL_X + 52, CANVAS_W - WALL_X - 52);
+            let wy = clamp(midY + perpY * 78 * ws, WALL_Y + 52, CANVAS_H - WALL_Y - 52);
+            if (Math.hypot(wx - p.x, wy - p.y) < 58 || Math.hypot(wx - b.x, wy - b.y) < 62) {
+              wx = clamp(CANVAS_W / 2 + perpX * 135 * ws, WALL_X + 52, CANVAS_W - WALL_X - 52);
+              wy = clamp(CANVAS_H / 2 + perpY * 105 * ws, WALL_Y + 52, CANVAS_H - WALL_Y - 52);
+            }
+            this.spawnBossConstruct(room, b, "boss_ice_wall", wx, wy, {
+              name: "Ледяной столб",
+              hp: 28,
+              r: 22,
+              duration: 8.0,
+              color: "#72efdd",
+            });
+          }
+        }
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        this.spawnBossBeam({
+          x: b.x,
+          y: b.y,
+          angle: toP - dir * 0.65,
+          rotSpeed: dir * (b.phase2 ? 1.15 : 0.92),
+          len: 1100,
+          w: 32,
+          timer: 0.72,
+          active: 1.25,
+          blockedByIce: true,
+          followOwner: true,
+          color: "#72efdd",
+          owner: b,
+          cause: "Пронзён призменным лучом Вдовы (прячься за ледяным столбом!)",
+        });
+        b.actStep = 1;
+        b.actTimer = 1.65;
+      } else if (b.actStep === 1 && b.actTimer <= 0) {
         b.actType = null;
-        b.vx *= 0.3;
-        b.vy *= 0.3;
+      }
+      return true;
+    }
+
+    if (b.actType === "wave_barrage") {
+      // Серия быстрых ударных волн (line_wave) с упреждением по движению игрока!
+      b.vx *= 0.85;
+      b.vy *= 0.85;
+      if (b.actTimer <= 0) {
+        const aimA = Math.atan2(p.y + (p.vy || 0) * 0.14 - b.y, p.x + (p.vx || 0) * 0.14 - b.x);
+        b.atkAngle = aimA;
+        const spreads = d.spreads || [0];
+        for (const off of spreads) {
+          this.spawnBossLineWave({
+            x: b.x,
+            y: b.y,
+            angle: aimA + off,
+            noFaceLock: spreads.length > 1,
+            w: d.w || 96,
+            len: d.len || 26,
+            speed: d.speed || 380,
+            timer: d.warn || 0.36,
+            active: 1.6,
+            dropPuddle: !!d.dropPuddle,
+            color: d.color || "#ff9f1c",
+            owner: b,
+            cause: d.cause || "Сметён ударной волной босса",
+          });
+        }
+        b.actStep++;
+        if (b.actStep >= (d.count || 2)) {
+          b.actType = null;
+        } else {
+          b.actTimer = d.interval || 0.38;
+        }
+      }
+      return true;
+    }
+
+    if (b.actType === "chess_matrix") {
+      // Архитектор Монолита: 2-тактная шахматная матрица (белые -> чёрные клетки без паузы!)
+      b.vx = 0;
+      b.vy = 0;
+      if (b.actTimer <= 0) {
+        const parity = (d.startParity + b.actStep) % 2;
+        for (let gx = 0; gx < 5; gx++) {
+          for (let gy = 0; gy < 3; gy++) {
+            if ((gx + gy) % 2 !== parity) continue;
+            this.spawnBossZone({
+              x: WALL_X + 85 + (gx / 4) * (CANVAS_W - WALL_X * 2 - 170),
+              y: WALL_Y + 75 + (gy / 2) * (CANVAS_H - WALL_Y * 2 - 150),
+              r: 58,
+              timer: 0.7,
+              active: 0.28,
+              color: parity === 0 ? "#72efdd" : "#4cc9f0",
+              owner: b,
+              cause: "Стёрт матрицей Архитектора",
+            });
+          }
+        }
+        b.actStep++;
+        if (b.actStep >= 2) {
+          b.actType = null;
+        } else {
+          b.actTimer = 0.72;
+        }
       }
       return true;
     }
 
     if (b.actType === "step_zones") {
-      // Серия последовательных зон (камнепад, кислотные лужи, коконы)
       b.vx *= 0.86;
       b.vy *= 0.86;
       if (b.actTimer <= 0) {
@@ -9857,260 +13503,94 @@ class Game {
         if (!d.list || b.actStep >= d.list.length) {
           b.actType = null;
         } else {
-          b.actTimer = d.interval || 0.22;
+          b.actTimer = d.interval || 0.16;
         }
       }
       return true;
     }
 
     if (b.actType === "pillar_chase") {
-      // Цепочка зон под ногами игрока
       b.vx *= 0.9;
       b.vy *= 0.9;
       if (b.actTimer <= 0) {
         this.spawnBossZone({
           x: p.x + p.vx * 0.22,
           y: p.y + p.vy * 0.22,
-          r: d.r || 50,
-          timer: d.warn || 0.62,
-          active: d.active || 0.26,
+          r: d.r || 54,
+          timer: d.warn || 0.52,
+          active: d.active || 0.24,
           puddle: !!d.puddle,
+          slowOnly: !!d.slowOnly,
           color: d.color || "#f5c451",
-          burstCount: d.burstCount || 0,
-          burstSpeed: d.burstSpeed || 225,
+          owner: b,
           cause: d.cause || "Накрыт ударом сверху",
         });
         b.actStep++;
         if (b.actStep >= (d.count || 5)) {
           b.actType = null;
         } else {
-          b.actTimer = d.interval || 0.32;
-        }
-      }
-      return true;
-    }
-
-    if (b.actType === "double_blink") {
-      // Серия блинков на фланги с залпом после каждого
-      b.vx = 0;
-      b.vy = 0;
-      if (b.actTimer <= 0) {
-        this.spawnParticles(b.x, b.y, d.color || "#72efdd", 18, 150);
-        const ang = Math.atan2(p.y - b.y, p.x - b.x) + (b.actStep % 2 === 0 ? 1.5 : -1.5);
-        b.x = clamp(p.x + Math.cos(ang) * 205, WALL_X + b.r + 16, CANVAS_W - WALL_X - b.r - 16);
-        b.y = clamp(p.y + Math.sin(ang) * 165, WALL_Y + b.r + 16, CANVAS_H - WALL_Y - b.r - 16);
-        pushOutOfObstacles(b, room);
-        this.shockwaves.push({
-          x: b.x,
-          y: b.y,
-          r: 12,
-          maxR: 135,
-          color: d.color || "#72efdd",
-          life: 0.28,
-          maxLife: 0.28,
-        });
-        sfx.boss(b, "blink");
-        const base = Math.atan2(p.y - b.y, p.x - b.x);
-        const spread = d.spread || [-0.34, -0.17, 0, 0.17, 0.34];
-        for (const off of spread) {
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(base + off) * (d.speed || 295),
-            vy: Math.sin(base + off) * (d.speed || 295),
-            r: 8,
-            color: d.color || "#72efdd",
-            shape: d.shape || "octa",
-            bounces: d.bounces || 0,
-            boomAt: d.boomAt || 0,
-            life: 2.5,
-          });
-        }
-        b.actStep++;
-        if (b.actStep >= (d.count || 2)) {
-          b.actType = null;
-        } else {
-          b.actTimer = d.interval || 0.55;
+          b.actTimer = d.interval || 0.22;
         }
       }
       return true;
     }
 
     if (b.actType === "zigzag") {
-      // Серия резких зигзаг-рывков с веером/следом
       if (b.actStep % 2 === 0) {
         b.vx *= 0.8;
         b.vy *= 0.8;
         if (b.actTimer <= 0) {
           const toP = Math.atan2(p.y - b.y, p.x - b.x);
-          const sideOff = (b.actStep / 2) % 2 === 0 ? (d.off || 0.22) : -(d.off || 0.22);
+          const sideOff = (b.actStep / 2) % 2 === 0 ? (d.off || 0.2) : -(d.off || 0.2);
           d.dx = Math.cos(toP + sideOff);
           d.dy = Math.sin(toP + sideOff);
+          b.atkAngle = toP + sideOff;
           b.actStep++;
-          b.actTimer = d.dashDur || 0.34;
+          b.actTimer = d.dashDur || 0.32;
           sfx.boss(b, "zigzag");
         }
       } else {
-        b.vx = d.dx * (d.spd || 460) * slowMult;
-        b.vy = d.dy * (d.spd || 460) * slowMult;
-        if (d.trail && Math.random() < dt * 22) {
-          this.spawnBossShot({
+        b.vx = d.dx * (d.spd || 490) * slowMult;
+        b.vy = d.dy * (d.spd || 490) * slowMult;
+        b.atkAngle = Math.atan2(d.dy, d.dx);
+        if (d.trailZones && Math.random() < dt * 8) {
+          this.spawnBossZone({
             x: b.x,
             y: b.y,
-            vx: randRange(-35, 35),
-            vy: randRange(-35, 35),
-            r: 7,
+            r: 44,
+            timer: 0.16,
+            active: 1.35,
+            puddle: !d.trailSlow,
+            slowOnly: !!d.trailSlow,
+            style: d.trailSlow ? "frost" : "acid",
             color: d.color || "#72efdd",
-            shape: d.shape || "octa",
-            life: 1.8,
+            owner: b,
+            cause: d.cause || "Попал в след рывка босса",
           });
         }
         if (b.actTimer <= 0) {
-          if (d.endSlash) {
-            const base = Math.atan2(p.y - b.y, p.x - b.x);
-            for (let k = -2; k <= 2; k++) {
-              this.spawnBossShot({
-                x: b.x,
-                y: b.y,
-                vx: Math.cos(base + k * 0.2) * 305,
-                vy: Math.sin(base + k * 0.2) * 305,
-                r: 8,
-                color: d.color || "#ff9f1c",
-                life: 2.3,
-              });
-            }
+          if (d.endCone && Math.hypot(p.x - b.x, p.y - b.y) < 195) {
+            this.spawnBossCone({
+              x: b.x,
+              y: b.y,
+              r: d.coneR || 168,
+              angle: Math.atan2(p.y - b.y, p.x - b.x),
+              arc: 1.35,
+              timer: 0.36,
+              active: 0.2,
+              color: d.color || "#ff9f1c",
+              followOwner: true,
+              owner: b,
+              cause: d.cause || "Рассечён выпадом босса",
+            });
           }
           b.actStep++;
           if (b.actStep >= (d.dashes || 3) * 2) {
             b.actType = null;
           } else {
-            b.actTimer = d.pause || 0.22;
+            b.actTimer = d.pause || 0.16;
           }
         }
-      }
-      return true;
-    }
-
-    if (b.actType === "pulse_rings") {
-      // Концентрические пульсы с разным смещением
-      b.vx *= 0.85;
-      b.vy *= 0.85;
-      if (b.actTimer <= 0) {
-        const cnt = d.count || 12;
-        const off = b.actStep * (Math.PI / cnt);
-        const spd = (d.speed || 240) + b.actStep * (d.speedStep || 20);
-        for (let k = 0; k < cnt; k++) {
-          const a = off + (Math.PI * 2 * k) / cnt;
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(a) * spd,
-            vy: Math.sin(a) * spd,
-            r: 7.5,
-            color: d.color || "#ff4d6d",
-            shape: d.shape || null,
-            curve: d.curve ? (b.actStep % 2 === 0 ? d.curve : -d.curve) : 0,
-            life: 2.7,
-          });
-        }
-        sfx.boss(b, "pulse_ring");
-        b.actStep++;
-        if (b.actStep >= (d.waves || 3)) {
-          b.actType = null;
-        } else {
-          b.actTimer = d.interval || 0.36;
-        }
-      }
-      return true;
-    }
-
-    if (b.actType === "void_rifts") {
-      // Портальные разломы по углам, стреляющие залпами к игроку
-      b.vx *= 0.88;
-      b.vy *= 0.88;
-      if (b.actTimer <= 0) {
-        const pts = d.points || [];
-        for (const pt of pts) {
-          const a = Math.atan2(p.y - pt.y, p.x - pt.x);
-          this.spawnParticles(pt.x, pt.y, d.color || "#c77dff", 10, 110);
-          for (const off of [-0.18, 0, 0.18]) {
-            this.spawnBossShot({
-              x: pt.x,
-              y: pt.y,
-              vx: Math.cos(a + off) * 285,
-              vy: Math.sin(a + off) * 285,
-              r: 7.5,
-              color: d.color || "#c77dff",
-              shape: "octa",
-              life: 2.7,
-            });
-          }
-        }
-        sfx.boss(b, "void_rift");
-        b.actStep++;
-        if (b.actStep >= (d.waves || 2)) {
-          b.actType = null;
-        } else {
-          b.actTimer = 0.65;
-        }
-      }
-      return true;
-    }
-
-    if (b.actType === "dual_spiral") {
-      // Двойная противоположная или реверсивная спираль
-      b.vx *= 0.85;
-      b.vy *= 0.85;
-      d.tick = (d.tick || 0) - dt;
-      d.angA = (d.angA || 0) + dt * (d.speedA || 4.8);
-      d.angB = (d.angB || 0) - dt * (d.speedB || 4.8);
-      if (d.reverseAt && !d._rev && b.actTimer <= d.reverseAt) {
-        d._rev = true;
-        d.speedA = -(d.speedA || 4.8);
-        d.speedB = -(d.speedB || 4.8);
-        sfx.boss(b, "spiral_rev");
-        this.shockwaves.push({
-          x: b.x,
-          y: b.y,
-          r: 12,
-          maxR: 150,
-          color: "#ffd166",
-          life: 0.28,
-          maxLife: 0.28,
-        });
-      }
-      if (d.tick <= 0) {
-        d.tick = d.interval || 0.12;
-        const arms = d.arms || 2;
-        for (let k = 0; k < arms; k++) {
-          const a1 = d.angA + (k * Math.PI * 2) / arms;
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(a1) * (d.shotSpd || 240),
-            vy: Math.sin(a1) * (d.shotSpd || 240),
-            r: 7,
-            color: d.colA || "#72efdd",
-            shape: d.shape || "octa",
-            life: 2.8,
-          });
-          if (d.dual) {
-            const a2 = d.angB + (k * Math.PI * 2) / arms;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a2) * (d.shotSpd || 240),
-              vy: Math.sin(a2) * (d.shotSpd || 240),
-              r: 7,
-              color: d.colB || "#4cc9f0",
-              shape: d.shape || "octa",
-              life: 2.8,
-            });
-          }
-        }
-      }
-      if (b.actTimer <= 0) {
-        b.actType = null;
       }
       return true;
     }
@@ -10118,7 +13598,10 @@ class Game {
     if (b.actType === "hold_beam") {
       b.vx *= 0.8;
       b.vy *= 0.8;
-      if (b.actTimer <= 0) b.actType = null;
+      if (b.actTimer <= 0) {
+        b.actType = null;
+        b.backstabBreak = false;
+      }
       return true;
     }
 
@@ -10131,7 +13614,7 @@ class Game {
     if ((e._shieldPulseCd || 0) > 0) e._shieldPulseCd = Math.max(0, e._shieldPulseCd - dt);
 
     if (e.champion === "crimson") {
-      // АЛЫЙ: Берсерк (< 50% HP) + Кровавый импульс с подгоном союзников
+      // АЛЫЙ: Берсерк (< 50% HP) + Кровавый импульс-зона с подгоном союзников (без пулевого кольца)
       if (!e.champEnraged && e.hp <= e.maxHp * 0.5) {
         e.champEnraged = true;
         e.speed *= 1.22;
@@ -10161,36 +13644,22 @@ class Game {
         }
         if (e.champWindup <= 0) {
           e.champWindup = 0;
-          e.champCd = e.champEnraged ? randRange(3.1, 3.9) : randRange(4.2, 5.2);
-          const shotCount = e.champEnraged ? 6 : 4;
-          const shotSpd = 225 * (1 + Math.min(0.32, this.floorIndex * 0.06));
-          const baseA = Math.atan2(dy, dx) + (e.champEnraged ? 0 : Math.PI / 4);
-          this.shockwaves.push({
+          e.champCd = e.champEnraged ? randRange(3.2, 4.0) : randRange(4.4, 5.4);
+          this.spawnBossZone({
             x: e.x,
             y: e.y,
-            r: 12,
-            maxR: 135,
+            r: e.champEnraged ? 115 : 92,
+            timer: 0.45,
+            active: 0.22,
             color: "#ff2a5f",
-            life: 0.34,
-            maxLife: 0.34,
+            fromBoss: false,
+            cause: "Поражён кровавым импульсом чемпиона",
           });
-          for (let k = 0; k < shotCount; k++) {
-            const a = baseA + (Math.PI * 2 * k) / shotCount;
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(a) * shotSpd,
-              vy: Math.sin(a) * shotSpd,
-              r: 7,
-              color: "#ff2a5f",
-              life: 2.4,
-            });
-          }
           // Кровавый зов: ускоряет ближайших союзников в комнате
           for (const ally of room.enemies) {
             if (!ally || ally === e || ally.isBoss) continue;
             if (Math.hypot(ally.x - e.x, ally.y - e.y) < 195) {
-              ally.rallyTimer = Math.max(ally.rallyTimer || 0, 2.1);
+              ally.rallyTimer = Math.max(ally.rallyTimer || 0, 2.2);
               if (ally.shootTimer > 0.35) ally.shootTimer = Math.max(0.25, ally.shootTimer - 0.45);
               if (ally.hopTimer > 0.3) ally.hopTimer = Math.max(0.2, ally.hopTimer - 0.35);
               this.spawnParticles(ally.x, ally.y, "#ff4d6d", 5, 85);
@@ -10206,29 +13675,23 @@ class Game {
         }
       }
     } else if (e.champion === "swift") {
-      // БЫСТРЫЙ: Реактивный стрейф от выстрелов + фланговый рывок с золотой искрой
+      // БЫСТРЫЙ: Реактивный стрейф от выстрелов + фланговый рывок (без лишних пуль)
       if ((e.champDodgeCd || 0) > 0) e.champDodgeCd -= dt;
 
       if (e.immobile) {
-        // Неподвижный Обелиск [Быстрый]: дополнительные прицельные двойные золотые искры
         e.champCd -= dt * slowMult * (e.cdRate || 1);
         if (e.champCd <= 0) {
-          e.champCd = randRange(3.0, 3.8);
-          const baseA = Math.atan2(
-            target.y + (target.vy || 0) * 0.16 - e.y,
-            target.x + (target.vx || 0) * 0.16 - e.x,
-          );
-          for (const off of [-0.11, 0.11]) {
-            this.enemyShots.push({
-              x: e.x,
-              y: e.y,
-              vx: Math.cos(baseA + off) * 295,
-              vy: Math.sin(baseA + off) * 295,
-              r: 6.5,
-              color: "#ffd166",
-              life: 2.3,
-            });
-          }
+          e.champCd = randRange(3.4, 4.2);
+          this.spawnBossZone({
+            x: target.x + (target.vx || 0) * 0.2,
+            y: target.y + (target.vy || 0) * 0.2,
+            r: 46,
+            timer: 0.65,
+            active: 0.2,
+            color: "#ffd166",
+            fromBoss: false,
+            cause: "Поражён золотой вспышкой обелиска",
+          });
           this.spawnParticles(e.x, e.y, "#ffd166", 7, 110);
         }
         return;
@@ -10248,7 +13711,6 @@ class Game {
 
       const canDash = (!e.jumpHeight || e.jumpHeight <= 0) && (e.dashTimer || 0) <= 0;
       if (canDash && (e.champDodgeCd || 0) <= 0) {
-        // Ищем летящую прямо в чемпиона слезу игрока
         let threat = null;
         for (const tr of this.tears) {
           if (!tr || tr.isGhostTear) continue;
@@ -10269,7 +13731,6 @@ class Game {
           }
         }
         if (threat) {
-          // Стрейф перпендикулярно траектории выстрела в более свободную сторону
           const sideA = { x: -threat.nvy, y: threat.nvx };
           const sideB = { x: threat.nvy, y: -threat.nvx };
           const aFree = !this.isPointBlockedForEnemy(room, e.x + sideA.x * 52, e.y + sideA.y * 52, e.r, e.flying);
@@ -10288,7 +13749,6 @@ class Game {
 
       e.champCd -= dt * slowMult;
       if (canDash && e.champCd <= 0 && dist > 85 && dist < 440) {
-        // Фланговый дуговой рывок с остаточной золотой искрой
         const baseAng = Math.atan2(dy, dx);
         const flankAng = baseAng + e.strafeDir * 0.92;
         const fx = Math.cos(flankAng);
@@ -10302,20 +13762,10 @@ class Game {
         e.champCd = randRange(3.4, 4.5);
         e.strafeDir *= -1;
         this.spawnParticles(e.x, e.y, "#ffd166", 10, 135);
-        const aimA = Math.atan2(dy, dx);
-        this.enemyShots.push({
-          x: e.x,
-          y: e.y,
-          vx: Math.cos(aimA) * 245,
-          vy: Math.sin(aimA) * 245,
-          r: 6.5,
-          color: "#ffd166",
-          life: 2.2,
-        });
         sfx.mobAbility("champ_swift_dash", 0.96);
       }
     } else if (e.champion === "armored") {
-      // БРОНЯ: Циклический силовой щит (смягчает обычные выстрелы, отвечает стальным импульсом; отключается пробитием брони)
+      // БРОНЯ: Циклический силовой щит с ответным импульсом-зоной
       if (e.armorBroken) {
         e.champShieldTimer = 0;
         e.champWindup = 0;
@@ -10384,43 +13834,15 @@ class Game {
     this.triggerBossPhase2(b, tierColors[tier] || "#ff4d6d");
 
     const titanRate =
-      this.activePacts && this.activePacts.has("titan") ? 0.75 : 1.0;
-    const rage = (b.phase2 ? 0.76 : 1.0) * titanRate;
+      this.activePacts && this.activePacts.has("titan") ? 0.76 : 1.0;
+    const rage = (b.phase2 ? 0.72 : 1.0) * titanRate;
 
-    // Обработка активной очереди выстрелов (burst)
-    if (b.burstLeft > 0) {
-      b.burstTimer -= dt;
-      if (b.burstTimer <= 0) {
-        b.burstLeft--;
-        b.burstTimer = b.burstInterval || 0.14;
-        const base = Math.atan2(
-          p.y + p.vy * 0.16 - b.y,
-          p.x + p.vx * 0.16 - b.x,
-        );
-        const spread = b.burstSpread || [-0.2, 0, 0.2];
-        for (const off of spread) {
-          const spd = b.burstSpeed || 295;
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(base + off) * spd,
-            vy: Math.sin(base + off) * spd,
-            r: b.burstR || 8,
-            color: b.burstColor || "#ff7b00",
-            shape: b.burstShape || null,
-            life: 2.5,
-          });
-        }
-        sfx.boss(b, "burst");
-      }
-    }
-
-    // Прыжок босса (Матка Ржавчины / Кузнец Шлака) — точная парабола без срыва при остановке времени
+    // Прыжок босса — приземление с ударной зоной + направленной волной или бубликом!
     if (b.jumpHeight > 0 || b.jumpVel !== 0) {
       const airDt = dt * slowMult;
       b._airSlowScaled = true;
       b.jumpHeight += b.jumpVel * airDt;
-      b.jumpVel -= 780 * airDt;
+      b.jumpVel -= 820 * airDt;
       if (b.jumpHeight <= 0) {
         b.jumpHeight = 0;
         b.jumpVel = 0;
@@ -10428,87 +13850,105 @@ class Game {
         b.jumpVx = undefined;
         b.jumpVy = undefined;
         pushOutOfObstacles(b, room);
-        this.shake(5.0, 0.18);
+        b.atkStrike = Math.max(b.atkStrike || 0, 0.3);
+        this.shake(5.4, 0.2);
         sfx.boss(b, "jump_land");
         const landCol = b.jumpLandColor || tierColors[tier] || "#ff7b00";
-        this.shockwaves.push({
+        this.spawnBossZone({
           x: b.x,
           y: b.y,
-          r: 12,
-          maxR: 145,
+          r: 82,
+          timer: 0.04,
+          active: b.jumpSpawnPuddle ? 1.55 : 0.22,
+          puddle: !!b.jumpSpawnPuddle,
+          style: tier === 0 ? "acid" : tier === 5 ? "lava" : null,
           color: landCol,
-          life: 0.3,
-          maxLife: 0.3,
+          owner: b,
+          cause: "Раздавлен прыжком босса",
         });
-        if (b.jumpSpawnPuddle) {
-          this.spawnBossZone({
+        if (b.jumpDonut) {
+          this.spawnBossDonut({
             x: b.x,
             y: b.y,
-            r: 64,
-            timer: 0.05,
-            active: 3.4,
-            puddle: true,
-            color: "#ff595e",
-            cause: "Сгорел в луже расплавленного шлака",
-          });
-        }
-        const cnt = b.phase2 ? 14 : 10;
-        const off = (b.jumpsLeft || 0) * (Math.PI / cnt);
-        for (let k = 0; k < cnt; k++) {
-          const a = off + (Math.PI * 2 * k) / cnt;
-          this.spawnBossShot({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(a) * 245,
-            vy: Math.sin(a) * 245,
-            r: 8,
+            innerR: 80,
+            r: b.phase2 ? 235 : 205,
+            timer: 0.46,
+            active: 0.26,
             color: landCol,
-            life: 2.6,
+            owner: b,
+            cause: "Сбит ударным кольцом прыжка",
+          });
+        } else {
+          const aimL = Math.atan2(p.y - b.y, p.x - b.x);
+          this.spawnBossLineWave({
+            x: b.x,
+            y: b.y,
+            angle: aimL,
+            w: 88,
+            len: 26,
+            speed: 350,
+            timer: 0.28,
+            active: 1.4,
+            color: landCol,
+            owner: b,
+            cause: "Сметён волной приземления",
           });
         }
         if (b.jumpsLeft > 0) {
           b.jumpsLeft--;
-          b.jumpVel = 360;
-          const jSpd = b.speed * 1.85;
-          b.jumpVx = (dx / dist) * jSpd;
-          b.jumpVy = (dy / dist) * jSpd;
+          b.jumpVel = 375;
+          const ndx = p.x - b.x;
+          const ndy = p.y - b.y;
+          const ndist = Math.hypot(ndx, ndy) || 1;
+          const jSpd = Math.min(340, Math.max(b.speed * 1.9, ndist * 1.15));
+          b.jumpVx = (ndx / ndist) * jSpd;
+          b.jumpVy = (ndy / ndist) * jSpd;
           b.vx = b.jumpVx;
           b.vy = b.jumpVy;
+          b.atkAngle = Math.atan2(b.jumpVy, b.jumpVx);
+          b.atkWindup = 0;
           b._airSlowScaled = true;
           sfx.boss(b, "jump_takeoff");
         } else {
           b.jumpSpawnPuddle = false;
+          b.jumpDonut = false;
         }
       }
     }
 
-    // Стандартный рывок босса (если активен)
+    // Стандартный рывок босса
     if (b.dashWindup > 0) {
       b.dashWindup -= dt;
       b.vx *= 0.8;
       b.vy *= 0.8;
+      b.atkAngle = Math.atan2(p.y - b.y, p.x - b.x);
       if (b.dashWindup <= 0) {
-        b.dashTimer = 0.42;
+        b.dashTimer = 0.4;
         const lx = p.x + p.vx * 0.16 - b.x,
           ly = p.y + p.vy * 0.16 - b.y;
         const ll = Math.hypot(lx, ly) || 1;
         b.dashX = lx / ll;
         b.dashY = ly / ll;
+        b.atkAngle = Math.atan2(b.dashY, b.dashX);
         sfx.boss(b, "dash_go");
       }
     } else if (b.dashTimer > 0) {
       b.dashTimer -= dt;
-      b.vx = b.dashX * (b.speed * 3.25) * slowMult;
-      b.vy = b.dashY * (b.speed * 3.25) * slowMult;
-      if (b.dashDropZones && Math.random() < dt * 7) {
+      b.vx = b.dashX * (b.speed * 3.45) * slowMult;
+      b.vy = b.dashY * (b.speed * 3.45) * slowMult;
+      b.atkAngle = Math.atan2(b.dashY, b.dashX);
+      if (b.dashDropZones && Math.random() < dt * 8) {
         this.spawnBossZone({
           x: b.x,
           y: b.y,
-          r: 44,
-          timer: 0.65,
-          active: 0.25,
+          r: 46,
+          timer: 0.32,
+          active: 1.4,
+          puddle: true,
+          style: "acid",
           color: tierColors[tier] || "#80ed99",
-          cause: "Подорвался на мине босса",
+          owner: b,
+          cause: "Разъеден кислотным следом босса",
         });
       }
       if (b.dashTimer <= 0) {
@@ -10520,333 +13960,404 @@ class Game {
         }
       }
     } else if (b.jumpHeight > 0 || b.jumpVel !== 0) {
-      // В полёте босс держит зафиксированный баллистический вектор прыжка (не меняет курс после стазиса)
       if (b.jumpVx === undefined || b.jumpVy === undefined) {
-        const jSpd = b.speed * 1.85;
+        const jSpd = b.speed * 1.95;
         b.jumpVx = (dx / dist) * jSpd;
         b.jumpVy = (dy / dist) * jSpd;
       }
       b.vx = b.jumpVx;
       b.vy = b.jumpVy;
+      b.atkAngle = Math.atan2(b.jumpVy, b.jumpVx);
       b._airSlowScaled = true;
     } else if (this.tickBossActiveAction(b, dt, p, room, slowMult)) {
       // Активное спецдействие босса управляет движением само
     } else {
-      const spd = b.speed * slowMult * 0.88;
-      b.vx += (smart.x * spd - b.vx) * Math.min(1, dt * 6);
-      b.vy += (smart.y * spd - b.vy) * Math.min(1, dt * 6);
+      const spd = b.speed * slowMult * 0.96;
+      b.vx += (smart.x * spd - b.vx) * Math.min(1, dt * 7);
+      b.vy += (smart.y * spd - b.vy) * Math.min(1, dt * 7);
     }
 
-    // Запуск следующей НЕПОВТОРЯЮЩЕЙСЯ атаки из 5 уникальных
+    // Плотный темп без долгих пауз + 5 УНИКАЛЬНЫХ механик на каждого босса!
     b.phaseTimer -= dt * slowMult;
     const busy =
       b.actType ||
       b.jumpHeight > 0 ||
       b.dashTimer > 0 ||
-      b.dashWindup > 0 ||
-      b.burstLeft > 0;
+      b.dashWindup > 0;
+    if (!b.actType && b.backstabBreak) b.backstabBreak = false;
     if (b.phaseTimer <= 0 && !busy) {
       const atk = this.pickBossAttack(b, 5);
       const baseA = Math.atan2(dy, dx);
-      b.phaseTimer = Math.max(0.85, (1.72 - Math.min(6, tier) * 0.08) * rage);
+      b.phaseTimer = Math.max(0.58, (1.16 - Math.min(6, tier) * 0.05) * rage);
       sfx.boss(b, "attack");
 
       if (tier === 0) {
-        // === ЭТАЖ I: МАТКА РЖАВЧИНЫ (5 уникальных атак) ===
+        // === ЭТАЖ I: МАТКА РЖАВЧИНЫ (паутина+прыжок, инкубатор-кладки+натиск, 2 кислотных тарана, V-волна кислоты, выпад-жвалы) ===
         if (atk === 0) {
-          const list = [];
-          const cnt = b.phase2 ? 4 : 3;
-          for (let k = 0; k < cnt; k++) {
-            const a = (Math.PI * 2 * k) / cnt + Math.random() * 0.6;
-            list.push({
-              x: p.x + Math.cos(a) * (k === 0 ? 0 : 92),
-              y: p.y + Math.sin(a) * (k === 0 ? 0 : 92),
-              r: 48,
-              timer: 0.72,
-              active: 3.4,
-              puddle: true,
-              color: "#80ed99",
-              cause: "Разъеден кислотой Матки Ржавчины",
+          // 3 липкие паутины веером вокруг игрока + прыжок Матки (стиль "web" рисует настоящую 3D-паутину!)
+          for (let k = -1; k <= 1; k++) {
+            const wa = baseA + k * 0.92;
+            this.spawnBossZone({
+              x: p.x + Math.cos(wa) * (k === 0 ? 16 : 112),
+              y: p.y + Math.sin(wa) * (k === 0 ? 16 : 112),
+              r: 56,
+              timer: 0.26,
+              active: 3.8,
+              slowOnly: true,
+              style: "web",
+              color: "#e2f5e6",
+              owner: b,
             });
           }
-          b.actType = "step_zones";
-          b.actStep = 0;
-          b.actTimer = 0.05;
-          b.actData = { list, interval: 0.16 };
-        } else if (atk === 1) {
-          if (room.enemies.length < 3) {
-            room.enemies.push(createEnemy("fly", b.x - 44, b.y, this.floorIndex, 1, false));
-            if (b.phase2) room.enemies.push(createEnemy("fly", b.x + 44, b.y, this.floorIndex, 1, false));
-            sfx.boss(b, "summon");
-          }
-          const n = b.phase2 ? 5 : 3;
-          for (let k = 0; k < n; k++) {
-            const off = (k / Math.max(1, n - 1) - 0.5) * 0.85;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + off) * 235,
-              vy: Math.sin(baseA + off) * 235,
-              r: 9.5,
-              color: "#70e000",
-              splitAt: 0.75,
-              splitCount: 4,
-              splitSpeed: 215,
-              splitColor: "#b5e48c",
-              life: 2.0,
-            });
-          }
-        } else if (atk === 2) {
-          const n = b.phase2 ? 7 : 5;
-          for (let k = 0; k < n; k++) {
-            const off = (k / (n - 1) - 0.5) * 1.15;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + off) * 270,
-              vy: Math.sin(baseA + off) * 270,
-              r: 8,
-              color: "#ccff33",
-              bounces: 2,
-              life: 3.6,
-            });
-          }
-        } else if (atk === 3) {
-          b.jumpVel = 365;
-          b.jumpsLeft = b.phase2 ? 2 : 1;
+          b.jumpVel = 375;
+          b.jumpsLeft = b.phase2 ? 1 : 0;
           b.jumpLandColor = "#80ed99";
-          const jSpd = b.speed * 1.85;
+          b.jumpSpawnPuddle = true;
+          b.jumpDonut = false;
+          const jSpd = Math.min(340, Math.max(b.speed * 1.9, dist * 1.15));
           b.jumpVx = (dx / dist) * jSpd;
           b.jumpVy = (dy / dist) * jSpd;
           b.vx = b.jumpVx;
           b.vy = b.jumpVy;
+          b.atkAngle = Math.atan2(b.jumpVy, b.jumpVx);
+          b.atkWindup = 0;
           b._airSlowScaled = true;
           sfx.boss(b, "jump_takeoff");
-        } else {
+        } else if (atk === 1) {
+          // 2 кислотные кладки (если не разбить — вылупятся мухи!) + быстрый защитный рывок
+          const eggsNow = room.enemies.filter((x) => x && x.kind === "boss_egg").length;
+          const toSpawn = Math.max(0, 2 - eggsNow);
+          for (let k = 0; k < toSpawn; k++) {
+            const ea = baseA + (k === 0 ? 1.2 : -1.2);
+            this.spawnBossConstruct(room, b, "boss_egg", b.x + Math.cos(ea) * 115, b.y + Math.sin(ea) * 95, {
+              name: "Кислотная кладка",
+              hp: 26 + this.floorIndex * 6,
+              r: 18,
+              duration: 3.8,
+              color: "#80ed99",
+            });
+          }
+          sfx.boss(b, "summon");
           b.dashWindup = 0.34;
-          b.dashesLeft = b.phase2 ? 1 : 0;
+          b.dashesLeft = 0;
           b.dashDropZones = true;
+        } else if (atk === 2) {
+          // 2 стремительных кислотных тарана со следом луж
+          b.dashWindup = 0.32;
+          b.dashesLeft = b.phase2 ? 2 : 1;
+          b.dashDropZones = true;
+        } else if (atk === 3) {
+          // V-волна бегущих кислотных валов (перекатывайся сквозь или уходи в карман!)
+          b.actType = "wave_barrage";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = {
+            count: b.phase2 ? 2 : 1,
+            interval: 0.42,
+            spreads: [-0.34, 0.34],
+            w: 78,
+            len: 24,
+            speed: 345,
+            warn: 0.38,
+            color: "#80ed99",
+            cause: "Разъеден кислотной волной Матки",
+          };
+        } else {
+          // Резкий выпад вплотную + быстрый укус жвалами
+          b.actType = "lunge_cone";
+          b.actStep = 0;
+          b.actTimer = 0.55;
+          b.actData = {
+            spd: b.phase2 ? 495 : 440,
+            stopDist: 105,
+            coneR: 165,
+            arc: 1.4,
+            warn: 0.4,
+            strikesLeft: b.phase2 ? 1 : 0,
+            color: "#80ed99",
+            cause: "Разорван жвалами Матки Ржавчины",
+          };
         }
       } else if (tier === 1) {
-        // === ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК (5 уникальных атак) ===
+        // === ЭТАЖ II: ОБСИДИАНОВЫЙ БУРИЛЬЩИК (подкоп+валуны, таран с рикошетом, обвал 3 валунов, 2-такт разлом, сейсмо-пресс) ===
         if (atk === 0) {
           b.actType = "burrow";
           b.actStep = 0;
-          b.actTimer = b.phase2 ? 1.05 : 1.25;
+          b.actTimer = b.phase2 ? 0.85 : 1.0;
           b.burrowed = b.actTimer;
+          b.actData = { popsLeft: b.phase2 ? 1 : 0 };
           this.spawnParticles(b.x, b.y, "#8d6e63", 20, 150);
           sfx.boss(b, "burrow_in");
         } else if (atk === 1) {
-          const list = [];
-          const cnt = b.phase2 ? 7 : 5;
+          b.actType = "drill_ram";
+          b.actStep = 0;
+          b.actTimer = 0.36;
+          b.actData = {
+            spd: b.phase2 ? 480 : 430,
+            bouncesLeft: b.phase2 ? 2 : 1,
+          };
+          sfx.mobAbility("enemy_dash_windup", 0.72);
+        } else if (atk === 2) {
+          // Обвал: 3 (4 в Фазе II) крупных катящихся обсидиановых валуна от краёв арены!
+          const cnt = b.phase2 ? 4 : 3;
+          const horiz = Math.random() < 0.5;
           for (let k = 0; k < cnt; k++) {
             const frac = (k + 0.5) / cnt;
-            list.push({
-              x: WALL_X + 75 + frac * (CANVAS_W - WALL_X * 2 - 150),
-              y:
-                WALL_Y +
-                65 +
-                ((k % 2 === 0 ? frac : 1 - frac) * (CANVAS_H - WALL_Y * 2 - 130)),
-              r: 52,
-              timer: 0.72,
-              active: 0.28,
-              color: "#f4a261",
-              burstCount: 4,
-              burstSpeed: 215,
-              cause: "Раздавлен камнепадом Бурильщика",
-            });
-          }
-          b.actType = "step_zones";
-          b.actStep = 0;
-          b.actTimer = 0.05;
-          b.actData = { list, interval: 0.14 };
-        } else if (atk === 2) {
-          b.actType = "drill_drift";
-          b.actTimer = b.phase2 ? 1.5 : 1.15;
-          b.actData = {
-            dx: Math.cos(baseA),
-            dy: Math.sin(baseA),
-            spd: b.phase2 ? 395 : 345,
-            emit: 0.08,
-          };
-          sfx.boss(b, "drill_drift");
-        } else if (atk === 3) {
-          const n = b.phase2 ? 7 : 5;
-          for (let k = 0; k < n; k++) {
-            const off = (k / (n - 1) - 0.5) * 0.9;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + off) * 330,
-              vy: Math.sin(baseA + off) * 330,
-              r: 10.5,
-              color: "#d4a373",
-              shape: "box",
-              accel: -0.75,
-              splitAt: 0.85,
-              splitCount: 4,
-              splitSpeed: 225,
-              splitColor: "#ff9f1c",
-              life: 2.2,
-            });
-          }
-        } else {
-          const dirs = b.phase2
-            ? [0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4, Math.PI, (5 * Math.PI) / 4, (3 * Math.PI) / 2, (7 * Math.PI) / 4]
-            : [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2];
-          for (const a of dirs) {
-            this.spawnBossBeam({
-              x: b.x,
-              y: b.y,
-              angle: a,
-              len: 680,
-              w: 22,
-              timer: 0.72,
-              active: 0.45,
-              color: "#ff7b00",
-              cause: "Сожжён сейсмическим разломом",
-            });
-          }
-          b.actType = "hold_beam";
-          b.actTimer = 0.85;
-        }
-      } else if (tier === 2) {
-        // === ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА (5 уникальных атак) ===
-        if (atk === 0) {
-          const n = b.phase2 ? 6 : 4;
-          for (let k = 0; k < n; k++) {
-            const off = (k / (n - 1) - 0.5) * 1.2;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + off) * 310,
-              vy: Math.sin(baseA + off) * 310,
-              r: 9,
-              color: "#72efdd",
-              shape: "box",
-              boomAt: 0.72,
-              life: 2.4,
-            });
-          }
-        } else if (atk === 1) {
-          const pairs = b.phase2 ? 5 : 3;
-          for (let k = 0; k < pairs; k++) {
-            const spd = 225 + k * 28;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA - 0.65) * spd,
-              vy: Math.sin(baseA - 0.65) * spd,
-              r: 8,
-              color: "#34d399",
-              shape: "octa",
-              curve: 0.85,
-              life: 2.6,
-            });
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + 0.65) * spd,
-              vy: Math.sin(baseA + 0.65) * spd,
-              r: 8,
-              color: "#34d399",
-              shape: "octa",
-              curve: -0.85,
-              life: 2.6,
-            });
-          }
-        } else if (atk === 2) {
-          this.spawnBossPull({
-            x: b.x,
-            y: b.y,
-            r: 280,
-            force: -230,
-            active: 1.1,
-            color: "#a7f3d0",
-            followOwner: true,
-            owner: b,
-          });
-          b.actType = "pulse_rings";
-          b.actStep = 0;
-          b.actTimer = 0.05;
-          b.actData = {
-            waves: b.phase2 ? 3 : 2,
-            count: 10,
-            speed: 225,
-            interval: 0.42,
-            color: "#a7f3d0",
-            shape: "octa",
-          };
-          sfx.bkb();
-        } else if (atk === 3) {
-          this.spawnParticles(b.x, b.y, "#34d399", 20, 150);
-          b.x = CANVAS_W - b.x;
-          b.y = CANVAS_H - b.y;
-          b.x = clamp(b.x, WALL_X + b.r + 20, CANVAS_W - WALL_X - b.r - 20);
-          b.y = clamp(b.y, WALL_Y + b.r + 20, CANVAS_H - WALL_Y - b.r - 20);
-          if (room.enemies.length < 3) {
-            room.enemies.push(createEnemy("cultist", b.x, b.y + 38, this.floorIndex, 1, false));
-          }
-          for (let k = -1; k <= 1; k += 2) {
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + k * 0.8) * 180,
-              vy: Math.sin(baseA + k * 0.8) * 180,
-              r: 9,
-              color: "#72efdd",
-              homing: true,
-              life: 3.1,
-            });
-          }
-        } else {
-          const horizontal = Math.random() < 0.5;
-          const gap = randInt(2, 6);
-          const total = 9;
-          for (let k = 0; k < total; k++) {
-            if (k === gap || k === gap + 1) continue;
-            if (horizontal) {
-              const sy = WALL_Y + 45 + (k / (total - 1)) * (CANVAS_H - WALL_Y * 2 - 90);
-              const fromLeft = b.x < CANVAS_W / 2;
-              this.spawnBossShot({
-                x: fromLeft ? WALL_X + 18 : CANVAS_W - WALL_X - 18,
+            if (horiz) {
+              const fromL = k % 2 === 0;
+              const sy = WALL_Y + 65 + frac * (CANVAS_H - WALL_Y * 2 - 130);
+              this.spawnBossOrbHazard({
+                x: fromL ? WALL_X + 34 : CANVAS_W - WALL_X - 34,
                 y: sy,
-                vx: fromLeft ? 230 : -230,
+                vx: fromL ? 320 : -320,
                 vy: 0,
-                r: 9,
-                color: "#d8f3dc",
-                shape: "octa",
-                life: 3.8,
+                r: 25,
+                bounces: 1,
+                active: 3.4,
+                timer: 0.42 + k * 0.12,
+                style: "boulder",
+                color: "#f4a261",
+                owner: b,
+                cause: "Раздавлен камнепадом Бурильщика",
               });
             } else {
-              const sx = WALL_X + 55 + (k / (total - 1)) * (CANVAS_W - WALL_X * 2 - 110);
-              const fromTop = b.y < CANVAS_H / 2;
-              this.spawnBossShot({
+              const fromT = k % 2 === 0;
+              const sx = WALL_X + 80 + frac * (CANVAS_W - WALL_X * 2 - 160);
+              this.spawnBossOrbHazard({
                 x: sx,
-                y: fromTop ? WALL_Y + 18 : CANVAS_H - WALL_Y - 18,
+                y: fromT ? WALL_Y + 34 : CANVAS_H - WALL_Y - 34,
                 vx: 0,
-                vy: fromTop ? 225 : -225,
-                r: 9,
-                color: "#d8f3dc",
-                shape: "octa",
-                life: 3.8,
+                vy: fromT ? 295 : -295,
+                r: 25,
+                bounces: 1,
+                active: 3.4,
+                timer: 0.42 + k * 0.12,
+                style: "boulder",
+                color: "#f4a261",
+                owner: b,
+                cause: "Раздавлен камнепадом Бурильщика",
               });
             }
           }
+        } else if (atk === 3) {
+          // 2-тактный сейсмический крест (сначала +, через 0.45с — ×!)
+          b.atkAngle = baseA;
+          for (let k = 0; k < 4; k++) {
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA + (Math.PI / 2) * k,
+              len: 1100,
+              w: 24,
+              timer: 0.56,
+              active: 0.34,
+              ground: true,
+              noFaceLock: true,
+              color: "#ff7b00",
+              owner: b,
+              cause: "Сожжён сейсмическим разломом",
+            });
+            if (b.phase2) {
+              this.spawnBossBeam({
+                x: b.x,
+                y: b.y,
+                angle: baseA + Math.PI / 4 + (Math.PI / 2) * k,
+                len: 1100,
+                w: 24,
+                timer: 1.02,
+                active: 0.34,
+                ground: true,
+                noFaceLock: true,
+                color: "#f4a261",
+                owner: b,
+                cause: "Сожжён сейсмическим разломом",
+              });
+            }
+          }
+          b.actType = "hold_beam";
+          b.actTimer = b.phase2 ? 1.08 : 0.68;
+        } else {
+          // 2-тактный пресс: центр -> внешнее кольцо-бублик
+          this.spawnBossZone({
+            x: b.x,
+            y: b.y,
+            r: 95,
+            timer: 0.52,
+            active: 0.24,
+            color: "#ff595e",
+            owner: b,
+            cause: "Раздавлен ударом Бурильщика",
+          });
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 92,
+            r: 240,
+            timer: 0.96,
+            active: 0.26,
+            color: "#ff7b00",
+            followOwner: true,
+            owner: b,
+            cause: "Сбит сейсмической волной Бурильщика",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 0.95;
+        }
+      } else if (tier === 2) {
+        // === ЭТАЖ III: ПЛАКАЛЬЩИК СКЛЕПА (2-такт набат, блинк-коса, привязь+волны, вращающиеся косы-бумеранги, шествие призраков) ===
+        if (atk === 0) {
+          // 2-тактный погребальный набат: сначала удар вокруг себя -> затем бублик наружу (заставляет танцевать вперёд-назад!)
+          this.spawnBossZone({
+            x: b.x,
+            y: b.y,
+            r: 98,
+            timer: 0.5,
+            active: 0.24,
+            color: "#72efdd",
+            owner: b,
+            cause: "Оглушён звоном у Плакальщика",
+          });
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 96,
+            r: b.phase2 ? 275 : 240,
+            timer: 0.96,
+            active: 0.28,
+            color: "#34d399",
+            followOwner: true,
+            owner: b,
+            cause: "Оглушён погребальным колоколом",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 0.98;
+        } else if (atk === 1) {
+          // Быстрые фланговые блинки с косой
+          b.actType = "blink_cleave";
+          b.actStep = 0;
+          b.actTimer = 0.06;
+          b.actData = {
+            count: b.phase2 ? 3 : 2,
+            interval: 0.64,
+            blinkDist: 108,
+            coneR: 180,
+            arc: 1.55,
+            warn: 0.42,
+            color: "#72efdd",
+            cause: "Рассечён косой Плакальщика",
+          };
+        } else if (atk === 2) {
+          // Призрачная привязь + встречные спектральные волны с боков!
+          this.spawnBossPull({
+            x: b.x,
+            y: b.y,
+            r: 320,
+            force: 220,
+            active: 0.95,
+            color: "#34d399",
+            followOwner: true,
+            owner: b,
+          });
+          for (const sgn of [-1, 1]) {
+            const wx = clamp(p.x + sgn * 220, WALL_X + 26, CANVAS_W - WALL_X - 26);
+            const wy = clamp(p.y, WALL_Y + 40, CANVAS_H - WALL_Y - 40);
+            this.spawnBossLineWave({
+              x: wx,
+              y: wy,
+              angle: sgn > 0 ? Math.PI : 0,
+              w: 115,
+              len: 24,
+              speed: 315,
+              timer: 0.46,
+              active: 1.4,
+              color: "#72efdd",
+              owner: b,
+              cause: "Смят волнами Плакальщика",
+            });
+          }
+          b.actType = "hold_beam";
+          b.actTimer = 0.82;
+        } else if (atk === 3) {
+          // 2 (3 в Фазе II) гигантские вращающиеся косы-бумеранги (`orb_hazard`)
+          const n = b.phase2 ? 3 : 2;
+          for (let k = 0; k < n; k++) {
+            const off = (k / Math.max(1, n - 1) - 0.5) * 0.72;
+            this.spawnBossOrbHazard({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(baseA + off) * 355,
+              vy: Math.sin(baseA + off) * 355,
+              r: 24,
+              boomAt: 0.68,
+              active: 1.65,
+              timer: 0.25,
+              rotSpeed: 13.0,
+              style: "scythe",
+              color: "#72efdd",
+              owner: b,
+              cause: "Разрублен летящей косой Плакальщика",
+            });
+          }
+        } else {
+          // Шествие призрачных полос через арену + призыв духа, если босс один
+          if (room.enemies.length < 2) {
+            const sxW = clamp(b.x + (b.x > CANVAS_W / 2 ? -68 : 68), WALL_X + 34, CANVAS_W - WALL_X - 34);
+            const syW = clamp(b.y, WALL_Y + 34, CANVAS_H - WALL_Y - 34);
+            room.enemies.push(createEnemy("crypt_wraith", sxW, syW, this.floorIndex, 1, false));
+            sfx.boss(b, "summon");
+          }
+          const horiz = Math.random() < 0.5;
+          const cnt = b.phase2 ? 4 : 3;
+          for (let k = 0; k < cnt; k++) {
+            const frac = (k + 0.5) / cnt;
+            if (horiz) {
+              const sy = WALL_Y + 65 + frac * (CANVAS_H - WALL_Y * 2 - 130);
+              this.spawnBossBeam({
+                x: WALL_X + 2,
+                y: sy,
+                angle: 0,
+                len: 1100,
+                w: 24,
+                timer: 0.62 + k * 0.12,
+                active: 0.34,
+                ground: true,
+                color: "#a7f3d0",
+                owner: b,
+                cause: "Смят шествием склепа",
+              });
+            } else {
+              const sx = WALL_X + 80 + frac * (CANVAS_W - WALL_X * 2 - 160);
+              this.spawnBossBeam({
+                x: sx,
+                y: WALL_Y + 2,
+                angle: Math.PI / 2,
+                len: 1100,
+                w: 24,
+                timer: 0.62 + k * 0.12,
+                active: 0.34,
+                ground: true,
+                color: "#a7f3d0",
+                owner: b,
+                cause: "Смят шествием склепа",
+              });
+            }
+          }
+          b.actType = "hold_beam";
+          b.actTimer = 0.88;
         }
       } else if (tier === 3) {
-        // === ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ (5 уникальных атак) ===
+        // === ЭТАЖ IV: ЧАСОВЩИК БЕЗДНЫ (стрелки-лучи, поля времени + мины, временной откат-эхо, циркулярные шестерни-пилы, хроно-разрезы) ===
         if (atk === 0) {
           const dir = Math.random() < 0.5 ? 1 : -1;
           this.spawnBossBeam({
             x: b.x,
             y: b.y,
             angle: baseA + 0.55,
-            rotSpeed: dir * (b.phase2 ? 1.15 : 0.85),
-            len: 680,
-            w: 20,
-            timer: 0.72,
-            active: 1.55,
+            rotSpeed: dir * (b.phase2 ? 1.25 : 0.95),
+            len: 1100,
+            w: 22,
+            timer: 0.62,
+            active: 1.45,
             color: "#72efdd",
             followOwner: true,
             owner: b,
@@ -10856,384 +14367,507 @@ class Game {
             x: b.x,
             y: b.y,
             angle: baseA - 0.55 + Math.PI,
-            rotSpeed: -dir * 0.55,
-            len: 680,
-            w: 22,
-            timer: 0.72,
-            active: 1.55,
+            rotSpeed: -dir * (b.phase2 ? 0.72 : 0.58),
+            len: 1100,
+            w: 24,
+            timer: 0.62,
+            active: 1.45,
             color: "#f5c451",
             followOwner: true,
+            noFaceLock: true,
             owner: b,
             cause: "Разрезан часовой стрелой Часовщика",
           });
           b.actType = "hold_beam";
-          b.actTimer = 1.9;
+          b.actTimer = 1.65;
         } else if (atk === 1) {
-          const n = b.phase2 ? 8 : 6;
-          for (let k = 0; k < n; k++) {
-            const a = baseA + (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
+          // Поля времени + немедленная серия тикающих часовых мин!
+          for (const s of [-1, 1]) {
+            this.spawnBossZone({
+              x: p.x + Math.cos(baseA + s * 1.0) * 92,
+              y: p.y + Math.sin(baseA + s * 1.0) * 92,
+              r: 68,
+              timer: 0.25,
+              active: 4.0,
+              slowOnly: true,
+              style: "chrono_slow",
+              color: "#4cc9f0",
+              owner: b,
+            });
+          }
+          const hasteA = baseA + (Math.random() < 0.5 ? 1.57 : -1.57);
+          this.spawnBossZone({
+            x: CANVAS_W / 2 + Math.cos(hasteA) * 140,
+            y: CANVAS_H / 2 + Math.sin(hasteA) * 105,
+            r: 60,
+            timer: 0.2,
+            active: 4.5,
+            hasteOnly: true,
+            style: "chrono_haste",
+            color: "#ffd166",
+            owner: b,
+          });
+          b.actType = "pillar_chase";
+          b.actStep = 0;
+          b.actTimer = 0.14;
+          b.actData = {
+            count: b.phase2 ? 5 : 4,
+            interval: 0.22,
+            r: 52,
+            warn: 0.56,
+            color: "#ffd166",
+            cause: "Подорван часовой миной",
+          };
+        } else if (atk === 2) {
+          // Временной откат (золотой якорь -> выпад -> возврат со взрывом)
+          b.ghostX = b.x;
+          b.ghostY = b.y;
+          b.actType = "chrono_rewind";
+          b.actStep = 0;
+          b.actTimer = 0.34;
+          b.actData = {
+            dx: Math.cos(baseA),
+            dy: Math.sin(baseA),
+            spd: b.phase2 ? 475 : 420,
+          };
+          sfx.boss(b, "blink");
+        } else if (atk === 3) {
+          // 2 (3 в Фазе II) рикошетящие циркулярные латунные шестерни-пилы!
+          const cnt = b.phase2 ? 3 : 2;
+          for (let k = 0; k < cnt; k++) {
+            const a = baseA + (k - (cnt - 1) / 2) * 0.65;
+            this.spawnBossOrbHazard({
               x: b.x,
               y: b.y,
-              vx: Math.cos(a) * 140,
-              vy: Math.sin(a) * 140,
-              r: 9,
+              vx: Math.cos(a) * 295,
+              vy: Math.sin(a) * 295,
+              r: 23,
+              bounces: 3,
+              active: 4.4,
+              timer: 0.28,
+              rotSpeed: 12.0,
+              style: "saw",
               color: "#f5c451",
-              shape: "box",
-              accel: 1.05,
-              bounces: 2,
-              life: 3.4,
+              owner: b,
+              cause: "Разрезан шестернёй Часовщика",
             });
           }
-        } else if (atk === 2) {
-          const cnt = b.phase2 ? 6 : 5;
-          const list = [];
-          for (let k = 0; k < cnt; k++) {
-            const a = (Math.PI * 2 * k) / cnt;
-            list.push({
-              x: p.x + Math.cos(a) * 95,
-              y: p.y + Math.sin(a) * 95,
-              r: 44,
-              timer: 0.82,
-              active: 0.25,
-              color: "#ffd166",
-              cause: "Попал в часовую мину",
-            });
-          }
-          b.actType = "step_zones";
-          b.actStep = 0;
-          b.actTimer = 0.04;
-          b.actData = { list, interval: 0.1 };
-        } else if (atk === 3) {
-          b.burstLeft = b.phase2 ? 5 : 4;
-          b.burstTimer = 0.02;
-          b.burstInterval = 0.15;
-          b.burstSpread = [-0.42, -0.21, 0, 0.21, 0.42];
-          b.burstSpeed = 295;
-          b.burstColor = "#72efdd";
-          b.burstShape = "octa";
         } else {
-          b.actType = "double_blink";
+          // 3 последовательных хроно-разреза через текущую позицию игрока
+          b.actType = "sword_pins";
           b.actStep = 0;
-          b.actTimer = 0.08;
+          b.actTimer = 0.06;
           b.actData = {
-            count: b.phase2 ? 3 : 2,
-            interval: 0.52,
-            color: "#f5c451",
-            shape: "box",
-            boomAt: 0.65,
-            speed: 300,
+            count: b.phase2 ? 4 : 3,
+            interval: 0.28,
+            color: "#72efdd",
           };
         }
       } else if (tier === 4) {
-        // === ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА (5 уникальных атак) ===
+        // === ЭТАЖ V: ХРУСТАЛЬНАЯ ВДОВА (ледяные столбы+призменный луч, ледяная клетка-капкан, зигзаг со льдом, ледяные валы, взрыв столбов) ===
         if (atk === 0) {
-          const n = b.phase2 ? 6 : 4;
-          for (let k = 0; k < n; k++) {
-            const a = baseA + (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 235,
-              vy: Math.sin(a) * 235,
-              r: 10,
-              color: "#caf0f8",
-              shape: "octa",
-              splitAt: 0.68,
-              splitCount: 6,
-              splitSpeed: 215,
-              splitColor: "#48cae4",
-              splitShape: "octa",
-              life: 2.0,
-            });
-          }
+          b.actType = "widow_prism";
+          b.actStep = 0;
+          b.actTimer = 0.1;
+          b.actData = {};
         } else if (atk === 1) {
-          b.actType = "dual_spiral";
-          b.actTimer = b.phase2 ? 1.65 : 1.25;
-          b.actData = {
-            dual: true,
-            arms: 2,
-            angA: baseA,
-            angB: baseA,
-            speedA: 4.5,
-            speedB: 4.5,
-            interval: 0.13,
-            shotSpd: 245,
-            colA: "#72efdd",
-            colB: "#4cc9f0",
-            shape: "octa",
-          };
-        } else if (atk === 2) {
-          for (const off of [-0.34, 0, 0.34]) {
-            this.spawnBossBeam({
-              x: b.x,
-              y: b.y,
-              angle: baseA + off,
-              len: 700,
-              w: 18,
-              timer: 0.68,
-              active: 0.48,
-              color: "#72efdd",
-              cause: "Пронзён призменным лучом Вдовы",
-            });
-          }
+          // Захлопывающаяся ледяная клетка: кольцо-бублик -> через 0.45с центральный ледяной шип!
+          this.spawnBossDonut({
+            x: p.x,
+            y: p.y,
+            innerR: 56,
+            r: 162,
+            timer: 0.6,
+            active: 0.24,
+            color: "#72efdd",
+            owner: b,
+            cause: "Зажат хрустальной клеткой Вдовы",
+          });
+          this.spawnBossZone({
+            x: p.x,
+            y: p.y,
+            r: 64,
+            timer: 1.02,
+            active: 0.24,
+            color: "#4cc9f0",
+            owner: b,
+            cause: "Пронзён ледяным шипом Вдовы",
+          });
           b.actType = "hold_beam";
-          b.actTimer = 0.9;
-        } else if (atk === 3) {
-          const cnt = b.phase2 ? 6 : 4;
-          for (let k = 0; k < cnt; k++) {
-            const a = (Math.PI * 2 * k) / cnt;
-            const sx = clamp(p.x + Math.cos(a) * 165, WALL_X + 24, CANVAS_W - WALL_X - 24);
-            const sy = clamp(p.y + Math.sin(a) * 145, WALL_Y + 24, CANVAS_H - WALL_Y - 24);
-            this.spawnBossShot({
-              x: sx,
-              y: sy,
-              vx: 0,
-              vy: 0,
-              r: 8.5,
-              color: "#90e0ef",
-              shape: "octa",
-              retargetAt: 0.65,
-              retargetSpeed: 310,
-              life: 2.8,
-            });
-          }
-        } else {
+          b.actTimer = 0.85;
+        } else if (atk === 2) {
+          // Резкий зигзаг-натиск со льдом и финальным конусом
           b.actType = "zigzag";
           b.actStep = 0;
-          b.actTimer = 0.18;
+          b.actTimer = 0.14;
           b.actData = {
             dashes: b.phase2 ? 4 : 3,
-            spd: 465,
-            dashDur: 0.32,
-            pause: 0.18,
-            off: 0.25,
-            trail: true,
+            spd: 505,
+            dashDur: 0.3,
+            pause: 0.16,
+            off: 0.24,
+            trailZones: true,
+            trailSlow: true,
+            endCone: true,
+            coneR: 165,
             color: "#72efdd",
-            shape: "octa",
+            cause: "Растерзана Хрустальной Вдовой",
           };
-        }
-      } else if (tier === 5) {
-        // === ЭТАЖ VI: КУЗНЕЦ ШЛАКА (5 уникальных атак) ===
-        if (atk === 0) {
-          const list = [];
-          const rings = b.phase2 ? [95, 175, 255] : [100, 185];
-          rings.forEach((rad, ri) => {
-            const n = 5 + ri * 2;
-            for (let k = 0; k < n; k++) {
-              const a = ri * 0.4 + (Math.PI * 2 * k) / n;
-              list.push({
-                x: b.x + Math.cos(a) * rad,
-                y: b.y + Math.sin(a) * rad,
-                r: 44,
-                timer: 0.65 + ri * 0.25,
-                active: 0.26,
-                color: ri % 2 === 0 ? "#ff595e" : "#ff9f1c",
-                cause: "Смят ударом наковальни",
+        } else if (atk === 3) {
+          // Серия из 3 ледяных ударных валов, отслеживающих стрейф игрока!
+          b.actType = "wave_barrage";
+          b.actStep = 0;
+          b.actTimer = 0.06;
+          b.actData = {
+            count: b.phase2 ? 3 : 2,
+            interval: 0.38,
+            spreads: [0],
+            w: 96,
+            len: 26,
+            speed: 395,
+            warn: 0.34,
+            color: "#72efdd",
+            cause: "Сметён ледяным валом Вдовы",
+          };
+        } else {
+          // Подрыв существующих ледяных столбов (или 3 ледяные мины-кристалла вокруг игрока) + 2 ледяных бумеранга
+          const walls = room.enemies.filter((x) => x && x.kind === "boss_ice_wall");
+          if (walls.length > 0) {
+            for (const w of walls) {
+              this.spawnBossZone({
+                x: w.x,
+                y: w.y,
+                r: 92,
+                timer: 0.56,
+                active: 0.24,
+                color: "#4cc9f0",
+                owner: b,
+                cause: "Поражён взрывом ледяного столба",
+              });
+              w.nodeTimer = Math.min(w.nodeTimer || 1, 0.58);
+            }
+          } else {
+            for (let k = 0; k < 3; k++) {
+              const a = baseA + (k - 1) * 1.1;
+              this.spawnBossZone({
+                x: p.x + Math.cos(a) * 75,
+                y: p.y + Math.sin(a) * 75,
+                r: 58,
+                timer: 0.58,
+                active: 0.24,
+                color: "#72efdd",
+                owner: b,
+                cause: "Разорван хрустальной миной Вдовы",
               });
             }
-          });
-          for (const item of list) this.spawnBossZone(item);
-          b.actType = "hold_beam";
-          b.actTimer = 0.75;
-        } else if (atk === 1) {
-          const n = b.phase2 ? 5 : 4;
-          for (let k = 0; k < n; k++) {
-            const off = (k / (n - 1) - 0.5) * 1.0;
-            this.spawnBossShot({
+          }
+          for (const off of [-0.32, 0.32]) {
+            this.spawnBossOrbHazard({
               x: b.x,
               y: b.y,
-              vx: Math.cos(baseA + off) * 260,
-              vy: Math.sin(baseA + off) * 260,
-              r: 11,
-              color: "#ff595e",
-              splitAt: 0.62,
-              splitCount: 6,
-              splitSpeed: 235,
-              splitColor: "#ffd166",
-              life: 1.9,
+              vx: Math.cos(baseA + off) * 335,
+              vy: Math.sin(baseA + off) * 335,
+              r: 20,
+              bounces: 1,
+              active: 2.5,
+              timer: 0.25,
+              style: "crystal",
+              color: "#90e0ef",
+              owner: b,
+              cause: "Пронзён кристаллом Вдовы",
             });
           }
+        }
+      } else if (tier === 5) {
+        // === ЭТАЖ VI: КУЗНЕЦ ШЛАКА (тройное комбо молотом, бегущая лавовая волна, прыжок-бублик, дождь наковален, вращающийся молот-маховик) ===
+        if (atk === 0) {
+          b.actType = "hammer_combo";
+          b.actStep = 0;
+          b.actTimer = 0.1;
+          b.actData = {};
+        } else if (atk === 1) {
+          // Широкая бегущая волна расплавленного шлака (оставляет огненные лужи!)
+          b.actType = "wave_barrage";
+          b.actStep = 0;
+          b.actTimer = 0.06;
+          b.actData = {
+            count: b.phase2 ? 2 : 1,
+            interval: 0.45,
+            spreads: [0],
+            w: 112,
+            len: 30,
+            speed: 355,
+            warn: 0.42,
+            dropPuddle: true,
+            color: "#ff6b00",
+            cause: "Сожжён волной расплавленного шлака",
+          };
         } else if (atk === 2) {
-          b.burstLeft = b.phase2 ? 7 : 5;
-          b.burstTimer = 0.02;
-          b.burstInterval = 0.1;
-          b.burstSpread = [-0.26, -0.13, 0, 0.13, 0.26];
-          b.burstSpeed = 320;
-          b.burstColor = "#ff7b00";
+          // Литейный прыжок с лужей лавы и ударным бубликом!
+          b.jumpVel = 400;
+          b.jumpsLeft = b.phase2 ? 1 : 0;
+          b.jumpLandColor = "#ff7b00";
+          b.jumpSpawnPuddle = true;
+          b.jumpDonut = true;
+          const jSpd = Math.min(350, Math.max(b.speed * 1.9, dist * 1.15));
+          b.jumpVx = (dx / dist) * jSpd;
+          b.jumpVy = (dy / dist) * jSpd;
+          b.vx = b.jumpVx;
+          b.vy = b.jumpVy;
+          b.atkAngle = Math.atan2(b.jumpVy, b.jumpVx);
+          b.atkWindup = 0;
+          b._airSlowScaled = true;
+          sfx.boss(b, "jump_takeoff");
         } else if (atk === 3) {
+          // Дождь раскалённых наковален
+          b.actType = "pillar_chase";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = {
+            count: b.phase2 ? 7 : 5,
+            interval: 0.22,
+            r: 58,
+            warn: 0.54,
+            puddle: true,
+            active: 1.25,
+            color: "#ff9f1c",
+            cause: "Смят падающей наковальней",
+          };
+        } else {
+          // Метание 2 раскалённых молотов-бумерангов + дуговой луч горна
+          for (const off of [-0.4, 0.4]) {
+            this.spawnBossOrbHazard({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(baseA + off) * 340,
+              vy: Math.sin(baseA + off) * 340,
+              r: 25,
+              boomAt: 0.72,
+              active: 1.75,
+              timer: 0.26,
+              rotSpeed: 14.0,
+              style: "hammer",
+              color: "#ff7b00",
+              owner: b,
+              cause: "Сокрушён летящим молотом Кузнеца",
+            });
+          }
           const dir = Math.random() < 0.5 ? 1 : -1;
           this.spawnBossBeam({
             x: b.x,
             y: b.y,
             angle: baseA - dir * 0.75,
-            rotSpeed: dir * (b.phase2 ? 1.25 : 0.95),
-            len: 720,
+            rotSpeed: dir * (b.phase2 ? 1.25 : 1.0),
+            len: 1100,
             w: 32,
-            timer: 0.72,
-            active: 1.35,
+            timer: 0.64,
+            active: 1.2,
             color: "#ff6b00",
             followOwner: true,
             owner: b,
             cause: "Расплавлен литейным лучом Кузнеца",
           });
           b.actType = "hold_beam";
-          b.actTimer = 1.65;
-        } else {
-          b.jumpVel = 390;
-          b.jumpsLeft = b.phase2 ? 2 : 1;
-          b.jumpLandColor = "#ff7b00";
-          b.jumpSpawnPuddle = true;
-          const jSpd = b.speed * 1.85;
-          b.jumpVx = (dx / dist) * jSpd;
-          b.jumpVy = (dy / dist) * jSpd;
-          b.vx = b.jumpVx;
-          b.vy = b.jumpVy;
-          b._airSlowScaled = true;
-          sfx.boss(b, "jump_takeoff");
+          b.actTimer = 1.45;
         }
       } else if (tier === 6) {
-        // === ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ (5 уникальных атак) ===
+        // === ЭТАЖ VII: ИНКВИЗИТОР ЗАТМЕНИЯ (дождь клинков, колесо Затмения + столбы, прерываемый в спину Луч Суда, цепная кара, золотые полумесяцы) ===
         if (atk === 0) {
+          b.actType = "sword_pins";
+          b.actStep = 0;
+          b.actTimer = 0.06;
+          b.actData = {
+            count: b.phase2 ? 6 : 5,
+            interval: 0.22,
+            color: "#f5c451",
+          };
+        } else if (atk === 1) {
+          // Вращающийся солнечный крест + преследующие столбы света
           const dir = Math.random() < 0.5 ? 1 : -1;
+          b.atkAngle = baseA;
           for (let k = 0; k < 4; k++) {
             this.spawnBossBeam({
               x: b.x,
               y: b.y,
               angle: baseA + (Math.PI / 2) * k + Math.PI / 4,
-              rotSpeed: dir * (b.phase2 ? 0.85 : 0.62),
-              len: 720,
-              w: 18,
-              timer: 0.76,
-              active: 1.65,
+              rotSpeed: dir * (b.phase2 ? 0.92 : 0.68),
+              len: 1100,
+              w: 20,
+              timer: 0.66,
+              active: 1.55,
               color: "#f5c451",
               followOwner: true,
+              noFaceLock: true,
               owner: b,
               cause: "Осуждён крестом Затмения",
             });
           }
-          b.actType = "hold_beam";
-          b.actTimer = 1.95;
-        } else if (atk === 1) {
-          this.spawnBossPull({
+          b.actType = "pillar_chase";
+          b.actStep = 0;
+          b.actTimer = 0.45;
+          b.actData = {
+            count: 3,
+            interval: 0.36,
+            r: 48,
+            warn: 0.54,
+            color: "#ffd166",
+            cause: "Испепелён столбом Затмения",
+          };
+        } else if (atk === 2) {
+          // Луч Суда: можно ПРЕРВАТЬ ударом в спину!
+          b.backstabBreak = true;
+          this.addFloatText(b.x, b.y - b.r - 12, "БЕЙ В СПИНУ!", "#ffd166");
+          const dir = Math.random() < 0.5 ? 1 : -1;
+          this.spawnBossBeam({
             x: b.x,
             y: b.y,
-            r: 310,
-            force: 185,
+            angle: baseA - dir * 0.4,
+            rotSpeed: dir * (b.phase2 ? 0.95 : 0.72),
+            len: 1100,
+            w: 34,
+            timer: 0.72,
             active: 1.55,
             color: "#c77dff",
             followOwner: true,
             owner: b,
+            cause: "Испепелён лучом Суда Инквизитора",
           });
-          b.actType = "pulse_rings";
-          b.actStep = 0;
-          b.actTimer = 0.25;
-          b.actData = {
-            waves: b.phase2 ? 3 : 2,
-            count: 10,
-            speed: 245,
-            interval: 0.45,
-            color: "#c77dff",
-            curve: 0.45,
-          };
-        } else if (atk === 2) {
-          const n = b.phase2 ? 10 : 7;
-          for (let k = 0; k < n; k++) {
-            const a = (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x + Math.cos(a) * 58,
-              y: b.y + Math.sin(a) * 58,
-              vx: Math.cos(a) * 95,
-              vy: Math.sin(a) * 95,
-              r: 8.5,
-              color: "#f5c451",
-              shape: "box",
-              retargetAt: 0.45 + k * 0.14,
-              retargetSpeed: 365,
-              life: 3.4,
-            });
-          }
+          b.actType = "hold_beam";
+          b.actTimer = 1.85;
         } else if (atk === 3) {
-          b.actType = "pillar_chase";
+          // 2-тактная кара: притяжение -> центр -> золотой бублик!
+          this.spawnBossPull({
+            x: b.x,
+            y: b.y,
+            r: 320,
+            force: 195,
+            active: 0.9,
+            color: "#c77dff",
+            followOwner: true,
+            owner: b,
+          });
+          this.spawnBossZone({
+            x: b.x,
+            y: b.y,
+            r: 92,
+            timer: 0.66,
+            active: 0.24,
+            color: "#c77dff",
+            owner: b,
+            cause: "Сокрушён печатью Затмения",
+          });
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 92,
+            r: 255,
+            timer: 1.08,
+            active: 0.28,
+            color: "#f5c451",
+            followOwner: true,
+            owner: b,
+            cause: "Осуждён кольцом Затмения",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 1.1;
+        } else {
+          // 2 быстрые золотые волны-полумесяцы
+          b.actType = "wave_barrage";
           b.actStep = 0;
           b.actTimer = 0.05;
           b.actData = {
-            count: b.phase2 ? 7 : 5,
-            interval: 0.26,
-            r: 48,
-            warn: 0.58,
-            color: "#f5c451",
-            burstCount: 4,
-            burstSpeed: 215,
-            cause: "Испепелён столбом Затмения",
-          };
-        } else {
-          b.actType = "double_blink";
-          b.actStep = 0;
-          b.actTimer = 0.06;
-          b.actData = {
             count: b.phase2 ? 3 : 2,
-            interval: 0.5,
-            color: "#c77dff",
-            shape: "box",
-            boomAt: 0.68,
-            speed: 315,
+            interval: 0.34,
+            spreads: [0],
+            w: 112,
+            len: 24,
+            speed: 420,
+            warn: 0.34,
+            color: "#ffd166",
+            cause: "Рассечён волной Затмения",
           };
         }
       } else {
-        // === ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ (5 уникальных атак) ===
+        // === ЭТАЖ VIII: ЛЕВИАФАН ПУСТОТЫ (ножницы+разлом, портальная решётка, 2-такт сингулярность, выпад-щупальца, самонаводящиеся сферы Бездны) ===
         if (atk === 0) {
+          b.atkAngle = baseA;
           this.spawnBossBeam({
             x: b.x,
             y: b.y,
-            angle: baseA - 0.8,
-            rotSpeed: 0.95,
-            len: 750,
-            w: 22,
-            timer: 0.68,
-            active: 1.35,
+            angle: baseA - 0.85,
+            rotSpeed: 1.08,
+            len: 1100,
+            w: 24,
+            timer: 0.6,
+            active: 1.15,
             color: "#f72585",
             followOwner: true,
+            noFaceLock: true,
             owner: b,
             cause: "Поглощён лучом Левиафана",
           });
           this.spawnBossBeam({
             x: b.x,
             y: b.y,
-            angle: baseA + 0.8,
-            rotSpeed: -0.95,
-            len: 750,
-            w: 22,
-            timer: 0.68,
-            active: 1.35,
+            angle: baseA + 0.85,
+            rotSpeed: -1.08,
+            len: 1100,
+            w: 24,
+            timer: 0.6,
+            active: 1.15,
             color: "#4cc9f0",
             followOwner: true,
+            noFaceLock: true,
             owner: b,
             cause: "Поглощён лучом Левиафана",
           });
           b.actType = "hold_beam";
-          b.actTimer = 1.65;
+          b.actTimer = 1.45;
         } else if (atk === 1) {
-          b.actType = "dual_spiral";
-          b.actTimer = b.phase2 ? 1.85 : 1.45;
-          b.actData = {
-            dual: false,
-            arms: b.phase2 ? 4 : 3,
-            angA: baseA,
-            speedA: 5.2,
-            reverseAt: 0.72,
-            interval: 0.11,
-            shotSpd: 265,
-            colA: "#c77dff",
-            shape: "octa",
-          };
+          // Портальная решётка из 3–4 лучей через всю арену
+          const pairs = b.phase2 ? 4 : 3;
+          for (let k = 0; k < pairs; k++) {
+            const horiz = k % 2 === 0;
+            if (horiz) {
+              const py = k === 0 ? p.y : randRange(WALL_Y + 75, CANVAS_H - WALL_Y - 75);
+              this.spawnBossBeam({
+                x: WALL_X + 2,
+                y: py,
+                angle: 0,
+                len: 1100,
+                w: 26,
+                timer: 0.64 + k * 0.11,
+                active: 0.34,
+                color: "#c77dff",
+                owner: b,
+                cause: "Разрезан портальным разломом Левиафана",
+              });
+            } else {
+              const px = k === 1 ? p.x : randRange(WALL_X + 85, CANVAS_W - WALL_X - 85);
+              this.spawnBossBeam({
+                x: px,
+                y: WALL_Y + 2,
+                angle: Math.PI / 2,
+                len: 1100,
+                w: 26,
+                timer: 0.64 + k * 0.11,
+                active: 0.34,
+                color: "#4cc9f0",
+                owner: b,
+                cause: "Разрезан портальным разломом Левиафана",
+              });
+            }
+          }
+          b.actType = "hold_beam";
+          b.actTimer = 0.95;
         } else if (atk === 2) {
+          // 2-тактная сингулярность: тянет -> центр -> внешнее кольцо
           this.spawnBossPull({
             x: b.x,
             y: b.y,
-            r: 330,
-            force: 205,
-            active: 1.25,
+            r: 350,
+            force: 225,
+            active: 0.88,
             color: "#f72585",
             followOwner: true,
             owner: b,
@@ -11241,53 +14875,66 @@ class Game {
           this.spawnBossZone({
             x: b.x,
             y: b.y,
-            r: 105,
-            timer: 0.95,
-            active: 0.3,
+            r: 122,
+            timer: 0.72,
+            active: 0.26,
             color: "#f72585",
+            owner: b,
             cause: "Раздавлен коллапсом Пустоты",
           });
-          const n = b.phase2 ? 10 : 8;
-          for (let k = 0; k < n; k++) {
-            const a = (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 245,
-              vy: Math.sin(a) * 245,
-              r: 8,
-              color: "#4cc9f0",
-              bounces: 2,
-              life: 3.4,
-            });
-          }
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 118,
+            r: 285,
+            timer: 1.24,
+            active: 0.28,
+            color: "#4cc9f0",
+            followOwner: true,
+            owner: b,
+            cause: "Смят обратной волной Пустоты",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 1.28;
         } else if (atk === 3) {
-          b.actType = "void_rifts";
+          // Стремительный выпад + 2 хлёста щупальцами (никогда не бьёт в пустоту!)
+          b.actType = "lunge_cone";
           b.actStep = 0;
-          b.actTimer = 0.2;
+          b.actTimer = 0.45;
           b.actData = {
-            waves: b.phase2 ? 3 : 2,
-            color: "#c77dff",
-            points: [
-              { x: WALL_X + 65, y: WALL_Y + 55 },
-              { x: CANVAS_W - WALL_X - 65, y: WALL_Y + 55 },
-              { x: WALL_X + 65, y: CANVAS_H - WALL_Y - 55 },
-              { x: CANVAS_W - WALL_X - 65, y: CANVAS_H - WALL_Y - 55 },
-            ],
+            spd: 510,
+            stopDist: 115,
+            coneR: 195,
+            arc: 1.5,
+            warn: 0.4,
+            strikesLeft: b.phase2 ? 2 : 1,
+            color: "#f72585",
+            cause: "Раздавлен щупальцем Левиафана",
           };
         } else {
-          b.actType = "zigzag";
-          b.actStep = 0;
-          b.actTimer = 0.16;
-          b.actData = {
-            dashes: b.phase2 ? 4 : 3,
-            spd: 495,
-            dashDur: 0.32,
-            pause: 0.16,
-            off: 0.32,
-            endSlash: true,
-            color: "#f72585",
-          };
+          // 2 (3 в Фазе II) преследующие сферы Пустоты (взрываются при исчезновении!)
+          const cnt = b.phase2 ? 3 : 2;
+          for (let k = 0; k < cnt; k++) {
+            const a = baseA + (k - (cnt - 1) / 2) * 1.15;
+            this.spawnBossOrbHazard({
+              x: b.x + Math.cos(a) * 48,
+              y: b.y + Math.sin(a) * 48,
+              vx: Math.cos(a) * 185,
+              vy: Math.sin(a) * 185,
+              r: 22,
+              speed: b.phase2 ? 205 : 175,
+              homing: true,
+              bounces: 2,
+              explodeOnEnd: true,
+              explodeR: 84,
+              active: 3.4,
+              timer: 0.25,
+              style: "void_orb",
+              color: "#c77dff",
+              owner: b,
+              cause: "Поглощён сферой Пустоты",
+            });
+          }
         }
       }
     }
@@ -11314,8 +14961,8 @@ class Game {
     this.triggerBossPhase2(b, styleColors[b.bossStyle] || "#ffd166");
 
     const titanRate =
-      this.activePacts && this.activePacts.has("titan") ? 0.75 : 1.0;
-    const rage = (b.phase2 ? 0.75 : 1.0) * titanRate;
+      this.activePacts && this.activePacts.has("titan") ? 0.76 : 1.0;
+    const rage = (b.phase2 ? 0.72 : 1.0) * titanRate;
 
     if (b.bossStyle === "ancient") {
       b.x = CANVAS_W / 2;
@@ -11324,423 +14971,602 @@ class Game {
       b.vy = 0;
     }
 
+    // Прыжок Соляриса
+    if (b.jumpHeight > 0 || b.jumpVel !== 0) {
+      const airDt = dt * slowMult;
+      b._airSlowScaled = true;
+      b.jumpHeight += b.jumpVel * airDt;
+      b.jumpVel -= 840 * airDt;
+      if (b.jumpHeight <= 0) {
+        b.jumpHeight = 0;
+        b.jumpVel = 0;
+        b._airSlowScaled = false;
+        b.jumpVx = undefined;
+        b.jumpVy = undefined;
+        pushOutOfObstacles(b, room);
+        b.atkStrike = Math.max(b.atkStrike || 0, 0.32);
+        this.shake(6.0, 0.22);
+        sfx.boss(b, "jump_land");
+        this.spawnBossZone({
+          x: b.x,
+          y: b.y,
+          r: 96,
+          timer: 0.04,
+          active: 1.5,
+          puddle: true,
+          style: "lava",
+          color: "#ff595e",
+          owner: b,
+          cause: "Испепелён ударом Соляриса",
+        });
+        this.spawnBossDonut({
+          x: b.x,
+          y: b.y,
+          innerR: 94,
+          r: 265,
+          timer: 0.48,
+          active: 0.28,
+          color: "#ffb703",
+          owner: b,
+          cause: "Сожжён солнечным кольцом Соляриса",
+        });
+      } else {
+        b.vx = b.jumpVx || 0;
+        b.vy = b.jumpVy || 0;
+        return;
+      }
+    }
+
     const activeHandled = this.tickBossActiveAction(b, dt, p, room, slowMult);
     if (!activeHandled && b.bossStyle !== "ancient") {
-      const moveSpd = b.speed * slowMult * (b.bossStyle === "mother" ? 0.8 : 0.92);
-      b.vx += (smart.x * moveSpd - b.vx) * Math.min(1, dt * 6.5);
-      b.vy += (smart.y * moveSpd - b.vy) * Math.min(1, dt * 6.5);
+      const moveSpd = b.speed * slowMult * (b.bossStyle === "mother" ? 0.92 : 1.04);
+      b.vx += (smart.x * moveSpd - b.vx) * Math.min(1, dt * 7);
+      b.vy += (smart.y * moveSpd - b.vy) * Math.min(1, dt * 7);
     }
 
     b.phaseTimer -= dt * slowMult;
     if (b.phaseTimer <= 0 && !b.actType) {
       const atk = this.pickBossAttack(b, 5);
       const baseA = Math.atan2(dy, dx);
-      b.phaseTimer = Math.max(0.82, 1.38 * rage);
+      b.phaseTimer = Math.max(0.55, 0.96 * rage);
       sfx.boss(b, "attack");
 
       if (b.bossStyle === "mother") {
-        // === ФИНАЛ I: МАТРИАРХ КОКОНА (5 уникальных атак) ===
+        // === ФИНАЛ I: МАТРИАРХ КОКОНА ===
         if (atk === 0) {
-          const cols = b.phase2 ? 6 : 5;
-          const rows = b.phase2 ? 4 : 3;
-          for (let c = 0; c < cols; c++) {
-            const x = WALL_X + 75 + (c / (cols - 1)) * (CANVAS_W - WALL_X * 2 - 150);
-            this.spawnBossShot({
-              x,
-              y: WALL_Y + 14,
-              vx: 0,
-              vy: 235,
-              r: 8,
-              color: "#f3d5e0",
-              life: 3.4,
-            });
-          }
-          for (let r = 0; r < rows; r++) {
-            const y = WALL_Y + 65 + (r / (rows - 1)) * (CANVAS_H - WALL_Y * 2 - 130);
-            this.spawnBossShot({
-              x: WALL_X + 14,
-              y,
-              vx: 245,
-              vy: 0,
-              r: 8,
-              color: "#ff758f",
-              life: 3.6,
-            });
-          }
-        } else if (atk === 1) {
-          const cnt = b.phase2 ? 6 : 4;
-          const list = [];
+          // Шёлковая гильотина: 4–5 быстрых перекрестных струн через арену
+          const cnt = b.phase2 ? 5 : 4;
           for (let k = 0; k < cnt; k++) {
-            list.push({
-              x: k === 0 ? p.x : randRange(WALL_X + 90, CANVAS_W - WALL_X - 90),
-              y: k === 0 ? p.y : randRange(WALL_Y + 80, CANVAS_H - WALL_Y - 80),
-              r: 48,
-              timer: 0.78,
-              active: 0.25,
-              color: "#ff4d6d",
-              burstCount: 4,
-              burstSpeed: 245,
-              burstOffset: k * 0.39,
-              cause: "Раздавлен падением кокона",
+            const ang = (Math.PI * k) / cnt + (Math.random() - 0.5) * 0.22;
+            const ox = clamp(p.x + (k === 0 ? 0 : randRange(-130, 130)), WALL_X + 42, CANVAS_W - WALL_X - 42);
+            const oy = clamp(p.y + (k === 0 ? 0 : randRange(-100, 100)), WALL_Y + 42, CANVAS_H - WALL_Y - 42);
+            // Точно находим точку входа луча на стене арены, чтобы шёлковая струна ВСЕГДА шла строго от стены до стены!
+            const cA = Math.cos(ang);
+            const sA = Math.sin(ang);
+            let backD = 900;
+            if (cA > 0.001) backD = Math.min(backD, (ox - (WALL_X + 2)) / cA);
+            else if (cA < -0.001) backD = Math.min(backD, (CANVAS_W - WALL_X - 2 - ox) / -cA);
+            if (sA > 0.001) backD = Math.min(backD, (oy - (WALL_Y + 2)) / sA);
+            else if (sA < -0.001) backD = Math.min(backD, (CANVAS_H - WALL_Y - 2 - oy) / -sA);
+            backD = Math.max(4, backD);
+            this.spawnBossBeam({
+              x: ox - cA * backD,
+              y: oy - sA * backD,
+              angle: ang,
+              len: 1200,
+              w: 18,
+              timer: 0.64 + k * 0.1,
+              active: 0.28,
+              ground: true,
+              color: "#ffccd5",
+              owner: b,
+              cause: "Разрезан шёлковой струной Матриарха",
             });
           }
-          b.actType = "step_zones";
-          b.actStep = 0;
-          b.actTimer = 0.04;
-          b.actData = { list, interval: 0.14 };
-        } else if (atk === 2) {
-          b.actType = "pulse_rings";
-          b.actStep = 0;
-          b.actTimer = 0.04;
-          b.actData = {
-            waves: 3,
-            count: b.phase2 ? 14 : 10,
-            speed: 230,
-            speedStep: 25,
-            interval: 0.34,
-            color: "#ff4d6d",
-            curve: 0.38,
-          };
-        } else if (atk === 3) {
-          if (room.enemies.length < 4) {
-            room.enemies.push(createEnemy("fly", b.x - 52, b.y, this.floorIndex, 1, false));
-            room.enemies.push(createEnemy("fly", b.x + 52, b.y, this.floorIndex, 1, false));
+          b.actType = "hold_beam";
+          b.actTimer = 0.95;
+        } else if (atk === 1) {
+          // Яйца-резонаторы щита + немедленный натиск!
+          const eggsNow = room.enemies.filter((x) => x && x.kind === "boss_egg").length;
+          if (eggsNow < 2) {
+            for (const s of [-1, 1]) {
+              const ea = baseA + s * 1.45;
+              this.spawnBossConstruct(room, b, "boss_egg", b.x + Math.cos(ea) * 145, b.y + Math.sin(ea) * 115, {
+                name: "Яйцо-резонатор",
+                hp: 46,
+                r: 20,
+                duration: 9.5,
+                shieldsBoss: true,
+                color: "#ff4d6d",
+              });
+            }
+            this.addFloatText(b.x, b.y - b.r - 14, "РАЗБЕЙ РЕЗОНАТОРЫ!", "#ffccd5");
             sfx.boss(b, "summon");
           }
-          for (let k = 0; k < 5; k++) {
-            const spd = 235 + k * 24;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA - 0.58) * spd,
-              vy: Math.sin(baseA - 0.58) * spd,
-              r: 8.5,
-              color: "#c9184a",
-              curve: 0.78,
-              life: 2.6,
-            });
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + 0.58) * spd,
-              vy: Math.sin(baseA + 0.58) * spd,
-              r: 8.5,
-              color: "#c9184a",
-              curve: -0.78,
-              life: 2.6,
-            });
-          }
+          b.actType = "wave_barrage";
+          b.actStep = 0;
+          b.actTimer = 0.12;
+          b.actData = {
+            count: 2,
+            interval: 0.36,
+            spreads: [0],
+            w: 105,
+            len: 24,
+            speed: 385,
+            warn: 0.36,
+            color: "#ff4d6d",
+            cause: "Разрезан шёлковой волной Матриарха",
+          };
+        } else if (atk === 2) {
+          // Быстрое обрушение коконов на пути игрока
+          b.actType = "pillar_chase";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = {
+            count: b.phase2 ? 6 : 5,
+            interval: 0.22,
+            r: 58,
+            warn: 0.54,
+            color: "#ff4d6d",
+            cause: "Раздавлен падением кокона",
+          };
+        } else if (atk === 3) {
+          // Королевский натиск: выпад вплотную -> широкий конус лапами -> шёлковый бублик!
+          b.actType = "lunge_cone";
+          b.actStep = 0;
+          b.actTimer = 0.45;
+          b.actData = {
+            spd: 500,
+            stopDist: 112,
+            coneR: 195,
+            arc: 1.65,
+            warn: 0.42,
+            followDonut: true,
+            color: "#ff4d6d",
+            donutColor: "#ffccd5",
+            cause: "Разорван лапами Матриарха",
+          };
         } else {
-          const n = b.phase2 ? 8 : 6;
-          for (let k = 0; k < n; k++) {
-            const a = (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x + Math.cos(a) * 62,
-              y: b.y + Math.sin(a) * 62,
-              vx: Math.cos(a) * 90,
-              vy: Math.sin(a) * 90,
-              r: 8.5,
+          // 2 преследующих веретена + муха поддержки
+          if (room.enemies.length < 3) {
+            const sxF = clamp(b.x + (b.x > CANVAS_W / 2 ? -60 : 60), WALL_X + 34, CANVAS_W - WALL_X - 34);
+            const syF = clamp(b.y, WALL_Y + 34, CANVAS_H - WALL_Y - 34);
+            room.enemies.push(createEnemy("fly", sxF, syF, this.floorIndex, 1, false));
+          }
+          for (const off of [-0.6, 0.6]) {
+            this.spawnBossOrbHazard({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(baseA + off) * 210,
+              vy: Math.sin(baseA + off) * 210,
+              r: 22,
+              speed: 195,
+              homing: true,
+              bounces: 2,
+              explodeOnEnd: true,
+              explodeR: 82,
+              active: 3.3,
+              timer: 0.25,
+              style: "crystal",
               color: "#ff758f",
-              shape: "octa",
-              retargetAt: 0.45 + k * 0.13,
-              retargetSpeed: 355,
-              life: 3.3,
+              owner: b,
+              cause: "Пронзён веретеном Матриарха",
             });
           }
         }
       } else if (b.bossStyle === "gwyn") {
-        // === ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА (5 уникальных атак) ===
+        // === ФИНАЛ II: СОЛЯРИС, КОРОЛЬ ПЕПЛА ===
         if (atk === 0) {
-          b.actType = "zigzag";
+          b.actType = "solaris_combo";
           b.actStep = 0;
-          b.actTimer = 0.18;
-          b.actData = {
-            dashes: b.phase2 ? 4 : 3,
-            spd: 500,
-            dashDur: 0.32,
-            pause: 0.18,
-            off: 0.18,
-            trail: true,
-            endSlash: true,
-            color: "#ff9f1c",
-          };
+          b.actTimer = 0.16;
+          b.actData = {};
         } else if (atk === 1) {
+          // Солнечный прыжок -> кратер + бублик огня
+          b.jumpVel = 425;
+          const jSpd = Math.min(370, Math.max(240, dist * 1.25));
+          b.jumpVx = (dx / dist) * jSpd;
+          b.jumpVy = (dy / dist) * jSpd;
+          b.vx = b.jumpVx;
+          b.vy = b.jumpVy;
+          b.atkAngle = Math.atan2(b.jumpVy, b.jumpVx);
+          b.atkWindup = 0;
+          b._airSlowScaled = true;
+          sfx.boss(b, "jump_takeoff");
+        } else if (atk === 2) {
+          // Огромные пылающие волны двуручника (2–3 подряд!)
+          b.actType = "wave_barrage";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = {
+            count: b.phase2 ? 3 : 2,
+            interval: 0.34,
+            spreads: [0],
+            w: 118,
+            len: 28,
+            speed: 440,
+            warn: 0.34,
+            dropPuddle: true,
+            color: "#ff9f1c",
+            cause: "Испепелён волной клинка Соляриса",
+          };
+        } else if (atk === 3) {
+          // Быстрый круговой срез лучом Зари
           const dir = Math.random() < 0.5 ? 1 : -1;
           this.spawnBossBeam({
             x: b.x,
             y: b.y,
             angle: baseA - dir * 1.05,
-            rotSpeed: dir * (b.phase2 ? 1.45 : 1.15),
-            len: 740,
-            w: 28,
-            timer: 0.68,
-            active: 1.45,
+            rotSpeed: dir * (b.phase2 ? 1.55 : 1.25),
+            len: 1100,
+            w: 30,
+            timer: 0.58,
+            active: 1.35,
             color: "#ffb703",
             followOwner: true,
             owner: b,
             cause: "Испепелён клинком Соляриса",
           });
           b.actType = "hold_beam";
-          b.actTimer = 1.75;
-        } else if (atk === 2) {
-          const n = b.phase2 ? 10 : 8;
-          for (let k = 0; k < n; k++) {
-            const a = baseA + (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 245,
-              vy: Math.sin(a) * 245,
-              r: 10,
-              color: "#ff7b00",
-              splitAt: 0.65,
-              splitCount: 4,
-              splitSpeed: 235,
-              splitColor: "#ffd166",
-              life: 1.9,
-            });
-          }
-        } else if (atk === 3) {
+          b.actTimer = 1.65;
+        } else {
+          // Небесное пламя — быстрая цепочка огненных столбов!
           b.actType = "pillar_chase";
           b.actStep = 0;
-          b.actTimer = 0.04;
+          b.actTimer = 0.05;
           b.actData = {
-            count: b.phase2 ? 7 : 5,
-            interval: 0.24,
-            r: 52,
-            warn: 0.58,
+            count: b.phase2 ? 8 : 6,
+            interval: 0.19,
+            r: 56,
+            warn: 0.5,
             puddle: true,
-            active: 2.2,
+            active: 1.25,
             color: "#ff595e",
             cause: "Сожжён небесным пламенем Соляриса",
           };
-        } else {
-          const n = b.phase2 ? 8 : 6;
-          for (let k = 0; k < n; k++) {
-            const off = (k / (n - 1) - 0.5) * 1.45;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(baseA + off) * 320,
-              vy: Math.sin(baseA + off) * 320,
-              r: 9,
-              color: "#ffd166",
-              shape: "box",
-              boomAt: 0.72,
-              life: 2.5,
-            });
-          }
         }
       } else if (b.bossStyle === "ancient") {
-        // === ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА (5 уникальных атак) ===
+        // === ФИНАЛ III: АРХИТЕКТОР МОНОЛИТА ===
         if (atk === 0) {
+          // Рунные пилоны + немедленная приливная волна!
+          const pylonsNow = room.enemies.filter((x) => x && x.kind === "boss_pylon").length;
+          if (pylonsNow < 2) {
+            const axis = Math.random() < 0.5 ? 0 : Math.PI / 2;
+            for (const s of [-1, 1]) {
+              const px = CANVAS_W / 2 + Math.cos(axis) * s * 225;
+              const py = CANVAS_H / 2 + Math.sin(axis) * s * 150;
+              this.spawnBossConstruct(room, b, "boss_pylon", px, py, {
+                name: "Рунный пилон",
+                hp: 52,
+                r: 22,
+                duration: 12.0,
+                shieldsBoss: true,
+                shootTimer: 1.25,
+                color: "#4cc9f0",
+              });
+            }
+            this.addFloatText(b.x, b.y - b.r - 16, "СЛОМАЙ ПИЛОНЫ!", "#4cc9f0");
+            sfx.boss(b, "summon");
+          }
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 112,
+            r: 325,
+            timer: 0.68,
+            active: 0.28,
+            color: "#72efdd",
+            owner: b,
+            cause: "Стёрт кольцом Монолита",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 0.72;
+        } else if (atk === 1) {
+          // 2-тактная шахматная матрица (белые -> чёрные!)
+          b.actType = "chess_matrix";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = { startParity: Math.random() < 0.5 ? 0 : 1 };
+        } else if (atk === 2) {
+          // Вращающийся гироскоп лучей + 2 рикошетящие призмы-пилы!
           const beams = b.phase2 ? 4 : 3;
           const dir = Math.random() < 0.5 ? 1 : -1;
           for (let k = 0; k < beams; k++) {
             this.spawnBossBeam({
               x: b.x,
               y: b.y,
-              angle: baseA + 0.5 + (Math.PI * 2 * k) / beams,
-              rotSpeed: dir * (b.phase2 ? 0.88 : 0.68),
-              len: 740,
-              w: 20,
-              timer: 0.78,
-              active: 1.8,
+              angle: baseA + 0.52 + (Math.PI * 2 * k) / beams,
+              rotSpeed: dir * (b.phase2 ? 0.96 : 0.76),
+              len: 1100,
+              w: 22,
+              timer: 0.68,
+              active: 1.65,
               color: "#4cc9f0",
+              owner: b,
               cause: "Разрезан гироскопом Монолита",
             });
           }
-          b.actType = "hold_beam";
-          b.actTimer = 2.1;
-        } else if (atk === 1) {
-          const parity = Math.random() < 0.5 ? 0 : 1;
-          for (let gx = 0; gx < 5; gx++) {
-            for (let gy = 0; gy < 3; gy++) {
-              if ((gx + gy) % 2 !== parity) continue;
-              this.spawnBossZone({
-                x: WALL_X + 85 + (gx / 4) * (CANVAS_W - WALL_X * 2 - 170),
-                y: WALL_Y + 75 + (gy / 2) * (CANVAS_H - WALL_Y * 2 - 150),
-                r: 56,
-                timer: 0.88,
-                active: 0.3,
-                color: "#72efdd",
-                cause: "Стёрт матрицей Архитектора",
-              });
-            }
-          }
-          b.actType = "hold_beam";
-          b.actTimer = 0.95;
-        } else if (atk === 2) {
-          const n = b.phase2 ? 14 : 10;
-          for (let k = 0; k < n; k++) {
-            const a = baseA + (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
+          for (const sgn of [-1, 1]) {
+            this.spawnBossOrbHazard({
               x: b.x,
               y: b.y,
-              vx: Math.cos(a) * 260,
-              vy: Math.sin(a) * 260,
-              r: 8,
-              color: "#90e0ef",
-              shape: "octa",
-              bounces: 2,
-              life: 3.6,
+              vx: Math.cos(baseA + sgn * 0.9) * 285,
+              vy: Math.sin(baseA + sgn * 0.9) * 285,
+              r: 22,
+              bounces: 3,
+              active: 3.6,
+              timer: 0.35,
+              style: "crystal",
+              color: "#ffd166",
+              owner: b,
+              cause: "Разрезан призмой Архитектора",
             });
           }
+          b.actType = "hold_beam";
+          b.actTimer = 1.85;
         } else if (atk === 3) {
+          // Отталкивание -> внешнее кольцо -> внутренний удар
           this.spawnBossPull({
             x: b.x,
             y: b.y,
-            r: 360,
-            force: -220,
-            active: 1.3,
+            r: 370,
+            force: -235,
+            active: 0.72,
             color: "#4cc9f0",
+            owner: b,
           });
-          if (room.enemies.length < 3) {
-            room.enemies.push(
-              createEnemy(
-                "turret",
-                CANVAS_W / 2 + (Math.random() < 0.5 ? -210 : 210),
-                CANVAS_H / 2,
-                this.floorIndex,
-                1,
-                false,
-              ),
-            );
-          }
-          for (let k = 0; k < 4; k++) {
-            const a = (Math.PI / 2) * k + 0.4;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * 190,
-              vy: Math.sin(a) * 190,
-              r: 9,
-              color: "#72efdd",
-              shape: "octa",
-              homing: true,
-              life: 3.1,
-            });
-          }
+          this.spawnBossDonut({
+            x: b.x,
+            y: b.y,
+            innerR: 122,
+            r: 350,
+            timer: 0.88,
+            active: 0.28,
+            color: "#72efdd",
+            owner: b,
+            cause: "Раздавлен внешним кольцом Обсерватории",
+          });
+          this.spawnBossZone({
+            x: b.x,
+            y: b.y,
+            r: 132,
+            timer: 1.42,
+            active: 0.26,
+            color: "#4cc9f0",
+            owner: b,
+            cause: "Стёрт ядром Обсерватории",
+          });
+          b.actType = "hold_beam";
+          b.actTimer = 1.48;
         } else {
-          const n = b.phase2 ? 10 : 8;
-          for (let k = 0; k < n; k++) {
-            const a = (Math.PI * 2 * k) / n;
-            this.spawnBossShot({
-              x: b.x + Math.cos(a) * 76,
-              y: b.y + Math.sin(a) * 76,
-              vx: Math.cos(a) * 115,
-              vy: Math.sin(a) * 115,
-              r: 8.5,
-              color: "#ffd166",
-              shape: "octa",
-              retargetAt: 0.55 + k * 0.11,
-              retargetSpeed: 350,
-              life: 3.4,
-            });
-          }
-        }
-      } else {
-        // === ФИНАЛ IV: АРХИВ БЕЗУМИЯ (5 уникальных атак) ===
-        if (atk === 0) {
-          b.actType = "double_blink";
+          // 3 параллельных сканирующих лазерных барьера
+          b.actType = "wave_barrage";
           b.actStep = 0;
           b.actTimer = 0.06;
           b.actData = {
-            count: b.phase2 ? 4 : 3,
-            interval: 0.46,
+            count: b.phase2 ? 3 : 2,
+            interval: 0.38,
+            spreads: [-0.28, 0.28],
+            w: 88,
+            len: 24,
+            speed: 385,
+            warn: 0.38,
+            color: "#4cc9f0",
+            cause: "Сметён барьером Монолита",
+          };
+        }
+      } else {
+        // === ФИНАЛ IV: АРХИВ БЕЗУМИЯ ===
+        if (atk === 0) {
+          // Зоны стабильности (Safe Nova) + волна-помеха по центру!
+          const sideA = Math.random() * Math.PI;
+          const sf1 = {
+            x: clamp(CANVAS_W / 2 + Math.cos(sideA) * 190, WALL_X + 95, CANVAS_W - WALL_X - 95),
+            y: clamp(CANVAS_H / 2 + Math.sin(sideA) * 125, WALL_Y + 95, CANVAS_H - WALL_Y - 95),
+            r: b.phase2 ? 64 : 74,
+          };
+          const sf2 = {
+            x: clamp(CANVAS_W / 2 - Math.cos(sideA) * 190, WALL_X + 95, CANVAS_W - WALL_X - 95),
+            y: clamp(CANVAS_H / 2 - Math.sin(sideA) * 125, WALL_Y + 95, CANVAS_H - WALL_Y - 95),
+            r: b.phase2 ? 64 : 74,
+          };
+          this.addFloatText(b.x, b.y - b.r - 16, "В ЗОНУ СТАБИЛЬНОСТИ!", "#80ed99");
+          this.spawnBossSafeNova({
+            safes: [sf1, sf2],
+            timer: b.phase2 ? 1.15 : 1.32,
+            active: 0.25,
             color: "#c77dff",
-            shape: "octa",
-            bounces: 1,
-            speed: 310,
-          };
-        } else if (atk === 1) {
-          b.actType = "dual_spiral";
-          b.actTimer = b.phase2 ? 2.0 : 1.6;
-          b.actData = {
-            dual: true,
-            arms: 2,
-            angA: baseA,
-            angB: baseA + 0.4,
-            speedA: 5.5,
-            speedB: 4.2,
-            reverseAt: 0.85,
-            interval: 0.11,
-            shotSpd: 265,
-            colA: "#ff4d6d",
-            colB: "#4cc9f0",
-            shape: "octa",
-          };
-        } else if (atk === 2) {
-          this.spawnBossBeam({
-            x: b.x,
-            y: b.y,
-            angle: baseA - 0.85,
-            rotSpeed: 1.05,
-            len: 760,
-            w: 22,
-            timer: 0.66,
-            active: 1.35,
-            color: "#ff4d6d",
-            followOwner: true,
             owner: b,
-            cause: "Разрезан сбоем Архива",
+            cause: "Стёрт волной Архива Безумия",
           });
-          this.spawnBossBeam({
+          this.spawnBossLineWave({
             x: b.x,
             y: b.y,
-            angle: baseA + 0.85,
-            rotSpeed: -1.05,
-            len: 760,
-            w: 22,
-            timer: 0.66,
-            active: 1.35,
-            color: "#ffd166",
-            followOwner: true,
+            angle: baseA,
+            w: 92,
+            len: 24,
+            speed: 340,
+            timer: 0.35,
+            active: 1.4,
+            color: "#ff4d6d",
             owner: b,
-            cause: "Разрезан сбоем Архива",
+            cause: "Рассечён сбоем Архива",
           });
           b.actType = "hold_beam";
-          b.actTimer = 1.65;
-        } else if (atk === 3) {
-          const n = b.phase2 ? 12 : 8;
-          for (let k = 0; k < n; k++) {
-            const a = baseA + (Math.PI * 2 * k) / n;
-            const isBoom = k % 2 === 0;
-            this.spawnBossShot({
-              x: b.x,
-              y: b.y,
-              vx: Math.cos(a) * (isBoom ? 315 : 260),
-              vy: Math.sin(a) * (isBoom ? 315 : 260),
-              r: 8.5,
-              color: isBoom ? "#ffd166" : "#c77dff",
-              shape: "box",
-              boomAt: isBoom ? 0.68 : 0,
-              bounces: isBoom ? 0 : 2,
-              life: 3.1,
-            });
+          b.actTimer = 1.38;
+        } else if (atk === 1) {
+          // Миражи + быстрая серия фланговых блинков!
+          const miragesNow = room.enemies.filter((x) => x && x.kind === "boss_mirage").length;
+          if (miragesNow < 2) {
+            for (const s of [-1, 1]) {
+              const ma = baseA + s * 1.35;
+              this.spawnBossConstruct(room, b, "boss_mirage", p.x + Math.cos(ma) * 170, p.y + Math.sin(ma) * 130, {
+                name: "Мираж Архива",
+                hp: 1,
+                r: 26,
+                duration: 6.5,
+                shootTimer: 0.85,
+                color: "#c77dff",
+              });
+            }
           }
-        } else {
-          this.spawnBossPull({
-            x: CANVAS_W / 2,
-            y: CANVAS_H / 2,
-            r: 360,
-            force: 185,
-            active: 1.6,
-            color: "#c77dff",
-          });
-          b.actType = "pillar_chase";
+          b.actType = "blink_cleave";
           b.actStep = 0;
           b.actTimer = 0.08;
           b.actData = {
-            count: b.phase2 ? 7 : 5,
-            interval: 0.24,
-            r: 50,
-            warn: 0.62,
+            count: b.phase2 ? 3 : 2,
+            interval: 0.62,
+            blinkDist: 118,
+            coneR: 175,
+            arc: 1.45,
+            warn: 0.42,
             color: "#c77dff",
-            burstCount: 4,
-            burstSpeed: 230,
-            cause: "Стёрт сингулярностью Архива",
+            cause: "Рассечён иллюзией Архива",
           };
+        } else if (atk === 2) {
+          // Украденная страница: чередует 3 знаковых приёма других боссов!
+          b._stolenIdx = ((b._stolenIdx || 0) + 1) % 3;
+          if (b._stolenIdx === 0) {
+            b.atkAngle = baseA;
+            this.addFloatText(b.x, b.y - b.r - 14, "СТРАНИЦА: НОЖНИЦЫ!", "#ff4d6d");
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA - 0.88,
+              rotSpeed: 1.12,
+              len: 1100,
+              w: 24,
+              timer: 0.58,
+              active: 1.2,
+              color: "#ff4d6d",
+              followOwner: true,
+              noFaceLock: true,
+              owner: b,
+              cause: "Разрезан сбоем Архива",
+            });
+            this.spawnBossBeam({
+              x: b.x,
+              y: b.y,
+              angle: baseA + 0.88,
+              rotSpeed: -1.12,
+              len: 1100,
+              w: 24,
+              timer: 0.58,
+              active: 1.2,
+              color: "#ffd166",
+              followOwner: true,
+              noFaceLock: true,
+              owner: b,
+              cause: "Разрезан сбоем Архива",
+            });
+            b.actType = "hold_beam";
+            b.actTimer = 1.45;
+          } else if (b._stolenIdx === 1) {
+            this.addFloatText(b.x, b.y - b.r - 14, "СТРАНИЦА: ШЕСТЕРНИ!", "#ffd166");
+            for (let k = 0; k < 3; k++) {
+              const a = baseA + (k - 1) * 0.65;
+              this.spawnBossOrbHazard({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(a) * 315,
+                vy: Math.sin(a) * 315,
+                r: 23,
+                bounces: 3,
+                active: 4.0,
+                timer: 0.25,
+                style: "saw",
+                color: "#ffd166",
+                owner: b,
+                cause: "Разрезан украденной пилой Архива",
+              });
+            }
+          } else {
+            this.addFloatText(b.x, b.y - b.r - 14, "СТРАНИЦА: ПЕПЕЛ!", "#ff9f1c");
+            b.actType = "wave_barrage";
+            b.actStep = 0;
+            b.actTimer = 0.05;
+            b.actData = {
+              count: 2,
+              interval: 0.34,
+              spreads: [-0.25, 0.25],
+              w: 100,
+              len: 26,
+              speed: 410,
+              warn: 0.34,
+              color: "#ff9f1c",
+              cause: "Испепелён украденной волной Архива",
+            };
+          }
+        } else if (atk === 3) {
+          // Гравитационный сбой: тянет к центру + взрыв + 4 диагональных разлома!
+          this.spawnBossPull({
+            x: CANVAS_W / 2,
+            y: CANVAS_H / 2,
+            r: 370,
+            force: 205,
+            active: 0.95,
+            color: "#c77dff",
+          });
+          this.spawnBossZone({
+            x: CANVAS_W / 2,
+            y: CANVAS_H / 2,
+            r: 112,
+            timer: 0.78,
+            active: 0.26,
+            color: "#ff4d6d",
+            owner: b,
+            cause: "Стёрт сингулярностью Архива",
+          });
+          for (let k = 0; k < 4; k++) {
+            this.spawnBossBeam({
+              x: CANVAS_W / 2,
+              y: CANVAS_H / 2,
+              angle: Math.PI / 4 + (Math.PI / 2) * k,
+              len: 1100,
+              w: 22,
+              timer: 0.78,
+              active: 0.34,
+              ground: true,
+              color: "#4cc9f0",
+              owner: b,
+              cause: "Разрезан трещиной реальности",
+            });
+          }
+          b.actType = "hold_beam";
+          b.actTimer = 0.98;
+        } else {
+          // Печати гримуара + 2 самонаводящиеся сферы Бездны
+          b.actType = "pillar_chase";
+          b.actStep = 0;
+          b.actTimer = 0.05;
+          b.actData = {
+            count: b.phase2 ? 7 : 5,
+            interval: 0.2,
+            r: 54,
+            warn: 0.52,
+            color: "#c77dff",
+            cause: "Накрыт печатью Архива",
+          };
+          for (const off of [-0.55, 0.55]) {
+            this.spawnBossOrbHazard({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(baseA + off) * 200,
+              vy: Math.sin(baseA + off) * 200,
+              r: 22,
+              speed: 195,
+              homing: true,
+              bounces: 2,
+              explodeOnEnd: true,
+              explodeR: 80,
+              active: 3.2,
+              timer: 0.25,
+              style: "void_orb",
+              color: "#ff4d6d",
+              owner: b,
+              cause: "Поглощён сферой Архива",
+            });
+          }
         }
       }
     }
@@ -11750,6 +15576,11 @@ class Game {
     const p = this.player;
     const living = this.getLivingPlayers();
     if (living.length === 0) return;
+
+    // Если в комнате появились неразведённые пикапы (напр. из генератора или админки), разносим их по свободным местам
+    if (room.pickups && room.pickups.some((pk) => pk && !pk._placedOk && !pk._magnetPull)) {
+      separateRoomLoot(room);
+    }
 
     for (const ped of room.pedestals) {
       if (ped.taken) continue;
@@ -11764,7 +15595,7 @@ class Game {
           actor.hp = Math.min(actor.hp, actor.maxHp);
           sfx.hurt();
           this.spawnParticles(actor.x, actor.y, "#e63946", 18, 150);
-        } else if ((actor.soulHearts || 0) >= 6) {
+        } else if ((actor.soulHearts || 0) >= 5) {
           actor.soulHearts -= 4;
           sfx.hurt();
           this.spawnParticles(actor.x, actor.y, "#4cc9f0", 18, 150);
@@ -11862,16 +15693,98 @@ class Game {
 
     for (let i = room.pickups.length - 1; i >= 0; i--) {
       const pk = room.pickups[i];
+      // 1. Анимация уже открытого сундука (крышка откидывается, тёплое сияние плавно гаснет, сундук остаётся на полу)
+      if ((pk.kind === "chest_wood" || pk.kind === "chest_gold") && pk.opened) {
+        if ((pk.openAnim || 0) < 1) {
+          pk.openAnim = Math.min(1, (pk.openAnim || 0) + dt / 0.56);
+        }
+        if ((pk.openGlow || 0) > 0) {
+          pk.openGlow = Math.max(0, pk.openGlow - dt);
+          if (pk.openGlow > 0.2 && Math.random() < dt * 16) {
+            const isG = pk.kind === "chest_gold";
+            this.particles.push({
+              x: pk.x + randRange(-14, 14),
+              y: pk.y + randRange(-8, 8),
+              vx: randRange(-18, 18),
+              vy: randRange(-18, 18),
+              z: 18 + Math.random() * 10,
+              vz: randRange(95, 165),
+              r: isG ? 2.6 : 2.2,
+              color: isG ? "#ffe066" : "#ffbe55",
+              life: 0.42,
+              maxLife: 0.42,
+            });
+          }
+        }
+        continue;
+      }
+
+      // 2. Анимация вылета предметов из сундука по 3D-дуге с лёгким отскоком при приземлении
+      if ((pk.popDur || 0) > 0) {
+        if ((pk.popDelay || 0) > 0) {
+          pk.popDelay = Math.max(0, pk.popDelay - dt);
+          if (pk.popDelay <= 0) {
+            this.spawnParticles(pk.popFromX, pk.popFromY, pk.popGlowCol || "#ffd166", 4, 85);
+          }
+          continue;
+        }
+        pk.popT = (pk.popT || 0) + dt;
+        const u = clamp(pk.popT / pk.popDur, 0, 1);
+        const hProg = clamp(u / 0.88, 0, 1);
+        const hEase = 1 - Math.pow(1 - hProg, 2.2);
+        pk.x = pk.popFromX + (pk.popToX - pk.popFromX) * hEase;
+        pk.y = pk.popFromY + (pk.popToY - pk.popFromY) * hEase;
+        pk.popScale = clamp(0.42 + (pk.popT / 0.14) * 0.58, 0.42, 1);
+        const peakH = pk.popHeight || 1.5;
+        if (u <= 0.76) {
+          const k = u / 0.76;
+          pk.popZ = 0.52 * (1 - k) + 4 * k * (1 - k) * peakH;
+        } else {
+          if (!pk._bounced) {
+            pk._bounced = true;
+            this.spawnParticles(pk.x, pk.y, pk.popGlowCol || "#e9d8a6", 4, 65);
+          }
+          const b = (u - 0.76) / 0.24;
+          pk.popZ = 4 * b * (1 - b) * (peakH * 0.22);
+        }
+        if (u >= 1) {
+          pk.x = pk.popToX;
+          pk.y = pk.popToY;
+          pk.popZ = 0;
+          pk.popScale = 1;
+          pk.popDur = 0;
+          delete pk.popFromX;
+          delete pk.popFromY;
+          delete pk.popToX;
+          delete pk.popToY;
+          delete pk.popT;
+          delete pk.popHeight;
+          delete pk._bounced;
+          delete pk.popGlowCol;
+        }
+      }
+      if ((pk.pickupDelay || 0) > 0) {
+        pk.pickupDelay = Math.max(0, pk.pickupDelay - dt);
+        continue;
+      }
+
       if (!pk.price) {
         for (const pl of living) {
           if (!pl.magnet) continue;
+          const canPull =
+            (pk.kind === "coin" && p.coins < MAX_COINS) ||
+            (pk.kind === "bomb" && p.bombs < MAX_BOMBS) ||
+            (pk.kind === "heart" && pl.maxHp > 0 && pl.hp < pl.maxHp) ||
+            (pk.kind === "soul_heart" && (pl.soulHearts || 0) < getMaxSoulHearts(pl));
+          if (!canPull) continue;
           const dx = pl.x - pk.x,
             dy = pl.y - pk.y,
             d = Math.hypot(dx, dy);
-          if (d > 4 && d < 200) {
-            const pull = 280 * dt;
+          if (d > 4 && d < 220) {
+            const pull = 310 * dt;
             pk.x += (dx / d) * pull;
             pk.y += (dy / d) * pull;
+            pk._magnetPull = true;
             break;
           }
         }
@@ -11947,50 +15860,104 @@ class Game {
           "#52b788",
         );
       } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
+        // Плавное открытие сундука с фонтаном физических 3D-предметов по дуге — без лишних всплывающих надписей!
         const isGold = pk.kind === "chest_gold";
+        taken = false;
+        pk.opened = true;
+        pk.openAnim = 0;
+        pk.openGlow = isGold ? 1.15 : 0.88;
         sfx.chest();
-        this.spawnParticles(pk.x, pk.y, isGold ? "#ffd166" : "#d4a373", 24, 180);
-        const gotCoins = addCoins(p, isGold ? randInt(2, 3) : randInt(1, 2));
+        this.shake(isGold ? 3.2 : 2.1, 0.14);
+        this.flashLight(isGold ? "#ffd166" : "#ff9f1c", 0.18);
+        this.shockwaves.push({
+          x: pk.x,
+          y: pk.y,
+          r: 10,
+          maxR: isGold ? 82 : 58,
+          color: isGold ? "#ffd166" : "#f4a261",
+          life: 0.28,
+          maxLife: 0.28,
+        });
+        // Искры и пыль, вылетающие вверх из-под откидывающейся крышки
+        const burstCnt = isGold ? 22 : 16;
+        for (let bi = 0; bi < burstCnt; bi++) {
+          const ba = (Math.PI * 2 * bi) / burstCnt + randRange(-0.2, 0.2);
+          const bSpd = randRange(55, isGold ? 175 : 135);
+          this.particles.push({
+            x: pk.x + Math.cos(ba) * 6,
+            y: pk.y + Math.sin(ba) * 6,
+            vx: Math.cos(ba) * bSpd,
+            vy: Math.sin(ba) * bSpd,
+            z: 16 + Math.random() * 10,
+            vz: randRange(130, 250),
+            r: bi % 3 === 0 ? 3.2 : 2.2,
+            color: bi % 2 === 0 ? (isGold ? "#ffe066" : "#f4a261") : "#fff3b0",
+            life: randRange(0.32, 0.56),
+            maxLife: 0.56,
+          });
+        }
+
+        const drops = [];
+        const coinCount = isGold ? randInt(2, 3) : randInt(1, 2);
+        for (let ci = 0; ci < coinCount; ci++) drops.push("coin");
         if (isGold) {
-          const gotSoul = Math.random() < 0.55 ? addSoulHearts(actor, 2) : 0;
+          if (Math.random() < 0.55) drops.push("soul_heart");
           if (Math.random() < 0.52) {
-            const gotBomb = addBombs(p, 1);
-            this.addFloatText(
-              pk.x,
-              pk.y - 18,
-              `ЗОЛОТОЙ СУНДУК! +${gotCoins}$${gotSoul > 0 ? " +ДУША" : ""}${gotBomb > 0 ? " +БОМБА" : ""}`,
-              "#ffd166",
-            );
+            drops.push("bomb");
           } else {
             const runes = ["rune_dd", "rune_haste", "rune_regen"];
-            addSafePickup(room, {
-              kind: runes[randInt(0, 2)],
-              x: pk.x + 28,
-              y: pk.y,
-            });
-            this.addFloatText(
-              pk.x,
-              pk.y - 18,
-              `ЗОЛОТОЙ СУНДУК! +${gotCoins}$${gotSoul > 0 ? " +ДУША" : ""} +РУНА`,
-              "#ffd166",
-            );
+            drops.push(runes[randInt(0, 2)]);
           }
         } else {
           const wr = Math.random();
-          if (wr < 0.4) {
-            const gotBomb = addBombs(p, 1);
-            this.addFloatText(
-              pk.x,
-              pk.y - 16,
-              `СУНДУК! +${gotCoins}$${gotBomb > 0 ? " +1 БОМБА" : ""}`,
-              "#e9d8a6",
-            );
-          } else if (wr < 0.8) {
-            addSafePickup(room, { kind: "heart", x: pk.x + 24, y: pk.y });
-            this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${gotCoins}$ +СЕРДЦЕ`, "#e9d8a6");
-          } else {
-            this.addFloatText(pk.x, pk.y - 16, `СУНДУК! +${gotCoins}$`, "#e9d8a6");
-          }
+          if (wr < 0.4) drops.push("bomb");
+          else if (wr < 0.8) drops.push("heart");
+          else drops.push("coin");
+        }
+
+        const dropColors = {
+          coin: "#ffd166",
+          bomb: "#cbd5e1",
+          heart: "#ff595e",
+          soul_heart: "#4cc9f0",
+          rune_dd: "#4cc9f0",
+          rune_haste: "#ff4d6d",
+          rune_regen: "#52b788",
+        };
+        const awayFromPlayer = Math.atan2(pk.y - actor.y, pk.x - actor.x);
+        const spreadSpan = Math.min(Math.PI * 1.65, Math.max(1.2, (drops.length - 1) * 0.72));
+        for (let di = 0; di < drops.length; di++) {
+          const dKind = drops[di];
+          const frac = drops.length === 1 ? 0 : di / (drops.length - 1) - 0.5;
+          const a = awayFromPlayer + frac * spreadSpan + randRange(-0.18, 0.18);
+          const distPop = randRange(54, 78);
+          const wantX = pk.x + Math.cos(a) * distPop;
+          const wantY = pk.y + Math.sin(a) * distPop;
+          const landPos = findNonOverlappingLootPos(room, wantX, wantY, {
+            isBig: false,
+            minPickupDist: 42,
+            obsPad: 20,
+          });
+          const delay = 0.08 + di * 0.07;
+          const dur = randRange(0.46, 0.56);
+          room.pickups.push({
+            kind: dKind,
+            x: pk.x,
+            y: pk.y,
+            popFromX: pk.x,
+            popFromY: pk.y,
+            popToX: landPos.x,
+            popToY: landPos.y,
+            popDelay: delay,
+            popT: 0,
+            popDur: dur,
+            popHeight: randRange(1.35, 1.85),
+            popZ: 0.52,
+            popScale: 0.42,
+            popGlowCol: dropColors[dKind] || "#ffd166",
+            pickupDelay: delay + dur + 0.12,
+            _placedOk: true,
+          });
         }
       }
 
@@ -12047,20 +16014,39 @@ class Game {
     }
 
     if (room.trapdoor) {
-      if (room.trapdoor.readyTimer > 0) room.trapdoor.readyTimer -= dt;
-      else if (
-        living.some(
-          (a) =>
-            Math.hypot(a.x - room.trapdoor.x, a.y - room.trapdoor.y) <
-            28,
-        )
-      ) {
+      if (room.trapdoor.closed) {
+        room.trapdoor.openAnim = 0;
+      } else {
+        if ((room.trapdoor.openAnim ?? 1) < 1) {
+          room.trapdoor.openAnim = Math.min(1, (room.trapdoor.openAnim || 0) + dt / 0.85);
+        }
+        if (room.trapdoor.readyTimer > 0) room.trapdoor.readyTimer -= dt;
+        else if (
+          living.some(
+            (a) =>
+              Math.hypot(a.x - room.trapdoor.x, a.y - room.trapdoor.y) <
+              28,
+          )
+        ) {
         if (this.isTutorial) {
           completeTutorialRun();
           return;
         }
-        this.loadFloor(this.floorIndex + 1);
+        const nextFloorIdx = this.floorIndex + 1;
+        if (window.YANDEX_BUILD && window.YaBridge && this.netRole === "none" && nextFloorIdx >= 2) {
+          room.trapdoor.readyTimer = 99;
+          this._floorTransitionPending = true;
+          window.YaBridge.showInterstitial(() => {
+            this._floorTransitionPending = false;
+            if (window.game === this && gameState === STATE.PLAYING) {
+              this.loadFloor(nextFloorIdx);
+            }
+          });
+        } else {
+          this.loadFloor(nextFloorIdx);
+        }
         return;
+        }
       }
     }
 
@@ -12124,13 +16110,17 @@ class Game {
         pl.rollTimer = 0;
         pl.posHistory = [];
         pl.mantleActive = !!pl.holyMantle;
+        pl.runeArmorActive = !!pl.runeArmor;
+        pl._mirageRoomHeals = 0;
         if (
+          !wasVisited &&
           !pl.isGhost &&
           pl.tarrasque &&
           pl.maxHp > 0 &&
           pl.hp < pl.maxHp
         ) {
           pl.hp++;
+          this.addFloatText(pl.x, pl.y - 26, "+0.5♥ ЖИВОЕ СЕРДЦЕ", "#ff4d6d");
         }
       }
 
@@ -12218,6 +16208,23 @@ class Game {
       }
       return;
     }
+    if (p.runeArmorActive) {
+      p.runeArmorActive = false;
+      p.invuln = 0.85;
+      sfx.bkb();
+      this.spawnParticles(p.x, p.y, "#ffd166", 18, 155);
+      this.shockwaves.push({
+        x: p.x,
+        y: p.y,
+        r: 10,
+        maxR: 62,
+        color: "#ffd166",
+        life: 0.24,
+        maxLife: 0.24,
+      });
+      this.addFloatText(p.x, p.y - 24, "РУННАЯ БРОНЯ!", "#ffd166");
+      return;
+    }
     const pTfEva =
       p.synergies &&
       p.synergies.has("thunder_fortress") &&
@@ -12227,17 +16234,26 @@ class Game {
     const pEva = Math.min(0.85, (p.evasion || 0) + (p.refractTimer > 0 ? 0.4 : 0) + pTfEva);
     if (pEva > 0 && Math.random() < pEva) {
       this.addFloatText(p.x, p.y - 24, "УКЛОНЕНИЕ!", "#80ed99");
-      p.invuln = 0.4;
+      p.invuln = 0.45;
+      if (p.mirrorSustain) {
+        p._mirageDodges = (p._mirageDodges || 0) + 1;
+        if (p._mirageDodges >= 3) {
+          p._mirageDodges = 0;
+          this.triggerMirageVeilHeal(p);
+        }
+      }
       return;
     }
     p.invuln = this.activePacts && this.activePacts.has("fragile") ? 0.6 : 1.0;
     p.hurtBlink = p.invuln;
+    p.hurtAnim = 0.24;
     this.roomDamageTaken = true;
     this.combo = 0;
     this.comboTimer = 0;
-    this.shake(4.5, 0.16);
+    this.shake(7.2, 0.24);
+    this.flashLight("#e63946", 0.2);
     sfx.hurt();
-    this.spawnParticles(p.x, p.y, "#e63946", 14, 140);
+    this.spawnParticles(p.x, p.y, "#e63946", 16, 150);
     if (this.activePacts && this.activePacts.has("blood")) {
       p.mana = Math.max(0, (p.mana || 0) - 15);
       p.stamina = Math.max(0, (p.stamina || 0) - 15);
@@ -12279,7 +16295,7 @@ class Game {
           hitSet: new Set(),
           poison: true,
           color: "#80ed99",
-          bonusDmg: 12 + p.damage * 1.8,
+          bonusDmg: (12 + p.damage * 1.8) * (p.synergies && p.synergies.has("thorn_juggernaut") ? 2 : 1),
           useBonusDmg: true,
         });
       }
@@ -12404,8 +16420,149 @@ class Game {
     }
   }
 
+  reviveFromRewardedAd() {
+    if (this.reviveUsed || this.netRole !== "none" || this.isTutorial) return false;
+    const p = this.player;
+    if (!p) return false;
+    this.reviveUsed = true;
+    p.isGhost = false;
+    p.animState = null;
+    p.deathFall = 0;
+    if (p.maxHp > 0) {
+      p.hp = Math.max(4, Math.ceil(p.maxHp * 0.5));
+      p.soulHearts = Math.max(p.soulHearts || 0, 2);
+    } else {
+      p.soulHearts = Math.max(4, p.soulHearts || 0);
+    }
+    p.invuln = 3.0;
+    p.hurtBlink = 0;
+    p.mana = p.maxMana;
+    p.stamina = p.maxStamina;
+    p.vx = 0;
+    p.vy = 0;
+    this.endAnimKind = null;
+    this.endAnimTimer = 0;
+    this.endAnimElapsed = 0;
+    this.enemyShots = [];
+    this.hazards = [];
+    document.getElementById("btn-death-revive")?.classList.add("hidden");
+    document.getElementById("death-screen")?.classList.add("hidden");
+    gameState = STATE.PLAYING;
+    music.setDuck(1.0);
+    sfx.item();
+    this.spawnParticles(p.x, p.y, "#80ed99", 30, 200);
+    this.shockwaves.push({
+      x: p.x,
+      y: p.y,
+      r: 14,
+      maxR: 260,
+      color: "#80ed99",
+      life: 0.45,
+      maxLife: 0.45,
+    });
+    this.addFloatText(p.x, p.y - 32, "ВТОРОЙ ШАНС!", "#80ed99");
+    window.YaBridge?.gameplayStart();
+    saveRunSnapshot(this, "revive");
+    this.updateHUD();
+    return true;
+  }
+
+  syncDeathReviveButton() {
+    const restartBtn = document.getElementById("btn-restart");
+    if (!restartBtn || !restartBtn.parentElement) return;
+    let revBtn = document.getElementById("btn-death-revive");
+    const canRevive =
+      !!window.YANDEX_BUILD &&
+      !!window.YaBridge &&
+      !this.reviveUsed &&
+      !this.isTutorial &&
+      this.netRole === "none";
+
+    if (!canRevive) {
+      if (revBtn) {
+        revBtn.disabled = true;
+        revBtn.classList.add("hidden");
+      }
+      return;
+    }
+    if (!revBtn) {
+      revBtn = document.createElement("button");
+      revBtn.type = "button";
+      revBtn.id = "btn-death-revive";
+      revBtn.className = "btn";
+      revBtn.innerHTML =
+        '<svg class="ad-icon" viewBox="0 0 24 24" aria-hidden="true">' +
+        '<rect x="2" y="4" width="20" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"/>' +
+        '<polygon points="10,8.5 16.5,12 10,15.5" fill="currentColor"/>' +
+        "</svg><span>Второй шанс (реклама)</span>";
+      restartBtn.parentElement.insertBefore(revBtn, restartBtn);
+      revBtn.addEventListener("click", () => {
+        if (!window.game || window.game.reviveUsed || gameState !== STATE.DEAD) return;
+        revBtn.disabled = true;
+        window.YaBridge.showRewarded(
+          () => {},
+          (rewarded) => {
+            if (rewarded && window.game && gameState === STATE.DEAD) {
+              window.game.reviveFromRewardedAd();
+            } else if (revBtn) {
+              revBtn.disabled = false;
+            }
+          },
+        );
+      });
+    }
+    revBtn.disabled = false;
+    revBtn.classList.remove("hidden");
+  }
+
+  applyEndScreenScore(prefix, runScore) {
+    const score = Math.max(0, Math.floor(Number(runScore) || 0));
+    const fmt = (v) =>
+      typeof formatScoreNum === "function"
+        ? formatScoreNum(v)
+        : Math.max(0, Math.floor(Number(v) || 0)).toLocaleString("ru-RU");
+
+    const barEl = document.getElementById(`${prefix}-score-bar`);
+    const valEl = document.getElementById(`${prefix}-score-val`);
+    const bestEl = document.getElementById(`${prefix}-score-best`);
+    const newEl = document.getElementById(`${prefix}-score-new`);
+
+    if (this.isTutorial) {
+      if (barEl) barEl.classList.add("hidden");
+      return { score: 0, best: trialsProfile.bestScore || 0, isNewRecord: false };
+    }
+
+    const prevBest = Math.max(0, Math.floor(Number(trialsProfile.bestScore) || 0));
+    let isNewRecord = false;
+    if (score > 0 && score > prevBest) {
+      trialsProfile.bestScore = score;
+      this._runRecordScore = score;
+      isNewRecord = true;
+      saveTrialsProfile();
+    } else if (
+      score > 0 &&
+      this._runRecordScore > 0 &&
+      score >= this._runRecordScore &&
+      score >= prevBest
+    ) {
+      isNewRecord = true;
+    }
+
+    const shownBest = Math.max(prevBest, trialsProfile.bestScore || 0, score);
+    if (barEl) {
+      barEl.classList.remove("hidden");
+      barEl.classList.toggle("is-record", isNewRecord);
+    }
+    if (valEl) valEl.textContent = fmt(score);
+    if (bestEl) bestEl.textContent = fmt(shownBest);
+    if (newEl) newEl.classList.toggle("hidden", !isNewRecord);
+
+    return { score, best: shownBest, isNewRecord };
+  }
+
   showDeath(cause) {
     gameState = STATE.DEAD;
+    window.YaBridge?.gameplayStop();
     if (this.netRole !== "client") {
       clearRunSave(this.netRole === "host" ? "coop" : "solo");
     }
@@ -12488,6 +16645,13 @@ class Game {
     }
     document.getElementById("death-screen").classList.remove("hidden");
     net.prepareDeathLobby(this, true);
+    this.syncDeathReviveButton();
+    const deathRunScore = (this.floorIndex + 1) * 1000 + (this.kills || 0);
+    this.applyEndScreenScore("death", deathRunScore);
+    window.YaBridge?.scheduleCloudSave(true);
+    if (!this.isTutorial) {
+      window.YaBridge?.submitScore(deathRunScore);
+    }
     if (this.netRole === "host") {
       net.sendDeath(cause, this);
     }
@@ -12495,6 +16659,13 @@ class Game {
 
   showVictory(end) {
     gameState = STATE.VICTORY;
+    window.YaBridge?.gameplayStop();
+    const victoryRunScore = (this.floorIndex + 2) * 1500 + (this.kills || 0);
+    this.applyEndScreenScore("victory", victoryRunScore);
+    window.YaBridge?.scheduleCloudSave(true);
+    if (!this.isTutorial) {
+      window.YaBridge?.submitScore(victoryRunScore);
+    }
     if (this.netRole !== "client") {
       clearRunSave(this.netRole === "host" ? "coop" : "solo");
     }
@@ -12698,9 +16869,11 @@ class Game {
       ctx.restore();
     }
 
+    const fullMapOpen = isActionDown("map") || touchMapOpen;
+    if (!fullMapOpen) this.renderItemPreview();
+    else cachedHudRects.previewBottom = 0;
     this.renderIsaacHUD();
-    this.renderItemPreview();
-    if (isActionDown("map") || touchMapOpen) this.renderFullMap();
+    if (fullMapOpen) this.renderFullMap();
     this.renderMinimap();
 
     if (this.roomTransition > 0) {
@@ -12722,7 +16895,7 @@ class Game {
         visCount++;
         if (
           rm.pedestals.some((pd) => !pd.taken) ||
-          rm.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold")
+          rm.pickups.some((pk) => (pk.kind === "chest_wood" || pk.kind === "chest_gold") && !pk.opened)
         ) {
           lootCount++;
         }
@@ -12861,7 +17034,7 @@ class Game {
         room.visited &&
         !isCur &&
         (room.pedestals.some((pd) => !pd.taken) ||
-          room.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold"));
+          room.pickups.some((pk) => (pk.kind === "chest_wood" || pk.kind === "chest_gold") && !pk.opened));
       if (hasLoot) {
         miniCtx.fillStyle = "#ffe066";
         miniCtx.beginPath();
@@ -12876,24 +17049,24 @@ class Game {
     const p = this.getLocalPlayer();
     ctx.save();
 
-    // --- ЛЕВАЯ ПАНЕЛЬ СТАТОВ ---
+    // --- ЛЕВАЯ ПАНЕЛЬ ХАРАКТЕРИСТИК ---
     const stats = [
-      { lbl: "SPD", val: (p.speed / 235).toFixed(2), col: "#80ed99" },
-      { lbl: "TRS", val: p.fireRate.toFixed(2), col: "#74c7ff" },
+      { lbl: "СКОР.", val: (p.speed / 235).toFixed(2), col: "#80ed99" },
+      { lbl: "АТК/С", val: p.fireRate.toFixed(2), col: "#74c7ff" },
       {
-        lbl: "DMG",
+        lbl: "УРОН",
         val: (this.getEffectiveDamage(p) * (p.ddTimer > 0 ? 2 : 1)).toFixed(2),
         col: p.ddTimer > 0 ? "#66e3ff" : "#ff595e",
       },
       {
-        lbl: "CRT",
+        lbl: "КРИТ",
         val: `${Math.round(p.critChance * 100)}%`,
         col: "#ffd166",
       },
     ];
     if (p.evasion > 0) {
       stats.push({
-        lbl: "EVA",
+        lbl: "УКЛ.",
         val: `${Math.round(p.evasion * 100)}%`,
         col: "#95d5b2",
       });
@@ -12904,8 +17077,8 @@ class Game {
       // В обучении статы в 1 узкий столбец, чтобы не заезжать под панель обучения
       const colsS = this.isTutorial ? 1 : 2;
       const rowsS = Math.ceil(stats.length / colsS);
-      const colW = 62;
-      const rowH = 14;
+      const colW = 74;
+      const rowH = 15;
       const hudBotL = cachedHudRects.hudBottom || 42;
       const sx = 8,
         sy = Math.max(48, hudBotL + 6);
@@ -12944,14 +17117,17 @@ class Game {
     } else {
       const sx = 14,
         rowH = 26,
-        boxW = 98,
+        boxW = 118,
         padX = 10,
         padY = 8;
       const boxH = stats.length * rowH + padY * 1.4;
-      const minSy =
+      let minSy =
         cachedHudRects.partyBottom > 0
           ? Math.max(215, cachedHudRects.partyBottom + 16 + padY)
           : 215;
+      if (cachedHudRects.previewBottom > 0) {
+        minSy = Math.max(minSy, cachedHudRects.previewBottom + 10 + padY);
+      }
       const maxSy = Math.max(120, window.innerHeight - boxH - 86);
       const sy = Math.min(minSy, maxSy);
       cachedHudRects.statsBottom = Math.round(sy - padY + boxH);
@@ -13113,8 +17289,8 @@ class Game {
         const baseTag =
           ped.bloodCost > 0
             ? (p.maxHp || 0) >= 4
-              ? "СДЕЛКА КРОВИ (♥1)"
-              : "СДЕЛКА КРОВИ (♦2)"
+              ? "СДЕЛКА КРОВИ (−1 СЕРДЦЕ)"
+              : "СДЕЛКА КРОВИ (−2 ДУШИ)"
             : ped.item.risky && potSyns.length > 0
               ? "РИСКОВЫЙ • СИНЕРГИЯ!"
               : ped.item.risky
@@ -13148,7 +17324,7 @@ class Game {
           name: pk.usable.fullName,
           desc: pk.usable.desc,
           color: pk.usable.color,
-          icon: null,
+          icon: `usable_${pk.usable.id}`,
           price: pk.price || 0,
           tag: "КАРМАННЫЙ ПРЕДМЕТ [F]",
         };
@@ -13169,7 +17345,7 @@ class Game {
                 name: def.name,
                 desc: def.desc,
                 color: def.color,
-                icon: null,
+                icon: `forge_${def.id}`,
                 price: 0,
                 tag: "КУЗНИЦА ПЕПЛА",
               };
@@ -13186,7 +17362,7 @@ class Game {
             name: "Алтарь Испытания",
             desc: `Встань в круг (${actHint}): победи волну чемпионов и получи артефакт, руну и сундук!`,
             color: "#ff9f1c",
-            icon: null,
+            icon: "altar_challenge",
             price: 0,
             tag: "ИСПЫТАНИЕ ПЕПЛА",
           };
@@ -13194,7 +17370,10 @@ class Game {
       }
     }
 
-    if (!preview) return;
+    if (!preview) {
+      cachedHudRects.previewBottom = 0;
+      return;
+    }
 
     // Перенос заголовка, подзаголовка, тегов и описания на строки (адаптивно без наложений)
     const mobPrev = isMobileLayout();
@@ -13321,6 +17500,7 @@ class Game {
     }
     const maxBoxY = Math.max(46, window.innerHeight - boxH - (mobPrev ? 12 : 94));
     boxY = Math.min(boxY, maxBoxY);
+    cachedHudRects.previewBottom = !mobPrev ? Math.round(boxY + boxH) : 0;
 
     ctx.fillStyle = "rgba(18, 20, 26, 0.92)";
     ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
@@ -13580,15 +17760,15 @@ class Game {
     ctx.save();
     const narrowMap = W <= 560;
     const panelW = narrowMap
-      ? Math.min(W - 20, 480)
+      ? Math.min(W - 20, 440)
       : mobMap
-        ? Math.min(W * 0.72, 500)
+        ? Math.max(240, Math.min(W * 0.54, W - 300, 440))
         : Math.min(W * 0.76, 760);
-    const mapTopPad = mobMap ? Math.max(44, (cachedHudRects.hudBottom || 42) + 4) : 24;
-    const maxMapH = Math.max(160, H - mapTopPad - (mobMap ? 12 : 24));
+    const mapTopPad = mobMap ? Math.max(46, (cachedHudRects.hudBottom || 42) + 6) : 24;
+    const maxMapH = Math.max(160, H - mapTopPad - (mobMap ? 14 : 24));
     const panelH = Math.min(
       maxMapH,
-      mobMap ? Math.min(H * 0.76, 290) : Math.min(H * 0.74, 520),
+      mobMap ? Math.min(H * 0.78, 296) : Math.min(H * 0.74, 520),
     );
     const px = (W - panelW) / 2;
     const py = Math.max(mapTopPad, Math.round((H - panelH) / 2));
@@ -13827,7 +18007,7 @@ class Game {
       const hasLoot =
         room.visited &&
         (room.pedestals.some((pd) => !pd.taken) ||
-          room.pickups.some((pk) => pk.kind === "chest_wood" || pk.kind === "chest_gold"));
+          room.pickups.some((pk) => (pk.kind === "chest_wood" || pk.kind === "chest_gold") && !pk.opened));
       if (hasLoot) {
         ctx.fillStyle = "#ffe066";
         ctx.strokeStyle = "#120c18";
@@ -14043,7 +18223,9 @@ class Game {
     this._hud = {
       heartsEl: document.getElementById("hud-hearts"),
       staminaBar: document.getElementById("bar-stamina"),
+      staminaLbl: document.getElementById("bar-stamina-lbl"),
       manaBar: document.getElementById("bar-mana"),
+      manaLbl: document.getElementById("bar-mana-lbl"),
       estusEl: document.getElementById("hud-estus"),
       soulsEl: document.getElementById("hud-souls"),
       coinsEl: document.getElementById("hud-coins"),
@@ -14112,19 +18294,31 @@ class Game {
       h.heartsEl.innerHTML = html;
     }
 
-    const stamPct = Math.round(
-      clamp(((me.stamina ?? me.maxStamina) / (me.maxStamina || 100)) * 100, 0, 100),
-    );
+    const curStam = Math.max(0, Math.round(me.stamina ?? me.maxStamina ?? 0));
+    const maxStam = Math.max(1, Math.round(me.maxStamina || 100));
+    const stamPct = Math.round(clamp((curStam / maxStam) * 100, 0, 100));
     if (prev.stamPct !== stamPct) {
       prev.stamPct = stamPct;
       h.staminaBar.style.width = `${stamPct}%`;
     }
-    const manaPct = Math.round(
-      clamp(((me.mana ?? me.maxMana) / (me.maxMana || 100)) * 100, 0, 100),
-    );
+    const compactBars = isMobileLayout() || window.innerWidth <= 820;
+    const stamTxt = compactBars ? `${curStam}/${maxStam}` : `ВЫН ${curStam}/${maxStam}`;
+    if (h.staminaLbl && prev.stamTxt !== stamTxt) {
+      prev.stamTxt = stamTxt;
+      h.staminaLbl.textContent = stamTxt;
+    }
+
+    const curMana = Math.max(0, Math.round(me.mana ?? me.maxMana ?? 0));
+    const maxMana = Math.max(1, Math.round(me.maxMana || 100));
+    const manaPct = Math.round(clamp((curMana / maxMana) * 100, 0, 100));
     if (prev.manaPct !== manaPct) {
       prev.manaPct = manaPct;
       h.manaBar.style.width = `${manaPct}%`;
+    }
+    const manaTxt = compactBars ? `${curMana}/${maxMana}` : `МАНА ${curMana}/${maxMana}`;
+    if (h.manaLbl && prev.manaTxt !== manaTxt) {
+      prev.manaTxt = manaTxt;
+      h.manaLbl.textContent = manaTxt;
     }
 
     const estusTxt = `${me.estus ?? 0}/${me.maxEstus ?? 0}`;
@@ -14281,7 +18475,7 @@ class Game {
     for (let i = 0; i < 3; i++) {
       const slot = slots[i];
       const ui = h.slots[i];
-      const canUp = !!(slot && sp > 0 && slot.level < 3);
+      const canUp = !!(slot && sp > 0 && slot.level < 5);
       if (canUp) anyUpgradable = true;
       const manaMult = me.manaCostMult || 1;
       const metaKey = slot ? `${slot.id}|${slot.level}|${canUp ? 1 : 0}|${Math.round(manaMult * 100)}` : "empty";
@@ -14315,7 +18509,7 @@ class Game {
             ui.upBtn.dataset.heroId = heroIdNow;
             ui.upBtn.dataset.skillSlot = String(i + 1);
             ui.upBtn.dataset.skillLevel = String(slot.level);
-            ui.upBtn.dataset.upgradeTo = String(Math.min(3, slot.level + 1));
+            ui.upBtn.dataset.upgradeTo = String(Math.min(5, slot.level + 1));
             ui.upBtn.dataset.inGameTip = "1";
           }
           ui.btn.removeAttribute("title");
@@ -14328,7 +18522,8 @@ class Game {
           ui.btn.dataset.skillLevel = String(slot.level);
           delete ui.btn.dataset.upgradeTo;
           ui.btn.dataset.inGameTip = "1";
-          ui.costEl.textContent = Math.round(def.mana * manaMult);
+          const costLvlMul = 1 + Math.max(0, (slot.level || 1) - 1) * 0.06;
+          ui.costEl.textContent = Math.round(def.mana * costLvlMul * manaMult);
           ui.iconEl.innerHTML = def.svg;
           ui.nameEl.textContent = def.name;
           ui.lvlEl.textContent = slot.level > 0 ? `Ур.${slot.level}` : "";

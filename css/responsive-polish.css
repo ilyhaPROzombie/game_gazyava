@@ -1,0 +1,4762 @@
+/* ====================================================================
+   ФИКС АДАПТИВА: КРУГЛЫЕ КНОПКИ ДЖОЙСТИКА, ПАУЗА И ПАНЕЛЬ ОБУЧЕНИЯ
+   ==================================================================== */
+
+/* 1. Пауза: левая колонка не может вылезать на колонку артефактов */
+.pause-actions-col {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pause-btn-stack {
+  min-width: 0;
+  width: 100%;
+}
+
+.pause-btn-stack .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal !important;
+  overflow-wrap: break-word;
+  line-height: 1.18 !important;
+}
+
+#pause-screen .pause-btn-stack #btn-resume,
+#pause-screen .pause-btn-stack #btn-pause-menu {
+  grid-column: auto !important;
+}
+
+@media (max-height: 430px) {
+  .pause-layout {
+    grid-template-columns: minmax(176px, 210px) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  /* Чистый 1-колоночный стек вместо переполняющей сетки 2x2 */
+  .pause-btn-stack {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+  }
+
+  .pause-btn-stack .btn {
+    width: 100% !important;
+    padding: 5px 8px !important;
+    font-size: 0.66rem !important;
+  }
+}
+
+/* 2. Мобильные круглые кнопки вокруг джойстиков (перебиваем десктопный padding 5px 8px 11px) */
+@media (max-width: 920px), (pointer: coarse) {
+  .joy-actions .ability-btn {
+    padding: 3px 2px 5px !important;
+    gap: 0 !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+  }
+
+  .joy-actions .ability-btn .svg-icon {
+    width: 14px !important;
+    height: 14px !important;
+    margin-top: 2px;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 6.5px !important;
+    line-height: 1 !important;
+    margin-top: 1px !important;
+    max-width: 38px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .joy-actions .ability-cost {
+    top: 3px !important;
+    right: 8px !important;
+    font-size: 6.5px !important;
+    line-height: 1 !important;
+  }
+
+  .joy-actions .ability-pips {
+    bottom: 2.5px !important;
+    gap: 1.5px !important;
+  }
+
+  .joy-actions .ability-pips span {
+    width: 3px !important;
+    height: 2.5px !important;
+  }
+
+  /* 3. Компактная ширина панели обучения — не перекрывает SPD/DMG слева и FPS справа */
+  .tutorial-hud {
+    width: min(calc(100vw - 154px), 470px);
+    padding: 5px 9px;
+    gap: 3px;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #2: ВЕРХНЕЕ МЕНЮ, ТУЛТИП НАВЫКА И НИЖНЕЕ ОБУЧЕНИЕ НА ТЕЛЕФОНЕ
+   ==================================================================== */
+
+/* 1. Адаптивное верхнее меню (средние и мобильные экраны — без обрезки «Настройки» и иконок) */
+@media (max-width: 1120px) {
+  .menu-header {
+    gap: 10px;
+  }
+
+  .menu-brand {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(1.02rem, 1.8vw, 1.42rem) !important;
+  }
+
+  .menu-nav {
+    min-width: 0;
+    flex: 0 1 auto;
+    gap: 3px;
+    padding: 3px;
+  }
+
+  .menu-nav-btn {
+    padding: 7px 11px;
+    font-size: 0.8rem;
+    gap: 5px;
+  }
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .menu-stage {
+    padding: 6px 10px !important;
+  }
+
+  .menu-header {
+    width: 100%;
+    max-width: 100%;
+    padding-bottom: 5px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .menu-brand {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(0.74rem, 1.85vw, 0.92rem) !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .menu-nav {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px;
+    gap: 2px;
+    justify-content: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .menu-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .menu-nav-btn {
+    padding: 3.5px 6px;
+    font-size: clamp(0.56rem, 1.32vw, 0.66rem);
+    gap: 3px;
+    border-radius: 7px;
+    flex-shrink: 0;
+  }
+
+  .menu-nav-btn .ach-pill {
+    font-size: 0.54rem;
+  }
+
+  .menu-top-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .menu-top-icon-btn,
+  #start-screen.menu-page .menu-help-btn {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 7px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .menu-top-icon-btn .svg-icon {
+    width: 14px !important;
+    height: 14px !important;
+  }
+}
+
+@media (max-width: 660px) {
+  .menu-brand h1 {
+    font-size: 0.7rem !important;
+  }
+
+  .menu-nav-btn {
+    padding: 3px 4.5px;
+    font-size: 0.54rem;
+    gap: 2px;
+  }
+
+  .menu-nav-btn .ach-pill {
+    font-size: 0.5rem;
+  }
+}
+
+/* 2. Пропорционально уменьшенный тултип «Подробнее о способности» (и героя) на телефонах */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  .ui-tooltip {
+    max-width: min(74vw, 240px) !important;
+    padding: 6px 8px !important;
+    border-radius: 9px !important;
+    font-size: 0.64rem !important;
+    line-height: 1.26 !important;
+  }
+
+  .ui-tooltip.ui-tooltip-wide {
+    max-width: min(70vw, 232px) !important;
+    padding: 6px 8px !important;
+  }
+
+  .ui-tip-title {
+    font-size: 0.7rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  .ab-tip-head {
+    gap: 5px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .ab-tip-ic {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  .ab-tip-head .ui-tip-title {
+    font-size: 0.7rem !important;
+    margin-bottom: 0 !important;
+    line-height: 1.15;
+  }
+
+  .ab-tip-slot {
+    font-size: 0.54rem !important;
+    line-height: 1.15;
+  }
+
+  .ab-tip-meta {
+    gap: 3px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .ab-tip-chip {
+    padding: 1.5px 5px !important;
+    border-radius: 4px !important;
+    font-size: 0.56rem !important;
+    gap: 3px !important;
+  }
+
+  .ab-tip-chip small {
+    font-size: 0.51rem !important;
+  }
+
+  .ab-tip-lvls {
+    gap: 2.5px !important;
+    font-size: 0.58rem !important;
+    line-height: 1.22 !important;
+  }
+
+  .ab-tip-lvl.is-cur,
+  .ab-tip-lvl.is-next {
+    padding: 1.5px 4px !important;
+  }
+
+  .ab-tip-hint {
+    margin-top: 4px !important;
+    padding-top: 3.5px !important;
+    font-size: 0.52rem !important;
+    line-height: 1.2;
+  }
+}
+
+@media (max-height: 430px) and (max-width: 920px),
+       (max-height: 430px) and (pointer: coarse) {
+  .ui-tooltip.ui-tooltip-wide {
+    max-width: min(64vw, 214px) !important;
+    padding: 5px 7px !important;
+  }
+
+  .ab-tip-ic {
+    width: 15px !important;
+    height: 15px !important;
+  }
+
+  .ab-tip-head .ui-tip-title {
+    font-size: 0.65rem !important;
+  }
+
+  .ab-tip-slot {
+    font-size: 0.5rem !important;
+  }
+
+  .ab-tip-chip {
+    padding: 1px 4px !important;
+    font-size: 0.52rem !important;
+  }
+
+  .ab-tip-chip small {
+    font-size: 0.48rem !important;
+  }
+
+  .ab-tip-lvls {
+    gap: 2px !important;
+    font-size: 0.54rem !important;
+    line-height: 1.18 !important;
+  }
+
+  .ab-tip-hint {
+    margin-top: 3px !important;
+    padding-top: 3px !important;
+    font-size: 0.49rem !important;
+  }
+}
+
+/* 3. На телефоне переносим плашку обучения вниз по центру (между Нектаром и Перекатом),
+      освобождая верх под описание предметов, баффы/дебаффы и обзор всей комнаты */
+@media (max-width: 920px), (pointer: coarse) {
+  .tutorial-hud {
+    top: auto !important;
+    bottom: max(6px, env(safe-area-inset-bottom)) !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: min(calc(100vw - 324px), 450px) !important;
+    min-width: min(240px, calc(100vw - 210px));
+    padding: 5px 8px !important;
+    gap: 2.5px !important;
+    border-radius: 9px !important;
+    background: rgba(14, 16, 24, 0.9) !important;
+    z-index: 24;
+  }
+
+  .tut-hud-top {
+    gap: 4px !important;
+  }
+
+  .tut-step-badge {
+    font-size: 0.5rem !important;
+    padding: 1px 5px !important;
+  }
+
+  .tut-step-title {
+    font-size: 0.62rem !important;
+    line-height: 1.15;
+  }
+
+  .tut-hud-btns {
+    gap: 4px !important;
+  }
+
+  .tut-mini-btn {
+    padding: 2px 6px !important;
+    font-size: 0.54rem !important;
+    border-radius: 5px !important;
+  }
+
+  .tut-mini-btn.skip-primary {
+    padding: 2px 6px !important;
+    font-size: 0.54rem !important;
+  }
+
+  .tut-hud-desc {
+    font-size: 0.56rem !important;
+    line-height: 1.2 !important;
+  }
+
+  .tut-tasks-row {
+    gap: 3px !important;
+  }
+
+  .tut-task-chip {
+    font-size: 0.51rem !important;
+    padding: 1px 5px !important;
+  }
+
+  /* Верхние элементы в обучении возвращаются на свои штатные места под #hud-top */
+  body.in-tutorial .hud-status-bar {
+    top: 46px;
+  }
+
+  body.in-tutorial #banner {
+    top: 46px !important;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #3: ВКЛАДКИ «ОБУЧЕНИЕ» И «СЕТЕВАЯ» НА МОБИЛЬНЫХ ЭКРАНАХ
+   ==================================================================== */
+
+/* 1. Базовая прокрутка и тач-жесты для слайдеров и внутренних панелей меню */
+.hero-slider-viewport {
+  touch-action: pan-x !important;
+}
+
+.guide-content-body {
+  touch-action: pan-y !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Гарантируем горизонтальный слайдер героев лобби независимо от контейнера (#menu-view-mp или #mp-screen) */
+.mp-inline-wrap .mp-lobby-chars.hero-slider-track,
+#menu-view-mp .mp-lobby-chars.hero-slider-track {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  width: max-content !important;
+  grid-template-columns: none !important;
+}
+
+.mp-inline-wrap .mp-lobby-char-btn,
+#menu-view-mp .mp-lobby-char-btn {
+  flex: 0 0 96px !important;
+  width: 96px !important;
+  scroll-snap-align: start;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 3px !important;
+  padding: 7px 6px !important;
+}
+
+/* 7-й нечётный этап в 2-колоночной сетке не оставляет пустую клетку */
+.tut-launch-left,
+.tut-launch-stages,
+.guide-eff-card,
+.guide-info-card {
+  min-width: 0;
+}
+
+/* 2. Мобильный адаптив вкладки «Обучение» (#menu-view-guide) */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-guide {
+    justify-content: flex-start;
+  }
+
+  #menu-view-guide .guide-panel-inner {
+    height: 100%;
+    max-height: 100%;
+    padding: 8px 10px !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-guide .menu-subhead-row {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  #menu-view-guide .menu-subhead-row > div:first-child {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  #menu-view-guide .menu-subhead-row .subtitle {
+    display: none !important;
+  }
+
+  #menu-view-guide .guide-subtabs {
+    display: flex !important;
+    align-items: center;
+    gap: 3px;
+    padding: 2px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  #menu-view-guide .guide-subtabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  #menu-view-guide .guide-subtab-btn {
+    padding: 4px 8px !important;
+    font-size: 0.64rem !important;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+
+  #menu-view-guide .guide-content-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding-right: 2px;
+    padding-bottom: 4px;
+  }
+
+  /* Подвкладка «Пройти в игре» */
+  #menu-view-guide .tut-launch-hero {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  #menu-view-guide .tut-launch-left,
+  #menu-view-guide .tut-launch-stages {
+    padding: 8px 10px;
+    gap: 5px;
+    border-radius: 10px;
+  }
+
+  #menu-view-guide .tut-launch-head {
+    gap: 5px;
+  }
+
+  #menu-view-guide .tut-launch-head h3 {
+    font-size: 0.76rem;
+    line-height: 1.18;
+  }
+
+  #menu-view-guide .tut-status-pill {
+    font-size: 0.56rem;
+    padding: 1.5px 6px;
+  }
+
+  #menu-view-guide .tut-launch-left p {
+    font-size: 0.63rem;
+    line-height: 1.3;
+  }
+
+  #menu-view-guide .btn-tut-play-main {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 7px 12px !important;
+    font-size: 0.72rem !important;
+  }
+
+  #menu-view-guide .guide-eff-grp-title {
+    font-size: 0.62rem;
+    margin-bottom: 4px;
+  }
+
+  #menu-view-guide .tut-stages-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  #menu-view-guide .tut-stage-chip {
+    min-width: 0;
+    padding: 4.5px 7px;
+    font-size: 0.6rem;
+    line-height: 1.2;
+    border-radius: 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #menu-view-guide .tut-stage-chip:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* Подвкладка «Все эффекты» */
+  #menu-view-guide .guide-eff-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    margin-bottom: 7px;
+  }
+
+  #menu-view-guide .guide-eff-card {
+    padding: 5px 7px;
+    gap: 6px;
+    border-radius: 8px;
+  }
+
+  #menu-view-guide .gec-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+
+  #menu-view-guide .gec-icon .se-ic {
+    width: 13px;
+    height: 13px;
+  }
+
+  #menu-view-guide .gec-name {
+    font-size: 0.66rem;
+    margin-bottom: 1px;
+  }
+
+  #menu-view-guide .gec-desc {
+    font-size: 0.58rem;
+    line-height: 1.24;
+  }
+
+  /* Подвкладки «Мир и враги» и «Кооп» */
+  #menu-view-guide .guide-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  #menu-view-guide .guide-info-card {
+    padding: 8px 10px;
+    border-radius: 9px;
+  }
+
+  #menu-view-guide .guide-info-card h4 {
+    font-size: 0.72rem;
+    margin-bottom: 3px;
+  }
+
+  #menu-view-guide .guide-info-card p {
+    font-size: 0.62rem;
+    line-height: 1.3;
+  }
+}
+
+/* 3. Мобильный адаптив вкладки «Сетевая» (#menu-view-mp / .mp-inline-wrap) */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-mp {
+    justify-content: center;
+  }
+
+  #menu-view-mp .mp-inline-wrap {
+    width: 100%;
+    max-width: min(760px, 100%);
+    max-height: 100%;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 8px 11px !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    max-width: min(820px, 100%);
+    gap: 5px !important;
+    padding: 7px 10px !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) .menu-subhead-row .subtitle {
+    display: none !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap .menu-subhead-row {
+    gap: 8px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  #menu-view-mp .mp-inline-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  #menu-view-mp .mp-inline-cols:has(#mp-join-box.hidden),
+  #menu-view-mp .mp-inline-cols:has(#mp-host-box.hidden) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden),
+  #menu-view-mp #mp-join-box:not(.hidden) {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px 10px !important;
+    gap: 5px;
+  }
+
+  /* Хост в активном лобби: полоса кода комнаты компактно в 1 строку */
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding: 5px 9px !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-box-title {
+    margin: 0 !important;
+    white-space: nowrap;
+    font-size: 0.7rem !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-code-row {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  #menu-view-mp .mp-code-row .mp-code {
+    min-width: 0;
+    padding: 4px 8px !important;
+    font-size: 0.88rem !important;
+    letter-spacing: 1.8px !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-mp .mp-code-row .mp-copy-btn {
+    padding: 5px 10px !important;
+    font-size: 0.68rem !important;
+    margin: 0 !important;
+  }
+
+  #menu-view-mp .mp-input {
+    min-width: 0;
+    padding: 6px 8px !important;
+    font-size: 0.78rem !important;
+    margin: 0 0 4px !important;
+  }
+
+  #menu-view-mp .mp-coop-save-box {
+    margin-top: 4px !important;
+    padding: 6px 8px !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-mp .mp-save-title {
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-mp .mp-save-sub {
+    font-size: 0.6rem !important;
+  }
+
+  #menu-view-mp .mp-btn-load-coop {
+    padding: 5px 8px !important;
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-mp .btn-save-del-sm {
+    width: 28px !important;
+    min-width: 28px !important;
+    font-size: 0.95rem !important;
+  }
+
+  /* Внутренности открытого лобби */
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 6px 9px !important;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  #menu-view-mp .mp-lobby-head {
+    margin-bottom: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-head .mp-box-title {
+    font-size: 0.7rem !important;
+    margin-bottom: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-room-tag {
+    font-size: 0.64rem !important;
+    padding: 1px 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner {
+    padding: 5px 8px !important;
+    margin-bottom: 0 !important;
+    gap: 8px;
+  }
+
+  #menu-view-mp .mp-lobby-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+    margin: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 3.5px 7px !important;
+    min-width: 0;
+  }
+
+  #menu-view-mp .mp-slot-name {
+    font-size: 0.66rem !important;
+  }
+
+  #menu-view-mp .mp-slot-hero {
+    font-size: 0.58rem !important;
+  }
+
+  #menu-view-mp .mp-slot-badge {
+    font-size: 0.56rem !important;
+    padding: 1px 5px !important;
+  }
+
+  /* Компактный слайдер персонажей в лобби (без раздувания высоты) */
+  #menu-view-mp .mp-lobby-hero-section {
+    margin: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-hero-head {
+    font-size: 0.62rem !important;
+    margin-bottom: 3px !important;
+  }
+
+  #menu-view-mp .mp-lobby-chars.hero-slider-track {
+    gap: 5px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    flex: 0 0 72px !important;
+    width: 72px !important;
+    padding: 4px 3px !important;
+    gap: 2px !important;
+    border-radius: 8px;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn canvas {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-name {
+    font-size: 0.6rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-role {
+    font-size: 0.5rem !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  #menu-view-mp .mp-lobby-actions {
+    gap: 6px !important;
+    margin: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 6px 10px !important;
+    font-size: 0.72rem !important;
+    margin: 0 !important;
+  }
+
+  #menu-view-mp #mp-status {
+    font-size: 0.64rem !important;
+    min-height: 0 !important;
+  }
+
+  #menu-view-mp #btn-mp-close {
+    padding: 5px 10px !important;
+    font-size: 0.68rem !important;
+    margin: 0 !important;
+  }
+}
+
+/* Ультракомпактная подстройка для низких альбомных телефонов (height <= 420px) */
+@media (max-height: 420px) and (max-width: 920px),
+       (max-height: 420px) and (pointer: coarse) {
+  #menu-view-guide .guide-panel-inner {
+    padding: 6px 9px !important;
+    gap: 4px !important;
+  }
+
+  #menu-view-guide .tut-launch-left,
+  #menu-view-guide .tut-launch-stages {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  #menu-view-guide .tut-launch-head h3 {
+    font-size: 0.7rem;
+  }
+
+  #menu-view-guide .tut-launch-left p {
+    font-size: 0.58rem;
+    line-height: 1.24;
+  }
+
+  #menu-view-guide .btn-tut-play-main {
+    padding: 5px 10px !important;
+    font-size: 0.66rem !important;
+  }
+
+  #menu-view-guide .tut-stage-chip {
+    padding: 3.5px 6px;
+    font-size: 0.56rem;
+  }
+
+  #menu-view-guide .guide-info-card {
+    padding: 6px 8px;
+  }
+
+  #menu-view-guide .guide-info-card h4 {
+    font-size: 0.68rem;
+  }
+
+  #menu-view-guide .guide-info-card p {
+    font-size: 0.58rem;
+    line-height: 1.24;
+  }
+
+  #menu-view-mp .mp-lobby-hero-head,
+  #menu-view-mp .mp-lobby-char-role {
+    display: none !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    flex: 0 0 64px !important;
+    width: 64px !important;
+    padding: 3px 2px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn canvas {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  #menu-view-mp .hero-slider-dots.compact {
+    margin-top: 2px;
+  }
+}
+
+/* Очень узкие экраны (max-width <= 560px) — 1 колонка в карточках обучения и сети */
+@media (max-width: 560px) {
+  #menu-view-guide .tut-launch-hero,
+  #menu-view-guide .guide-eff-cards-grid,
+  #menu-view-guide .guide-cards-grid,
+  #menu-view-mp .mp-inline-cols {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #4: СТАБИЛЬНЫЙ ТУЛТИП НАВЫКОВ, ОТСТУП ПЛАШКИ ЛОББИ И 6 ГЕРОЕВ НА СЛАЙДЕ
+   ==================================================================== */
+
+/* 1. Убираем вертикальный дрейф (3px) и микросдвиг при клике по кнопкам навыков */
+.ui-tooltip {
+  transform: none !important;
+  transition: opacity 0.1s ease !important;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.ui-tooltip.visible {
+  transform: none !important;
+}
+
+.mh-skill-pill:active {
+  transform: none !important;
+}
+
+.ui-tooltip.ui-tooltip-wide {
+  width: 290px;
+  max-width: min(88vw, 290px) !important;
+}
+
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  .ui-tooltip.ui-tooltip-wide {
+    width: min(64vw, 248px);
+    max-width: min(64vw, 248px) !important;
+  }
+}
+
+@media (max-height: 430px) and (max-width: 920px),
+       (max-height: 430px) and (pointer: coarse) {
+  .ui-tooltip.ui-tooltip-wide {
+    width: min(58vw, 232px);
+    max-width: min(58vw, 232px) !important;
+  }
+}
+
+/* 2. Аккуратный отступ плашки «Вы в лобби» от шапки и от панелей других вкладок */
+.lobby-floating-pill {
+  top: 90px;
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .lobby-floating-pill {
+    top: 50px;
+  }
+}
+
+#start-screen.has-lobby-pill:not([data-active-tab="play"]):not([data-active-tab="mp"]) .menu-body {
+  padding-top: var(--lobby-pill-offset, 48px);
+  box-sizing: border-box;
+}
+
+/* 3. Ровные карточки героев (без 2-строчного переноса роли) и максимум 6 карточек на слайде на телефонах */
+#start-screen .char-grid.hero-slider-track {
+  align-items: stretch !important;
+}
+
+#start-screen .char-tag {
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+#char-slider-viewport {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+#start-screen .char-grid.hero-slider-track {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  .ui-tooltip.ui-tooltip-menu-ability {
+    width: clamp(176px, 31vw, 224px);
+    max-width: clamp(176px, 31vw, 224px) !important;
+  }
+
+  #char-slider-viewport {
+    scroll-snap-type: x mandatory;
+  }
+
+  #start-screen .char-grid.hero-slider-track {
+    gap: 6px !important;
+  }
+
+  #start-screen .char-card {
+    flex: 0 0 var(--hero-card-w, calc((100% - 30px) / 6)) !important;
+    width: var(--hero-card-w, calc((100% - 30px) / 6)) !important;
+    scroll-snap-align: start;
+    box-sizing: border-box !important;
+  }
+}
+
+@media (max-height: 430px) {
+  .ui-tooltip.ui-tooltip-menu-ability {
+    width: clamp(172px, 30vw, 206px);
+    max-width: clamp(172px, 30vw, 206px) !important;
+  }
+
+  #start-screen .char-card {
+    flex: 0 0 var(--hero-card-w, calc((100% - 30px) / 6)) !important;
+    width: var(--hero-card-w, calc((100% - 30px) / 6)) !important;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #5: ВКЛАДКИ «ИСПЫТАНИЯ», «ДОСТИЖЕНИЯ» И «НАСТРОЙКИ» НА МОБИЛЬНЫХ ЭКРАНАХ
+   ==================================================================== */
+
+/* Базовая защита от вылезания за пределы сетки и ровное закрытие 5-й нечётной Печати */
+#menu-view-trials .pact-card,
+#menu-view-achievements .record-cell,
+#menu-view-achievements .feat-card,
+#menu-view-achievements .ending-ach-card,
+#menu-view-settings .settings-section-box,
+#menu-view-settings .voice-settings-box,
+#controls-screen .settings-section-box,
+#controls-screen .voice-settings-box {
+  min-width: 0;
+}
+
+#menu-view-trials .pact-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+/* 1. Мобильный адаптив (max-width <= 920px, max-height <= 540px, pointer: coarse) */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  /* Общий вертикальный тач-скролл для панелей без обрезки контента */
+  #menu-view-trials .menu-panel-inner,
+  #menu-view-achievements .menu-panel-inner,
+  #menu-view-settings .menu-panel-inner {
+    width: 100%;
+    max-height: 100%;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 8px 11px !important;
+    gap: 6px !important;
+    border-radius: 12px !important;
+  }
+
+  #controls-screen .settings-parchment {
+    max-height: calc(100dvh - 10px) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  /* Шапки вкладок в одну ровную линию */
+  #menu-view-trials .menu-subhead-row,
+  #menu-view-achievements .menu-subhead-row,
+  #menu-view-settings .menu-subhead-row {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  #menu-view-trials .menu-subhead-row > div:first-child,
+  #menu-view-achievements .ach-head-left,
+  #menu-view-settings .menu-subhead-row > div:first-child {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  /* --- Вкладка «Испытания» (#menu-view-trials) --- */
+  #menu-view-trials .trials-head-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  #menu-view-trials .trials-heat-badge {
+    padding: 3px 8px !important;
+    font-size: 0.66rem !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-trials #btn-trials-clear-pacts {
+    padding: 4px 9px !important;
+    font-size: 0.66rem !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-trials .trials-pacts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-trials .pact-card {
+    padding: 6px 9px !important;
+    gap: 6px !important;
+    border-radius: 9px !important;
+  }
+
+  #menu-view-trials .pact-name {
+    font-size: 0.72rem !important;
+    margin-bottom: 1.5px !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-trials .pact-desc {
+    font-size: 0.6rem !important;
+    line-height: 1.24 !important;
+  }
+
+  #menu-view-trials .pact-cost {
+    font-size: 0.62rem !important;
+    padding: 2px 6px !important;
+  }
+
+  /* --- Вкладка «Достижения» (#menu-view-achievements) --- */
+  #menu-view-achievements .ach-head-left {
+    gap: 7px;
+  }
+
+  #menu-view-achievements .ach-badge {
+    font-size: 0.64rem !important;
+    padding: 2.5px 8px !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-achievements .ach-subtabs {
+    min-width: 0 !important;
+    flex: 0 0 auto;
+    padding: 2px !important;
+    gap: 3px !important;
+    border-radius: 8px !important;
+  }
+
+  #menu-view-achievements .ach-subtabs .settings-tab-btn {
+    padding: 4px 10px !important;
+    font-size: 0.66rem !important;
+    border-radius: 6px !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-achievements .trials-tab-panel {
+    gap: 6px !important;
+  }
+
+  #menu-view-achievements .trials-records-strip {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  #menu-view-achievements .record-cell {
+    padding: 4.5px 4px !important;
+    border-radius: 8px !important;
+  }
+
+  #menu-view-achievements .record-val {
+    font-size: 0.76rem !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-achievements .record-lbl {
+    font-size: 0.54rem !important;
+    margin-top: 1px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #menu-view-achievements .trials-feats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4.5px !important;
+  }
+
+  #menu-view-achievements .feat-card {
+    padding: 5px 7px !important;
+    gap: 6px !important;
+    border-radius: 8px !important;
+  }
+
+  #menu-view-achievements .feat-dot {
+    width: 7px;
+    height: 7px;
+  }
+
+  #menu-view-achievements .feat-title {
+    font-size: 0.64rem !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-achievements .feat-sub {
+    font-size: 0.55rem !important;
+    line-height: 1.15;
+    margin-top: 1px !important;
+  }
+
+  #menu-view-achievements .endings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-achievements .ending-ach-card {
+    padding: 7px 9px !important;
+    gap: 3px !important;
+    border-radius: 9px !important;
+  }
+
+  #menu-view-achievements .ending-ach-badge,
+  #menu-view-achievements .ending-ach-status {
+    font-size: 0.56rem !important;
+    padding: 1.5px 6px !important;
+  }
+
+  #menu-view-achievements .ending-ach-title {
+    font-size: 0.76rem !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-achievements .ending-ach-boss {
+    font-size: 0.62rem !important;
+  }
+
+  #menu-view-achievements .ending-ach-desc {
+    font-size: 0.58rem !important;
+    line-height: 1.24 !important;
+    margin-top: 0 !important;
+  }
+
+  /* --- Вкладка «Настройки» (#menu-view-settings) и модалка настроек из паузы (#controls-screen) --- */
+  #menu-view-settings .settings-body-wrap,
+  #controls-screen .settings-body-wrap {
+    gap: 6px !important;
+  }
+
+  #menu-view-settings #tab-panel-general:not(.hidden),
+  #controls-screen #tab-panel-general:not(.hidden) {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    align-items: stretch;
+  }
+
+  #menu-view-settings #tab-panel-general > .settings-section-box:first-child,
+  #controls-screen #tab-panel-general > .settings-section-box:first-child {
+    grid-column: 1 / -1 !important;
+  }
+
+  #menu-view-settings .settings-section-box,
+  #menu-view-settings .voice-settings-box,
+  #controls-screen .settings-section-box,
+  #controls-screen .voice-settings-box {
+    padding: 7px 9px !important;
+    margin: 0 !important;
+    border-radius: 10px !important;
+  }
+
+  #menu-view-settings .voice-settings-title,
+  #controls-screen .voice-settings-title {
+    font-size: 0.7rem !important;
+    margin-bottom: 5px !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-settings .fps-settings-row,
+  #controls-screen .fps-settings-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) !important;
+    gap: 8px !important;
+    align-items: center !important;
+  }
+
+  #menu-view-settings .fps-selector-wrap,
+  #controls-screen .fps-selector-wrap {
+    gap: 3px !important;
+  }
+
+  #menu-view-settings .fps-btn-group,
+  #controls-screen .fps-btn-group {
+    gap: 4px !important;
+  }
+
+  #menu-view-settings .fps-opt-btn,
+  #controls-screen .fps-opt-btn {
+    padding: 5px 4px !important;
+    font-size: 0.68rem !important;
+    border-radius: 7px !important;
+  }
+
+  #menu-view-settings .settings-lbl,
+  #menu-view-settings .voice-slider-wrap,
+  #controls-screen .settings-lbl,
+  #controls-screen .voice-slider-wrap {
+    font-size: 0.65rem !important;
+    gap: 2.5px !important;
+    line-height: 1.2;
+  }
+
+  #menu-view-settings .voice-slider-ctrl,
+  #controls-screen .voice-slider-ctrl {
+    gap: 6px !important;
+  }
+
+  #menu-view-settings .voice-vol-val,
+  #controls-screen .voice-vol-val {
+    min-width: 30px !important;
+    font-size: 0.64rem !important;
+  }
+
+  #menu-view-settings .voice-settings-row,
+  #controls-screen .voice-settings-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 5px !important;
+    align-items: stretch !important;
+  }
+
+  #menu-view-settings .audio-music-row,
+  #controls-screen .audio-music-row {
+    margin-top: 5px !important;
+    padding-top: 5px !important;
+  }
+
+  #menu-view-settings .voice-ptt-toggle,
+  #controls-screen .voice-ptt-toggle {
+    padding: 5px 8px !important;
+    font-size: 0.65rem !important;
+    gap: 6px !important;
+    border-radius: 8px !important;
+    line-height: 1.2;
+  }
+
+  #menu-view-settings .voice-ptt-toggle input[type="checkbox"],
+  #controls-screen .voice-ptt-toggle input[type="checkbox"] {
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  #menu-view-settings .settings-footer-btns,
+  #controls-screen .settings-footer-btns {
+    gap: 6px !important;
+    margin-top: 0 !important;
+  }
+
+  #menu-view-settings .settings-footer-btns .btn,
+  #controls-screen .settings-footer-btns .btn {
+    min-width: 112px !important;
+    padding: 6px 12px !important;
+    font-size: 0.68rem !important;
+    border-radius: 8px !important;
+  }
+}
+
+/* 2. На широких альбомных телефонах (660px..920px или height <= 540px) — 12 подвигов в 3 колонки (4 ряда вместо 6!) */
+@media (min-width: 660px) and (max-width: 920px),
+       (min-width: 660px) and (max-height: 540px) {
+  #menu-view-achievements .trials-feats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+/* 3. Ультракомпактный режим для низких альбомных телефонов (height <= 420px) */
+@media (max-height: 420px) and (max-width: 920px),
+       (max-height: 420px) and (pointer: coarse) {
+  #menu-view-trials .menu-panel-inner,
+  #menu-view-achievements .menu-panel-inner,
+  #menu-view-settings .menu-panel-inner {
+    padding: 6px 9px !important;
+    gap: 4.5px !important;
+  }
+
+  #menu-view-trials .menu-subhead-row .subtitle {
+    display: none !important;
+  }
+
+  #menu-view-trials .pact-card {
+    padding: 4.5px 7px !important;
+  }
+
+  #menu-view-trials .pact-name {
+    font-size: 0.66rem !important;
+  }
+
+  #menu-view-trials .pact-desc {
+    font-size: 0.56rem !important;
+    line-height: 1.18 !important;
+  }
+
+  #menu-view-achievements .record-cell {
+    padding: 3.5px 3px !important;
+  }
+
+  #menu-view-achievements .record-val {
+    font-size: 0.7rem !important;
+  }
+
+  #menu-view-achievements .feat-card {
+    padding: 4px 6px !important;
+  }
+
+  #menu-view-achievements .ending-ach-card {
+    padding: 5.5px 8px !important;
+    gap: 2px !important;
+  }
+
+  #menu-view-achievements .ending-ach-title {
+    font-size: 0.7rem !important;
+  }
+
+  #menu-view-achievements .ending-ach-desc {
+    font-size: 0.54rem !important;
+    line-height: 1.2 !important;
+  }
+
+  #menu-view-settings .settings-section-box,
+  #menu-view-settings .voice-settings-box,
+  #controls-screen .settings-section-box,
+  #controls-screen .voice-settings-box {
+    padding: 5px 8px !important;
+  }
+
+  #menu-view-settings .voice-settings-title,
+  #controls-screen .voice-settings-title {
+    font-size: 0.64rem !important;
+    margin-bottom: 3.5px !important;
+  }
+
+  #menu-view-settings .fps-opt-btn,
+  #controls-screen .fps-opt-btn {
+    padding: 4px 3px !important;
+    font-size: 0.62rem !important;
+  }
+
+  #menu-view-settings .voice-ptt-toggle,
+  #controls-screen .voice-ptt-toggle {
+    padding: 4px 6px !important;
+    font-size: 0.6rem !important;
+  }
+
+  #menu-view-settings .settings-footer-btns .btn,
+  #controls-screen .settings-footer-btns .btn {
+    padding: 5px 10px !important;
+    font-size: 0.64rem !important;
+  }
+}
+
+/* 4. Очень узкие экраны (max-width <= 560px) — 1 колонка в сетках */
+@media (max-width: 560px) {
+  #menu-view-trials .trials-pacts-grid,
+  #menu-view-achievements .trials-feats-grid,
+  #menu-view-achievements .endings-grid,
+  #menu-view-settings #tab-panel-general:not(.hidden),
+  #controls-screen #tab-panel-general:not(.hidden),
+  #menu-view-settings .fps-settings-row,
+  #controls-screen .fps-settings-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  #menu-view-achievements .trials-records-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  #menu-view-trials .menu-subhead-row,
+  #menu-view-achievements .menu-subhead-row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #6: ПОЛНЫЙ АУДИТ HUD, МОДАЛОК, ПЛАНШЕТОВ И УЗКИХ ЭКРАНОВ
+   ==================================================================== */
+
+/* 1. Невысокое окно ПК (width > 920, height <= 540, мышь): компактная верхняя плашка обучения, не лезет на #hud-bottom */
+@media (min-width: 921px) and (max-height: 540px) and (pointer: fine) {
+  .tutorial-hud {
+    top: 72px;
+    bottom: auto;
+    width: min(72vw, 600px);
+    padding: 6px 12px;
+    gap: 3px;
+  }
+
+  .tut-step-title {
+    font-size: 0.78rem;
+  }
+
+  .tut-hud-desc {
+    font-size: 0.7rem;
+    line-height: 1.25;
+  }
+}
+
+/* 2. Мобильный игровой HUD: полоска босса между кнопками джойстиков, разнесение баннера ожидания и защита от переполнения #hud-top */
+@media (max-width: 920px), (pointer: coarse) {
+  /* Полоска босса строго между кнопками «Нектар» слева и «Перекат» справа */
+  #boss-bar-wrap {
+    bottom: max(10px, env(safe-area-inset-bottom)) !important;
+    width: min(calc(100vw - 328px), 380px) !important;
+    min-width: min(210px, calc(100vw - 224px));
+  }
+
+  #boss-name {
+    font-size: 0.72rem;
+    margin-bottom: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #boss-hp-track {
+    height: 8px;
+  }
+
+  .boss-debuffs-row {
+    margin-top: 3px;
+    gap: 3px;
+  }
+
+  .boss-debuffs-row .status-pill {
+    padding: 1px 5px 1px 3.5px;
+    font-size: 0.54rem;
+  }
+
+  /* Баннер ожидания выбора способности ниже строки баффов/дебаффов */
+  #levelup-wait-banner {
+    top: 76px !important;
+    padding: 4px 10px;
+    font-size: 0.66rem;
+  }
+
+  /* Панель отряда с ограничением высоты, чтобы не заезжать на левый джойстик */
+  .hud-party-panel {
+    max-width: 142px;
+    max-height: calc(100dvh - 260px);
+    overflow: hidden;
+  }
+
+  /* #hud-top никогда не переполняется и не срезает мини-карту */
+  #hud-top {
+    max-width: calc(100vw - 8px) !important;
+    overflow: hidden;
+  }
+
+  #hud-top .hud-left,
+  #hud-top .hud-resources,
+  #hud-top .hud-right,
+  #hud-top .floor-info {
+    min-width: 0 !important;
+  }
+
+  #hud-top .floor-info {
+    max-width: 96px;
+    overflow: hidden;
+  }
+
+  #hud-floor-name,
+  #hud-buffs {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Узкие альбомные телефоны (width <= 700px): сверхкомпактный #hud-top */
+@media (max-width: 700px) {
+  #hud-top {
+    padding: 2.5px 5px !important;
+    gap: 3px !important;
+  }
+
+  .hud-left {
+    min-width: 72px !important;
+  }
+
+  .stat-bar-wrap {
+    width: 42px !important;
+    height: 7px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 5.5px !important;
+  }
+
+  .hud-resources {
+    gap: 2px !important;
+    font-size: 0.58rem !important;
+  }
+
+  .res-pill {
+    padding: 1px 3.5px !important;
+    gap: 2px !important;
+  }
+
+  .res-pill .svg-icon {
+    width: 10px !important;
+    height: 10px !important;
+  }
+
+  #hud-top .controls-mini {
+    gap: 2px !important;
+  }
+
+  #hud-top .mini-btn {
+    height: 22px !important;
+    padding: 2px 4px !important;
+    font-size: 0.58rem !important;
+  }
+
+  #hud-top .mini-btn.icon-btn {
+    width: 22px !important;
+  }
+
+  #hud-top .floor-info {
+    max-width: 72px;
+  }
+
+  #hud-floor-name {
+    font-size: 0.62rem !important;
+  }
+
+  #minimap {
+    width: 46px !important;
+    height: 30px !important;
+  }
+}
+
+/* 3. Экраны смерти, победы, клиентской паузы, финала обучения и окна предметов: скролл-страховка и без конфликтов */
+#death-screen .parchment > .run-score-bar,
+#victory-screen .parchment > .run-score-bar,
+#death-screen .parchment > .run-meta-reward,
+#victory-screen .parchment > .run-meta-reward {
+  width: 100% !important;
+}
+
+/* Фикс слайдера героев в экранах реванша (смерть/победа): строго горизонтальный flex-слайдер */
+.mp-death-chars-slider .mp-death-chars.hero-slider-track,
+.mp-death-chars-slider .mp-death-chars.hero-slider-track:not(.hidden) {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  grid-template-columns: none !important;
+  width: max-content !important;
+  gap: 6px !important;
+}
+
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  #death-screen .parchment,
+  #victory-screen .parchment,
+  #client-pause-screen .dota-pause-card,
+  #tutorial-complete-screen .tut-complete-card {
+    max-height: calc(100dvh - 12px) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  /* Компактные карточки героев в слайдере реванша */
+  .mp-death-chars-slider {
+    margin: 3px 0 !important;
+  }
+
+  .mp-death-chars-slider .mp-death-chars.hero-slider-track .mp-mini-char {
+    flex: 0 0 104px !important;
+    width: 104px !important;
+    padding: 4px 6px !important;
+    gap: 5px !important;
+    min-width: 0;
+  }
+
+  .mp-death-chars-slider .mp-mini-char > div {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .mp-death-chars-slider .mp-mini-char > div > div {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mp-death-chars-slider .mp-mini-char > div > div:first-child {
+    font-size: 0.7rem !important;
+  }
+
+  .mp-death-chars-slider .mp-mini-char > div > div:last-child {
+    font-size: 0.56rem !important;
+  }
+
+  /* Окно завершения обучения на мобильных */
+  #tutorial-complete-screen .tut-complete-card {
+    width: min(92vw, 440px) !important;
+    padding: 12px 16px !important;
+    gap: 5px !important;
+  }
+
+  #tutorial-complete-screen .tut-complete-actions {
+    gap: 7px !important;
+    margin-top: 4px !important;
+  }
+
+  /* Страховочный скролл в окне собранных предметов и инвентаре паузы (чтобы карточки с 3–4 тегами не резались) */
+  .items-modal-list {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .pause-inv-grid {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    touch-action: pan-y !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  .pause-item-card {
+    min-height: 54px;
+    align-items: flex-start !important;
+  }
+}
+
+/* Узкие экраны (width <= 640px) для окна паузы */
+@media (max-width: 640px) {
+  .pause-layout {
+    grid-template-columns: 156px minmax(0, 1fr) !important;
+    gap: 8px !important;
+  }
+
+  .pause-actions-col {
+    padding-right: 8px !important;
+  }
+
+  .pause-inv-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* 4. Планшеты в альбомной ориентации (width > 920px и pointer: coarse, например iPad 1024x768):
+      6 карточек на слайде выглядят пропорционально и без огромных десктопных отступов */
+@media (min-width: 921px) and (pointer: coarse) {
+  #start-screen .char-card {
+    padding: 10px 8px 9px !important;
+    border-radius: 11px !important;
+    gap: 4px !important;
+  }
+
+  #start-screen .char-portrait {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.84rem !important;
+    line-height: 1.15;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.64rem !important;
+    padding: 2px 7px !important;
+  }
+}
+
+/* 5. Узкое главное меню (width <= 560px): аккуратная карточка характеристик и подпись героя */
+@media (max-width: 560px) {
+  .menu-hero-stats-card {
+    width: clamp(166px, 43vw, 198px) !important;
+    padding: 5px 7px !important;
+    gap: 3px !important;
+  }
+
+  .menu-hero-caption {
+    margin-right: 0 !important;
+  }
+
+  .mh-stat-lbl {
+    font-size: 0.52rem !important;
+  }
+
+  .mh-stat-cell {
+    font-size: 0.58rem !important;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #7: СТРОГО БЕЗ СКРОЛЛОВ + ПЛАВНЫЙ СЛАЙДЕР + ЧИСТОЕ ОБУЧЕНИЕ
+   ==================================================================== */
+
+/* 1. Скрываем счётчик FPS в главном меню, чтобы не просвечивал за карточками */
+body.in-menu #fps-counter {
+  display: none !important;
+}
+
+/* 2. Плавный GPU-слайдер героев на translate3d (полностью без скроллбаров и рывков snap) */
+.hero-slider-viewport {
+  overflow: hidden !important;
+  scroll-snap-type: none !important;
+  touch-action: none !important;
+  cursor: grab;
+}
+
+.hero-slider-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.hero-slider-track {
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+/* 3. СТРОГО БЕЗ СКРОЛЛОВ во всех вкладках, модалках, паузе и списке предметов */
+.guide-content-body,
+.guide-list-col,
+.menu-nav,
+#menu-view-guide .guide-subtabs,
+#menu-view-guide .guide-content-body,
+#menu-view-mp .mp-inline-wrap,
+#menu-view-trials .menu-panel-inner,
+#menu-view-achievements .menu-panel-inner,
+#menu-view-settings .menu-panel-inner,
+#controls-screen .settings-parchment,
+#death-screen .parchment,
+#victory-screen .parchment,
+#client-pause-screen .dota-pause-card,
+#tutorial-complete-screen .tut-complete-card {
+  overflow: hidden !important;
+  touch-action: none !important;
+}
+
+/* 4. Вкладка «Обучение»: центрируем по содержимому (убираем огромную пустоту снизу в «Пройти в игре») */
+#menu-view-guide {
+  justify-content: center !important;
+}
+
+#menu-view-guide .guide-panel-inner {
+  height: auto !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+}
+
+#menu-view-guide .guide-content-body {
+  flex: 0 1 auto !important;
+}
+
+/* Категории эффектов (Дебаффы / Баффы / Чемпионы) — вся сетка помещается на один экран без скролла */
+.guide-eff-catbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.guide-eff-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.guide-eff-cat-btn span {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #9ca3af;
+}
+
+.guide-eff-cat-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.guide-eff-cat-btn.active {
+  background: rgba(245, 196, 81, 0.16);
+  border-color: rgba(245, 196, 81, 0.62);
+  color: #fff3d6;
+}
+
+.guide-eff-cat-btn.active span {
+  background: rgba(245, 196, 81, 0.25);
+  color: #f5c451;
+}
+
+/* 3 колонки на широких экранах: 8 дебаффов и 9 баффов = ровно 3 аккуратных ряда, 0 скролла */
+.guide-eff-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px;
+  margin-bottom: 0 !important;
+}
+
+.guide-eff-card {
+  align-items: flex-start;
+  padding: 9px 10px;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.gec-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 5. Адаптив «Обучение» + компактные модалки без скролла на телефонах и невысоких экранах */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-guide .guide-panel-inner {
+    padding: 8px 11px !important;
+    gap: 6px !important;
+  }
+
+  .guide-eff-catbar {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+
+  .guide-eff-cat-btn {
+    padding: 3px 9px;
+    font-size: 0.64rem;
+    gap: 4px;
+  }
+
+  .guide-eff-cat-btn span {
+    font-size: 0.56rem;
+    padding: 0.5px 5px;
+  }
+
+  #menu-view-guide .guide-eff-cards-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-guide .guide-eff-card {
+    padding: 5px 7px !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-guide .gec-icon {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #menu-view-guide .gec-icon .se-ic {
+    width: 13px !important;
+    height: 13px !important;
+  }
+
+  #menu-view-guide .gec-name {
+    font-size: 0.64rem !important;
+    line-height: 1.15;
+    margin-bottom: 1px !important;
+  }
+
+  #menu-view-guide .gec-desc {
+    font-size: 0.54rem !important;
+    line-height: 1.2 !important;
+    -webkit-line-clamp: 3;
+  }
+
+  /* Чипы этапов обучения не обрезаются и ровно распределяются */
+  #menu-view-guide .tut-stage-chip {
+    padding: 4.5px 7px !important;
+    font-size: 0.61rem !important;
+  }
+}
+
+/* Ультракомпактный режим для низких альбомных телефонов (height <= 420px): всё влезает без скролла */
+@media (max-height: 420px) and (max-width: 920px),
+       (max-height: 420px) and (pointer: coarse) {
+  #menu-view-guide .guide-panel-inner {
+    padding: 6px 9px !important;
+    gap: 4.5px !important;
+  }
+
+  .guide-eff-catbar {
+    margin-bottom: 4px;
+  }
+
+  .guide-eff-cat-btn {
+    padding: 2.5px 8px;
+    font-size: 0.58rem;
+  }
+
+  #menu-view-guide .guide-eff-cards-grid {
+    gap: 4px !important;
+  }
+
+  #menu-view-guide .guide-eff-card {
+    padding: 4px 6px !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-guide .gec-icon {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  #menu-view-guide .gec-icon .se-ic {
+    width: 11px !important;
+    height: 11px !important;
+  }
+
+  #menu-view-guide .gec-name {
+    font-size: 0.58rem !important;
+  }
+
+  #menu-view-guide .gec-desc {
+    font-size: 0.5rem !important;
+    line-height: 1.16 !important;
+    -webkit-line-clamp: 2;
+  }
+
+  /* Смерть и победа на низких экранах: компактнее, чтобы всё влезало без скролла */
+  #death-screen .parchment,
+  #victory-screen .parchment {
+    padding: 6px 10px !important;
+  }
+
+  #death-screen .death-stats,
+  #victory-screen .death-stats {
+    padding: 4px 7px !important;
+    margin: 3px 0 !important;
+    font-size: 0.6rem !important;
+  }
+
+  #victory-screen .ending-lore {
+    font-size: 0.62rem !important;
+    padding: 4px 7px !important;
+    margin-bottom: 3px !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+/* Очень узкие экраны (width <= 560px): 2 колонки эффектов с компактными карточками */
+@media (max-width: 560px) {
+  #menu-view-guide .guide-eff-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  #menu-view-guide .gec-desc {
+    -webkit-line-clamp: 2;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #8: СЕТЕВОЙ СТАТУС, ВЕРХНЕЕ МЕНЮ, ПЕЧАТИ, НАСТРОЙКИ, ОБУЧЕНИЕ И КНОПКИ В 1 СТОЛБИК
+   ==================================================================== */
+
+/* 1. Кнопки «Продолжить забег (+ ×)» и «Новый забег» в 1 аккуратный столбик */
+.menu-play-footer:has(#solo-continue-wrap:not(.hidden)) {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .solo-continue-wrap {
+  width: min(326px, 100%);
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary {
+  flex: 1 1 auto;
+  min-width: 0 !important;
+  width: auto !important;
+  padding: 9px 18px !important;
+}
+
+.menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-save-del {
+  flex: 0 0 42px;
+}
+
+.menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+  width: min(326px, 100%) !important;
+  min-width: 0 !important;
+  padding: 10px 24px !important;
+  font-size: 0.96rem !important;
+}
+
+@media (max-height: 740px) and (min-width: 921px) {
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) {
+    gap: 6px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .solo-continue-wrap,
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+    width: min(300px, 100%) !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary {
+    padding: 7px 14px !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-main {
+    font-size: 0.92rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-meta {
+    font-size: 0.68rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+    padding: 8px 18px !important;
+    font-size: 0.88rem !important;
+  }
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .menu-play-wrap:has(#solo-continue-wrap:not(.hidden)) {
+    gap: 4px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) {
+    gap: 4px;
+    padding-top: 1px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .solo-continue-wrap,
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+    width: min(274px, 86vw) !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .solo-continue-wrap {
+    gap: 5px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary {
+    padding: 4px 10px !important;
+    border-radius: 8px !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-main {
+    font-size: 0.72rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-meta {
+    font-size: 0.55rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-save-del {
+    flex: 0 0 28px;
+    width: 28px !important;
+    min-width: 28px !important;
+    border-radius: 8px !important;
+    font-size: 0.94rem !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+    padding: 4.5px 12px !important;
+    font-size: 0.7rem !important;
+    border-radius: 8px !important;
+  }
+}
+
+@media (max-height: 430px) {
+  .menu-play-wrap:has(#solo-continue-wrap:not(.hidden)) {
+    gap: 3px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) {
+    gap: 3px;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary {
+    padding: 3px 10px !important;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-main {
+    font-size: 0.68rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-meta {
+    font-size: 0.52rem;
+  }
+
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-start-primary.has-continue {
+    padding: 3.5px 10px !important;
+    font-size: 0.66rem !important;
+  }
+}
+
+/* 2. Верхнее меню (.menu-nav) и индексация печатей (.heat-pill): ровное размещение без обрезки «Настроек» */
+@media (min-width: 1121px) and (max-width: 1260px) {
+  .menu-header {
+    gap: 12px;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(1.18rem, 1.8vw, 1.5rem) !important;
+  }
+
+  .menu-nav {
+    gap: 3px;
+    padding: 4px;
+  }
+
+  .menu-nav-btn {
+    padding: 8px 13px;
+    font-size: 0.86rem;
+    gap: 5px;
+  }
+}
+
+@media (max-width: 1120px) and (min-width: 921px) {
+  .menu-header {
+    gap: 8px;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(0.96rem, 1.6vw, 1.24rem) !important;
+  }
+
+  .menu-nav {
+    gap: 2px;
+    padding: 3px;
+    justify-content: center;
+  }
+
+  .menu-nav-btn {
+    padding: 6px 9px;
+    font-size: clamp(0.71rem, 1.12vw, 0.78rem);
+    gap: 4px;
+  }
+
+  .menu-nav-btn .heat-pill {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 0.64rem;
+  }
+
+  .menu-top-icon-btn,
+  #start-screen.menu-page .menu-help-btn {
+    width: 34px !important;
+    height: 34px !important;
+  }
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .menu-nav {
+    flex: 0 1 auto !important;
+    padding: 2px 3px !important;
+    gap: 2px !important;
+    justify-content: center !important;
+  }
+
+  .menu-nav-btn {
+    padding: 3.5px 5.5px !important;
+    font-size: clamp(0.55rem, 1.2vw, 0.65rem) !important;
+    gap: 3px !important;
+    flex-shrink: 1 !important;
+    min-width: 0;
+  }
+
+  .menu-nav-btn .heat-pill {
+    min-width: 13px !important;
+    height: 13px !important;
+    padding: 0 3.5px !important;
+    font-size: 0.5rem !important;
+    line-height: 1 !important;
+    border-width: 1px !important;
+  }
+}
+
+@media (max-width: 660px) {
+  .menu-brand h1 {
+    font-size: 0.68rem !important;
+  }
+
+  .menu-nav {
+    padding: 2px !important;
+    gap: 1.5px !important;
+  }
+
+  .menu-nav-btn {
+    padding: 3px 4px !important;
+    font-size: 0.52rem !important;
+    gap: 2px !important;
+  }
+
+  .menu-nav-btn .ach-pill {
+    font-size: 0.48rem !important;
+  }
+
+  .menu-nav-btn .heat-pill {
+    min-width: 11px !important;
+    height: 11px !important;
+    padding: 0 2.5px !important;
+    font-size: 0.45rem !important;
+  }
+}
+
+/* 3. Сетевая комната на адаптиве: индикация сервера (#mp-status) целиком внутри рамки, без обрезки снизу */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    padding: 5px 10px 6px !important;
+    gap: 4px !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) .menu-view-title {
+    font-size: 0.88rem !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) #btn-mp-close {
+    padding: 4px 9px !important;
+    font-size: 0.64rem !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) {
+    padding: 3.5px 8px !important;
+  }
+
+  #menu-view-mp .mp-code-row .mp-code {
+    padding: 3px 8px !important;
+    font-size: 0.82rem !important;
+  }
+
+  #menu-view-mp .mp-code-row .mp-copy-btn {
+    padding: 4px 9px !important;
+    font-size: 0.64rem !important;
+  }
+
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 5px 8px !important;
+    gap: 3.5px !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 2.5px 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    padding: 3px 3px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn canvas {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  #menu-view-mp .hero-slider-dots.compact {
+    margin-top: 1px !important;
+    min-height: 6px;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 5px 10px !important;
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-mp #mp-status {
+    font-size: 0.6rem !important;
+    line-height: 1.25 !important;
+    margin: 0 !important;
+    padding: 0 2px !important;
+    flex-shrink: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-height: 400px) and (max-width: 920px),
+       (max-height: 400px) and (pointer: coarse) {
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    padding: 4px 8px 5px !important;
+    gap: 3px !important;
+  }
+
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 4px 7px !important;
+    gap: 2.5px !important;
+  }
+
+  #menu-view-mp .mp-lobby-list {
+    gap: 3px !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 2px 5px !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 4px 8px !important;
+    font-size: 0.64rem !important;
+  }
+
+  #menu-view-mp #mp-status {
+    font-size: 0.56rem !important;
+  }
+}
+
+/* 4. Настройки на адаптиве (включая состояние с плашкой «Вы в лобби»): кнопка «Сбросить по умолчанию» всегда помещается полностью */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-settings .menu-panel-inner {
+    padding: 6px 10px !important;
+    gap: 4.5px !important;
+  }
+
+  #menu-view-settings .menu-view-title {
+    font-size: 0.88rem !important;
+  }
+
+  #menu-view-settings .settings-body-wrap,
+  #controls-screen .settings-body-wrap {
+    gap: 4.5px !important;
+  }
+
+  #menu-view-settings #tab-panel-general:not(.hidden),
+  #controls-screen #tab-panel-general:not(.hidden) {
+    gap: 4.5px !important;
+  }
+
+  #menu-view-settings .settings-section-box,
+  #menu-view-settings .voice-settings-box,
+  #controls-screen .settings-section-box,
+  #controls-screen .voice-settings-box {
+    padding: 5px 8px !important;
+  }
+
+  #menu-view-settings .voice-settings-title,
+  #controls-screen .voice-settings-title {
+    font-size: 0.66rem !important;
+    margin-bottom: 3px !important;
+  }
+
+  #menu-view-settings .fps-opt-btn,
+  #controls-screen .fps-opt-btn {
+    padding: 4px 4px !important;
+    font-size: 0.64rem !important;
+  }
+
+  #menu-view-settings .voice-settings-row,
+  #controls-screen .voice-settings-row {
+    gap: 3.5px !important;
+  }
+
+  #menu-view-settings .audio-music-row,
+  #controls-screen .audio-music-row {
+    margin-top: 3.5px !important;
+    padding-top: 3.5px !important;
+  }
+
+  #menu-view-settings .voice-ptt-toggle,
+  #controls-screen .voice-ptt-toggle {
+    padding: 3.5px 7px !important;
+    font-size: 0.62rem !important;
+  }
+
+  #menu-view-settings .settings-footer-btns .btn,
+  #controls-screen .settings-footer-btns .btn {
+    padding: 5px 11px !important;
+    font-size: 0.64rem !important;
+  }
+
+  /* Дополнительная компактность, когда сверху отображается плашка «Вы в лобби» */
+  #start-screen.has-lobby-pill #menu-view-settings .menu-panel-inner {
+    padding: 5px 9px !important;
+    gap: 3.5px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .settings-body-wrap,
+  #start-screen.has-lobby-pill #menu-view-settings #tab-panel-general:not(.hidden) {
+    gap: 3.5px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .settings-section-box,
+  #start-screen.has-lobby-pill #menu-view-settings .voice-settings-box {
+    padding: 4px 7px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .voice-settings-title {
+    font-size: 0.62rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .voice-slider-wrap,
+  #start-screen.has-lobby-pill #menu-view-settings .settings-lbl {
+    font-size: 0.6rem !important;
+    gap: 1.5px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .voice-ptt-toggle {
+    padding: 3px 6px !important;
+    font-size: 0.59rem !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .audio-music-row {
+    margin-top: 2.5px !important;
+    padding-top: 2.5px !important;
+  }
+
+  #start-screen.has-lobby-pill #menu-view-settings .settings-footer-btns .btn {
+    padding: 4px 10px !important;
+    font-size: 0.62rem !important;
+  }
+}
+
+/* 5. Плашка обучения внизу на телефоне: чистый зазор до «Нектара» слева и «Переката» справа */
+@media (max-width: 920px), (pointer: coarse) {
+  .tutorial-hud {
+    width: min(calc(100vw - 356px), 410px) !important;
+    min-width: min(172px, calc(100vw - 340px)) !important;
+    padding: 5px 8px !important;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #9: ВЕРХНЕЕ МЕНЮ (БЕЗ ОБРЕЗКИ «НАСТРОЕК» НА ЛЮБОЙ ШИРИНЕ) +
+   ЭКРАНЫ ПАУЗЫ, СМЕРТИ И ПОБЕДЫ НА УЗКИХ АЛЬБОМНЫХ ТЕЛЕФОНАХ
+   ==================================================================== */
+
+/* 1. Верхнее меню (.menu-nav): никогда не сжимается меньше содержимого и не режет правую кнопку */
+.menu-header {
+  gap: 12px;
+}
+
+.menu-brand {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.menu-brand h1 {
+  font-size: clamp(1.18rem, 1.85vw, 1.56rem) !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-nav {
+  flex: 0 0 auto !important;
+  gap: 3px !important;
+  padding: 4px !important;
+  overflow: visible !important;
+}
+
+.menu-nav-btn {
+  padding: 8px 13px !important;
+  font-size: 0.88rem !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
+}
+
+@media (min-width: 1121px) and (max-width: 1260px) {
+  .menu-header {
+    gap: 10px;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(1.08rem, 1.65vw, 1.38rem) !important;
+  }
+
+  .menu-nav {
+    gap: 3px !important;
+    padding: 3.5px !important;
+  }
+
+  .menu-nav-btn {
+    padding: 7px 10.5px !important;
+    font-size: 0.82rem !important;
+    gap: 5px !important;
+  }
+}
+
+@media (max-width: 1120px) and (min-width: 921px) {
+  .menu-header {
+    gap: 8px;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(0.92rem, 1.5vw, 1.18rem) !important;
+  }
+
+  .menu-nav {
+    gap: 2px !important;
+    padding: 3px !important;
+  }
+
+  .menu-nav-btn {
+    padding: 6px 8px !important;
+    font-size: clamp(0.69rem, 1.05vw, 0.76rem) !important;
+    gap: 4px !important;
+  }
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  .menu-header {
+    gap: 6px;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(0.72rem, 1.75vw, 0.88rem) !important;
+  }
+
+  .menu-nav {
+    flex: 0 0 auto !important;
+    gap: 2px !important;
+    padding: 2px 3px !important;
+    overflow: visible !important;
+  }
+
+  .menu-nav-btn {
+    padding: 3.5px 5.5px !important;
+    font-size: clamp(0.55rem, 1.18vw, 0.64rem) !important;
+    gap: 3px !important;
+    flex-shrink: 0 !important;
+  }
+}
+
+@media (max-width: 660px) {
+  .menu-header {
+    gap: 4px;
+  }
+
+  .menu-brand h1 {
+    font-size: 0.66rem !important;
+  }
+
+  .menu-nav {
+    padding: 2px !important;
+    gap: 1.5px !important;
+  }
+
+  .menu-nav-btn {
+    padding: 3px 4px !important;
+    font-size: 0.51rem !important;
+    gap: 2px !important;
+  }
+}
+
+@media (max-width: 540px) {
+  .menu-brand h1 {
+    font-size: 0.6rem !important;
+  }
+
+  .menu-nav-btn {
+    padding: 2.5px 3.5px !important;
+    font-size: 0.47rem !important;
+    gap: 1.5px !important;
+  }
+
+  .menu-top-icon-btn,
+  #start-screen.menu-page .menu-help-btn {
+    width: 22px !important;
+    height: 22px !important;
+  }
+}
+
+/* 2. Экраны смерти, победы и паузы на мобильных и узких альбомных телефонах */
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  #death-screen .ds-died-title {
+    font-size: clamp(1.08rem, 3.1vw, 1.38rem) !important;
+    letter-spacing: 2px !important;
+    margin-bottom: 2px !important;
+    line-height: 1.1 !important;
+  }
+
+  #victory-screen .parchment > .ending-badge {
+    width: auto !important;
+    padding: 2px 9px !important;
+    font-size: 0.58rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  #victory-screen .victory-title {
+    font-size: clamp(0.92rem, 2.7vw, 1.12rem) !important;
+    margin-bottom: 2px !important;
+    line-height: 1.12 !important;
+  }
+
+  #death-screen .run-score-bar,
+  #victory-screen .run-score-bar {
+    padding: 4px 8px !important;
+    margin: 2px 0 !important;
+    gap: 6px !important;
+    border-radius: 8px !important;
+  }
+
+  #death-screen .run-score-main,
+  #victory-screen .run-score-main {
+    gap: 5px !important;
+  }
+
+  #death-screen .run-score-lbl,
+  #victory-screen .run-score-lbl,
+  #death-screen .run-score-best,
+  #victory-screen .run-score-best {
+    font-size: 0.62rem !important;
+  }
+
+  #death-screen .run-score-val,
+  #victory-screen .run-score-val {
+    font-size: 0.76rem !important;
+  }
+
+  #death-screen .run-score-new,
+  #victory-screen .run-score-new {
+    padding: 1.5px 6px !important;
+    font-size: 0.54rem !important;
+  }
+
+  #death-screen .run-meta-reward,
+  #victory-screen .run-meta-reward {
+    padding: 3px 8px !important;
+    margin: 2px 0 !important;
+    font-size: 0.6rem !important;
+    line-height: 1.2 !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 4 показателя победы в 1 строку на альбомных телефонах */
+  #victory-screen .death-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 3px 6px !important;
+    padding: 4px 7px !important;
+    margin: 3px 0 !important;
+    font-size: 0.59rem !important;
+  }
+
+  #death-screen .death-stats {
+    padding: 4px 7px !important;
+    margin: 3px 0 !important;
+    gap: 2px 6px !important;
+    font-size: 0.6rem !important;
+  }
+
+  /* Карточки готовности отряда в 1 строку (как слоты в лобби) */
+  .mp-death-panel .mp-ready-card {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 5px !important;
+    padding: 3px 7px !important;
+    text-align: left !important;
+    min-width: 0;
+  }
+
+  .mp-death-panel .mp-ready-card > div {
+    min-width: 0;
+    flex: 1 1 auto;
+    font-size: 0.62rem !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mp-death-panel .mp-ready-badge {
+    margin-top: 0 !important;
+    padding: 1.5px 6px !important;
+    font-size: 0.56rem !important;
+    flex-shrink: 0;
+  }
+
+  .mp-death-panel .mp-mode-title {
+    display: none !important;
+  }
+
+  .mp-death-panel .mp-mode-row {
+    margin-bottom: 0 !important;
+    gap: 5px !important;
+  }
+
+  .mp-death-panel .mp-mode-btn {
+    padding: 4.5px 6px !important;
+    font-size: 0.66rem !important;
+  }
+
+  /* В кооп-победе скрываем лор на низких экранах, чтобы влезли режимы, отряд, слайдер и кнопки */
+  #victory-screen .parchment:has(#mp-victory-panel:not(.hidden)) .ending-lore {
+    display: none !important;
+  }
+
+  .mp-death-panel:not(.hidden) {
+    padding: 5px 7px !important;
+    gap: 4px 6px !important;
+    margin: 2px 0 !important;
+  }
+
+  .mp-death-panel > .btn:not(.hidden),
+  #death-screen .parchment > .btn:not(.hidden),
+  #victory-screen .parchment > .btn:not(.hidden) {
+    margin-top: 3px !important;
+    padding: 5px 8px !important;
+    font-size: 0.67rem !important;
+  }
+
+  .mp-death-chars-slider {
+    margin: 2px 0 !important;
+  }
+
+  .mp-death-chars-slider .mp-death-chars.hero-slider-track .mp-mini-char {
+    flex: 0 0 96px !important;
+    width: 96px !important;
+    padding: 3px 5px !important;
+    gap: 4px !important;
+  }
+
+  .mp-death-chars-slider .mp-mini-char canvas {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .mp-death-chars-slider .hero-slider-dots.compact {
+    margin-top: 2px !important;
+    min-height: 6px;
+  }
+
+  /* Пауза-инвентарь (#pause-screen): компактные бейджи, пагинатор и синергии */
+  #pause-screen .parchment.pause-parchment {
+    padding: 8px 11px !important;
+  }
+
+  .pause-save-badge {
+    padding: 2.5px 6px !important;
+    font-size: 0.6rem !important;
+    border-radius: 6px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pause-hero-name {
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .pause-hero-cls {
+    font-size: 0.54rem !important;
+    padding: 1px 4.5px !important;
+  }
+
+  .pause-inv-top {
+    gap: 4px !important;
+  }
+
+  .pause-inv-stats {
+    gap: 2.5px 8px !important;
+  }
+
+  .pause-inv-stats .hero-stat-chip {
+    font-size: 0.63rem !important;
+  }
+
+  .pause-inv-stats .st-ic,
+  .pause-skill-chip .st-ic {
+    width: 11px !important;
+    height: 11px !important;
+  }
+
+  .pause-inv-loadout {
+    gap: 4px !important;
+  }
+
+  .pause-skill-chip {
+    padding: 2px 5.5px !important;
+    font-size: 0.58rem !important;
+    gap: 3.5px !important;
+  }
+
+  .pause-inv-synergies {
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+    padding: 3px 6px !important;
+    gap: 4px !important;
+  }
+
+  .pause-inv-synergies .synergy-bar-lbl,
+  .pause-inv-synergies .synergy-chip,
+  .pause-inv-synergies .synergy-empty {
+    font-size: 0.58rem !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pause-inv-pager .items-nav-btn {
+    width: 22px !important;
+    height: 22px !important;
+    font-size: 0.7rem !important;
+    border-radius: 6px !important;
+  }
+
+  .pause-inv-pager .items-page-info {
+    font-size: 0.64rem !important;
+    min-width: 28px !important;
+  }
+
+  .pause-item-card {
+    min-height: 44px !important;
+    padding: 4px 6px !important;
+    gap: 6px !important;
+  }
+
+  .pause-item-card .item-modal-head {
+    margin-bottom: 2px !important;
+  }
+
+  .pause-item-card .item-modal-name {
+    font-size: 0.68rem !important;
+  }
+
+  .pause-item-card .stat-tag {
+    font-size: 0.54rem !important;
+    padding: 0.5px 4px !important;
+  }
+
+  /* Сетевая пауза для гостей (#client-pause-screen) */
+  #client-pause-screen .dota-pause-actions .btn {
+    padding: 5.5px 6px !important;
+    font-size: 0.64rem !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Ультранизкие альбомные телефоны (height <= 380px: 568×320, 640×360, 667×375) */
+@media (max-height: 380px) and (max-width: 960px),
+       (max-height: 380px) and (pointer: coarse) {
+  #death-screen .parchment,
+  #victory-screen .parchment {
+    padding: 5px 9px !important;
+  }
+
+  #death-screen .ds-died-title {
+    font-size: 0.96rem !important;
+    letter-spacing: 1.5px !important;
+  }
+
+  #death-screen .run-score-bar,
+  #victory-screen .run-score-bar {
+    padding: 3px 7px !important;
+    margin: 1.5px 0 !important;
+  }
+
+  #death-screen .run-score-val,
+  #victory-screen .run-score-val {
+    font-size: 0.7rem !important;
+  }
+
+  #death-screen .run-score-lbl,
+  #victory-screen .run-score-lbl,
+  #death-screen .run-score-best,
+  #victory-screen .run-score-best {
+    font-size: 0.58rem !important;
+  }
+
+  #death-screen .parchment:has(#mp-death-chars:not(.hidden)) #death-cause {
+    display: none !important;
+  }
+
+  .mp-death-panel:not(.hidden) {
+    padding: 4px 6px !important;
+    gap: 3px 5px !important;
+  }
+
+  .mp-death-panel > .btn:not(.hidden),
+  #death-screen .parchment > .btn:not(.hidden),
+  #victory-screen .parchment > .btn:not(.hidden) {
+    padding: 4px 7px !important;
+    font-size: 0.63rem !important;
+    margin-top: 2px !important;
+  }
+
+  #pause-screen .parchment.pause-parchment {
+    padding: 6px 9px !important;
+  }
+
+  .pause-actions-col {
+    gap: 4px !important;
+  }
+
+  .pause-actions-col h2 {
+    font-size: 0.86rem !important;
+  }
+
+  .pause-hero-card {
+    padding: 3.5px 6px !important;
+    gap: 5px !important;
+  }
+
+  .pause-hero-card canvas {
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  .pause-btn-stack {
+    gap: 3px !important;
+  }
+
+  .pause-btn-stack .btn {
+    padding: 4px 6px !important;
+    font-size: 0.62rem !important;
+  }
+
+  .pause-inv-col {
+    gap: 4px !important;
+  }
+
+  #client-pause-screen .dota-pause-card {
+    padding: 8px 11px !important;
+  }
+
+  #client-pause-screen .dota-pause-icon span {
+    height: 14px !important;
+  }
+
+  #client-pause-screen .dota-pause-timer {
+    font-size: 1.05rem !important;
+    padding: 2px 10px !important;
+  }
+}
+
+/* Очень узкая ширина (width <= 520px): статистика победы в 2 колонки */
+@media (max-width: 520px) {
+  #victory-screen .death-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+/* ====================================================================
+   ФИКС АДАПТИВА #10: МОДАЛКА СОБРАННЫХ ПРЕДМЕТОВ НА УЗКИХ АЛЬБОМНЫХ ТЕЛЕФОНАХ
+   ==================================================================== */
+
+@media (max-width: 760px) {
+  .items-modal-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 460px) {
+  .items-modal-list {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  .items-modal {
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left)) !important;
+  }
+
+  .items-modal-box {
+    max-height: calc(100dvh - 12px) !important;
+    border-radius: 12px !important;
+  }
+
+  .items-modal-header {
+    padding: 6px 10px !important;
+    gap: 8px;
+  }
+
+  .items-modal-title {
+    font-size: 0.8rem !important;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .items-modal-nav {
+    gap: 5px !important;
+    flex-shrink: 0;
+  }
+
+  .items-modal-nav .items-nav-btn,
+  .items-modal-close {
+    width: 24px !important;
+    height: 24px !important;
+    font-size: 0.74rem !important;
+    border-radius: 6px !important;
+  }
+
+  .items-modal-nav .items-page-info {
+    font-size: 0.68rem !important;
+    min-width: 30px !important;
+  }
+
+  /* Синергии строго в 1 компактную строку, чтобы не съедать высоту сетки */
+  .items-synergies-bar {
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+    padding: 4px 10px !important;
+    gap: 4px !important;
+  }
+
+  .items-synergies-bar .synergy-bar-lbl,
+  .items-synergies-bar .synergy-chip,
+  .items-synergies-bar .synergy-empty {
+    font-size: 0.58rem !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .items-synergies-bar .synergy-chip {
+    padding: 2px 6px !important;
+    gap: 3px !important;
+  }
+
+  .items-synergies-bar .synergy-chip-stat {
+    font-size: 0.54rem !important;
+  }
+
+  .items-modal-list {
+    padding: 7px 9px !important;
+    gap: 6px !important;
+  }
+
+  .items-modal-list .item-modal-card {
+    min-height: 48px !important;
+    padding: 5px 7px !important;
+    gap: 6px !important;
+    align-items: flex-start !important;
+  }
+
+  .items-modal-list .item-modal-card canvas {
+    flex: 0 0 24px !important;
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  .items-modal-list .item-modal-head {
+    margin-bottom: 2px !important;
+    gap: 4px !important;
+  }
+
+  .items-modal-list .item-modal-name {
+    font-size: 0.72rem !important;
+  }
+
+  .items-modal-list .item-stat-tags {
+    gap: 2.5px !important;
+  }
+
+  .items-modal-list .stat-tag {
+    font-size: 0.55rem !important;
+    padding: 0.5px 4px !important;
+  }
+}
+
+@media (max-height: 380px) and (max-width: 960px),
+       (max-height: 380px) and (pointer: coarse) {
+  .items-modal-header {
+    padding: 4.5px 9px !important;
+  }
+
+  .items-synergies-bar {
+    padding: 3px 9px !important;
+  }
+
+  .items-modal-list {
+    padding: 5px 8px !important;
+    gap: 4.5px !important;
+  }
+
+  .items-modal-list .item-modal-card {
+    min-height: 42px !important;
+    padding: 4px 6px !important;
+  }
+
+  .items-modal-list .item-modal-card canvas {
+    flex: 0 0 22px !important;
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  .items-modal-list .item-modal-name {
+    font-size: 0.66rem !important;
+  }
+
+  .items-modal-list .stat-tag {
+    font-size: 0.51rem !important;
+  }
+}
+
+/* ====================================================================
+   ФИКС АДАПТИВА #11: СЕТЕВОЕ ЛОББИ БЕЗ СКРОЛЛА И ЗАЩИТА ОТ ДУБЛЯ СОХРАНЕНИЯ
+   ==================================================================== */
+
+/* 1. Дубль карточки сохранения в #mp-host-box никогда не показывается, когда лобби уже открыто */
+#menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) #mp-coop-save-box,
+#menu-view-mp #mp-host-box:has(~ #mp-join-box.hidden) #mp-coop-save-box {
+  display: none !important;
+}
+
+/* 3. Лобби на ПК и ноутбуках: без вертикальной обрезки и скролла даже с баннером сохранения */
+#menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+  max-height: 100% !important;
+  overflow: hidden !important;
+}
+
+#menu-view-mp #mp-lobby-wrap:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#menu-view-mp .mp-lobby-save-banner {
+  margin-bottom: 0 !important;
+  padding: 6px 10px !important;
+}
+
+@media (max-height: 760px) and (min-width: 921px) {
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    padding: 12px 18px !important;
+    gap: 8px !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) .menu-subhead-row .subtitle {
+    display: none !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-box-title {
+    margin: 0 !important;
+    white-space: nowrap;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-code-row {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 10px 14px !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-list {
+    margin: 0 !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 5px 9px !important;
+  }
+
+  #menu-view-mp .mp-lobby-hero-section {
+    margin: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    padding: 5px 4px !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 9px 14px !important;
+  }
+}
+
+/* 4. Мобильные и компактные экраны (<= 920px или высота <= 580px): строго 0 скроллов, кнопка «Готов» всегда целиком в кадре */
+@media (max-width: 920px), (max-height: 580px), (pointer: coarse) {
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    height: auto !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+    padding: 6px 10px !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) .menu-subhead-row .subtitle {
+    display: none !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding: 4px 9px !important;
+    flex-shrink: 0 !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-box-title {
+    margin: 0 !important;
+    white-space: nowrap !important;
+    font-size: 0.72rem !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) .mp-code-row {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+  }
+
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 6px 9px !important;
+    gap: 4.5px !important;
+    flex-shrink: 1 !important;
+    min-height: 0 !important;
+  }
+
+  /* Компактный однострочный баннер продолжения сохранения внутри лобби */
+  #menu-view-mp .mp-lobby-save-banner {
+    padding: 4px 8px !important;
+    gap: 8px !important;
+    border-radius: 8px !important;
+    flex-shrink: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-info {
+    flex-direction: row !important;
+    align-items: baseline !important;
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+    overflow: hidden !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-title {
+    font-size: 0.68rem !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-sub {
+    font-size: 0.6rem !important;
+    opacity: 0.85;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-toggle-btn {
+    padding: 3.5px 9px !important;
+    font-size: 0.64rem !important;
+    border-radius: 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-list {
+    gap: 4px !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 3px 7px !important;
+  }
+
+  #menu-view-mp .mp-lobby-hero-head {
+    display: none !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    flex: 0 0 68px !important;
+    width: 68px !important;
+    padding: 3.5px 3px !important;
+    gap: 2px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn canvas {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-name {
+    font-size: 0.6rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-role {
+    display: none !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions {
+    flex-shrink: 0 !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 6px 10px !important;
+    font-size: 0.72rem !important;
+  }
+
+  #menu-view-mp #mp-status {
+    font-size: 0.6rem !important;
+    line-height: 1.2 !important;
+    margin: 0 !important;
+  }
+}
+
+/* 5. Ультранизкие альбомные экраны (<= 430px: 740x360, 844x390, 667x375) */
+@media (max-height: 430px) and (max-width: 960px),
+       (max-height: 430px) and (pointer: coarse) {
+  #menu-view-mp .mp-inline-wrap:has(#mp-lobby-wrap:not(.hidden)) {
+    padding: 4px 8px !important;
+    gap: 3.5px !important;
+  }
+
+  #menu-view-mp #mp-host-box:not(.hidden):has(~ #mp-join-box.hidden) {
+    padding: 3px 7px !important;
+  }
+
+  #menu-view-mp #mp-lobby-wrap:not(.hidden) {
+    padding: 4px 7px !important;
+    gap: 3px !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner {
+    padding: 3px 7px !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-title {
+    font-size: 0.62rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-sub {
+    font-size: 0.56rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-save-banner .mp-save-toggle-btn {
+    padding: 2.5px 7px !important;
+    font-size: 0.58rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-list {
+    gap: 3px !important;
+  }
+
+  #menu-view-mp .mp-lobby-slot {
+    padding: 2px 6px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn {
+    flex: 0 0 60px !important;
+    width: 60px !important;
+    padding: 2.5px 2px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-btn canvas {
+    width: 19px !important;
+    height: 19px !important;
+  }
+
+  #menu-view-mp .mp-lobby-char-name {
+    font-size: 0.56rem !important;
+  }
+
+  #menu-view-mp .mp-lobby-actions .btn {
+    padding: 4.5px 8px !important;
+    font-size: 0.66rem !important;
+  }
+
+  #menu-view-mp #mp-status {
+    font-size: 0.54rem !important;
+  }
+}
+
+/* Подпись героя и его класс по центру под 3D-подиумом (на компактных экранах оставляем зазор до карточки характеристик справа!) */
+@media (min-width: 1041px) and (min-height: 581px) {
+  #start-screen .menu-hero-caption {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+}
+
+/* ====================================================================
+   ФИКС АДАПТИВА #12: СТРОГОЕ РАЗДЕЛЕНИЕ DESKTOP VS MOBILE ДЛЯ ЯНДЕКС ИГР
+   На ПК даже в узком окне (<= 920px) не показываем тач-джойстики и экран поворота
+   ==================================================================== */
+html body.desktop-layout #touch-controls,
+html body.desktop-layout #rotate-screen {
+  display: none !important;
+}
+
+html body.desktop-layout:not(.in-menu) #hud-bottom {
+  display: flex !important;
+}
+
+html body.desktop-layout #hud-bottom .ability-key {
+  display: inline-block !important;
+}
+
+html body.desktop-layout #tab-btn-controls:not(.hidden) {
+  display: inline-flex !important;
+}
+
+html body.mobile-layout:not(.in-menu) #touch-controls {
+  display: flex !important;
+}
+
+html body.mobile-layout #hud-bottom {
+  display: none !important;
+}
+
+html body.portrait-mobile #rotate-screen {
+  display: flex !important;
+}
+
+/* ====================================================================
+   ФИКС АДАПТИВА #13: КОМПАКТНАЯ ТАБЛИЦА ЛИДЕРОВ НА ТЕЛЕФОНАХ И НИЗКИХ ЭКРАНАХ
+   Топ-10 (2 колонки x 5 строк) помещается на один экран строго без скролла
+   ==================================================================== */
+@media (max-width: 920px), (max-height: 540px), (pointer: coarse) {
+  #menu-view-achievements .lb-summary-bar {
+    padding: 5.5px 9px !important;
+    gap: 8px !important;
+    border-radius: 9px !important;
+  }
+
+  #menu-view-achievements .lb-me-info {
+    gap: 7px !important;
+  }
+
+  #menu-view-achievements .lb-me-badge {
+    min-width: 30px !important;
+    height: 25px !important;
+    padding: 0 6px !important;
+    font-size: 0.72rem !important;
+    border-radius: 7px !important;
+  }
+
+  #menu-view-achievements .lb-me-title {
+    font-size: 0.72rem !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-achievements .lb-me-sub {
+    font-size: 0.6rem !important;
+    line-height: 1.15;
+  }
+
+  #menu-view-achievements .lb-act-btn {
+    padding: 4.5px 9px !important;
+    font-size: 0.64rem !important;
+    border-radius: 7px !important;
+  }
+
+  #menu-view-achievements .lb-entries-grid {
+    gap: 4.5px 6px !important;
+  }
+
+  #menu-view-achievements .lb-entries-grid.is-state {
+    min-height: 92px !important;
+  }
+
+  #menu-view-achievements .lb-row {
+    padding: 4.5px 8px !important;
+    gap: 6px !important;
+    border-radius: 8px !important;
+  }
+
+  #menu-view-achievements .lb-rank {
+    min-width: 26px !important;
+    height: 19px !important;
+    font-size: 0.62rem !important;
+    border-radius: 5px !important;
+  }
+
+  #menu-view-achievements .lb-avatar {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  #menu-view-achievements .lb-avatar-fb {
+    font-size: 0.58rem !important;
+  }
+
+  #menu-view-achievements .lb-name {
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-achievements .lb-name em {
+    font-size: 0.6rem !important;
+  }
+
+  #menu-view-achievements .lb-score {
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-achievements .lb-empty {
+    padding: 12px 10px !important;
+    font-size: 0.68rem !important;
+  }
+
+  #menu-view-achievements .lb-empty-title {
+    font-size: 0.76rem !important;
+  }
+}
+
+@media (max-height: 410px) and (max-width: 960px),
+       (max-height: 410px) and (pointer: coarse) {
+  #menu-view-achievements .lb-summary-bar {
+    padding: 4px 8px !important;
+  }
+
+  #menu-view-achievements .lb-entries-grid {
+    gap: 3.5px 5px !important;
+  }
+
+  #menu-view-achievements .lb-row {
+    padding: 3.5px 7px !important;
+    gap: 5px !important;
+  }
+
+  #menu-view-achievements .lb-avatar {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  #menu-view-achievements .lb-name,
+  #menu-view-achievements .lb-score {
+    font-size: 0.62rem !important;
+  }
+}
+
+@media (max-width: 560px) {
+  #menu-view-achievements .lb-entries-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: none !important;
+    grid-auto-flow: row !important;
+  }
+}
+
+
+/* ====================================================================
+   МОБИЛЬНЫЙ ПЕРЕКЛЮЧАТЕЛЬ УРОВНЕЙ СПОСОБНОСТИ (ТОЛЬКО СТРЕЛОЧКИ ◀ / ▶)
+   ==================================================================== */
+.ui-tooltip.visible.ui-tooltip-interactive {
+  pointer-events: auto !important;
+  touch-action: pan-y;
+}
+
+.ab-lvl-slider {
+  display: flex;
+  flex-direction: column;
+  margin-top: 3px;
+}
+
+.ab-lvl-card {
+  padding: 5px 7px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-left: 2px solid rgba(245, 196, 81, 0.7);
+  min-height: 54px;
+  box-sizing: border-box;
+}
+
+.ab-lvl-card.is-cur {
+  background: rgba(245, 196, 81, 0.12);
+  border-left-color: #f5c451;
+}
+
+.ab-lvl-card.is-next {
+  background: rgba(52, 211, 153, 0.14);
+  border-left-color: #34d399;
+}
+
+.ab-lvl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.ab-lvl-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  font-size: 0.67rem;
+  color: #f5c451;
+}
+
+.ab-lvl-nav {
+  flex: 0 0 24px;
+  height: 21px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f5c451;
+  font-size: 0.62rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ab-lvl-nav:hover:not(:disabled),
+.ab-lvl-nav:active:not(:disabled) {
+  background: rgba(245, 196, 81, 0.22);
+  border-color: #f5c451;
+}
+
+.ab-lvl-nav:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.ab-lvl-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.54rem;
+  font-weight: 700;
+}
+
+.ab-lvl-tag.is-cur {
+  background: rgba(245, 196, 81, 0.22);
+  color: #fde68a;
+}
+
+.ab-lvl-tag.is-next {
+  background: rgba(52, 211, 153, 0.24);
+  color: #a7f3d0;
+}
+
+.ab-lvl-card-desc {
+  font-size: 0.65rem;
+  line-height: 1.3;
+  color: #e2e8f0;
+}
+
+@media (max-height: 430px) {
+  .ab-lvl-card {
+    padding: 4px 6px 5px;
+    min-height: 46px;
+  }
+  .ab-lvl-card-head {
+    margin-bottom: 3px;
+  }
+  .ab-lvl-nav {
+    flex: 0 0 21px;
+    height: 18px;
+    font-size: 0.56rem;
+  }
+  .ab-lvl-title {
+    font-size: 0.6rem;
+  }
+  .ab-lvl-card-desc {
+    font-size: 0.58rem;
+    line-height: 1.24;
+  }
+}
+
+
+/* ====================================================================
+   ФИНАЛЬНЫЙ АДАПТИВ И ЧИТАЕМОСТЬ (ЯНДЕКС ИГРЫ — БЕЗ НАЛОЖЕНИЙ И ОБРЕЗОК)
+   Проверено по пиксельным бюджетам от 568x320 до 1920x1080
+   ==================================================================== */
+
+/* 1. Плашка активного лобби на вкладке «Игра» — строго по центру над героем */
+#start-screen[data-active-tab="play"] .lobby-floating-pill {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(310px, calc(100vw - 440px));
+}
+
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  body {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* === ШАПКА МЕНЮ: «Подземелье Пепла» НИКОГДА не режется в «Подземе...» === */
+  .menu-stage {
+    padding: 5px 8px !important;
+  }
+
+  .menu-header {
+    gap: 5px !important;
+    padding-bottom: 4px !important;
+  }
+
+  .menu-brand {
+    flex: 0 0 auto !important;
+    min-width: max-content !important;
+  }
+
+  .menu-brand h1 {
+    font-size: clamp(0.74rem, 1.5vw, 0.9rem) !important;
+    color: #ffffff !important;
+    white-space: nowrap !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+
+  .menu-nav {
+    flex: 0 1 auto !important;
+    gap: 2px !important;
+    padding: 2px 3px !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+  }
+
+  .menu-nav-btn {
+    padding: 3.5px 5.5px !important;
+    font-size: clamp(0.58rem, 1.12vw, 0.68rem) !important;
+    gap: 3px !important;
+    color: #e2e8f0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  .menu-nav-btn.active {
+    color: #ffffff !important;
+  }
+
+  .menu-nav-btn .ach-pill {
+    font-size: 0.56rem !important;
+  }
+
+  .menu-nav-btn .heat-pill {
+    font-size: 0.54rem !important;
+    height: 13px !important;
+  }
+
+  .menu-top-actions {
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* === ПЛАШКА АКТИВНОГО ЛОББИ НА ВКЛАДКЕ «ИГРА» (ПО ЦЕНТРУ НАД ГЕРОЕМ, 0 ПЕРЕСЕЧЕНИЙ) === */
+  #start-screen[data-active-tab="play"] .lobby-floating-pill {
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    max-width: clamp(190px, 36vw, 260px) !important;
+    padding: 3.5px 7px !important;
+    gap: 5px !important;
+    border-radius: 8px !important;
+  }
+
+  #start-screen[data-active-tab="play"] .lobby-floating-pill .lfp-title {
+    font-size: 0.62rem !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #start-screen[data-active-tab="play"] .lobby-floating-pill .lfp-sub {
+    font-size: 0.54rem !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #start-screen[data-active-tab="play"] .lobby-floating-pill .lfp-return-btn {
+    padding: 2.5px 6.5px !important;
+    font-size: 0.6rem !important;
+  }
+
+  #start-screen[data-active-tab="play"] .lobby-floating-pill .lfp-leave-btn {
+    width: 20px !important;
+    min-width: 20px !important;
+    height: 20px !important;
+    font-size: 0.8rem !important;
+  }
+
+  /* === КАРТОЧКА ХАРАКТЕРИСТИК СПРАВА (НЕ ВЫЛЕЗАЕТ НА КАРТОЧКИ ГЕРОЕВ!) === */
+  .menu-hero-stage {
+    padding-bottom: 4px !important;
+  }
+
+  .menu-hero-stats-card {
+    width: clamp(194px, 32vw, 238px) !important;
+    padding: 6px 8px !important;
+    gap: 3.5px !important;
+    max-height: calc(100% - 4px) !important;
+    overflow: hidden !important;
+    background: rgba(14, 17, 24, 0.92) !important;
+    border-color: rgba(255, 255, 255, 0.16) !important;
+    z-index: 12;
+  }
+
+  .mh-card-head {
+    padding-bottom: 2.5px !important;
+  }
+
+  .mh-card-title {
+    font-size: 0.72rem !important;
+    color: #ffffff !important;
+  }
+
+  .mh-card-tag {
+    font-size: 0.62rem !important;
+    color: #f5c451 !important;
+  }
+
+  .mh-stats-grid {
+    gap: 2px 6px !important;
+  }
+
+  .mh-stat-cell {
+    font-size: 0.66rem !important;
+    line-height: 1.15 !important;
+    gap: 3.5px !important;
+    color: #e6ecf5 !important;
+  }
+
+  .mh-stat-lbl {
+    font-size: 0.61rem !important;
+    color: #c7d2e2 !important;
+  }
+
+  .mh-stat-val {
+    color: #ffffff !important;
+    font-weight: 700 !important;
+  }
+
+  .mh-traits-row {
+    padding-top: 2.5px !important;
+    gap: 1.5px 6px !important;
+  }
+
+  .mh-traits-row,
+  .mh-traits-row span,
+  .mh-traits-row .hero-trait {
+    font-size: 0.59rem !important;
+    line-height: 1.18 !important;
+    font-weight: 600 !important;
+  }
+
+  .mh-skills-row {
+    gap: 3px !important;
+  }
+
+  .mh-skill-pill {
+    font-size: 0.61rem !important;
+    padding: 2px 5px !important;
+    gap: 2.5px !important;
+    line-height: 1.15 !important;
+    color: #f1f5f9 !important;
+  }
+
+  /* === ПОДПИСЬ ГЕРОЯ ПОД ПОДИУМОМ: СТРОГО ПО ЦЕНТРУ МЕЖДУ ТУЛТИПОМ СЛЕВА И ХАРАКТЕРИСТИКАМИ СПРАВА === */
+  #start-screen .menu-hero-caption {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    max-width: calc(100% - 2 * clamp(192px, 31.5vw, 232px)) !important;
+    gap: 2px !important;
+    position: relative;
+    z-index: 6;
+  }
+
+  #start-screen .menu-hero-caption-row {
+    gap: 5px !important;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    justify-content: center;
+  }
+
+  #start-screen .menu-hero-caption-name {
+    font-size: clamp(0.84rem, 1.85vw, 1.0rem) !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  #start-screen .menu-hero-caption-role {
+    font-size: 0.58rem !important;
+    padding: 1.5px 6px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  /* === КАРТОЧКИ ГЕРОЕВ И КНОПКИ ЗАПУСКА === */
+  #start-screen .char-name {
+    font-size: 0.72rem !important;
+    color: #ffffff !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.56rem !important;
+    color: #dce4f2 !important;
+    padding: 1px 4px !important;
+  }
+
+  #start-screen .char-card.selected .char-tag {
+    color: #fde68a !important;
+  }
+
+  .btn-continue-primary .cont-main {
+    font-size: 0.8rem !important;
+    color: #ffffff !important;
+  }
+
+  .btn-continue-primary .cont-meta,
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-meta {
+    font-size: 0.6rem !important;
+    color: #dcfce7 !important;
+    opacity: 1 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 100% !important;
+  }
+
+  .btn-continue-primary {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .btn-start-primary {
+    font-size: 0.78rem !important;
+  }
+
+  /* === ТУЛТИП СПОСОБНОСТЕЙ («Уровень X/5»): ВЫСОКИЙ КОНТРАСТ, 0 НАЛОЖЕНИЙ НА КАРТОЧКИ === */
+  .ui-tooltip {
+    background: rgba(13, 16, 24, 0.98) !important;
+    border-color: rgba(255, 255, 255, 0.2) !important;
+    color: #f3f6fb !important;
+    font-size: 0.7rem !important;
+    line-height: 1.28 !important;
+    padding: 6px 8px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability {
+    width: clamp(192px, 31.5vw, 232px) !important;
+    max-width: clamp(192px, 31.5vw, 232px) !important;
+  }
+
+  .ab-tip-head {
+    gap: 5px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .ui-tip-title,
+  .ab-tip-head .ui-tip-title {
+    font-size: 0.76rem !important;
+    color: #ffd166 !important;
+    line-height: 1.15 !important;
+  }
+
+  .ab-tip-slot {
+    font-size: 0.62rem !important;
+    color: #cbd5e1 !important;
+  }
+
+  .ab-tip-meta {
+    gap: 3px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .ab-tip-chip {
+    font-size: 0.64rem !important;
+    padding: 1.5px 5.5px !important;
+    color: #e2e8f0 !important;
+  }
+
+  .ab-tip-chip small {
+    font-size: 0.58rem !important;
+    color: #cbd5e1 !important;
+  }
+
+  .ab-lvl-slider {
+    margin-top: 2px !important;
+  }
+
+  .ab-lvl-card {
+    background: rgba(255, 255, 255, 0.065) !important;
+    padding: 4.5px 7px 5px !important;
+    min-height: 0 !important;
+  }
+
+  .ab-lvl-card-head {
+    margin-bottom: 3.5px !important;
+  }
+
+  .ab-lvl-title {
+    font-size: 0.72rem !important;
+    color: #ffd166 !important;
+  }
+
+  .ab-lvl-nav {
+    flex: 0 0 23px !important;
+    height: 20px !important;
+    font-size: 0.64rem !important;
+  }
+
+  .ab-lvl-tag {
+    font-size: 0.58rem !important;
+    padding: 1px 5px !important;
+  }
+
+  .ab-lvl-card-desc {
+    font-size: 0.7rem !important;
+    line-height: 1.26 !important;
+    color: #f1f5f9 !important;
+  }
+
+  .ab-tip-hint {
+    margin-top: 3px !important;
+    padding-top: 2.5px !important;
+    font-size: 0.59rem !important;
+    color: #b8c4d6 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  /* === БОЕВОЙ HUD, ПОЛОСЫ И СЕНСОРНЫЕ КНОПКИ === */
+  .stat-bar-label {
+    font-size: 8px !important;
+    font-weight: 800 !important;
+    color: #ffffff !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95) !important;
+  }
+
+  .hud-resources {
+    font-size: 0.68rem !important;
+    color: #ffffff !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  }
+
+  #hud-floor-name {
+    font-size: 0.69rem !important;
+    color: #f8fafc !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  }
+
+  #hud-top .mini-btn {
+    font-size: 0.65rem !important;
+    color: #f1f5f9 !important;
+  }
+
+  .joy-actions .ability-btn .ability-name {
+    font-size: 8px !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95) !important;
+  }
+
+  .joy-actions .ability-cost {
+    font-size: 8px !important;
+    font-weight: 800 !important;
+    color: #93c5fd !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95) !important;
+  }
+
+  .joy-actions .ability-lvl {
+    font-size: 7.5px !important;
+    font-weight: 800 !important;
+    color: #fde047 !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95) !important;
+  }
+
+  #boss-name {
+    font-size: 0.76rem !important;
+    color: #ffffff !important;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  }
+
+  .boss-debuffs-row .status-pill {
+    font-size: 0.62rem !important;
+  }
+
+  .tut-step-badge {
+    font-size: 0.6rem !important;
+  }
+
+  .tut-step-title {
+    font-size: 0.7rem !important;
+    color: #ffffff !important;
+  }
+
+  .tut-hud-desc {
+    font-size: 0.65rem !important;
+    color: #e2e8f0 !important;
+    line-height: 1.26 !important;
+  }
+
+  .tut-task-chip {
+    font-size: 0.6rem !important;
+  }
+
+  .tut-mini-btn,
+  .tut-mini-btn.skip-primary {
+    font-size: 0.62rem !important;
+  }
+
+  /* === ЧИТАЕМОСТЬ ВКЛАДОК И МОДАЛОК (БЕЗ ПЕРЕПОЛНЕНИЯ ВЫСОТЫ) === */
+  #menu-view-guide .tut-launch-left p,
+  #menu-view-guide .guide-info-card p,
+  #menu-view-guide .gec-desc,
+  #menu-view-trials .pact-desc,
+  #menu-view-achievements .record-lbl,
+  #menu-view-achievements .feat-sub,
+  #menu-view-achievements .ending-ach-desc,
+  #menu-view-achievements .lb-me-sub {
+    color: #d6e0ee !important;
+  }
+
+  #menu-view-guide .gec-desc {
+    font-size: 0.63rem !important;
+    line-height: 1.24 !important;
+  }
+
+  #menu-view-trials .pact-desc {
+    font-size: 0.66rem !important;
+    line-height: 1.26 !important;
+  }
+
+  #menu-view-achievements .feat-sub,
+  #menu-view-achievements .ending-ach-desc,
+  #menu-view-achievements .record-lbl,
+  #menu-view-achievements .lb-me-sub {
+    font-size: 0.63rem !important;
+    line-height: 1.24 !important;
+  }
+
+  #menu-view-achievements .feat-title,
+  #menu-view-achievements .ending-ach-boss,
+  #menu-view-achievements .lb-name,
+  #menu-view-achievements .lb-score,
+  #menu-view-guide .gec-name {
+    color: #ffffff !important;
+  }
+
+  #menu-view-mp .mp-save-sub,
+  #menu-view-mp .mp-slot-hero,
+  #menu-view-mp .mp-lobby-char-name,
+  #menu-view-mp #mp-status {
+    color: #dce5f2 !important;
+  }
+
+  .pause-item-card .stat-tag,
+  .items-modal-list .stat-tag,
+  .items-synergies-bar .synergy-chip-stat {
+    font-size: 0.62rem !important;
+    color: #e2e8f0 !important;
+  }
+
+  #victory-screen .death-stats,
+  #death-screen .death-stats,
+  #victory-screen .ending-lore {
+    font-size: 0.65rem !important;
+    color: #e5ecf6 !important;
+    line-height: 1.28 !important;
+  }
+}
+
+/* === КОМПАКТНЫЕ ПО ВЫСОТЕ АЛЬБОМНЫЕ ТЕЛЕФОНЫ (height <= 430px: 667x375, 740x360, 844x390, 915x412) === */
+@media (max-height: 430px) and (max-width: 960px),
+       (max-height: 430px) and (pointer: coarse) {
+  .menu-hero-stats-card {
+    width: clamp(186px, 31vw, 224px) !important;
+    padding: 4.5px 7px !important;
+    gap: 2.5px !important;
+  }
+
+  .mh-card-head {
+    padding-bottom: 2px !important;
+  }
+
+  .mh-card-title {
+    font-size: 0.68rem !important;
+  }
+
+  .mh-card-tag {
+    font-size: 0.58rem !important;
+  }
+
+  .mh-stats-grid {
+    gap: 1.5px 5px !important;
+  }
+
+  .mh-stat-cell {
+    font-size: 0.62rem !important;
+    line-height: 1.12 !important;
+    gap: 3px !important;
+  }
+
+  .mh-stat-lbl {
+    font-size: 0.58rem !important;
+  }
+
+  .mh-traits-row {
+    padding-top: 2px !important;
+    gap: 1px 5px !important;
+  }
+
+  .mh-traits-row,
+  .mh-traits-row span,
+  .mh-traits-row .hero-trait {
+    font-size: 0.56rem !important;
+    line-height: 1.14 !important;
+  }
+
+  .mh-skill-pill {
+    font-size: 0.58rem !important;
+    padding: 2px 4.5px !important;
+  }
+
+  #start-screen .menu-hero-caption {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    max-width: calc(100% - 2 * clamp(184px, 30.5vw, 222px)) !important;
+  }
+
+  #start-screen .menu-hero-caption-name {
+    font-size: 0.82rem !important;
+  }
+
+  #start-screen .menu-hero-caption-role {
+    font-size: 0.56rem !important;
+    padding: 1.5px 5px !important;
+  }
+
+  #start-screen .char-name {
+    font-size: 0.68rem !important;
+  }
+
+  #start-screen .char-tag {
+    font-size: 0.54rem !important;
+  }
+
+  .btn-continue-primary .cont-main {
+    font-size: 0.74rem !important;
+  }
+
+  .btn-continue-primary .cont-meta,
+  .menu-play-footer:has(#solo-continue-wrap:not(.hidden)) .btn-continue-primary .cont-meta {
+    font-size: 0.58rem !important;
+  }
+
+  .btn-start-primary.has-continue {
+    font-size: 0.7rem !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability {
+    width: clamp(186px, 31vw, 222px) !important;
+    max-width: clamp(186px, 31vw, 222px) !important;
+    padding: 5px 7px !important;
+  }
+
+  .ab-tip-head {
+    margin-bottom: 3px !important;
+  }
+
+  .ui-tip-title,
+  .ab-tip-head .ui-tip-title {
+    font-size: 0.72rem !important;
+  }
+
+  .ab-tip-slot {
+    font-size: 0.58rem !important;
+  }
+
+  .ab-tip-meta {
+    margin-bottom: 3px !important;
+  }
+
+  .ab-tip-chip {
+    font-size: 0.6rem !important;
+    padding: 1px 4.5px !important;
+  }
+
+  .ab-lvl-card {
+    padding: 4px 6px 4.5px !important;
+  }
+
+  .ab-lvl-card-head {
+    margin-bottom: 2.5px !important;
+  }
+
+  .ab-lvl-nav {
+    flex: 0 0 21px !important;
+    height: 18px !important;
+    font-size: 0.58rem !important;
+  }
+
+  .ab-lvl-title {
+    font-size: 0.66rem !important;
+  }
+
+  .ab-lvl-card-desc {
+    font-size: 0.65rem !important;
+    line-height: 1.22 !important;
+  }
+
+  .ab-tip-hint {
+    margin-top: 2.5px !important;
+    padding-top: 2px !important;
+    font-size: 0.56rem !important;
+  }
+}
+
+/* === УЗКИЕ АЛЬБОМНЫЕ ТЕЛЕФОНЫ (width <= 720px: 640x360, 667x375) === */
+@media (max-width: 720px) {
+  .menu-header {
+    gap: 4px !important;
+  }
+
+  .menu-brand h1 {
+    font-size: 0.72rem !important;
+  }
+
+  .menu-nav {
+    padding: 2px !important;
+    gap: 1.5px !important;
+  }
+
+  .menu-nav-btn {
+    font-size: 0.57rem !important;
+    padding: 3px 4.5px !important;
+    gap: 2px !important;
+  }
+
+  .menu-nav-btn .ach-pill {
+    font-size: 0.53rem !important;
+  }
+
+  .menu-nav-btn .heat-pill {
+    font-size: 0.5rem !important;
+    height: 12px !important;
+  }
+
+  /* #hud-top: полоса достаточно высокая для 7.5px текста, но не срезает мини-карту */
+  .stat-bar-wrap {
+    height: 9.5px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 7.5px !important;
+    line-height: 9.5px !important;
+  }
+
+  .hud-resources {
+    font-size: 0.62rem !important;
+  }
+
+  #hud-floor-name {
+    font-size: 0.64rem !important;
+  }
+
+  #hud-top .mini-btn {
+    font-size: 0.6rem !important;
+  }
+}
+
+/* === СВЕРХУЗКИЕ ЭКРАНЫ (width <= 600px: 568x320) === */
+@media (max-width: 600px) {
+  .menu-brand h1 {
+    font-size: 0.63rem !important;
+  }
+
+  .menu-nav-btn {
+    font-size: 0.51rem !important;
+    padding: 2.5px 3.5px !important;
+    gap: 1.5px !important;
+  }
+
+  .menu-top-icon-btn,
+  #start-screen.menu-page .menu-help-btn {
+    width: 22px !important;
+    height: 22px !important;
+  }
+}
+
+
+/* ====================================================================
+   ЧАСТЬ 1: РОВНЫЕ КАРТОЧКИ ПРЕДМЕТОВ (БЕЗ НАЛОЖЕНИЙ) + ЦИФРЫ ВЫН/МАНЫ
+   ==================================================================== */
+.items-modal-list,
+.pause-inv-grid {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  touch-action: pan-y !important;
+  align-items: stretch !important;
+}
+
+.items-modal-list .item-modal-card,
+.pause-inv-grid .pause-item-card {
+  height: auto !important;
+  min-height: 56px;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  align-items: center !important;
+}
+
+.items-modal-list .item-stat-tags,
+.pause-inv-grid .item-stat-tags {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 3px 4px !important;
+  row-gap: 3px !important;
+  align-items: center;
+}
+
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  .stat-bar-wrap {
+    width: 72px !important;
+    height: 12px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 8.5px !important;
+    line-height: 12px !important;
+  }
+
+  .items-modal-list .item-modal-card {
+    min-height: 50px !important;
+    padding: 6px 8px !important;
+  }
+
+  .items-modal-list .stat-tag,
+  .pause-item-card .stat-tag {
+    font-size: 0.58rem !important;
+    padding: 1px 4.5px !important;
+    line-height: 1.2 !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .stat-bar-wrap {
+    width: 60px !important;
+    height: 11px !important;
+  }
+
+  .stat-bar-label {
+    font-size: 8px !important;
+    line-height: 11px !important;
+  }
+}
+/* ====================================================================
+   ФИНАЛЬНЫЙ АДАПТИВ МЕНЮ: НУЛЕВЫЕ НАЛОЖЕНИЯ ТУЛТИПА, ЛОББИ И КАРТОЧКИ
+   ==================================================================== */
+@media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
+  .menu-hero-stage {
+    padding-bottom: 8px !important;
+  }
+
+  .mh-skills-row {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 3px !important;
+  }
+
+  .mh-skill-pill {
+    width: 100% !important;
+    min-width: 0 !important;
+    justify-content: center !important;
+    padding: 2.5px 3px !important;
+    font-size: 0.56rem !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  .mh-skill-pill .st-ic {
+    width: 10px !important;
+    height: 10px !important;
+    flex-shrink: 0 !important;
+  }
+
+  #start-screen .menu-hero-caption {
+    margin-bottom: 4px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability {
+    height: auto !important;
+    overflow: hidden !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-lvl-slider,
+  .ui-tooltip.ui-tooltip-menu-ability .ab-lvl-card {
+    height: auto !important;
+    flex: 0 0 auto !important;
+  }
+}
+
+@media (max-height: 430px) and (max-width: 960px),
+       (max-height: 430px) and (pointer: coarse) {
+  .menu-hero-stage {
+    padding-bottom: 6px !important;
+  }
+
+  .mh-skill-pill {
+    font-size: 0.53rem !important;
+    padding: 2px 2.5px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability {
+    width: clamp(192px, 32vw, 232px) !important;
+    max-width: clamp(192px, 32vw, 232px) !important;
+    padding: 4.5px 6.5px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-tip-head {
+    margin-bottom: 2px !important;
+    gap: 5px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-tip-ic {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-tip-meta {
+    margin-bottom: 2.5px !important;
+    gap: 3px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-tip-chip {
+    font-size: 0.56rem !important;
+    padding: 1px 4px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-lvl-card {
+    padding: 3.5px 5.5px !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-lvl-card-desc {
+    font-size: 0.6rem !important;
+    line-height: 1.18 !important;
+  }
+
+  .ui-tooltip.ui-tooltip-menu-ability .ab-tip-hint {
+    margin-top: 2px !important;
+    padding-top: 2px !important;
+    font-size: 0.53rem !important;
+  }
+}
+/* ====================================================================
+   ГАРМОНИЧНОЕ ОФОРМЛЕНИЕ 3D-МЕДАЛЬОНОВ ПОРТРЕТОВ ГЕРОЕВ
+   ==================================================================== */
+#start-screen .char-portrait {
+  background: #090a0f !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 0 10px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.45) !important;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+#start-screen .char-card:hover:not(.locked) .char-portrait {
+  transform: scale(1.045);
+  border-color: var(--hero-accent, #e8bc52) !important;
+  box-shadow:
+    inset 0 0 8px rgba(0, 0, 0, 0.48),
+    0 0 14px var(--hero-accent-glow, rgba(232, 188, 82, 0.34)),
+    0 3px 10px rgba(0, 0, 0, 0.5) !important;
+}
+
+#start-screen .char-card.selected .char-portrait {
+  border-color: #e8bc52 !important;
+  box-shadow:
+    inset 0 0 8px rgba(0, 0, 0, 0.42),
+    0 0 0 1.5px rgba(232, 188, 82, 0.32),
+    0 0 16px var(--hero-accent-glow, rgba(232, 188, 82, 0.38)) !important;
+}
+
+#start-screen .char-card.locked .char-portrait {
+  filter: grayscale(0.55) brightness(0.72);
+}
+
+#pause-inv-hero .pause-hero-portrait {
+  border-radius: 50%;
+  background: #090a0f;
+  border: 1.5px solid var(--hero-accent, #e8bc52);
+  box-shadow:
+    inset 0 0 7px rgba(0, 0, 0, 0.55),
+    0 0 10px var(--hero-accent-glow, rgba(232, 188, 82, 0.28));
+  flex-shrink: 0;
+}
+
+.mp-lobby-char-btn canvas,
+.mp-mini-char canvas {
+  background: #090a0f !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.mp-lobby-char-btn:hover canvas,
+.mp-mini-char:hover canvas {
+  border-color: var(--hero-accent, #e8bc52) !important;
+  box-shadow: 0 0 9px var(--hero-accent-glow, rgba(232, 188, 82, 0.3));
+}
+
+.mp-lobby-char-btn.selected canvas,
+.mp-mini-char.selected canvas {
+  border-color: #e8bc52 !important;
+  box-shadow:
+    0 0 0 1px rgba(232, 188, 82, 0.3),
+    0 0 11px var(--hero-accent-glow, rgba(232, 188, 82, 0.34)) !important;
+}

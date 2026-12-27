@@ -1,0 +1,33 @@
+/* Локальные шрифты Rubik (кириллица + латиница) для сборки Яндекс Игр */
+/* rubik-regular - cyrillic_latin */
+@font-face {
+  font-display: swap;
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 400;
+  src: url('../fonts/rubik-v31-cyrillic_latin-regular.woff2') format('woff2');
+}
+/* rubik-600 - cyrillic_latin */
+@font-face {
+  font-display: swap;
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 600;
+  src: url('../fonts/rubik-v31-cyrillic_latin-600.woff2') format('woff2');
+}
+/* rubik-700 - cyrillic_latin */
+@font-face {
+  font-display: swap;
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 700;
+  src: url('../fonts/rubik-v31-cyrillic_latin-700.woff2') format('woff2');
+}
+/* rubik-800 - cyrillic_latin */
+@font-face {
+  font-display: swap;
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 800;
+  src: url('../fonts/rubik-v31-cyrillic_latin-800.woff2') format('woff2');
+}
