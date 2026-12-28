@@ -1,3 +1,5 @@
+@layer base, mobile, modals, theme, menu, effects, polish, settings, fluid, state;
+
 /* Локальные шрифты Rubik (кириллица + латиница) для сборки Яндекс Игр */
 /* rubik-regular - cyrillic_latin */
 @font-face {

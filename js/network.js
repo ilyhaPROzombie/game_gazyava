@@ -1050,6 +1050,9 @@ class NetManager {
     if (typeof refreshAllHeroSliders === "function") {
       requestAnimationFrame(refreshAllHeroSliders);
     }
+    if (typeof fitFluidMenuLayout === "function") {
+      requestAnimationFrame(fitFluidMenuLayout);
+    }
   }
 
   checkLobbyStart() {
@@ -1230,6 +1233,7 @@ class NetManager {
         document
           .getElementById("client-pause-screen")
           ?.classList.remove("hidden");
+        if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
       } else {
         document
           .getElementById("client-pause-screen")

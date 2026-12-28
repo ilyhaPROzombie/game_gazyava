@@ -69,6 +69,8 @@ function positionUiTooltip(targetEl) {
   tip.style.maxHeight = "";
   tip.style.height = "";
   tip.style.overflow = "";
+  tip.style.transform = "";
+  tip.style.transformOrigin = "";
 
   const rect = targetEl.getBoundingClientRect();
   const vw = window.innerWidth;
@@ -138,14 +140,24 @@ function positionUiTooltip(targetEl) {
       }
     }
 
-    // Авто-высота тултипа строго по содержимому текста (с потолком availH, чтобы никогда не наезжать на карточки героев!)
-    const availH = Math.max(84, finalBotLimit - topMin);
-    tip.style.setProperty("height", "auto", "important");
-    tip.style.setProperty("max-height", `${availH}px`, "important");
-    tip.style.setProperty("overflow", "hidden", "important");
+    // Авто-высота тултипа строго по содержимому текста; если экран сверхнизкий — мягко масштабируем без скроллов и обрезок!
+    const availH = Math.max(76, finalBotLimit - topMin);
+    tip.style.height = "auto";
+    tip.style.maxHeight = "none";
+    tip.style.overflow = "hidden";
     tip.style.left = `${Math.round(left)}px`;
-    th = tip.offsetHeight;
-    const maxTop = Math.max(topMin, Math.min(vh - th - pad, finalBotLimit - th));
+    const naturalH = Math.max(tip.offsetHeight, tip.scrollHeight);
+    let effH = naturalH;
+    if (naturalH > availH) {
+      const sc = clamp(availH / naturalH, 0.62, 0.99);
+      tip.style.transformOrigin = "left top";
+      tip.style.transform = `scale(${sc.toFixed(3)})`;
+      effH = Math.ceil(naturalH * sc);
+    } else {
+      tip.style.maxHeight = `${availH}px`;
+    }
+    th = effH;
+    const maxTop = Math.max(topMin, Math.min(vh - effH - pad, finalBotLimit - effH));
     top = clamp(Math.round(cardRect.top), topMin, maxTop);
   } else {
     left = clamp(
@@ -260,6 +272,9 @@ function showUiTooltip(targetEl, pinned = false) {
   tip.classList.remove("hidden");
   positionUiTooltip(targetEl);
   tip.classList.add("visible");
+  if (tip.classList.contains("ui-tooltip-menu-ability") && typeof positionLobbyFloatingBadge === "function") {
+    positionLobbyFloatingBadge(true);
+  }
 }
 
 function hideUiTooltip() {
@@ -276,8 +291,14 @@ function hideUiTooltip() {
     tip.style.overflow = "";
     tip.style.overflowY = "";
     tip.style.touchAction = "";
+    tip.style.transform = "";
+    tip.style.transformOrigin = "";
+    const wasMenuAb = tip.classList.contains("ui-tooltip-menu-ability");
     tip.classList.remove("visible", "ui-tooltip-wide", "ui-tooltip-menu-ability", "ui-tooltip-interactive");
     tip.classList.add("hidden");
+    if (wasMenuAb && typeof positionLobbyFloatingBadge === "function") {
+      positionLobbyFloatingBadge(true);
+    }
   }
 }
 
@@ -453,13 +474,274 @@ function syncAchievementsMenuBadge() {
   if (endsCount) endsCount.textContent = `${getUnlockedEndings().length}/4`;
 }
 
+
+// ====================================================================
+// УНИВЕРСАЛЬНЫЙ СЛАЙДЕР КАРТОЧЕК ДЛЯ ВСЕХ ВКЛАДОК И МОДАЛОК (0 СКРОЛЛОВ)
+// Стрелки ‹ › + точки-индикаторы + плавный свайп пальцем/мышью + колесо мыши
+// ====================================================================
+const pagedSliderPages = new Map();
+
+function renderPagedSlider(containerEl, nodes, opts = {}) {
+  if (!containerEl) return;
+  const list = Array.isArray(nodes) ? nodes.filter(Boolean) : [];
+  const key = opts.key || containerEl.id || "default";
+  const cols = Math.max(1, Number(opts.cols) || 2);
+  const rows = Math.max(1, Number(opts.rows) || 2);
+  const perPage = Math.max(1, cols * rows);
+  const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+  const gapStr = opts.gap || "clamp(6px, 1.1vw, 11px)";
+  const compact = !!opts.compact;
+
+  let page = clamp(Number(pagedSliderPages.get(key) || 0), 0, totalPages - 1);
+  pagedSliderPages.set(key, page);
+
+  containerEl.innerHTML = "";
+  containerEl.classList.add("is-paged-slider");
+  containerEl.classList.toggle("is-paged-compact", compact);
+  containerEl.classList.toggle("is-paged-multi", totalPages > 1);
+
+  if (list.length === 0) return;
+
+  // Если весь контент спокойно влезает на 1 страницу — чистая сетка без лишних стрелок
+  if (totalPages === 1) {
+    const single = document.createElement("div");
+    single.className = "paged-slider-slide paged-slider-single";
+    single.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    single.style.gap = gapStr;
+    for (const node of list) single.appendChild(node);
+    containerEl.appendChild(single);
+    return;
+  }
+
+  const row = document.createElement("div");
+  row.className = "paged-slider-row";
+
+  const prevBtn = document.createElement("button");
+  prevBtn.type = "button";
+  prevBtn.className = "paged-slider-arrow prev";
+  prevBtn.setAttribute("aria-label", "Предыдущая страница");
+  prevBtn.textContent = "‹";
+
+  const vp = document.createElement("div");
+  vp.className = "paged-slider-viewport";
+
+  const track = document.createElement("div");
+  track.className = "paged-slider-track";
+
+  const slideEls = [];
+  for (let p = 0; p < totalPages; p++) {
+    const slide = document.createElement("div");
+    slide.className = "paged-slider-slide";
+    slide.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    slide.style.gap = gapStr;
+    const slice = list.slice(p * perPage, (p + 1) * perPage);
+    for (const node of slice) slide.appendChild(node);
+    track.appendChild(slide);
+    slideEls.push(slide);
+  }
+  vp.appendChild(track);
+
+  const nextBtn = document.createElement("button");
+  nextBtn.type = "button";
+  nextBtn.className = "paged-slider-arrow next";
+  nextBtn.setAttribute("aria-label", "Следующая страница");
+  nextBtn.textContent = "›";
+
+  row.append(prevBtn, vp, nextBtn);
+
+  const dotsWrap = document.createElement("div");
+  dotsWrap.className = "paged-slider-dots";
+  const dotBtns = [];
+  for (let p = 0; p < totalPages; p++) {
+    const d = document.createElement("button");
+    d.type = "button";
+    d.className = "paged-slider-dot";
+    d.setAttribute("aria-label", `Страница ${p + 1}`);
+    d.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      goTo(p, true);
+    });
+    dotsWrap.appendChild(d);
+    dotBtns.push(d);
+  }
+  const counterEl = document.createElement("span");
+  counterEl.className = "paged-slider-counter";
+  dotsWrap.appendChild(counterEl);
+
+  containerEl.append(row, dotsWrap);
+
+  let dragActive = false;
+  let dragId = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastTs = 0;
+  let velX = 0;
+  let dragDir = null;
+  let suppressClickUntil = 0;
+  let wheelLockUntil = 0;
+
+  const syncHeight = (animate = true) => {
+    const activeSlide = slideEls[page];
+    if (!activeSlide || !vp.isConnected) return;
+    const h = Math.ceil(activeSlide.offsetHeight);
+    if (h > 0) {
+      vp.style.transition = animate
+        ? "height 0.24s cubic-bezier(0.22, 1, 0.36, 1)"
+        : "none";
+      vp.style.height = `${h}px`;
+    }
+  };
+
+  const syncUi = (animate = true) => {
+    track.style.transition = animate
+      ? "transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)"
+      : "none";
+    track.style.transform = `translate3d(${-page * 100}%, 0, 0)`;
+    for (let i = 0; i < slideEls.length; i++) {
+      slideEls[i].classList.toggle("is-active", i === page);
+    }
+    prevBtn.disabled = page <= 0;
+    nextBtn.disabled = page >= totalPages - 1;
+    for (let i = 0; i < dotBtns.length; i++) {
+      dotBtns[i].classList.toggle("active", i === page);
+    }
+    counterEl.textContent = `${page + 1} / ${totalPages}`;
+    pagedSliderPages.set(key, page);
+    syncHeight(animate);
+    if (animate && typeof fitFluidMenuLayout === "function") {
+      requestAnimationFrame(fitFluidMenuLayout);
+    }
+  };
+
+  const goTo = (nextPage, playSfx = false) => {
+    const clamped = clamp(nextPage, 0, totalPages - 1);
+    const changed = clamped !== page;
+    page = clamped;
+    if (changed) {
+      if (typeof hideUiTooltip === "function") hideUiTooltip();
+      if (playSfx && typeof sfx !== "undefined" && sfx.coin) sfx.coin();
+    }
+    syncUi(true);
+  };
+
+  prevBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    goTo(page - 1, true);
+  });
+  nextBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    goTo(page + 1, true);
+  });
+
+  // Плавное перелистывание колёсиком мыши на ПК
+  row.addEventListener(
+    "wheel",
+    (ev) => {
+      const now = performance.now();
+      const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      if (Math.abs(delta) < 12) return;
+      ev.preventDefault();
+      if (now < wheelLockUntil) return;
+      wheelLockUntil = now + 220;
+      goTo(page + (delta > 0 ? 1 : -1), true);
+    },
+    { passive: false },
+  );
+
+  // Плавный свайп пальцем / перетаскивание мышью с защитой от случайного клика
+  vp.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    dragActive = true;
+    dragId = ev.pointerId;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    lastX = ev.clientX;
+    lastTs = performance.now();
+    velX = 0;
+    dragDir = null;
+  });
+
+  vp.addEventListener("pointermove", (ev) => {
+    if (!dragActive || ev.pointerId !== dragId) return;
+    const dx = ev.clientX - startX;
+    const dy = ev.clientY - startY;
+    if (!dragDir) {
+      if (Math.hypot(dx, dy) < 8) return;
+      dragDir = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+      if (dragDir === "x") {
+        vp.classList.add("is-dragging");
+        vp.setPointerCapture?.(ev.pointerId);
+        if (typeof hideUiTooltip === "function") hideUiTooltip();
+      } else {
+        dragActive = false;
+        return;
+      }
+    }
+    if (dragDir !== "x") return;
+    ev.preventDefault();
+    const now = performance.now();
+    const dtMs = Math.max(4, now - lastTs);
+    velX = (ev.clientX - lastX) / dtMs;
+    lastX = ev.clientX;
+    lastTs = now;
+    const atEdge = (page === 0 && dx > 0) || (page === totalPages - 1 && dx < 0);
+    const effDx = atEdge ? dx * 0.3 : dx;
+    track.style.transition = "none";
+    track.style.transform = `translate3d(calc(${-page * 100}% + ${effDx.toFixed(1)}px), 0, 0)`;
+  });
+
+  const endDrag = (ev) => {
+    if (!dragActive || (ev && ev.pointerId !== dragId)) return;
+    const wasX = dragDir === "x";
+    const dx = ev ? ev.clientX - startX : 0;
+    dragActive = false;
+    dragId = null;
+    dragDir = null;
+    vp.classList.remove("is-dragging");
+    if (wasX) {
+      try {
+        vp.releasePointerCapture?.(ev.pointerId);
+      } catch (_) {}
+      suppressClickUntil = performance.now() + 260;
+      const vw = Math.max(120, vp.clientWidth);
+      const threshold = Math.max(36, vw * 0.16);
+      if ((dx < -threshold || velX < -0.38) && page < totalPages - 1) {
+        goTo(page + 1, true);
+      } else if ((dx > threshold || velX > 0.38) && page > 0) {
+        goTo(page - 1, true);
+      } else {
+        syncUi(true);
+      }
+    }
+  };
+
+  vp.addEventListener("pointerup", endDrag);
+  vp.addEventListener("pointercancel", endDrag);
+  vp.addEventListener(
+    "click",
+    (ev) => {
+      if (performance.now() < suppressClickUntil) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    },
+    true,
+  );
+
+  syncUi(false);
+  requestAnimationFrame(() => {
+    syncHeight(false);
+    if (typeof fitFluidMenuLayout === "function") fitFluidMenuLayout();
+  });
+}
+
 function renderTrialsModal() {
   syncTrialsMenuBadge();
   const pactsGrid = document.getElementById("trials-pacts-grid");
   if (pactsGrid) {
-    pactsGrid.innerHTML = "";
     const active = getActivePactSet();
-    PACTS_DB.forEach((pact) => {
+    const cards = PACTS_DB.map((pact) => {
       const isOn = active.has(pact.id);
       const btn = document.createElement("button");
       btn.type = "button";
@@ -475,13 +757,24 @@ function renderTrialsModal() {
         sfx.coin();
         renderTrialsModal();
       });
-      pactsGrid.appendChild(btn);
+      return btn;
+    });
+    const vw = window.innerWidth || 800;
+    const vh = window.innerHeight || 600;
+    const pCols = vw <= 560 ? 1 : vw <= 720 ? 2 : 3;
+    const pRows = vh <= 480 ? 1 : vw <= 960 && vh <= 580 ? 1 : 2;
+    renderPagedSlider(pactsGrid, cards, {
+      key: "trials_pacts",
+      cols: pCols,
+      rows: pRows,
+      gap: "clamp(6px, 1.1vw, 12px)",
     });
   }
   const clearBtn = document.getElementById("btn-trials-clear-pacts");
   if (clearBtn) {
     clearBtn.disabled = getHeatLevel() === 0;
   }
+  if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function openTrialsModal() {
@@ -522,10 +815,13 @@ function renderAchievementsModal() {
       .join("");
   }
 
+  const vwA = window.innerWidth || 800;
+  const vhA = window.innerHeight || 600;
+  const compactA = vwA <= 960 || vhA <= 580 || (typeof isMobileLayout === "function" && isMobileLayout());
+
   const featsGrid = document.getElementById("trials-feats-grid");
   if (featsGrid) {
-    featsGrid.innerHTML = "";
-    FEATS_DB.forEach((feat) => {
+    const featCards = FEATS_DB.map((feat) => {
       const done = trialsProfile.feats.includes(feat.id);
       const card = document.createElement("div");
       card.className = "feat-card" + (done ? " done" : "");
@@ -538,14 +834,21 @@ function renderAchievementsModal() {
       card.innerHTML =
         `<span class="feat-dot"></span>` +
         `<div class="feat-text"><div class="feat-title">${feat.title}</div><div class="feat-sub">${feat.unlocks || feat.desc}</div></div>`;
-      featsGrid.appendChild(card);
+      return card;
+    });
+    const fCols = vwA <= 520 ? 1 : compactA ? 2 : 3;
+    const fRows = vhA <= 340 ? 1 : 2;
+    renderPagedSlider(featsGrid, featCards, {
+      key: "ach_feats",
+      cols: fCols,
+      rows: fRows,
+      gap: "clamp(6px, 1vw, 10px)",
     });
   }
 
   const endsGrid = document.getElementById("ach-endings-grid");
   if (endsGrid) {
-    endsGrid.innerHTML = "";
-    Object.entries(ENDINGS).forEach(([key, info]) => {
+    const endCards = Object.entries(ENDINGS).map(([key, info]) => {
       const ok = unlockedEnds.includes(key);
       const card = document.createElement("div");
       card.className = "ending-ach-card" + (ok ? " unlocked" : "");
@@ -562,9 +865,18 @@ function renderAchievementsModal() {
             ? info.desc
             : `Пройдите 8-й этаж и войдите в портал к боссу «${info.bossName}».`,
         )}</div>`;
-      endsGrid.appendChild(card);
+      return card;
+    });
+    const eCols = vwA <= 520 ? 1 : 2;
+    const eRows = compactA ? 1 : 2;
+    renderPagedSlider(endsGrid, endCards, {
+      key: "ach_endings",
+      cols: eCols,
+      rows: eRows,
+      gap: "clamp(7px, 1.2vw, 12px)",
     });
   }
+  if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
 }
 
 let _lbCache = null;
@@ -598,7 +910,7 @@ function renderLeaderboardView(res) {
     if (titleEl) titleEl.textContent = "Таблица лидеров";
     if (subEl) subEl.textContent = localBest > 0 ? `Твой лучший счёт: ${formatScoreNum(localBest)}` : "Загрузка рекордов…";
     if (authBtn) authBtn.classList.add("hidden");
-    listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
     listEl.innerHTML = `<div class="lb-empty">Загрузка таблицы лидеров…</div>`;
     return;
   }
@@ -613,7 +925,7 @@ function renderLeaderboardView(res) {
           : "Заверши забег, чтобы записать первый рекорд";
     }
     if (authBtn) authBtn.classList.add("hidden");
-    listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
     listEl.innerHTML =
       `<div class="lb-empty">` +
       `<div class="lb-empty-title">Таблица лидеров доступна на Яндекс Играх</div>` +
@@ -640,7 +952,7 @@ function renderLeaderboardView(res) {
           ? `Твой лучший счёт: ${formatScoreNum(localBest)}`
           : "Проверь подключение и нажми «Обновить»";
     }
-    listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
     listEl.innerHTML = `<div class="lb-empty">Не удалось получить таблицу лидеров. Попробуй обновить чуть позже.</div>`;
     return;
   }
@@ -673,7 +985,8 @@ function renderLeaderboardView(res) {
 
   const topEntries = (res.entries || []).slice(0, 10);
   if (topEntries.length === 0) {
-    listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
     listEl.innerHTML =
       `<div class="lb-empty">` +
       `<div class="lb-empty-title">Таблица пока пуста</div>` +
@@ -684,32 +997,41 @@ function renderLeaderboardView(res) {
 
   listEl.classList.remove("is-state");
   const myUid = res.myUniqueId || "";
-  listEl.innerHTML = topEntries
-    .map((entry) => {
-      const isMe = !!(myUid && entry.uniqueId && entry.uniqueId === myUid);
-      const topCls =
-        entry.rank === 1
-          ? " top-1"
-          : entry.rank === 2
-            ? " top-2"
-            : entry.rank === 3
-              ? " top-3"
-              : "";
-      const safeName = escapeTipText(entry.name || "Игрок");
-      const initial = escapeTipText((entry.name || "И").trim().charAt(0).toUpperCase() || "И");
-      const avatarHtml = entry.avatar
-        ? `<span class="lb-avatar"><img src="${escapeTipText(entry.avatar)}" alt="" loading="lazy" onerror="this.remove()" /><span class="lb-avatar-fb">${initial}</span></span>`
-        : `<span class="lb-avatar"><span class="lb-avatar-fb">${initial}</span></span>`;
-      return (
-        `<div class="lb-row${topCls}${isMe ? " is-me" : ""}">` +
-          `<span class="lb-rank">#${entry.rank}</span>` +
-          avatarHtml +
-          `<span class="lb-name" title="${safeName}">${safeName}${isMe ? " <em>(ты)</em>" : ""}</span>` +
-          `<span class="lb-score">${escapeTipText(formatScoreNum(entry.score))}</span>` +
-        `</div>`
-      );
-    })
-    .join("");
+  const lbNodes = topEntries.map((entry) => {
+    const isMe = !!(myUid && entry.uniqueId && entry.uniqueId === myUid);
+    const topCls =
+      entry.rank === 1
+        ? " top-1"
+        : entry.rank === 2
+          ? " top-2"
+          : entry.rank === 3
+            ? " top-3"
+            : "";
+    const safeName = escapeTipText(entry.name || "Игрок");
+    const initial = escapeTipText((entry.name || "И").trim().charAt(0).toUpperCase() || "И");
+    const avatarHtml = entry.avatar
+      ? `<span class="lb-avatar"><img src="${escapeTipText(entry.avatar)}" alt="" loading="lazy" onerror="this.remove()" /><span class="lb-avatar-fb">${initial}</span></span>`
+      : `<span class="lb-avatar"><span class="lb-avatar-fb">${initial}</span></span>`;
+    const rowEl = document.createElement("div");
+    rowEl.className = `lb-row${topCls}${isMe ? " is-me" : ""}`;
+    rowEl.innerHTML =
+      `<span class="lb-rank">#${entry.rank}</span>` +
+      avatarHtml +
+      `<span class="lb-name" title="${safeName}">${safeName}${isMe ? " <em>(ты)</em>" : ""}</span>` +
+      `<span class="lb-score">${escapeTipText(formatScoreNum(entry.score))}</span>`;
+    return rowEl;
+  });
+  const vwLb = window.innerWidth || 800;
+  const vhLb = window.innerHeight || 600;
+  const lbCols = vwLb <= 560 ? 1 : 2;
+  const lbRows = vhLb <= 420 ? 2 : vwLb <= 960 || vhLb <= 620 ? 3 : 5;
+  renderPagedSlider(listEl, lbNodes, {
+    key: "ach_leaderboard",
+    cols: lbCols,
+    rows: lbRows,
+    gap: "clamp(4px, 0.9vw, 8px)",
+    compact: true,
+  });
 }
 
 async function renderLeaderboardPanel(forceRefresh = false) {
@@ -743,6 +1065,7 @@ async function renderLeaderboardPanel(forceRefresh = false) {
       _lbCacheTs = Date.now();
     }
     renderLeaderboardView(res);
+    if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
   } catch (e) {
     if (reqId !== _lbReqSeq) return;
     renderLeaderboardView({ ok: false, available: true, entries: [] });
@@ -798,6 +1121,7 @@ function switchAchievementsTab(tab) {
   if (isLb) {
     renderLeaderboardPanel(false);
   }
+  if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
   const achPanel = document.querySelector("#menu-view-achievements .menu-panel-inner");
   if (achPanel) achPanel.scrollTop = 0;
 }
@@ -876,14 +1200,34 @@ function handleViewportChange() {
   if (gameState === STATE.PAUSED || clientLocalPauseOpen) {
     renderPauseInventory();
   }
+  if (gameState === STATE.MENU && activeMenuTab === "trials" && typeof renderTrialsModal === "function") {
+    renderTrialsModal();
+  }
+  if (gameState === STATE.MENU && activeMenuTab === "achievements") {
+    if (typeof renderAchievementsModal === "function") renderAchievementsModal();
+    if (activeAchTab === "leaderboard" && typeof renderLeaderboardPanel === "function") {
+      renderLeaderboardPanel(false);
+    }
+  }
   if (gameState === STATE.MENU && activeMenuTab === "guide" && typeof renderGuideSectionBody === "function") {
     renderGuideSectionBody();
+  }
+  if (
+    ((gameState === STATE.MENU && activeMenuTab === "settings") ||
+      !document.getElementById("controls-screen")?.classList.contains("hidden")) &&
+    activeSettingsTab === "controls" &&
+    typeof renderControlsModal === "function"
+  ) {
+    renderControlsModal();
   }
   if (gameState === STATE.MENU && activeMenuTab === "mp" && net.role !== "none") {
     net.renderLobbyUI();
   }
   if (window.game && window.game.isTutorial && window.game.syncTutorialOffsets) {
     requestAnimationFrame(() => window.game.syncTutorialOffsets());
+  }
+  if (typeof fitFluidMenuLayout === "function") {
+    requestAnimationFrame(fitFluidMenuLayout);
   }
   if (window.renderer3d) {
     window.renderer3d.resize();
@@ -894,6 +1238,9 @@ window.addEventListener("resize", handleViewportChange);
 window.addEventListener("orientationchange", () => {
   setTimeout(handleViewportChange, 120);
 });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", handleViewportChange);
+}
 
 
 // ====================================================================
@@ -923,7 +1270,7 @@ function startTutorialRun(startStep = 0, fromPlayBtn = false) {
     ? menuPreviewCharId
     : "alchemist";
   if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
-    window.renderer3d.startMenuToGameTransition(0.95);
+    window.renderer3d.startMenuToGameTransition(1.15);
   }
   window.game = new Game(tutHero, { isTutorial: true, tutorialStep: startStep });
   gameState = STATE.PLAYING;
@@ -1016,6 +1363,7 @@ function completeTutorialRun() {
     });
   }
   modal.classList.remove("hidden");
+  if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function syncGuideBadge() {
@@ -1039,15 +1387,14 @@ function switchGuideSection(sec) {
 function renderGuideSectionBody() {
   const body = document.getElementById("guide-content-body");
   if (!body) return;
+  const vwG = window.innerWidth || 800;
+  const vhG = window.innerHeight || 600;
+  const compactG = vwG <= 960 || vhG <= 580 || (typeof isMobileLayout === "function" && isMobileLayout());
 
   if (activeGuideSection === "play_tut") {
     const statusTxt = tutorialProfile.completed
       ? '<span class="tut-status-pill done">Пройдено ✓</span>'
       : '<span class="tut-status-pill">Рекомендуется новичкам</span>';
-    const stagesHtml = TUTORIAL_STAGE_TITLES.map(
-      (title, idx) =>
-        `<button type="button" class="tut-stage-chip" data-stage-idx="${idx}">${escapeTipText(title)}</button>`,
-    ).join("");
 
     body.innerHTML =
       `<div class="tut-launch-hero">` +
@@ -1060,7 +1407,7 @@ function renderGuideSectionBody() {
         `</div>` +
         `<div class="tut-launch-stages">` +
           `<div class="guide-eff-grp-title">Быстрый запуск любого этапа</div>` +
-          `<div class="tut-stages-grid">${stagesHtml}</div>` +
+          `<div class="tut-stages-grid" id="tut-stages-grid"></div>` +
         `</div>` +
       `</div>`;
 
@@ -1068,12 +1415,30 @@ function renderGuideSectionBody() {
       sfx.coin();
       startTutorialRun(0, false);
     });
-    body.querySelectorAll(".tut-stage-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        sfx.coin();
-        startTutorialRun(Number(btn.dataset.stageIdx) || 0, false);
+    const stagesEl = document.getElementById("tut-stages-grid");
+    if (stagesEl) {
+      const stageNodes = TUTORIAL_STAGE_TITLES.map((title, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tut-stage-chip";
+        btn.dataset.stageIdx = String(idx);
+        btn.textContent = title;
+        btn.addEventListener("click", () => {
+          sfx.coin();
+          startTutorialRun(idx, false);
+        });
+        return btn;
       });
-    });
+      const stCols = vwG <= 520 ? 1 : 2;
+      const stRows = vhG <= 440 ? 2 : 4;
+      renderPagedSlider(stagesEl, stageNodes, {
+        key: "guide_tut_stages",
+        cols: stCols,
+        rows: stRows,
+        gap: "clamp(4px, 0.7vw, 6px)",
+        compact: true,
+      });
+    }
   } else if (activeGuideSection === "effects") {
     const cats = [
       { id: "debuffs", label: "Дебаффы", kinds: ["debuff", "curse"] },
@@ -1088,23 +1453,39 @@ function renderGuideSectionBody() {
         return `<button type="button" class="guide-eff-cat-btn ${c.id === curCat.id ? "active" : ""}" data-ecat="${c.id}">${c.label} <span>${cnt}</span></button>`;
       })
       .join("");
-    const cards = allDefs
-      .filter((d) => curCat.kinds.includes(d.kind))
-      .map(
-        (d) =>
-          `<div class="guide-eff-card" style="--se-col:${d.color}" data-tip-title="${escapeTipText(d.name)}" data-tip="${escapeTipText(d.desc)}" data-tip-tap="1">` +
+
+    body.innerHTML =
+      `<div class="guide-eff-catbar">${catBtns}</div>` +
+      `<div class="guide-eff-cards-grid is-${curCat.id}" id="guide-eff-cards-grid"></div>`;
+
+    const effGrid = document.getElementById("guide-eff-cards-grid");
+    if (effGrid) {
+      const effNodes = allDefs
+        .filter((d) => curCat.kinds.includes(d.kind))
+        .map((d) => {
+          const card = document.createElement("div");
+          card.className = "guide-eff-card";
+          card.style.setProperty("--se-col", d.color);
+          card.dataset.tipTitle = d.name;
+          card.dataset.tip = d.desc;
+          card.dataset.tipTap = "1";
+          card.innerHTML =
             `<div class="gec-icon"><svg class="se-ic" viewBox="0 0 24 24">${d.svg}</svg></div>` +
             `<div class="gec-meta">` +
               `<div class="gec-name" style="color:${d.color}">${escapeTipText(d.name)}</div>` +
               `<div class="gec-desc">${escapeTipText(d.desc)}</div>` +
-            `</div>` +
-          `</div>`,
-      )
-      .join("");
-
-    body.innerHTML =
-      `<div class="guide-eff-catbar">${catBtns}</div>` +
-      `<div class="guide-eff-cards-grid is-${curCat.id}">${cards}</div>`;
+            `</div>`;
+          return card;
+        });
+      const eCols = vwG <= 560 ? 1 : (compactG || effNodes.length === 8) ? 2 : 3;
+      const eRows = vhG <= 340 ? 1 : 2;
+      renderPagedSlider(effGrid, effNodes, {
+        key: `guide_effects_${curCat.id}`,
+        cols: eCols,
+        rows: eRows,
+        gap: "clamp(6px, 1vw, 10px)",
+      });
+    }
 
     body.querySelectorAll(".guide-eff-cat-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1113,25 +1494,43 @@ function renderGuideSectionBody() {
         renderGuideSectionBody();
       });
     });
-  } else if (activeGuideSection === "world") {
-    body.innerHTML =
-      `<div class="guide-cards-grid">` +
-      `<div class="guide-info-card"><h4>Комнаты этажа</h4><p><b>Сокровищница</b> — бесплатный артефакт. <b>Магазин</b> — товары и автомат реролла <b>[${formatKeyCode(keybinds.reroll)}]</b>. <b>Склеп Элиты</b> — 2 волны за редкую награду. <b>Алтарь</b> — сделка кровью, испытание или Кузница.</p></div>` +
-      `<div class="guide-info-card"><h4>Чемпионы (элитные враги)</h4><p><b>[Алый]</b> — больше HP, ярость и залп при гибели.<br><b>[Быстрый]</b> — рывки, уклонение и частые атаки.<br><b>[Броня]</b> — периодический энергощит и боевой клич союзникам.</p></div>` +
-      `<div class="guide-info-card"><h4>Артефакты, стаки и синергии</h4><p>Часть предметов <b>стакается (×2–×4)</b>. Рисковые предметы дают огромную силу с ценой, а <b>Синергии</b> открывают скрытые комбинации и часто снимают штрафы!</p></div>` +
-      `<div class="guide-info-card"><h4>Боссы, 4 концовки и Печати Тьмы</h4><p>Каждый из 8 этажей имеет <b>уникальный бестиарий</b> и босса. На 8-м этаже открываются 4 портала к разным концовкам. Включай <b>Печати Тьмы</b> в «Испытаниях» для открытия секретных героев.</p></div>` +
-      `</div>`;
   } else {
-    body.innerHTML =
-      `<div class="guide-cards-grid">` +
-      `<div class="guide-info-card"><h4>Онлайн-кооператив (до 4 игроков)</h4><p>Создай комнату во вкладке <b>Сетевая</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.</p></div>` +
-      `<div class="guide-info-card"><h4>Механика Призрака</h4><p>Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми выстрелами. Как только отряд зачистит комнату или победит босса — Призрак воскресает с 1 сердцем!</p></div>` +
-      `<div class="guide-info-card"><h4>Облачное сохранение</h4><p>Прогресс, открытые герои, достижения, концовки и текущий забег автоматически сохраняются между сессиями.</p></div>` +
-      (isMobileLayout()
-        ? `<div class="guide-info-card"><h4>Управление на телефоне</h4><p><b>Левый джойстик</b> — движение, вокруг него: Бомба, Карман и Нектар. <b>Правый джойстик</b> — огонь в 4 стороны, вокруг него: 3 способности и Перекат. Тап по <b>миникарте</b> открывает карту этажа.</p></div>`
-        : `<div class="guide-info-card"><h4>Полезные клавиши</h4><p>Движение: <b>${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}</b> · Стрельба: <b>${formatKeyCode(keybinds.shootUp)}${formatKeyCode(keybinds.shootLeft)}${formatKeyCode(keybinds.shootDown)}${formatKeyCode(keybinds.shootRight)}</b> · Навыки: <b>${formatKeyCode(keybinds.ab0)} ${formatKeyCode(keybinds.ab1)} ${formatKeyCode(keybinds.ab2)}</b> · Нектар: <b>${formatKeyCode(keybinds.estus)}</b> · Бомба: <b>${formatKeyCode(keybinds.bomb)}</b> · Карта: <b>${formatKeyCode(keybinds.map)}</b>.</p></div>`) +
-      `</div>`;
+    const infoItems =
+      activeGuideSection === "world"
+        ? [
+            ["Комнаты этажа", `<b>Сокровищница</b> — бесплатный артефакт. <b>Магазин</b> — товары и автомат реролла <b>[${formatKeyCode(keybinds.reroll)}]</b>. <b>Склеп Элиты</b> — 2 волны за редкую награду. <b>Алтарь</b> — сделка кровью, испытание или Кузница.`],
+            ["Чемпионы (элитные враги)", `<b>[Алый]</b> — больше HP, ярость и залп при гибели.<br><b>[Быстрый]</b> — рывки, уклонение и частые атаки.<br><b>[Броня]</b> — периодический энергощит и боевой клич союзникам.`],
+            ["Артефакты, стаки и синергии", `Часть предметов <b>стакается (×2–×4)</b>. Рисковые предметы дают огромную силу с ценой, а <b>Синергии</b> открывают скрытые комбинации и часто снимают штрафы!`],
+            ["Боссы, 4 концовки и Печати Тьмы", `Каждый из 8 этажей имеет <b>уникальный бестиарий</b> и босса. На 8-м этаже открываются 4 портала к разным концовкам. Включай <b>Печати Тьмы</b> в «Испытаниях» для открытия секретных героев.`],
+          ]
+        : [
+            ["Онлайн-кооператив (до 4 игроков)", `Создай комнату во вкладке <b>Сетевая</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.`],
+            ["Механика Призрака", `Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми выстрелами. Как только отряд зачистит комнату или победит босса — Призрак воскресает с 1 сердцем!`],
+            ["Облачное сохранение", `Прогресс, открытые герои, достижения, концовки и текущий забег автоматически сохраняются между сессиями.`],
+            isMobileLayout()
+              ? ["Управление на телефоне", `<b>Левый джойстик</b> — движение, вокруг него: Бомба, Карман и Нектар. <b>Правый джойстик</b> — огонь в 4 стороны, вокруг него: 3 способности и Перекат. Тап по <b>миникарте</b> открывает карту этажа.`]
+              : ["Полезные клавиши", `Движение: <b>${formatKeyCode(keybinds.moveUp)}${formatKeyCode(keybinds.moveLeft)}${formatKeyCode(keybinds.moveDown)}${formatKeyCode(keybinds.moveRight)}</b> · Стрельба: <b>${formatKeyCode(keybinds.shootUp)}${formatKeyCode(keybinds.shootLeft)}${formatKeyCode(keybinds.shootDown)}${formatKeyCode(keybinds.shootRight)}</b> · Навыки: <b>${formatKeyCode(keybinds.ab0)} ${formatKeyCode(keybinds.ab1)} ${formatKeyCode(keybinds.ab2)}</b> · Нектар: <b>${formatKeyCode(keybinds.estus)}</b> · Бомба: <b>${formatKeyCode(keybinds.bomb)}</b> · Карта: <b>${formatKeyCode(keybinds.map)}</b>.`],
+          ];
+    body.innerHTML = `<div class="guide-cards-grid" id="guide-cards-grid"></div>`;
+    const gridEl = document.getElementById("guide-cards-grid");
+    if (gridEl) {
+      const cardNodes = infoItems.map(([h, pHtml]) => {
+        const d = document.createElement("div");
+        d.className = "guide-info-card";
+        d.innerHTML = `<h4>${h}</h4><p>${pHtml}</p>`;
+        return d;
+      });
+      const gCols = vwG <= 560 ? 1 : 2;
+      const gRows = compactG ? 1 : 2;
+      renderPagedSlider(gridEl, cardNodes, {
+        key: `guide_${activeGuideSection}`,
+        cols: gCols,
+        rows: gRows,
+        gap: "clamp(7px, 1.2vw, 12px)",
+      });
+    }
   }
+  if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function initGuideTab() {
@@ -1200,8 +1599,14 @@ function fitSettingsModal(resetOnly = false) {
     : null;
 
   if (body) body.classList.remove("gfx-ultra-tight");
-  if (ctrlBox) ctrlBox.style.zoom = "";
-  if (menuBox) menuBox.style.zoom = "";
+  for (const bx of [ctrlBox, menuBox]) {
+    if (!bx) continue;
+    bx.style.removeProperty("zoom");
+    bx.style.removeProperty("transform");
+    bx.style.removeProperty("max-height");
+    bx.style.removeProperty("height");
+    bx.style.removeProperty("flex");
+  }
   if (resetOnly || !body) return;
 
   const ctrlVisible = ctrlScreen && !ctrlScreen.classList.contains("hidden");
@@ -1232,12 +1637,9 @@ function fitSettingsModal(resetOnly = false) {
     body.classList.add("gfx-ultra-tight");
   }
 
-  // Шаг 2: аварийный масштаб ТОЛЬКО для экстремально низких экранов (< 320px), где даже компактная вкладка не помещается
-  const afterBoxH = Math.max(box.scrollHeight, box.offsetHeight);
-  const afterMaxH = Math.min(box.clientHeight || vpAvailH, vpAvailH);
-  if (afterBoxH > afterMaxH + 3 && afterMaxH > 120) {
-    const ratio = clamp((afterMaxH - 2) / afterBoxH, 0.78, 0.99);
-    box.style.zoom = ratio.toFixed(3);
+  // Шаг 2: делегируем единому универсальному авто-фиттеру (100% без обрезки и конфликтов!)
+  if (typeof fitFluidMenuLayout === "function") {
+    fitFluidMenuLayout();
   }
 }
 
@@ -1267,13 +1669,13 @@ function initGraphicsSettingsUI() {
   const audioCard = findDirectCard(panel, "#opt-sfx-volume");
   if (audioCard) audioCard.classList.add("gfx-card-audio");
 
-  // Переводим Настройки на 3 чистые вкладки: Графика | Звук | Управление (на мобильных — 2 вкладки)
+  // Переводим Настройки на 4 просторные вкладки: Экран | Эффекты | Звук | Управление (на мобильных — 3 вкладки)
   const tabGeneralBtn = document.getElementById("tab-btn-general");
   const tabControlsBtn = document.getElementById("tab-btn-controls");
   const tabsBar = tabGeneralBtn?.parentElement || tabControlsBtn?.parentElement;
 
   if (tabGeneralBtn) {
-    tabGeneralBtn.textContent = "Графика";
+    tabGeneralBtn.textContent = "Экран";
   }
 
   const baseTabCls = tabGeneralBtn
@@ -1305,6 +1707,15 @@ function initGraphicsSettingsUI() {
     return btn;
   };
 
+  makeTabBtn("tab-btn-effects", "Эффекты", "effects");
+  let effectsPanel = document.getElementById("tab-panel-effects");
+  if (!effectsPanel) {
+    effectsPanel = document.createElement("div");
+    effectsPanel.id = "tab-panel-effects";
+    effectsPanel.className = "settings-subpanel hidden";
+    panel.insertAdjacentElement("afterend", effectsPanel);
+  }
+
   if (audioCard) {
     makeTabBtn("tab-btn-audio", "Звук", "audio");
     let audioPanel = document.getElementById("tab-panel-audio");
@@ -1312,637 +1723,270 @@ function initGraphicsSettingsUI() {
       audioPanel = document.createElement("div");
       audioPanel.id = "tab-panel-audio";
       audioPanel.className = "settings-subpanel hidden";
-      panel.insertAdjacentElement("afterend", audioPanel);
+      effectsPanel.insertAdjacentElement("afterend", audioPanel);
     }
     audioPanel.appendChild(audioCard);
   }
-
-
 
   if (!document.getElementById("gfx-settings-style")) {
     const st = document.createElement("style");
     st.id = "gfx-settings-style";
     st.textContent = `
-      /* === Защита тултипов от выхода за края экрана на узких/низких дисплеях (без скроллов!) === */
-      html body #ui-tooltip {
-        max-width: min(360px, calc(100vw - 20px));
-        max-height: calc(100dvh - 20px);
-        overflow: hidden !important;
-        box-sizing: border-box;
-      }
-
-      /* === Вкладки Настроек (Графика | Звук | Управление) === */
-      html body #settings-body #tab-panel-general.hidden,
-      html body #settings-body #tab-panel-audio.hidden,
-      html body #settings-body #tab-panel-controls.hidden,
-      html body.mobile-layout #tab-btn-controls {
-        display: none !important;
-      }
-      html body #settings-body {
-        display: flex !important;
-        flex-direction: column !important;
-        min-height: 0 !important;
-        gap: 10px !important;
-        box-sizing: border-box !important;
-      }
-      html body #menu-view-settings .settings-tabs,
-      html body #controls-screen .settings-tabs {
-        display: flex !important;
-        flex-wrap: nowrap !important;
-        align-items: center !important;
-        gap: 6px !important;
-        width: auto !important;
-        min-width: 0 !important;
-        max-width: 100% !important;
-      }
-      html body #menu-view-settings .settings-tab-btn,
-      html body #controls-screen .settings-tab-btn {
-        white-space: nowrap !important;
-        flex: 0 1 auto !important;
-      }
-
-      /* === Вкладка 1: Графика (Производительность + Графика и камера) === */
-      html body #settings-body #tab-panel-general.gfx-enhanced-panel:not(.hidden) {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 10px !important;
-        min-height: 0 !important;
-        box-sizing: border-box !important;
-      }
-      html body #settings-body #tab-panel-general.gfx-enhanced-panel > .gfx-card-perf,
-      html body #settings-body #tab-panel-general.gfx-enhanced-panel > #settings-gfx-block {
-        width: 100% !important;
-        min-width: 0 !important;
-        margin: 0 !important;
-        box-sizing: border-box !important;
-      }
-
-      /* === Вкладка 2: Звук === */
-      html body #settings-body .settings-subpanel:not(.hidden) {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 10px !important;
-        min-height: 0 !important;
-        width: 100% !important;
-        box-sizing: border-box !important;
-      }
-      html body #settings-body .settings-subpanel > .gfx-card-audio {
-        width: 100% !important;
-        min-width: 0 !important;
-        margin: 0 !important;
-        box-sizing: border-box !important;
-      }
-
-      /* === Вкладка 4: Управление (адаптивная сетка биндов) === */
-      html body #settings-body #tab-panel-controls:not(.hidden) {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 8px !important;
-        min-height: 0 !important;
-        box-sizing: border-box !important;
-      }
-      html body #settings-body #tab-panel-controls #controls-grid {
-        display: grid !important;
-        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-        gap: 6px 8px !important;
-        min-width: 0 !important;
-      }
-      html body #settings-body #tab-panel-controls .bind-row {
-        min-width: 0 !important;
-        gap: 6px !important;
-        padding: 6px 8px !important;
-        font-size: 0.76rem !important;
-        overflow: hidden !important;
-        box-sizing: border-box !important;
-      }
-      html body #settings-body #tab-panel-controls .bind-row > :first-child {
-        min-width: 0 !important;
-        line-height: 1.15 !important;
-      }
-      html body #settings-body #tab-panel-controls .bind-btn {
-        min-width: 48px !important;
-        padding: 4px 7px !important;
-        flex-shrink: 0 !important;
-        box-sizing: border-box !important;
-      }
-      @media (max-width: 1080px) {
-        html body #settings-body #tab-panel-controls #controls-grid {
-          grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-        }
-      }
-      @media (max-width: 780px) {
-        html body #settings-body #tab-panel-controls #controls-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-        }
-      }
-
-      /* === Карточка «Графика и камера» в едином стиле интерфейса === */
-      html body #settings-gfx-block {
-        margin: 0 !important;
-        padding: 11px 14px !important;
-        border-radius: 11px !important;
-        background: rgba(255, 255, 255, 0.025) !important;
-        border: 1px solid rgba(255, 255, 255, 0.09) !important;
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 9px !important;
-        box-sizing: border-box !important;
-      }
-      .gfx-sec-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        font-size: 13px;
-        font-weight: 800;
-        letter-spacing: 0.03em;
-        color: #f5c451;
-        line-height: 1.15;
-      }
-      .gfx-custom-badge {
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: rgba(245, 196, 81, 0.16);
-        border: 1px solid rgba(245, 196, 81, 0.42);
-        color: #ffe08a;
-      }
-
-      /* Полоса 1: 3 независимые колонки (Качество | Масштаб | Частицы) */
-      .gfx-controls-row {
-        display: grid;
-        grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(0, 1fr);
-        gap: 8px 12px;
-        align-items: end;
-        min-width: 0;
-      }
-      .gfx-ctrl-col {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        min-width: 0;
-      }
-      .gfx-row-label {
-        font-size: 11.5px;
-        font-weight: 600;
-        color: #bfb5aa;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        line-height: 1.15;
-      }
-      .gfx-btn-group {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 5px;
-        width: 100%;
-        min-width: 0;
-      }
-      html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
-        width: 100% !important;
-        min-width: 0 !important;
-        padding: 5px 5px !important;
-        min-height: 29px !important;
-        font-size: 11.5px !important;
-        text-align: center !important;
-        white-space: nowrap !important;
-        overflow: hidden !important;
-        text-overflow: ellipsis !important;
-        box-sizing: border-box !important;
-      }
-
-      /* Полоса 2: 4 чекбокса в одну ровную строку на всю ширину */
-      .gfx-checks-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 7px;
-        min-width: 0;
-      }
-      html body #settings-gfx-block .gfx-check-lbl {
-        display: flex !important;
-        align-items: center !important;
-        gap: 7px !important;
-        padding: 5px 9px !important;
-        min-height: 30px !important;
-        border-radius: 8px !important;
-        background: rgba(255, 255, 255, 0.03) !important;
-        border: 1px solid rgba(255, 255, 255, 0.09) !important;
-        font-size: 12px !important;
-        font-weight: 600 !important;
-        color: #e4d9ce !important;
-        cursor: pointer !important;
-        user-select: none !important;
-        min-width: 0 !important;
-        margin: 0 !important;
-        box-sizing: border-box !important;
-      }
-      .gfx-check-lbl span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        line-height: 1.1;
-      }
-      .gfx-check-lbl input[type="checkbox"] {
-        accent-color: #f5c451;
-        width: 15px;
-        height: 15px;
-        flex-shrink: 0;
-        margin: 0;
-        cursor: pointer;
-      }
-
-      /* === Слайдер синергий в Паузе и Окне предметов (1 строка без скроллбара) === */
-      html body #pause-screen #pause-inv-synergies,
-      html body #items-modal #items-synergies-bar {
-        display: flex !important;
-        flex-wrap: nowrap !important;
-        align-items: center !important;
-        overflow: hidden !important;
-        gap: 6px !important;
-        min-width: 0 !important;
-        flex-shrink: 0 !important;
-        box-sizing: border-box !important;
-      }
-      html body #pause-screen #pause-inv-synergies .synergy-bar-lbl,
-      html body #items-modal #items-synergies-bar .synergy-bar-lbl {
-        flex: 0 0 auto !important;
-        white-space: nowrap !important;
-      }
-      .syn-slider-shell {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        flex: 1 1 auto;
-        min-width: 0;
-      }
-      .syn-slider-viewport {
-        flex: 1 1 auto;
-        min-width: 0;
-        overflow: hidden;
-        position: relative;
-        touch-action: pan-y;
-        user-select: none;
-        padding: 1px 0;
-      }
-      .syn-slider-viewport.is-draggable {
-        cursor: grab;
-      }
-      .syn-slider-viewport.is-dragging {
-        cursor: grabbing;
-      }
-      .syn-slider-viewport.has-left:not(.has-right) {
-        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
-        mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
-      }
-      .syn-slider-viewport.has-right:not(.has-left) {
-        -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-        mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-      }
-      .syn-slider-viewport.has-left.has-right {
-        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-        mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-      }
-      .syn-slider-track {
-        display: flex;
-        flex-wrap: nowrap;
-        align-items: center;
-        gap: 6px;
-        width: max-content;
-        will-change: transform;
-      }
-      html body #pause-screen #pause-inv-synergies .synergy-chip,
-      html body #items-modal #items-synergies-bar .synergy-chip {
-        flex: 0 0 auto !important;
-        white-space: nowrap !important;
-        max-width: none !important;
-      }
-      .syn-nav-btn {
-        flex: 0 0 auto;
-        width: 22px;
-        height: 22px;
-        padding: 0;
-        border-radius: 6px;
-        border: 1px solid rgba(245, 196, 81, 0.32);
-        background: rgba(255, 255, 255, 0.05);
-        color: #f5c451;
-        font-size: 15px;
-        font-weight: 800;
-        line-height: 1;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        user-select: none;
-        transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
-      }
-      .syn-nav-btn:hover:not(:disabled) {
-        background: rgba(245, 196, 81, 0.18);
-        border-color: rgba(245, 196, 81, 0.72);
-      }
-      .syn-nav-btn:disabled {
-        opacity: 0.28;
-        cursor: default;
-      }
-      .syn-nav-btn.hidden {
-        display: none !important;
-      }
-      html body #pause-screen #pause-inv-top,
-      html body #pause-screen #pause-inv-skills,
-      html body #pause-screen #pause-inv-stats {
-        flex-wrap: wrap !important;
-        overflow: visible !important;
-        flex-shrink: 0 !important;
-      }
-
-      /* === Невысокие десктопные/ноутбучные экраны (высота <= 700px) === */
-      @media (max-height: 700px) and (min-width: 921px) {
-        html body #menu-view-settings .menu-panel-inner,
-        html body #controls-screen > div {
-          padding: 12px 16px !important;
-          gap: 8px !important;
-        }
-        html body #settings-body {
-          gap: 8px !important;
-        }
-        html body #settings-body #tab-panel-controls #controls-grid {
-          gap: 5px 7px !important;
-        }
-        html body #settings-body #tab-panel-controls .bind-row {
-          padding: 4px 8px !important;
-          min-height: 28px !important;
-        }
-      }
-
-      /* === Компактный безскролловый адаптив для телефонов (ландшафт и компактные экраны) === */
-      @media (max-width: 920px), (max-height: 540px) {
-        html body #controls-screen,
-        html body #pause-screen,
-        html body #items-modal {
-          overflow: hidden !important;
-        }
-        html body #controls-screen > div {
-          max-height: calc(100dvh - 10px) !important;
-          overflow: hidden !important;
-          display: flex !important;
-          flex-direction: column !important;
-          padding: 9px 12px !important;
-          gap: 7px !important;
-          box-sizing: border-box !important;
-        }
-        html body #menu-view-settings .menu-panel-inner {
-          max-height: calc(100dvh - 54px) !important;
-          overflow: hidden !important;
-          display: flex !important;
-          flex-direction: column !important;
-          padding: 9px 12px !important;
-          gap: 7px !important;
-          box-sizing: border-box !important;
-        }
-        html body #controls-screen h2,
-        html body #controls-screen .modal-title,
-        html body #menu-view-settings .menu-view-title {
-          font-size: 16px !important;
-          line-height: 1.15 !important;
-          margin: 0 !important;
-        }
-        html body #menu-view-settings .settings-tabs,
-        html body #controls-screen .settings-tabs {
-          gap: 5px !important;
-        }
-        html body #menu-view-settings .settings-tab-btn,
-        html body #controls-screen .settings-tab-btn {
-          padding: 4px 10px !important;
-          font-size: 11.5px !important;
-          min-height: 26px !important;
-        }
-        html body #settings-body {
-          flex: 1 1 auto !important;
-          gap: 7px !important;
-          overflow: hidden !important;
-        }
-        html body #settings-body #tab-panel-general.gfx-enhanced-panel:not(.hidden),
-        html body #settings-body .settings-subpanel:not(.hidden) {
-          gap: 7px !important;
-          flex: 1 1 auto !important;
-          min-height: 0 !important;
-          overflow: hidden !important;
-        }
-        html body #settings-body .gfx-card-perf,
-        html body #settings-body .gfx-card-audio {
-          padding: 8px 11px !important;
-          gap: 6px !important;
-          margin: 0 !important;
-        }
-        html body #settings-gfx-block {
-          padding: 8px 11px !important;
-          gap: 6px !important;
-        }
-        .gfx-sec-head {
-          font-size: 11.5px !important;
-        }
-        .gfx-controls-row {
-          gap: 5px 8px !important;
-        }
-        .gfx-row-label {
-          font-size: 10.5px !important;
-        }
-        html body #fps-btn-group .fps-opt-btn,
-        html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
-          padding: 3px 5px !important;
-          min-height: 25px !important;
-          font-size: 11px !important;
-        }
-        .gfx-checks-grid {
-          gap: 6px !important;
-        }
-        html body #settings-gfx-block .gfx-check-lbl {
-          padding: 3px 7px !important;
-          min-height: 25px !important;
-          font-size: 11px !important;
-          gap: 5px !important;
-        }
-        html body #btn-controls-reset,
-        html body #btn-controls-close {
-          padding: 5px 14px !important;
-          min-height: 29px !important;
-          font-size: 12px !important;
+      @layer settings {
+        #ui-tooltip {
+          max-width: min(360px, calc(100vw - 20px));
+          max-height: calc(100dvh - 20px);
+          overflow: hidden;
+          box-sizing: border-box;
         }
 
-        /* Пауза и Окно предметов: компактный слайдер синергий */
-        html body #pause-screen #pause-inv-synergies,
-        html body #items-modal #items-synergies-bar {
-          padding: 3px 6px !important;
-          gap: 5px !important;
+        #settings-body {
+          display: flex;
+          flex-direction: column;
+          min-height: 0;
+          gap: clamp(6px, 1.5dvh, 10px);
+          box-sizing: border-box;
+          width: 100%;
         }
-        html body #pause-screen #pause-inv-synergies .synergy-bar-lbl,
-        html body #items-modal #items-synergies-bar .synergy-bar-lbl {
-          font-size: 9.5px !important;
-        }
-        html body #pause-screen #pause-inv-synergies .synergy-chip,
-        html body #items-modal #items-synergies-bar .synergy-chip {
-          padding: 2px 6px !important;
-          font-size: 10px !important;
-          gap: 4px !important;
-        }
-        html body #items-modal #items-synergies-bar .synergy-chip-stat {
-          font-size: 9.5px !important;
-        }
-        .syn-nav-btn {
-          width: 20px;
-          height: 20px;
-          font-size: 13px;
-        }
-        .syn-slider-track {
-          gap: 4px;
-        }
-        html body #pause-screen #pause-inv-grid,
-        html body #items-modal #items-modal-list {
-          overflow-y: auto !important;
-          overflow-x: hidden !important;
-        }
-      }
 
-      /* Ультранизкий горизонтальный телефон (высота до 430px — 667x375, 844x390, 640x360) */
-      @media (max-height: 430px) {
-        html body #controls-screen > div {
-          padding: 6px 10px !important;
-          gap: 5px !important;
+        #menu-view-settings .settings-tabs,
+        #controls-screen .settings-tabs {
+          display: flex;
+          flex-wrap: nowrap;
+          align-items: center;
+          gap: clamp(4px, 0.8vw, 7px);
+          width: auto;
+          min-width: 0;
+          max-width: 100%;
         }
-        html body #menu-view-settings .menu-panel-inner {
-          max-height: calc(100dvh - 46px) !important;
-          padding: 6px 10px !important;
-          gap: 5px !important;
-        }
-        html body #controls-screen h2,
-        html body #controls-screen .modal-title,
-        html body #menu-view-settings .menu-view-title {
-          font-size: 14.5px !important;
-        }
-        html body #menu-view-settings .settings-tab-btn,
-        html body #controls-screen .settings-tab-btn {
-          padding: 3px 9px !important;
-          font-size: 11px !important;
-          min-height: 24px !important;
-        }
-        html body #settings-body,
-        html body #settings-body #tab-panel-general.gfx-enhanced-panel:not(.hidden),
-        html body #settings-body .settings-subpanel:not(.hidden) {
-          gap: 5px !important;
-        }
-        html body #settings-body .gfx-card-perf,
-        html body #settings-body .gfx-card-audio,
-        html body #settings-gfx-block {
-          padding: 6px 9px !important;
-          gap: 4px !important;
-        }
-        html body #fps-btn-group .fps-opt-btn,
-        html body #settings-gfx-block .gfx-btn-group .fps-opt-btn {
-          min-height: 22px !important;
-          font-size: 10.5px !important;
-          padding: 2px 4px !important;
-        }
-        html body #settings-gfx-block .gfx-check-lbl {
-          min-height: 22px !important;
-          font-size: 10.5px !important;
-          padding: 2px 6px !important;
-        }
-        html body #btn-controls-reset,
-        html body #btn-controls-close {
-          padding: 3px 12px !important;
-          min-height: 26px !important;
-          font-size: 11px !important;
-        }
-      }
 
-      /* Узкий вертикальный телефон (портрет <= 560px) */
-      @media (max-width: 560px) {
-        html body #menu-view-settings .settings-tabs,
-        html body #controls-screen .settings-tabs {
-          width: 100% !important;
-          display: grid !important;
-          grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-          gap: 4px !important;
+        #menu-view-settings .settings-tab-btn,
+        #controls-screen .settings-tab-btn {
+          white-space: nowrap;
+          flex: 0 1 auto;
+          font-size: clamp(0.68rem, 2.0dvh, 0.84rem);
+          padding: clamp(4px, 1.1dvh, 7px) clamp(9px, 1.4vw, 15px);
         }
-        html body.mobile-layout #menu-view-settings .settings-tabs,
-        html body.mobile-layout #controls-screen .settings-tabs {
-          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-        }
-        html body #menu-view-settings .settings-tab-btn,
-        html body #controls-screen .settings-tab-btn {
-          width: 100% !important;
-          text-align: center !important;
-          padding: 5px 4px !important;
-          font-size: 11.5px !important;
-        }
-        .gfx-controls-row {
-          grid-template-columns: minmax(0, 1fr) !important;
-          gap: 6px !important;
-        }
-        .gfx-ctrl-col {
-          flex-direction: row !important;
-          align-items: center !important;
-          justify-content: space-between !important;
-          gap: 8px !important;
-        }
-        .gfx-row-label {
-          flex: 0 0 auto !important;
-          font-size: 11.5px !important;
-        }
-        .gfx-btn-group {
-          width: 58% !important;
-          max-width: 196px !important;
-          flex-shrink: 0 !important;
-        }
-        .gfx-checks-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-          gap: 5px 6px !important;
-        }
-        html body #items-modal #items-synergies-bar .synergy-chip-stat {
-          display: none !important;
-        }
-      }
 
-      /* Режим уплотнения из fitSettingsModal (только для экстремально низких экранов) */
-      html body #settings-body.gfx-ultra-tight,
-      html body #settings-body.gfx-ultra-tight #tab-panel-general.gfx-enhanced-panel:not(.hidden),
-      html body #settings-body.gfx-ultra-tight .settings-subpanel:not(.hidden) {
-        gap: 4px !important;
-      }
-      html body #settings-body.gfx-ultra-tight .gfx-card-perf,
-      html body #settings-body.gfx-ultra-tight .gfx-card-audio,
-      html body #settings-body.gfx-ultra-tight #settings-gfx-block {
-        padding: 4px 8px !important;
-        gap: 3px !important;
-      }
-      html body #settings-body.gfx-ultra-tight #tab-panel-controls #controls-grid {
-        gap: 4px 6px !important;
-      }
-      html body #settings-body.gfx-ultra-tight #tab-panel-controls .bind-row {
-        padding: 2px 6px !important;
-        min-height: 24px !important;
-        font-size: 11px !important;
-      }
-      html body #settings-body.gfx-ultra-tight label {
-        min-height: 20px !important;
-        font-size: 10px !important;
-        padding: 1px 6px !important;
-      }
-      html body #settings-body.gfx-ultra-tight .fps-opt-btn {
-        min-height: 20px !important;
-        font-size: 10px !important;
-        padding: 1px 4px !important;
+        #settings-body #tab-panel-general:not(.hidden),
+        #settings-body .settings-subpanel:not(.hidden),
+        #settings-body #tab-panel-controls:not(.hidden) {
+          display: flex;
+          flex-direction: column;
+          gap: clamp(6px, 1.5dvh, 10px);
+          min-height: 0;
+          width: 100%;
+          box-sizing: border-box;
+        }
+
+        #settings-body .gfx-card-perf,
+        #settings-body .gfx-card-audio,
+        #settings-body #settings-gfx-block,
+        #settings-body #settings-effects-block {
+          width: 100%;
+          min-width: 0;
+          margin: 0;
+          padding: clamp(8px, 2.1dvh, 14px) clamp(10px, 1.8vw, 16px);
+          border-radius: 12px;
+          background: rgba(255, 255, 255, 0.035);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          display: flex;
+          flex-direction: column;
+          gap: clamp(6px, 1.4dvh, 10px);
+          box-sizing: border-box;
+        }
+
+        #settings-body .gfx-sec-head,
+        #settings-body .voice-settings-title {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: clamp(0.76rem, 2.3dvh, 0.92rem);
+          font-weight: 800;
+          color: #f5c451;
+          line-height: 1.15;
+          margin: 0;
+        }
+
+        #settings-body .gfx-custom-badge {
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(245, 196, 81, 0.16);
+          border: 1px solid rgba(245, 196, 81, 0.45);
+          color: #fde68a;
+          font-size: clamp(0.62rem, 1.85dvh, 0.72rem);
+          font-weight: 700;
+        }
+
+        #settings-body .gfx-controls-row {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: clamp(8px, 1.8vw, 14px);
+          width: 100%;
+        }
+
+        #settings-body .gfx-controls-row.is-single {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        #settings-body .gfx-ctrl-col {
+          display: flex;
+          flex-direction: column;
+          gap: clamp(4px, 1.0dvh, 6px);
+          min-width: 0;
+        }
+
+        #settings-body .gfx-row-label,
+        #settings-body .settings-lbl {
+          font-size: clamp(0.68rem, 2.05dvh, 0.8rem);
+          font-weight: 600;
+          color: #cbd5e1;
+          white-space: nowrap;
+        }
+
+        #settings-body .gfx-btn-group,
+        #settings-body .fps-btn-group {
+          display: flex;
+          gap: clamp(4px, 0.7vw, 7px);
+          width: 100%;
+        }
+
+        #settings-body .fps-opt-btn {
+          flex: 1 1 0;
+          min-width: 0;
+          min-height: clamp(28px, 7.6dvh, 36px);
+          padding: clamp(4px, 1.0dvh, 7px) clamp(6px, 1vw, 10px);
+          border-radius: 9px;
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          color: #eef2f9;
+          font-size: clamp(0.68rem, 2.1dvh, 0.82rem);
+          font-weight: 700;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        }
+
+        #settings-body .fps-opt-btn.active {
+          background: #f5c451;
+          border-color: #fde68a;
+          color: #16120c;
+        }
+
+        #settings-body .gfx-checks-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: clamp(6px, 1.3dvh, 9px) clamp(8px, 1.6vw, 12px);
+          width: 100%;
+        }
+
+        #settings-body .gfx-check-lbl,
+        #settings-body .voice-ptt-toggle {
+          display: flex;
+          align-items: center;
+          gap: clamp(6px, 1vw, 9px);
+          min-height: clamp(30px, 8dvh, 38px);
+          padding: clamp(5px, 1.2dvh, 8px) clamp(8px, 1.4vw, 12px);
+          border-radius: 9px;
+          background: rgba(255, 255, 255, 0.045);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          color: #f1f5f9;
+          font-size: clamp(0.68rem, 2.1dvh, 0.82rem);
+          font-weight: 600;
+          cursor: pointer;
+          box-sizing: border-box;
+        }
+
+        #settings-body .gfx-check-lbl input,
+        #settings-body .voice-ptt-toggle input {
+          width: clamp(15px, 4.4dvh, 18px);
+          height: clamp(15px, 4.4dvh, 18px);
+          accent-color: #f5c451;
+          flex-shrink: 0;
+        }
+
+        #settings-body .fps-settings-row {
+          display: grid;
+          grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+          align-items: end;
+          gap: clamp(8px, 1.6vw, 14px);
+        }
+
+        #settings-body .voice-settings-row {
+          display: grid;
+          grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+          align-items: center;
+          gap: clamp(8px, 1.6vw, 14px);
+        }
+
+        #settings-body .voice-slider-wrap {
+          display: flex;
+          flex-direction: column;
+          gap: clamp(4px, 1.0dvh, 6px);
+          font-size: clamp(0.68rem, 2.05dvh, 0.82rem);
+          font-weight: 600;
+          color: #e2e8f0;
+        }
+
+        #settings-body .voice-slider-ctrl {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+
+        #settings-body .voice-vol-val {
+          min-width: 38px;
+          text-align: right;
+          font-size: clamp(0.7rem, 2.1dvh, 0.84rem);
+          font-weight: 800;
+          color: #f5c451;
+        }
+
+        #settings-body #tab-panel-controls #controls-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px 8px;
+          min-width: 0;
+        }
+
+        #settings-body #tab-panel-controls .bind-row {
+          min-width: 0;
+          gap: 6px;
+          padding: 6px 8px;
+          font-size: 0.78rem;
+          overflow: hidden;
+          box-sizing: border-box;
+        }
+
+        #settings-body #tab-panel-controls .bind-btn {
+          min-width: 48px;
+          padding: 4px 7px;
+          flex-shrink: 0;
+        }
+
+        @media (max-width: 1080px) {
+          #settings-body #tab-panel-controls #controls-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+        }
+
+        @media (max-width: 780px) {
+          #settings-body #tab-panel-controls #controls-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
       }
     `;
     document.head.appendChild(st);
   }
 
+  // Вкладка 1 («Экран»): Качество графики и Масштаб рендера (широко и без обрезок!)
   const block = document.createElement("div");
   block.id = "settings-gfx-block";
   block.innerHTML =
     `<div class="gfx-sec-head">` +
-    `<span>Графика и камера</span>` +
+    `<span>Качество и разрешение</span>` +
     `<span id="gfx-custom-badge" class="gfx-custom-badge hidden">Своя</span>` +
     `</div>` +
     `<div class="gfx-controls-row">` +
@@ -1962,23 +2006,33 @@ function initGraphicsSettingsUI() {
     `<button type="button" class="fps-opt-btn" data-scale="100">100%</button>` +
     `</div>` +
     `</div>` +
+    `</div>`;
+  panel.appendChild(block);
+
+  // Вкладка 2 («Эффекты»): Плотность частиц и 4 полных переключателя эффектов и камеры!
+  const fxBlock = document.createElement("div");
+  fxBlock.id = "settings-effects-block";
+  fxBlock.innerHTML =
+    `<div class="gfx-sec-head">` +
+    `<span>Визуальные эффекты и камера</span>` +
+    `</div>` +
+    `<div class="gfx-controls-row is-single">` +
     `<div class="gfx-ctrl-col">` +
     `<span class="gfx-row-label">Плотность частиц</span>` +
     `<div id="gfx-particles-group" class="gfx-btn-group">` +
-    `<button type="button" class="fps-opt-btn" data-particles="35">Мин</button>` +
-    `<button type="button" class="fps-opt-btn" data-particles="70">Сред</button>` +
-    `<button type="button" class="fps-opt-btn" data-particles="100">Макс</button>` +
+    `<button type="button" class="fps-opt-btn" data-particles="35">Минимум</button>` +
+    `<button type="button" class="fps-opt-btn" data-particles="70">Средняя</button>` +
+    `<button type="button" class="fps-opt-btn" data-particles="100">Максимум</button>` +
     `</div>` +
     `</div>` +
     `</div>` +
     `<div class="gfx-checks-grid">` +
     `<label class="gfx-check-lbl"><input type="checkbox" id="opt-screen-shake" /><span>Тряска экрана</span></label>` +
-    `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-shadows" /><span>Тени</span></label>` +
+    `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-shadows" /><span>Динамические тени</span></label>` +
     `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-postfx" /><span>Пост-обработка</span></label>` +
     `<label class="gfx-check-lbl"><input type="checkbox" id="opt-gfx-fog" /><span>Туман бездны</span></label>` +
     `</div>`;
-
-  panel.appendChild(block);
+  effectsPanel.appendChild(fxBlock);
 
   block.querySelectorAll("#gfx-preset-group .fps-opt-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2005,7 +2059,7 @@ function initGraphicsSettingsUI() {
     });
   });
 
-  block.querySelectorAll("#gfx-particles-group .fps-opt-btn").forEach((btn) => {
+  fxBlock.querySelectorAll("#gfx-particles-group .fps-opt-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const val = Number(btn.dataset.particles);
       if (![35, 70, 100].includes(val)) return;
@@ -2070,7 +2124,8 @@ window.onload = function () {
   window.game = new Game(selectedCharId);
   syncMenuBodyClass();
   const fsBtn = document.getElementById("btn-fullscreen");
-  if (fsBtn && (window.YANDEX_BUILD || !document.fullscreenEnabled)) {
+  const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  if (fsBtn && (!canFs || window.YaBridge?.isYandexRuntime?.())) {
     fsBtn.classList.add("hidden");
   }
   lastTime = performance.now();
@@ -2083,10 +2138,13 @@ window.onload = function () {
 document
   .getElementById("btn-fullscreen")
   ?.addEventListener("click", () => {
-    if (!document.fullscreenEnabled) return;
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+    const el = document.documentElement;
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!isFs) {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) Promise.resolve(req.call(el)).catch(() => {});
     } else {
-      document.exitFullscreen?.().catch(() => {});
+      const ex = document.exitFullscreen || document.webkitExitFullscreen;
+      if (ex) Promise.resolve(ex.call(document)).catch(() => {});
     }
   });

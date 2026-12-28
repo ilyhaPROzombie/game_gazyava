@@ -196,6 +196,152 @@ function buildAbilityDetailHtml(abId, charId, slotNum = 1, opts = {}) {
 
 let activeMenuTab = "play";
 
+
+// Железобетонная резиновая автоподгонка ВСЕХ вкладок меню и ВСЕХ игровых модалок под любой экран (0 скроллов, 0 обрезок!)
+function fitFluidMenuLayout() {
+  const vh = window.innerHeight || 600;
+  const vw = window.innerWidth || 800;
+
+  const clearBoxFit = (box) => {
+    if (!box) return;
+    box.style.removeProperty("zoom");
+    box.style.removeProperty("transform");
+    box.style.removeProperty("transform-origin");
+    box.style.removeProperty("max-height");
+    box.style.removeProperty("height");
+    box.style.removeProperty("flex");
+  };
+
+  const fitBoxToRect = (box, availW, availH, minScale = 0.42, origin = "center center") => {
+    if (!box || availH <= 40 || availW <= 80) return;
+    box.style.zoom = "";
+    box.style.transform = "none";
+    box.style.transformOrigin = origin;
+    box.style.flex = "0 0 auto";
+    box.style.height = "auto";
+    box.style.maxHeight = "none";
+
+    const needH = Math.max(box.offsetHeight, box.scrollHeight);
+    const needW = Math.max(box.offsetWidth, box.scrollWidth);
+    const sH = needH > availH ? availH / needH : 1;
+    const sW = needW > availW ? availW / needW : 1;
+    const sc = Math.min(sH, sW);
+    if (sc < 0.994) {
+      box.style.transform = `scale(${clamp(sc, minScale, 0.994).toFixed(4)})`;
+    } else {
+      box.style.transform = "";
+    }
+  };
+
+  // 0. Верхняя навигация меню (.menu-header -> .menu-nav): с min-width: max-content и точной компенсацией marginInline — 0 обрезок!
+  const headerEl = document.querySelector("#start-screen .menu-header");
+  const navEl = headerEl ? headerEl.querySelector(".menu-nav") : null;
+  if (gameState === STATE.MENU && headerEl && navEl) {
+    navEl.style.transform = "";
+    navEl.style.transformOrigin = "center center";
+    navEl.style.marginLeft = "";
+    navEl.style.marginRight = "";
+    navEl.style.minWidth = "max-content";
+    navEl.style.width = "max-content";
+    navEl.style.flex = "0 0 auto";
+    const isWrapped = window.getComputedStyle(headerEl).flexWrap === "wrap";
+    const brandEl = headerEl.querySelector(".menu-brand");
+    const actEl = headerEl.querySelector(".menu-top-actions");
+    const hdrW = Math.floor(headerEl.clientWidth);
+    const brandW = brandEl ? Math.ceil(brandEl.getBoundingClientRect().width) : 0;
+    const actW = actEl ? Math.ceil(actEl.getBoundingClientRect().width) : 0;
+    const availNavW = isWrapped
+      ? Math.max(160, hdrW - 4)
+      : Math.max(160, hdrW - brandW - actW - 14);
+    const needNavW = Math.ceil(navEl.getBoundingClientRect().width);
+    if (needNavW > availNavW + 1) {
+      const nSc = clamp(availNavW / needNavW, 0.56, 0.994);
+      const shrinkHalf = ((needNavW - needNavW * nSc) * 0.5).toFixed(2);
+      navEl.style.marginLeft = `-${shrinkHalf}px`;
+      navEl.style.marginRight = `-${shrinkHalf}px`;
+      navEl.style.transform = `scale(${nSc.toFixed(4)})`;
+    }
+  }
+
+  // 1. Вкладка «Игра»: карточка характеристик справа НИКОГДА не обрезает 3 кнопки навыков и не наезжает на героя
+  const playView = document.getElementById("menu-view-play");
+  const stageEl = playView ? playView.querySelector(".menu-hero-stage") : null;
+  const statsCard = document.getElementById("menu-hero-stats-card");
+  if (gameState === STATE.MENU && playView && !playView.classList.contains("hidden") && stageEl && statsCard) {
+    statsCard.style.width = "";
+    statsCard.style.height = "auto";
+    statsCard.style.maxHeight = "none";
+    statsCard.style.transform = "translateY(-50%)";
+    statsCard.style.transformOrigin = "right center";
+
+    // Проверяем переполнение строки из 3 навыков (например, «3. Откат» / «3. Затмение») ДО масштабирования!
+    const skillsRow = statsCard.querySelector(".mh-skills-row");
+    if (skillsRow && skillsRow.scrollWidth > skillsRow.clientWidth + 1) {
+      const deficit = Math.ceil(skillsRow.scrollWidth - skillsRow.clientWidth) + 4;
+      statsCard.style.width = `${Math.ceil(statsCard.offsetWidth + deficit)}px`;
+    }
+
+    const availH = Math.max(48, Math.floor(stageEl.clientHeight) - 6);
+    const availW = Math.max(165, Math.floor(stageEl.clientWidth * 0.41));
+    const needH = Math.max(statsCard.offsetHeight, statsCard.scrollHeight);
+    const needW = Math.max(statsCard.offsetWidth, statsCard.scrollWidth);
+    const sc = Math.min(needH > availH ? availH / needH : 1, needW > availW ? availW / needW : 1);
+    if (sc < 0.994) {
+      statsCard.style.transform = `translateY(-50%) scale(${clamp(sc, 0.48, 0.994).toFixed(4)})`;
+    }
+  }
+
+  // 2. Все остальные вкладки главного меню (Сетевая / Испытания / Достижения / Обучение / Настройки)
+  const menuTabs = [
+    ["menu-view-mp", ".mp-inline-wrap"],
+    ["menu-view-trials", ".menu-panel-inner"],
+    ["menu-view-achievements", ".menu-panel-inner"],
+    ["menu-view-guide", ".guide-panel-inner"],
+    ["menu-view-settings", ".menu-panel-inner"],
+  ];
+  for (const [viewId, sel] of menuTabs) {
+    const viewEl = document.getElementById(viewId);
+    const box = viewEl ? viewEl.querySelector(sel) : null;
+    if (!box) continue;
+    if (gameState !== STATE.MENU || !viewEl || viewEl.classList.contains("hidden")) {
+      clearBoxFit(box);
+      continue;
+    }
+    const vr = viewEl.getBoundingClientRect();
+    const availH = Math.max(72, Math.floor(vr.height) - 4);
+    const availW = Math.max(180, Math.floor(vr.width) - 4);
+    fitBoxToRect(box, availW, availH, 0.38, "center center");
+  }
+
+  // 3. Все игровые модалки и оверлеи (Пауза, Пауза гостя, Настройки, Предметы, Смерть, Победа, Финал обучения)
+  const modalPairs = [
+    ["pause-screen", ".pause-parchment"],
+    ["client-pause-screen", ".dota-pause-card"],
+    ["controls-screen", ".settings-parchment"],
+    ["items-modal", ".items-modal-box"],
+    ["death-screen", ".parchment"],
+    ["victory-screen", ".parchment"],
+    ["tutorial-complete-screen", ".tut-complete-card"],
+  ];
+  const padY = vh <= 430 ? 8 : 16;
+  const padX = vw <= 720 ? 10 : 20;
+  for (const [overlayId, boxSel] of modalPairs) {
+    const ov = document.getElementById(overlayId);
+    const box = ov ? ov.querySelector(boxSel) : null;
+    if (!box) continue;
+    if (!ov || ov.classList.contains("hidden")) {
+      clearBoxFit(box);
+      continue;
+    }
+    fitBoxToRect(box, Math.max(180, vw - padX), Math.max(96, vh - padY), 0.38, "center center");
+  }
+
+  // 4. После раскладки карточек подгоняем плашку активного лобби точно в свободный коридор сверху!
+  if (gameState === STATE.MENU && typeof positionLobbyFloatingBadge === "function") {
+    positionLobbyFloatingBadge(true);
+  }
+}
+
 function syncMenuHeroCaption(charId = selectedCharId) {
   const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   if (!ch) return;
@@ -272,6 +418,7 @@ function syncMenuHeroCaption(charId = selectedCharId) {
       <div class="mh-traits-row">${traitsHtml}</div>
       <div class="mh-skills-row">${skillsHtml}</div>
     `;
+    requestAnimationFrame(fitFluidMenuLayout);
   }
 }
 
@@ -297,33 +444,89 @@ function syncMenuBodyClass() {
   }
 }
 
-function positionLobbyFloatingBadge() {
+function positionLobbyFloatingBadge(fromFit = false) {
   const startEl = document.getElementById("start-screen");
   const pill = document.getElementById("lobby-floating-pill");
   if (!startEl || !pill || pill.classList.contains("hidden")) {
     if (startEl) startEl.style.removeProperty("--lobby-pill-offset");
     return;
   }
+  const vw = window.innerWidth || 800;
+  const vh = window.innerHeight || 600;
   const headerEl = startEl.querySelector(".menu-header");
   const compact =
     (typeof isMobileLayout === "function" && isMobileLayout()) ||
-    window.innerWidth <= 920 ||
-    window.innerHeight <= 540;
-  const gap = compact ? 2 : 8;
+    vw <= 960 ||
+    vh <= 540;
+  const gap = compact ? 3 : 8;
   const headerBot = headerEl
     ? Math.round(headerEl.getBoundingClientRect().bottom)
     : compact
-      ? 40
-      : 78;
+      ? 36
+      : 72;
   const topPx = Math.max(gap, headerBot + gap);
+
+  // Сбрасываем масштаб для точного замера натуральной ширины плашки
   pill.style.top = `${topPx}px`;
-  // Всегда центрируем плашку лобби сверху над героем — не мешает ни тултипу слева, ни характеристикам справа!
   pill.style.left = "50%";
+  pill.style.transformOrigin = "center top";
   pill.style.transform = "translateX(-50%)";
-  const pillH = pill.offsetHeight || (compact ? 28 : 44);
-  startEl.style.setProperty("--lobby-pill-offset", `${pillH + gap + 2}px`);
-  if (typeof uiTipTarget !== "undefined" && uiTipTarget && typeof positionUiTooltip === "function") {
-    positionUiTooltip(uiTipTarget);
+  const natW = Math.max(pill.offsetWidth, pill.scrollWidth);
+
+  let centerX = vw * 0.5;
+  let maxAvailW = vw - 16;
+
+  if (activeMenuTab === "play") {
+    const statsCard = document.getElementById("menu-hero-stats-card");
+    const scRect = statsCard ? statsCard.getBoundingClientRect() : null;
+    const rightLimit =
+      scRect && scRect.width > 0 ? Math.floor(scRect.left) - 8 : vw - 10;
+
+    const tipEl = document.getElementById("ui-tooltip");
+    const tipVisible =
+      tipEl &&
+      !tipEl.classList.contains("hidden") &&
+      tipEl.classList.contains("visible") &&
+      tipEl.classList.contains("ui-tooltip-menu-ability");
+    const tipRect = tipVisible ? tipEl.getBoundingClientRect() : null;
+    const leftLimit =
+      tipRect && tipRect.width > 0 ? Math.ceil(tipRect.right) + 8 : 10;
+
+    // Если симметричный коридор по центру (50%) вмещает плашку — оставляем строго по центру!
+    // Иначе аккуратно центрируем между левым тултипом и правой карточкой характеристик и масштабируем без пересечений!
+    const symW = Math.min(vw * 0.5 - leftLimit, rightLimit - vw * 0.5) * 2;
+    if (symW >= natW) {
+      centerX = vw * 0.5;
+      maxAvailW = symW;
+    } else if (rightLimit - leftLimit >= 120) {
+      const corridorW = rightLimit - leftLimit;
+      // Предпочитаем центр экрана, если он близок, но никогда не заходим за rightLimit или leftLimit!
+      const halfNeed = Math.min(natW, corridorW) * 0.5;
+      centerX = clamp(vw * 0.5, leftLimit + halfNeed, rightLimit - halfNeed);
+      maxAvailW = corridorW;
+    }
+  }
+
+  pill.style.left = `${Math.round(centerX)}px`;
+  let pillSc = 1;
+  if (natW > maxAvailW && maxAvailW > 80) {
+    pillSc = clamp(maxAvailW / natW, 0.58, 0.99);
+    pill.style.transform = `translateX(-50%) scale(${pillSc.toFixed(4)})`;
+  } else {
+    pill.style.transform = "translateX(-50%)";
+  }
+
+  const realRect = pill.getBoundingClientRect();
+  const pillH = Math.ceil(realRect.height || (pill.offsetHeight * pillSc) || (compact ? 26 : 40));
+  startEl.style.setProperty("--lobby-pill-offset", `${pillH + gap + 3}px`);
+
+  if (!fromFit) {
+    if (typeof uiTipTarget !== "undefined" && uiTipTarget && typeof positionUiTooltip === "function") {
+      positionUiTooltip(uiTipTarget);
+    }
+    if (typeof fitFluidMenuLayout === "function") {
+      requestAnimationFrame(fitFluidMenuLayout);
+    }
   }
 }
 
@@ -351,13 +554,12 @@ function syncLobbyFloatingBadge() {
     (typeof isMobileLayout === "function" && isMobileLayout()) ||
     window.innerWidth <= 960 ||
     window.innerHeight <= 540;
-  const titlePrefix = isCompactPill ? "Лобби" : "Вы в лобби";
   pill.classList.remove("hidden");
   pill.innerHTML =
     `<span class="lfp-dot"></span>` +
     `<div class="lfp-info">` +
-      `<span class="lfp-title">${titlePrefix} · ${escapeTipText(codeTxt)}</span>` +
-      `<span class="lfp-sub">${roleTxt} · Игроков: ${cnt}/${MAX_PLAYERS}</span>` +
+      `<span class="lfp-title">${isCompactPill ? escapeTipText(codeTxt) : `Вы в лобби · ${escapeTipText(codeTxt)}`}</span>` +
+      `<span class="lfp-sub">${isCompactPill ? `${cnt}/${MAX_PLAYERS}` : `${roleTxt} · Игроков: ${cnt}/${MAX_PLAYERS}`}</span>` +
     `</div>` +
     `<button type="button" class="btn lfp-return-btn">В лобби</button>` +
     `<button type="button" class="btn secondary lfp-leave-btn" data-tip="Покинуть лобби">×</button>`;
@@ -420,6 +622,7 @@ function switchMenuTab(tab) {
       requestAnimationFrame(() => fitSettingsModal(false));
     }
   }
+  requestAnimationFrame(fitFluidMenuLayout);
   document
     .getElementById("btn-menu-leaderboard")
     ?.classList.toggle(
@@ -1217,6 +1420,7 @@ let itemsModalPage = 0;
 function renderItemsModalPage(maxRowsOverride = null) {
   if (!window.game) return;
   const listEl = document.getElementById("items-modal-list");
+
   const titleEl = document.getElementById("items-modal-title");
   const prevBtn = document.getElementById("btn-items-prev");
   const nextBtn = document.getElementById("btn-items-next");
@@ -1255,10 +1459,12 @@ function renderItemsModalPage(maxRowsOverride = null) {
         : `Предметы (${ownedList.length})`;
   }
 
+  const vw = window.innerWidth || 800;
+  const vh = window.innerHeight || 600;
   const mobile = isMobileLayout();
-  const ultraLow = window.innerHeight <= 380;
-  const cols =
-    window.innerWidth <= 460 ? 1 : window.innerWidth <= 760 ? 2 : 3;
+  const ultraLow = vh <= 390;
+  const cols = vw <= 480 ? 1 : vw <= 760 ? 2 : 3;
+  listEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
   const cs = window.getComputedStyle(listEl);
   const padY =
     (parseFloat(cs.paddingTop) || 8) + (parseFloat(cs.paddingBottom) || 8);
@@ -1266,16 +1472,14 @@ function renderItemsModalPage(maxRowsOverride = null) {
     parseFloat(cs.rowGap || cs.gap) || (ultraLow ? 5 : mobile ? 6 : 10);
   const boxEl = document.querySelector("#items-modal .items-modal-box");
   const headEl = document.querySelector("#items-modal .items-modal-header");
-  const boxH = Math.min(window.innerHeight - 12, boxEl?.clientHeight || window.innerHeight - 12);
-  const usedTop = (headEl?.offsetHeight || 34) + (synBar?.offsetHeight || 26);
-  const maxListH = Math.max(58, boxH - usedTop);
-  const listH = listEl.clientHeight > 0 ? listEl.clientHeight : maxListH;
-  const availH = Math.max(56, listH - padY);
-  const cardH = ultraLow ? 50 : mobile ? 58 : 70;
+  const maxModalH = Math.max(140, vh - (vh <= 430 ? 10 : 18));
+  const usedTop = (headEl?.offsetHeight || 34) + (synBar?.offsetHeight || 26) + (ultraLow ? 16 : 24);
+  const availH = Math.max(56, maxModalH - usedTop - padY);
+  const cardH = ultraLow ? 56 : mobile ? 64 : 74;
   const minRows = ultraLow ? 1 : 2;
   let rows = Math.max(
     minRows,
-    Math.floor((availH + gap) / (cardH + gap)),
+    Math.min(4, Math.floor((availH + gap) / (cardH + gap))),
   );
   if (maxRowsOverride !== null) {
     rows = Math.max(1, Math.min(rows, maxRowsOverride));
@@ -1360,14 +1564,17 @@ function renderItemsModalPage(maxRowsOverride = null) {
     listEl.appendChild(card);
   });
 
-  // Пост-проверка: если перенос синергий или шрифты переполнили сетку — убираем 1 ряд без скролла
+  // Пост-проверка против реальной высоты окна (не clientHeight при height:auto!)
   if (
     rows > 1 &&
-    listEl.clientHeight > 0 &&
-    (listEl.scrollHeight > listEl.clientHeight + 2 ||
-      (boxEl && boxEl.clientHeight > 0 && boxEl.scrollHeight > boxEl.clientHeight + 2))
+    ((listEl.clientHeight > 0 && listEl.scrollHeight > listEl.clientHeight + 2) ||
+      (boxEl && boxEl.offsetHeight > maxModalH + 2))
   ) {
     renderItemsModalPage(rows - 1);
+    return;
+  }
+  if (typeof fitFluidMenuLayout === "function") {
+    requestAnimationFrame(fitFluidMenuLayout);
   }
 }
 
@@ -1380,6 +1587,7 @@ function openItemsModal() {
   touchItemsOpen = true;
   modal.classList.remove("hidden");
   renderItemsModalPage();
+  requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function closeItemsModal() {
@@ -1523,29 +1731,28 @@ function renderPauseInventory(maxRowsOverride = null) {
   const pageInfo = document.getElementById("pause-inv-page");
   if (!gridEl) return;
 
-  const narrowPause = window.innerWidth <= 560;
+  const vwP = window.innerWidth || 800;
+  const vhP = window.innerHeight || 600;
+  const narrowPause = vwP <= 640;
   const colsP = narrowPause ? 1 : 2;
-  const compact = window.innerWidth <= 920 || window.innerHeight <= 580;
-  const ultraLow = window.innerHeight <= 380;
+  // Синхронизируем колонки CSS строго с JS — исключаем разъезд 2 колонок JS против 1 колонки CSS!
+  gridEl.style.gridTemplateColumns = colsP === 1 ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))";
+  const compact = vwP <= 920 || vhP <= 580;
+  const ultraLow = vhP <= 390;
   const csP = window.getComputedStyle(gridEl);
   const gapP = parseFloat(csP.rowGap || csP.gap) || (compact ? 5 : 8);
-  const cardHP = ultraLow ? 52 : compact ? 60 : 78;
+  const cardHP = ultraLow ? 58 : compact ? 64 : 78;
 
   const parchEl = document.querySelector("#pause-screen .pause-parchment");
   const topEl = document.querySelector("#pause-screen .pause-inv-top");
   const headEl = document.querySelector("#pause-screen .pause-inv-items-head");
-  const maxModalH = Math.min(
-    window.innerHeight - 12,
-    parchEl?.clientHeight || window.innerHeight - 12,
-  );
+  const maxModalH = Math.max(140, vhP - (vhP <= 430 ? 10 : 18));
   const usedAbove =
-    (topEl?.offsetHeight || (compact ? 48 : 74)) +
-    (synBox?.offsetHeight || (compact ? 24 : 34)) +
-    (headEl?.offsetHeight || (compact ? 22 : 30)) +
+    (topEl?.offsetHeight || (compact ? 54 : 74)) +
+    (synBox?.offsetHeight || (compact ? 28 : 34)) +
+    (headEl?.offsetHeight || (compact ? 24 : 30)) +
     (ultraLow ? 28 : compact ? 36 : 74);
-  const budgetH = Math.max(cardHP, maxModalH - usedAbove);
-  const availHP =
-    gridEl.clientHeight > 0 ? Math.max(cardHP, Math.min(gridEl.clientHeight, budgetH)) : budgetH;
+  const availHP = Math.max(cardHP, maxModalH - usedAbove);
   const minRows = ultraLow ? 1 : 2;
   let rowsP = Math.max(
     minRows,
@@ -1633,14 +1840,17 @@ function renderPauseInventory(maxRowsOverride = null) {
     gridEl.appendChild(card);
   });
 
-  // Пост-проверка: гарантируем отсутствие вертикальной обрезки и скроллов в окне паузы
+  // Пост-проверка против реальной высоты окна (не clientHeight при height:auto!)
   if (
     rowsP > 1 &&
-    gridEl.clientHeight > 0 &&
-    (gridEl.scrollHeight > gridEl.clientHeight + 2 ||
-      (parchEl && parchEl.clientHeight > 0 && parchEl.scrollHeight > parchEl.clientHeight + 2))
+    ((gridEl.clientHeight > 0 && gridEl.scrollHeight > gridEl.clientHeight + 2) ||
+      (parchEl && parchEl.offsetHeight > maxModalH + 2))
   ) {
     renderPauseInventory(rowsP - 1);
+    return;
+  }
+  if (typeof fitFluidMenuLayout === "function") {
+    requestAnimationFrame(fitFluidMenuLayout);
   }
 }
 
@@ -1658,6 +1868,7 @@ function toggleClientLocalPause(forceState = null) {
     syncPauseSaveUI(false, true);
     ps.classList.remove("hidden");
     renderPauseInventory();
+    requestAnimationFrame(fitFluidMenuLayout);
     music.setDuck(0.5);
   } else {
     ps.classList.add("hidden");
@@ -1688,6 +1899,7 @@ function setGamePaused(paused, by = "Хост") {
     syncPauseSaveUI(savedNow, false);
     document.getElementById("pause-screen").classList.remove("hidden");
     renderPauseInventory();
+    requestAnimationFrame(fitFluidMenuLayout);
     music.setDuck(0.45);
     window.YaBridge?.gameplayStop();
     if (window.game && window.game.netRole === "host") {
@@ -1737,7 +1949,7 @@ function syncPauseSaveUI(savedNow = false, isGuest = false) {
   const exitBtn = document.getElementById("btn-pause-menu");
   if (exitBtn) {
     exitBtn.textContent = isTut
-      ? "Пропустить обучение (В меню)"
+      ? "Пропустить обучение"
       : isGuest
         ? "Выйти в меню"
         : "Сохранить и выйти";
@@ -1908,6 +2120,7 @@ function syncRunSaveUI() {
     }
   }
   renderLobbySaveBanner();
+  requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function getCurrentRunCharId() {
@@ -1979,7 +2192,7 @@ function startNewRun(forceSkipTutorial = false, overrideCharId = null) {
   clearRunSave("solo");
   music.setDuck(1.0);
   if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
-    window.renderer3d.startMenuToGameTransition(0.95);
+    window.renderer3d.startMenuToGameTransition(1.15);
   }
   window.game = new Game(selectedCharId);
   gameState = STATE.PLAYING;
@@ -2007,7 +2220,7 @@ function continueSoloRun() {
   activeRunCharId = selectedCharId;
   saveLastHeroId(selectedCharId);
   if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
-    window.renderer3d.startMenuToGameTransition(0.95);
+    window.renderer3d.startMenuToGameTransition(1.15);
   }
   window.game = new Game(selectedCharId, { restoreSave: save });
   gameState = STATE.PLAYING;
@@ -2042,7 +2255,7 @@ function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNe
   saveLastHeroId(selectedCharId);
   net.initRematch(roster);
   if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
-    window.renderer3d.startMenuToGameTransition(0.95);
+    window.renderer3d.startMenuToGameTransition(1.15);
   }
   window.game = new Game(hostCharId, {
     netRole: role,
@@ -2239,6 +2452,47 @@ document
     net.renderVictoryUI();
     requestAnimationFrame(() => heroSliderRegistry.get("mp-victory-viewport")?.refresh());
   });
+
+
+// Свайп влево/вправо для перелистывания страниц в Окне предметов и Инвентаре паузы (однократная привязка)
+(function bindPagedGridSwipes() {
+  const attach = (elId, onStep) => {
+    const el = document.getElementById(elId);
+    if (!el || el.dataset.swipeBound === "1") return;
+    el.dataset.swipeBound = "1";
+    let active = false;
+    let pid = null;
+    let sx = 0;
+    let sy = 0;
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      active = true;
+      pid = ev.pointerId;
+      sx = ev.clientX;
+      sy = ev.clientY;
+    });
+    const finish = (ev) => {
+      if (!active || (ev && ev.pointerId !== pid)) return;
+      const dx = ev ? ev.clientX - sx : 0;
+      const dy = ev ? ev.clientY - sy : 0;
+      active = false;
+      pid = null;
+      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        onStep(dx < 0 ? 1 : -1);
+      }
+    };
+    el.addEventListener("pointerup", finish);
+    el.addEventListener("pointercancel", finish);
+  };
+  attach("items-modal-list", (dir) => {
+    const btn = document.getElementById(dir > 0 ? "btn-items-next" : "btn-items-prev");
+    if (btn && !btn.disabled && !btn.classList.contains("hidden")) btn.click();
+  });
+  attach("pause-inv-grid", (dir) => {
+    const btn = document.getElementById(dir > 0 ? "btn-pause-inv-next" : "btn-pause-inv-prev");
+    if (btn && !btn.disabled && !btn.classList.contains("hidden")) btn.click();
+  });
+})();
 
 document.getElementById("btn-items-prev")?.addEventListener("click", (ev) => {
   ev.stopPropagation();
@@ -2480,6 +2734,70 @@ function bindActionButton(id, fn) {
   });
 }
 
+
+// Удержание кнопки R в HUD на телефонах для совместного рестарта в мультиплеере
+(function bindMobileCoopRestartBtn() {
+  const btn = document.getElementById("btn-coop-restart");
+  if (!btn) return;
+  let activeTouchId = null;
+  let mouseHeld = false;
+
+  const setHeld = (on) => {
+    const canHold =
+      on &&
+      gameState === STATE.PLAYING &&
+      !window.YaBridge?.isAudioBlocked();
+    touchInput.restartHold = !!canHold;
+    btn.classList.toggle("is-holding", !!canHold);
+    if (!canHold) {
+      rHoldLocked = false;
+    }
+  };
+
+  btn.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  btn.addEventListener(
+    "touchstart",
+    (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (activeTouchId !== null) return;
+      const t = ev.changedTouches && ev.changedTouches[0];
+      if (!t) return;
+      activeTouchId = t.identifier;
+      setHeld(true);
+    },
+    { passive: false },
+  );
+
+  const onTouchRelease = (ev) => {
+    if (activeTouchId === null) return;
+    for (const t of ev.changedTouches || []) {
+      if (t.identifier === activeTouchId) {
+        activeTouchId = null;
+        setHeld(false);
+        break;
+      }
+    }
+  };
+  btn.addEventListener("touchend", onTouchRelease, { passive: false });
+  btn.addEventListener("touchcancel", onTouchRelease, { passive: false });
+  window.addEventListener("touchend", onTouchRelease, { passive: true });
+  window.addEventListener("touchcancel", onTouchRelease, { passive: true });
+
+  btn.addEventListener("mousedown", (ev) => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    mouseHeld = true;
+    setHeld(true);
+  });
+  window.addEventListener("mouseup", () => {
+    if (!mouseHeld) return;
+    mouseHeld = false;
+    setHeld(false);
+  });
+})();
+
 bindActionButton("btn-ab-slot-0", () => window.game.handleAbilityButtonClick(0));
 bindActionButton("btn-ab-slot-1", () => window.game.handleAbilityButtonClick(1));
 bindActionButton("btn-ab-slot-2", () => window.game.handleAbilityButtonClick(2));
@@ -2593,7 +2911,7 @@ function gameLoop(timestamp) {
     if (span >= 450) {
       const curFps = Math.round((fpsFrameCount * 1000) / span);
       const fpsEl = document.getElementById("fps-counter");
-      if (fpsEl) fpsEl.textContent = `${curFps} FPS`;
+      if (fpsEl) fpsEl.textContent = `${curFps} кадры/сек`;
       fpsFrameCount = 0;
       fpsLastReport = timestamp;
     }
@@ -2741,6 +3059,15 @@ function syncMobileLayout() {
   document.body.classList.toggle("desktop-layout", !mobile);
   document.body.classList.toggle("portrait-mobile", portrait);
   document.getElementById("tab-btn-controls")?.classList.toggle("hidden", mobile);
+  const coopRestartBtn = document.getElementById("btn-coop-restart");
+  if (coopRestartBtn) {
+    const showRestartBtn = mobile;
+    coopRestartBtn.classList.toggle("hidden", !showRestartBtn);
+    if (!showRestartBtn && touchInput.restartHold) {
+      touchInput.restartHold = false;
+      coopRestartBtn.classList.remove("is-holding");
+    }
+  }
   const hudTop = document.getElementById("hud-top");
   const hudRight = hudTop?.querySelector(".hud-right");
   const hudBottom = document.getElementById("hud-bottom");
@@ -2812,6 +3139,7 @@ function syncMobileLayout() {
       }
     });
   }
+  requestAnimationFrame(fitFluidMenuLayout);
 }
 
 function syncPartyPanelPosition() {
@@ -2837,33 +3165,69 @@ function syncPartyPanelPosition() {
 }
 
 function syncBottomHudOffsets() {
-  const spPill = document.getElementById("skill-points-pill");
-  if (!spPill) return;
-  if (spPill.classList.contains("hidden")) {
-    spPill.style.bottom = "";
-    return;
-  }
   const mobile = isMobileLayout();
   const vh = window.innerHeight || 600;
-  let bottomPx = mobile ? 10 : 98;
+  let cursorBottom = mobile ? clamp(Math.round(vh * 0.018), 6, 12) : 94;
 
-  const tutEl = document.getElementById("tutorial-hud");
-  if (mobile && tutEl && !tutEl.classList.contains("hidden")) {
-    const tr = tutEl.getBoundingClientRect();
-    if (tr.height > 0) {
-      bottomPx = Math.max(bottomPx, Math.round(vh - tr.top + 8));
+  // На ПК отталкиваемся от фактической верхней границы нижней панели способностей #hud-bottom
+  if (!mobile) {
+    const hudBotEl = document.getElementById("hud-bottom");
+    if (hudBotEl) {
+      const hbr = hudBotEl.getBoundingClientRect();
+      if (hbr.height > 0 && hbr.top > 0) {
+        cursorBottom = Math.max(cursorBottom, Math.round(vh - hbr.top + 8));
+      }
     }
   }
 
+  // 1. В мобильном обучении плашка обучения живёт внизу по центру (над полосой босса, если она есть)
+  const tutEl = document.getElementById("tutorial-hud");
+  const bossPreEl = document.getElementById("boss-bar-wrap");
+  if (mobile && tutEl && !tutEl.classList.contains("hidden")) {
+    let tutBottom = cursorBottom;
+    if (bossPreEl && bossPreEl.classList.contains("show")) {
+      const br = bossPreEl.getBoundingClientRect();
+      if (br.height > 0) tutBottom = Math.max(tutBottom, Math.round(vh - br.top + 6));
+    }
+    tutEl.style.bottom = `${tutBottom}px`;
+    const tr = tutEl.getBoundingClientRect();
+    if (tr.height > 0) {
+      cursorBottom = Math.max(cursorBottom, Math.round(vh - tr.top + 6));
+    }
+  }
+
+  // 2. Полоса здоровья босса (если активна)
   const bossEl = document.getElementById("boss-bar-wrap");
   if (bossEl && bossEl.classList.contains("show")) {
     const br = bossEl.getBoundingClientRect();
     if (br.height > 0) {
-      bottomPx = Math.max(bottomPx, Math.round(vh - br.top + 8));
+      cursorBottom = Math.max(cursorBottom, Math.round(vh - br.top + 6));
     }
   }
 
-  spPill.style.bottom = `${bottomPx}px`;
+  // 3. Панель эффектов героя (#hud-status-bar) — строго снизу над панелью навыков/боссом (0 наездов на верхние баннеры и артефакты!)
+  const statusEl = document.getElementById("hud-status-bar");
+  if (statusEl) {
+    statusEl.style.top = "";
+    if (statusEl.classList.contains("hidden")) {
+      statusEl.style.bottom = "";
+    } else {
+      statusEl.style.bottom = `${cursorBottom}px`;
+      const sr = statusEl.getBoundingClientRect();
+      const sH = Math.ceil(sr.height || statusEl.offsetHeight || 22);
+      cursorBottom += sH + 6;
+    }
+  }
+
+  // 4. Подсказка свободных очков навыков (+1 НАВЫК) — строго выше эффектов героя
+  const spPill = document.getElementById("skill-points-pill");
+  if (spPill) {
+    if (spPill.classList.contains("hidden")) {
+      spPill.style.bottom = "";
+    } else {
+      spPill.style.bottom = `${cursorBottom}px`;
+    }
+  }
 }
 
 function syncFpsPosition() {
@@ -2888,19 +3252,45 @@ function syncFpsPosition() {
   if (!fpsEl) return;
   fpsEl.style.right = `${rightPad}px`;
   if (hudRight > 0) {
-    if (hudRight > window.innerWidth - 115) {
-      fpsEl.style.top = `${hudBottom + 6}px`;
+    if (hudRight > window.innerWidth - 155) {
+      fpsEl.style.top = `${hudBottom + (mobile ? 3 : 6)}px`;
     } else {
       fpsEl.style.top = `${hudTopY + 4}px`;
     }
   } else {
-    fpsEl.style.top = mobile ? "50px" : "102px";
+    fpsEl.style.top = mobile ? "44px" : "102px";
   }
   if (gameSettings.showFps && !fpsEl.classList.contains("hidden")) {
     const fr = fpsEl.getBoundingClientRect();
     cachedHudRects.fpsBottom = fr.bottom > 0 ? Math.round(fr.bottom) : 0;
+    cachedHudRects.fpsLeft = fr.left > 0 ? Math.round(fr.left) : 0;
   } else {
     cachedHudRects.fpsBottom = 0;
+    cachedHudRects.fpsLeft = 0;
+  }
+  // Замеряем реальную верхнюю границу левых и правых сенсорных кнопок, чтобы 2D-HUD никогда не заезжал на Стазис / Бомбу!
+  if (mobile) {
+    let rTop = window.innerHeight;
+    for (const id of ["ab-wrap-0", "ab-wrap-1", "ab-wrap-2", "joy-shoot"]) {
+      const el = document.getElementById(id);
+      if (el) {
+        const rc = el.getBoundingClientRect();
+        if (rc.height > 0 && rc.top > 0) rTop = Math.min(rTop, Math.round(rc.top));
+      }
+    }
+    let lTop = window.innerHeight;
+    for (const id of ["btn-ab-bomb", "btn-ab-usable", "joy-move"]) {
+      const el = document.getElementById(id);
+      if (el) {
+        const rc = el.getBoundingClientRect();
+        if (rc.height > 0 && rc.top > 0) lTop = Math.min(lTop, Math.round(rc.top));
+      }
+    }
+    cachedHudRects.rightControlsTop = rTop < window.innerHeight ? rTop : 0;
+    cachedHudRects.leftControlsTop = lTop < window.innerHeight ? lTop : 0;
+  } else {
+    cachedHudRects.rightControlsTop = 0;
+    cachedHudRects.leftControlsTop = 0;
   }
   syncPartyPanelPosition();
   syncBottomHudOffsets();

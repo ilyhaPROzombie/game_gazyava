@@ -74,28 +74,29 @@ window.YANDEX_BUILD = true;
         const st = document.createElement("style");
         st.id = "yandex-build-style";
         st.textContent = `
+          @layer state {
           html, body, #game-shell, .overlay {
-            user-select: none !important;
-            -webkit-user-select: none !important;
-            -webkit-touch-callout: none !important;
-            overscroll-behavior: none !important;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            overscroll-behavior: none;
           }
-          html body.yandex-build #btn-fullscreen {
-            display: none !important;
+          body.yandex-runtime #btn-fullscreen {
+            display: none;
           }
           body.yandex-build #btn-death-revive:not(.hidden) {
-            display: inline-flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            gap: 8px !important;
-            background: linear-gradient(135deg, #2ecc71, #1f9d55) !important;
-            border: 1px solid rgba(167, 243, 208, 0.72) !important;
-            color: #062814 !important;
-            font-weight: 800 !important;
-            box-shadow: 0 0 18px rgba(46, 204, 113, 0.35) !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: linear-gradient(135deg, #2ecc71, #1f9d55);
+            border: 1px solid rgba(167, 243, 208, 0.72);
+            color: #062814;
+            font-weight: 800;
+            box-shadow: 0 0 18px rgba(46, 204, 113, 0.35);
           }
           body.yandex-build #btn-death-revive.hidden {
-            display: none !important;
+            display: none;
           }
           body.yandex-build #btn-death-revive .ad-icon {
             width: 17px;
@@ -107,12 +108,14 @@ window.YANDEX_BUILD = true;
           }
           @media (max-width: 960px), (max-height: 540px), (pointer: coarse) {
             body.yandex-build #btn-death-revive:not(.hidden) {
-              gap: 5px !important;
+              gap: 5px;
             }
             body.yandex-build #btn-death-revive .ad-icon {
               width: 14px;
               height: 14px;
             }
+          }
+        
           }
         `;
         (document.head || document.documentElement).appendChild(st);
@@ -262,6 +265,9 @@ window.YANDEX_BUILD = true;
       try {
         const ysdk = await window.YaGames.init();
         this.ysdk = ysdk;
+        if (document.body) {
+          document.body.classList.add("yandex-runtime");
+        }
         this.initialized = true;
         this.initializing = false;
 

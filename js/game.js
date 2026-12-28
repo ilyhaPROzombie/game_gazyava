@@ -3307,8 +3307,8 @@ class Game {
     }
     const tutRect = el.getBoundingClientRect();
     if (tutRect.bottom > 0) {
-      if (statusBar) statusBar.style.top = `${Math.round(tutRect.bottom + 6)}px`;
-      if (bannerEl) bannerEl.style.top = `${Math.round(tutRect.bottom + 38)}px`;
+      if (statusBar) statusBar.style.top = "";
+      if (bannerEl) bannerEl.style.top = `${Math.round(tutRect.bottom + 8)}px`;
     }
     if (typeof syncBottomHudOffsets === "function") syncBottomHudOffsets();
   }
@@ -16776,6 +16776,7 @@ class Game {
       }
     }
     document.getElementById("death-screen").classList.remove("hidden");
+    if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
     net.prepareDeathLobby(this, true);
     this.syncDeathReviveButton();
     const deathRunScore = (this.floorIndex + 1) * 1000 + (this.kills || 0);
@@ -16888,6 +16889,7 @@ class Game {
     document
       .getElementById("victory-screen")
       .classList.remove("hidden");
+    if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
     net.prepareVictoryLobby(this, true);
     if (this.netRole === "host") {
       net.sendVictory(end.id, this);
@@ -16904,16 +16906,22 @@ class Game {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // Прозрачный 2D-слой поверх 3D для HUD, всплывающего текста и карты
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-    this.renderEnemyHealthBars();
-    this.renderBrimChargeBar();
-    this.renderCoopRestartIndicators();
+    const transFogNow =
+      this.renderer3d && typeof this.renderer3d.getTransitionFogStrength === "function"
+        ? this.renderer3d.getTransitionFogStrength()
+        : 0;
+    if (transFogNow < 0.55) {
+      this.renderEnemyHealthBars();
+      this.renderBrimChargeBar();
+      this.renderCoopRestartIndicators();
+    }
 
     const mobileView = isMobileLayout();
-    const ftMaxW = Math.min(mobileView ? 210 : 320, window.innerWidth - 28);
-    const ftLineH = mobileView ? 15 : 22;
-    const ftGap = mobileView ? 4 : 6;
+    const ftMaxW = Math.min(mobileView ? 190 : 320, window.innerWidth - 28);
+    const ftLineH = mobileView ? 13 : 22;
+    const ftGap = mobileView ? 3 : 6;
     const ftFont = mobileView
-      ? "800 13px Rubik, sans-serif"
+      ? "800 11px Rubik, sans-serif"
       : "800 19px Rubik, sans-serif";
 
     if (this.floatingTexts.length > 0) {
@@ -16923,7 +16931,7 @@ class Game {
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
       ctx.strokeStyle = "#120a0d";
-      ctx.lineWidth = mobileView ? 3 : 4.2;
+      ctx.lineWidth = mobileView ? 2.4 : 4.2;
 
       const ftItems = [];
       for (const ft of this.floatingTexts) {
@@ -17009,11 +17017,24 @@ class Game {
     if (fullMapOpen) this.renderFullMap();
     this.renderMinimap();
 
-    if (this.roomTransition > 0) {
+    if (this.roomTransition > 0 && transFogNow <= 0.01) {
       const a = clamp((this.roomTransition / 0.22) * 0.56, 0, 0.56);
       ctx.save();
       ctx.fillStyle = `rgba(8, 6, 12, ${a.toFixed(3)})`;
       ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      ctx.restore();
+    }
+    if (!gameSettings.gfxPostFx && transFogNow > 0.01) {
+      const w = window.innerWidth, h = window.innerHeight;
+      ctx.save();
+      const innerR = Math.max(0, Math.min(w, h) * 0.32 * (1 - transFogNow));
+      const gr = ctx.createRadialGradient(w * 0.5, h * 0.5, innerR, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      const midA = clamp(transFogNow * 1.05, 0, 1);
+      const edgeA = clamp(transFogNow * 1.18, 0, 1);
+      gr.addColorStop(0, `rgba(48, 34, 33, ${midA.toFixed(3)})`);
+      gr.addColorStop(1, `rgba(22, 16, 17, ${edgeA.toFixed(3)})`);
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
   }
@@ -17189,12 +17210,12 @@ class Game {
       {
         lbl: "УРОН",
         val: (this.getEffectiveDamage(p) * (p.ddTimer > 0 ? 2 : 1)).toFixed(2),
-        col: p.ddTimer > 0 ? "#66e3ff" : "#ff595e",
+        col: p.ddTimer > 0 ? "#66e3ff" : "#ffd166",
       },
       {
         lbl: "КРИТ",
         val: `${Math.round(p.critChance * 100)}%`,
-        col: "#ffd166",
+        col: "#ff595e",
       },
     ];
     if (p.evasion > 0) {
@@ -17207,16 +17228,17 @@ class Game {
 
     const mobile = isMobileLayout();
     if (mobile) {
-      // В обучении статы в 1 узкий столбец, чтобы не заезжать под панель обучения
+      // В обучении статы в 1 узкий столбец, на сверхнизких экранах — компактнее, чтобы не касаться кнопки Бомбы
+      const shortMob = window.innerHeight <= 360;
       const colsS = this.isTutorial ? 1 : 2;
       const rowsS = Math.ceil(stats.length / colsS);
-      const colW = 74;
-      const rowH = 15;
+      const colW = shortMob ? 74 : 82;
+      const rowH = shortMob ? 14.5 : 16;
       const hudBotL = cachedHudRects.hudBottom || 42;
       const sx = 8,
-        sy = Math.max(48, hudBotL + 6);
-      const boxW = colsS * colW + 10;
-      const boxH = rowsS * rowH + 8;
+        sy = Math.max(40, hudBotL + 5);
+      const boxW = colsS * colW + 12;
+      const boxH = rowsS * rowH + (shortMob ? 7 : 9);
       const newStatsBot = Math.round(sy + boxH);
       if (cachedHudRects.statsBottom !== newStatsBot) {
         cachedHudRects.statsBottom = newStatsBot;
@@ -17233,7 +17255,7 @@ class Game {
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = "700 9px Rubik, sans-serif";
+      ctx.font = shortMob ? "700 10.5px Rubik, sans-serif" : "700 11.5px Rubik, sans-serif";
       ctx.textBaseline = "middle";
       stats.forEach((st, idx) => {
         const cIdx = idx % colsS;
@@ -17297,28 +17319,70 @@ class Game {
     }
 
     if (ownedList.length > 0) {
-      const cols = mobile ? 4 : 2;
-      const availItemsH = Math.max(96, window.innerHeight - 112 - 110);
-      const maxRows = mobile ? 2 : clamp(Math.floor(availItemsH / 32), 3, 8);
+      const bPad = mobile ? 4 : 6;
+      let cols = mobile ? 4 : 2;
+      let cell = mobile ? (window.innerHeight <= 360 ? 19 : 22) : 32;
+      let iconSz = mobile ? (window.innerHeight <= 360 ? 14 : 16) : 24;
+      let startY = mobile ? Math.max(36, (cachedHudRects.hudBottom || 38) + 4) : 112;
+      let placeLeftOfFps = false;
+
+      if (!mobile) {
+        const tmpStartX = window.innerWidth - cols * cell - 18;
+        if (cachedHudRects.hudBottom > 0 && cachedHudRects.hudRight > tmpStartX - 16) {
+          startY = Math.max(startY, cachedHudRects.hudBottom + 10);
+        }
+        if (gameSettings.showFps && cachedHudRects.fpsBottom > 0) {
+          startY = Math.max(startY, cachedHudRects.fpsBottom + 10);
+        }
+      } else {
+        // Замеряем реальную свободную высоту над правой дугой кнопок (Стазис) — 0 наложений!
+        let rTop = cachedHudRects.rightControlsTop || 0;
+        if (!rTop) {
+          const ab0 = document.getElementById("ab-wrap-0");
+          if (ab0) {
+            const rc = ab0.getBoundingClientRect();
+            if (rc.height > 0 && rc.top > 0) rTop = Math.round(rc.top);
+          }
+        }
+        const rightLimitY = (rTop > 40 ? rTop : window.innerHeight - 132) - 6;
+        const fpsActive = !!(gameSettings.showFps && cachedHudRects.fpsBottom > 0);
+        const yBelowFps = fpsActive ? Math.max(startY, cachedHudRects.fpsBottom + 5) : startY;
+        const availBelowFps = rightLimitY - yBelowFps - bPad * 2;
+        if (availBelowFps >= cell * 2) {
+          startY = yBelowFps;
+        } else if (availBelowFps >= 18) {
+          // 1 аккуратная строка под FPS, чтобы вообще не касаться кнопки Стазис!
+          startY = yBelowFps;
+          cols = 5;
+          cell = clamp(Math.floor(availBelowFps), 17, 21);
+          iconSz = Math.max(12, cell - 5);
+        } else {
+          // Сверхнизкий экран: ставим 1 строку предметов слева от счётчика FPS на самом верху!
+          placeLeftOfFps = fpsActive && (cachedHudRects.fpsLeft || 0) > 160;
+          cols = 5;
+          cell = 18;
+          iconSz = 13;
+        }
+      }
+
+      const availItemsH = Math.max(64, window.innerHeight - startY - (mobile ? 120 : 110));
+      let maxRows = mobile ? (cols > 4 ? 1 : 2) : clamp(Math.floor(availItemsH / 32), 3, 8);
+      if (mobile && maxRows > 1) {
+        const rTopCheck = (cachedHudRects.rightControlsTop || window.innerHeight - 132) - 6;
+        if (startY + 2 * cell + bPad * 2 > rTopCheck) maxRows = 1;
+      }
       const maxSlots = cols * maxRows;
       const hasMore = ownedList.length > maxSlots;
-      const cell = mobile ? 22 : 32;
-      const iconSz = mobile ? 16 : 24;
       const visible = hasMore
         ? ownedList.slice(0, maxSlots - 1)
         : ownedList.slice(-maxSlots);
       const totalCells = hasMore ? maxSlots : visible.length;
       const usedCols = Math.min(cols, totalCells);
       const rows = Math.ceil(totalCells / cols);
-      const startX = window.innerWidth - usedCols * cell - (mobile ? 10 : 18);
-      let startY = mobile ? 48 : 112;
-      if (cachedHudRects.hudBottom > 0 && cachedHudRects.hudRight > startX - 16) {
-        startY = Math.max(startY, cachedHudRects.hudBottom + 10);
+      let startX = window.innerWidth - usedCols * cell - (mobile ? 10 : 18);
+      if (placeLeftOfFps && cachedHudRects.fpsLeft > 0) {
+        startX = Math.max(160, cachedHudRects.fpsLeft - usedCols * cell - bPad * 2 - 6);
       }
-      if (gameSettings.showFps && cachedHudRects.fpsBottom > 0) {
-        startY = Math.max(startY, cachedHudRects.fpsBottom + 10);
-      }
-      const bPad = mobile ? 4 : 6;
 
       ctx.fillStyle = "rgba(14, 16, 21, 0.66)";
       ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
@@ -17454,12 +17518,12 @@ class Game {
       if (d < bestDist) {
         bestDist = d;
         preview = {
-          name: pk.usable.fullName,
+          name: "",
           desc: pk.usable.desc,
           color: pk.usable.color,
           icon: `usable_${pk.usable.id}`,
           price: pk.price || 0,
-          tag: "КАРМАННЫЙ ПРЕДМЕТ [F]",
+          tag: "КАРМАН [F]",
         };
       }
     }
@@ -17512,30 +17576,30 @@ class Game {
     const mobPrev = isMobileLayout();
     const ultraLowPrev = mobPrev && window.innerHeight <= 380;
     const descFont = ultraLowPrev
-      ? "600 9px Rubik, sans-serif"
+      ? "600 10.5px Rubik, sans-serif"
       : mobPrev
-        ? "600 9.5px Rubik, sans-serif"
+        ? "600 11.5px Rubik, sans-serif"
         : "600 12px Rubik, sans-serif";
     const titleFont = ultraLowPrev
-      ? "800 10px Rubik, sans-serif"
+      ? "800 11.5px Rubik, sans-serif"
       : mobPrev
-        ? "800 10.5px Rubik, sans-serif"
+        ? "800 12.5px Rubik, sans-serif"
         : "800 13px Rubik, sans-serif";
     const tagFont = ultraLowPrev
-      ? "700 7.2px Rubik, sans-serif"
+      ? "700 8.5px Rubik, sans-serif"
       : mobPrev
-        ? "700 7.8px Rubik, sans-serif"
+        ? "700 9.5px Rubik, sans-serif"
         : "700 9.5px Rubik, sans-serif";
     const chipFont = ultraLowPrev
-      ? "700 7.6px Rubik, sans-serif"
+      ? "700 8.8px Rubik, sans-serif"
       : mobPrev
-        ? "700 8px Rubik, sans-serif"
+        ? "700 9.5px Rubik, sans-serif"
         : "700 10px Rubik, sans-serif";
-    const lineH = ultraLowPrev ? 11 : mobPrev ? 12 : 16;
-    const titleLineH = ultraLowPrev ? 11 : mobPrev ? 12.5 : 16;
-    const subLineH = ultraLowPrev ? 9.5 : mobPrev ? 10.5 : 13;
-    const safeCenterW = mobPrev ? Math.max(180, window.innerWidth - 260) : 308;
-    const boxW = mobPrev ? Math.min(236, safeCenterW) : 308;
+    const lineH = ultraLowPrev ? 13 : mobPrev ? 14.5 : 16;
+    const titleLineH = ultraLowPrev ? 13 : mobPrev ? 14.5 : 16;
+    const subLineH = ultraLowPrev ? 11 : mobPrev ? 12 : 13;
+    const safeCenterW = mobPrev ? Math.max(200, window.innerWidth - 250) : 308;
+    const boxW = mobPrev ? Math.min(276, safeCenterW) : 308;
     const pad = ultraLowPrev ? 8 : mobPrev ? 9 : 14;
     const maxW = boxW - pad * 2;
     const textOffX = ultraLowPrev ? 28 : mobPrev ? 31 : 42;
@@ -17602,21 +17666,36 @@ class Game {
       chipRows = rowIdx + 1;
     }
 
+    const hasTitle = !!(preview.name && preview.name.trim());
     const headerTop = ultraLowPrev ? 5 : mobPrev ? 6 : 10;
+    const titleBlockH = hasTitle ? titleLines.length * titleLineH + 2 : 0;
     const headerContentH =
-      headerTop + titleLines.length * titleLineH + 2 + subLines.length * subLineH + (mobPrev ? 4 : 6);
-    const headerH = Math.max(ultraLowPrev ? 28 : mobPrev ? 32 : 46, headerContentH);
+      headerTop + titleBlockH + subLines.length * subLineH + (mobPrev ? 4 : 6);
+    const headerH = Math.max(hasTitle ? (ultraLowPrev ? 28 : 32) : 24, headerContentH);
     const tagBlockH = chipRows > 0 ? chipRows * (chipH + (ultraLowPrev ? 3 : 4)) + 2 : 0;
     const boxH = headerH + tagBlockH + lines.length * lineH + (ultraLowPrev ? 6 : mobPrev ? 7 : 10);
     const hudBotPrev = cachedHudRects.hudBottom || (mobPrev ? 42 : 76);
     const boxX = mobPrev ? Math.round((window.innerWidth - boxW) / 2) : 14;
     let boxY = mobPrev ? Math.max(46, hudBotPrev + 6) : Math.max(82, hudBotPrev + 8);
     if (mobPrev) {
-      const sbEl = document.getElementById("hud-status-bar");
-      if (sbEl && !sbEl.classList.contains("hidden")) {
-        const sr = sbEl.getBoundingClientRect();
-        if (sr.height > 0) boxY = Math.max(boxY, Math.round(sr.bottom + 4));
+      // На телефоне переносим описание предмета вниз — туда же, где эффекты игрока, строго над полосой босса и эффектами!
+      let bottomReserve = 10;
+      const statusEl = document.getElementById("hud-status-bar");
+      if (statusEl && !statusEl.classList.contains("hidden")) {
+        const sr = statusEl.getBoundingClientRect();
+        if (sr.height > 0) bottomReserve = Math.max(bottomReserve, Math.round(window.innerHeight - sr.top + 6));
       }
+      const bossEl = document.getElementById("boss-bar-wrap");
+      if (bossEl && bossEl.classList.contains("show")) {
+        const br = bossEl.getBoundingClientRect();
+        if (br.height > 0) bottomReserve = Math.max(bottomReserve, Math.round(window.innerHeight - br.top + 6));
+      }
+      const tutEl = document.getElementById("tutorial-hud");
+      if (this.isTutorial && tutEl && !tutEl.classList.contains("hidden")) {
+        const tr = tutEl.getBoundingClientRect();
+        if (tr.height > 0) bottomReserve = Math.max(bottomReserve, Math.round(window.innerHeight - tr.top + 6));
+      }
+      boxY = Math.max(hudBotPrev + 6, window.innerHeight - boxH - bottomReserve);
     } else {
       if (cachedHudRects.partyBottom > 0) {
         boxY = Math.max(boxY, cachedHudRects.partyBottom + 8);
@@ -17631,7 +17710,7 @@ class Game {
         }
       }
     }
-    const maxBoxY = Math.max(46, window.innerHeight - boxH - (mobPrev ? 12 : 94));
+    const maxBoxY = Math.max(46, window.innerHeight - boxH - (mobPrev ? 10 : 94));
     boxY = Math.min(boxY, maxBoxY);
     cachedHudRects.previewBottom = !mobPrev ? Math.round(boxY + boxH) : 0;
 
@@ -17647,7 +17726,7 @@ class Game {
 
     // Иконка предмета
     const iconX = boxX + (mobPrev ? 18 : 22);
-    const iconY = boxY + Math.min(headerH / 2, mobPrev ? 18 : 26);
+    const iconY = boxY + Math.min(headerH / 2, mobPrev ? 16 : 26);
     if (preview.icon) {
       drawItemIcon(
         ctx,
@@ -17664,19 +17743,21 @@ class Game {
       ctx.fill();
     }
 
-    // Заголовок и подзаголовок с переносом
+    // Заголовок (если есть) и подзаголовок с переносом
     const textX = boxX + textOffX;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.font = titleFont;
-    ctx.fillStyle = preview.color || "#ffd166";
-    titleLines.forEach((ln, idx) => {
-      ctx.fillText(ln, textX, boxY + headerTop + idx * titleLineH);
-    });
+    if (hasTitle) {
+      ctx.font = titleFont;
+      ctx.fillStyle = preview.color || "#ffd166";
+      titleLines.forEach((ln, idx) => {
+        ctx.fillText(ln, textX, boxY + headerTop + idx * titleLineH);
+      });
+    }
 
     ctx.font = tagFont;
     ctx.fillStyle = "#bcaaa4";
-    const subStartY = boxY + headerTop + titleLines.length * titleLineH + 2;
+    const subStartY = boxY + headerTop + titleBlockH;
     subLines.forEach((ln, idx) => {
       ctx.fillText(ln, textX, subStartY + idx * subLineH);
     });
@@ -18173,12 +18254,16 @@ class Game {
     const pos = this.renderer3d
       ? this.renderer3d.projectTo2D(p.x, p.y, 26)
       : { x: p.x, y: p.y };
-    const cx = pos.x + 30;
-    const cy = pos.y - 18;
-    const r = 13;
+    const mobBrim = isMobileLayout();
+    const bSc = mobBrim ? clamp((window.innerHeight || 380) / 560, 0.54, 0.78) : 1;
+    const cx = pos.x + 24 * bSc;
+    const cy = pos.y - 15 * bSc;
+    const r = 11.5 * bSc;
+    const ringW = 3.6 * bSc;
+    const padR = 2.0 * bSc;
     const ready = p.brimCharge >= 0.88;
     const pulse = ready
-      ? 1 + Math.sin(performance.now() * 0.025) * 0.14
+      ? 1 + Math.sin(performance.now() * 0.025) * 0.12
       : 1;
 
     ctx.save();
@@ -18187,7 +18272,7 @@ class Game {
 
     // Тёмная подложка кольца
     ctx.beginPath();
-    ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, r + padR, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(12, 8, 12, 0.82)";
     ctx.fill();
 
@@ -18195,7 +18280,7 @@ class Game {
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = ringW;
     ctx.stroke();
 
     // Заполнение по часовой стрелке от 12 часов в палитре героя
@@ -18215,15 +18300,15 @@ class Game {
       -Math.PI / 2 + Math.PI * 2 * clamp(p.brimCharge, 0, 1),
     );
     ctx.strokeStyle = fillCol;
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = ringW;
     ctx.lineCap = "round";
     ctx.stroke();
 
-    // Тонкая чёрная обводка по краю (фирменный стиль Isaac)
+    // Тонкая чёрная обводка по краю
     ctx.beginPath();
-    ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, r + padR, 0, Math.PI * 2);
     ctx.strokeStyle = "#120a0d";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = Math.max(1, 1.35 * bSc);
     ctx.stroke();
 
     ctx.restore();
@@ -18234,20 +18319,25 @@ class Game {
     const room = this.currentRoom;
     if (!room) return;
 
-    const drawBadgeRow = (cx, cy, ids, sz = 16) => {
+    const mobHud = isMobileLayout();
+    const effBadgeSz = mobHud
+      ? clamp(Math.round((window.innerHeight || 380) * 0.03), 10, 12.5)
+      : 15;
+    const drawBadgeRow = (cx, cy, ids, sz = effBadgeSz) => {
       if (!ids.length) return;
-      const gap = 3;
+      const gap = mobHud ? 2 : 3;
+      const radB = mobHud ? 3 : 4;
       const totalW = ids.length * sz + (ids.length - 1) * gap;
       let sx = cx - totalW / 2;
       for (const id of ids) {
         const def = STATUS_EFFECTS_DB[id];
         if (!def) continue;
         ctx.fillStyle = "rgba(10, 12, 18, 0.9)";
-        drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, 4);
+        drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, radB);
         ctx.fill();
         ctx.strokeStyle = def.color;
-        ctx.lineWidth = 1.35;
-        drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, 4);
+        ctx.lineWidth = mobHud ? 1.1 : 1.35;
+        drawRoundRect(ctx, sx, cy - sz / 2, sz, sz, radB);
         ctx.stroke();
         drawStatusGlyph(ctx, id, sx + sz / 2, cy, sz * 0.34, def.color);
         sx += sz + gap;
@@ -18276,8 +18366,9 @@ class Game {
         : { x: e.x, y: e.y - e.r - 12 };
 
       if (e.hp < e.maxHp) {
-        const w = 36;
-        const h = 5;
+        const mobHp = isMobileLayout();
+        const w = mobHp ? 26 : 34;
+        const h = mobHp ? 3.8 : 4.6;
         const x = pos.x - w / 2;
         const y = pos.y - h / 2;
         const ratio = clamp(e.hp / e.maxHp, 0, 1);
@@ -18293,7 +18384,7 @@ class Game {
         }
       }
       if (badges.length > 0) {
-        drawBadgeRow(pos.x, pos.y - (e.hp < e.maxHp ? 14 : 6), badges, 16);
+        drawBadgeRow(pos.x, pos.y - (e.hp < e.maxHp ? (mobHud ? 10 : 13) : (mobHud ? 4 : 6)), badges, effBadgeSz);
       }
     }
 
@@ -18313,7 +18404,7 @@ class Game {
       const pos = this.renderer3d
         ? this.renderer3d.projectTo2D(pl.x, pl.y, 68)
         : { x: pl.x, y: pl.y - 36 };
-      drawBadgeRow(pos.x, pos.y, pBadges.slice(0, 5), 16);
+      drawBadgeRow(pos.x, pos.y, pBadges.slice(0, 5), effBadgeSz);
     }
     ctx.restore();
   }
@@ -18505,6 +18596,7 @@ class Game {
       floorEl: document.getElementById("hud-floor-name"),
       buffsEl: document.getElementById("hud-buffs"),
       spPill: document.getElementById("skill-points-pill"),
+      coopRestartBtn: document.getElementById("btn-coop-restart"),
       usableBtn: document.getElementById("btn-ab-usable"),
       usableIcon: document.getElementById("icon-usable"),
       usableName: document.getElementById("name-usable"),
@@ -18677,6 +18769,9 @@ class Game {
           .map((ef) => renderStatusPillHtml(ef.id, ef.timer, ef.label))
           .join("");
       }
+      if (typeof syncBottomHudOffsets === "function") {
+        syncBottomHudOffsets();
+      }
     }
 
     // Панель отряда в онлайн-кооперативе: ХП и ВСЕ активные эффекты союзников/гостей
@@ -18840,12 +18935,35 @@ class Game {
       prev.usableId = usableId;
       if (me.usableItem) {
         h.usableBtn.classList.remove("empty");
+        h.usableBtn.classList.add("has-usable");
         h.usableIcon.innerHTML = me.usableItem.svg;
         h.usableName.textContent = me.usableItem.name;
       } else {
         h.usableBtn.classList.add("empty");
+        h.usableBtn.classList.remove("has-usable");
         h.usableIcon.innerHTML = "";
         h.usableName.textContent = "Карман";
+      }
+    }
+
+    if (h.coopRestartBtn) {
+      const isMob = isMobileLayout();
+      const isOnline = this.netRole !== "none";
+      const showRestartBtn = isMob;
+      const meHold = isOnline
+        ? !!(me && me.restartHold)
+        : !!(typeof touchInput !== "undefined" && touchInput.restartHold);
+      const cHolders = isOnline ? this.coopRestartHolders || 0 : 0;
+      const cTotal = isOnline ? this.coopRestartTotal || 0 : 0;
+      const cAll = isOnline && showRestartBtn && cTotal > 0 && cHolders >= cTotal;
+      const cReq = isOnline && showRestartBtn && cHolders > 0 && !meHold;
+      const crKey = `${showRestartBtn ? 1 : 0}|${meHold ? 1 : 0}|${cReq ? 1 : 0}|${cAll ? 1 : 0}`;
+      if (prev.coopRestartKey !== crKey) {
+        prev.coopRestartKey = crKey;
+        h.coopRestartBtn.classList.toggle("hidden", !showRestartBtn);
+        h.coopRestartBtn.classList.toggle("is-holding", showRestartBtn && meHold);
+        h.coopRestartBtn.classList.toggle("is-requested", cReq);
+        h.coopRestartBtn.classList.toggle("is-all-ready", cAll);
       }
     }
 
@@ -18904,6 +19022,10 @@ class Game {
             bDebEl.innerHTML = bDebs
               .map((d) => renderStatusPillHtml(d.id, d.timer))
               .join("");
+          }
+          if (typeof syncBottomHudOffsets === "function") {
+            syncBottomHudOffsets();
+            requestAnimationFrame(syncBottomHudOffsets);
           }
         }
       }

@@ -214,7 +214,7 @@
             <div id="boss-hp-fill"></div>
           </div>
         </div>
-        <div id="fps-counter" class="hidden">60 FPS</div>
+        <div id="fps-counter" class="hidden">60 кадры/сек</div>
         <div id="skill-points-pill" class="hidden"></div>
       </div>
 
@@ -364,6 +364,42 @@
 
         <div class="controls-mini">
           <button
+            type="button"
+            class="mini-btn icon-btn coop-restart-btn hidden"
+            id="btn-coop-restart"
+            title="Удерживайте для рестарта"
+            aria-label="Рестарт забега — удерживать"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M20 12a8 8 0 1 1-2.34-5.66"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.1"
+                stroke-linecap="round"
+              />
+              <path
+                d="M20 4.5v4.8h-4.8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.1"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <text
+                x="12"
+                y="15.2"
+                text-anchor="middle"
+                font-size="9.2"
+                font-weight="800"
+                fill="currentColor"
+                font-family="Rubik, sans-serif"
+              >
+                R
+              </text>
+            </svg>
+          </button>
+          <button
             class="mini-btn icon-btn"
             id="btn-mute"
             title="Звук: ВКЛ"
@@ -404,7 +440,16 @@
             title="Полный экран"
             aria-label="Во весь экран"
           >
-            ⛶
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                fill="none"
+                stroke="#f3e7d6"
+                stroke-width="2.1"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
           </button>
         </div>
       </div>
@@ -862,7 +907,7 @@
                     <div class="voice-settings-title">Производительность</div>
                     <div class="fps-settings-row">
                       <div class="fps-selector-wrap">
-                        <span class="settings-lbl">Ограничение FPS</span>
+                        <span class="settings-lbl">Ограничение кадров/сек</span>
                         <div class="fps-btn-group" id="fps-btn-group">
                           <button class="fps-opt-btn" data-fps="30">30</button>
                           <button class="fps-opt-btn" data-fps="60">60</button>
@@ -876,7 +921,7 @@
                       </div>
                       <label class="voice-ptt-toggle" for="opt-show-fps">
                         <input type="checkbox" id="opt-show-fps" />
-                        <span>Показывать счётчик FPS</span>
+                        <span>Показывать кадры/сек</span>
                       </label>
                     </div>
                   </div>

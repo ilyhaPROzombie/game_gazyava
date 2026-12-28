@@ -1,3 +1,4 @@
+@layer menu {
 /* ====================================================================
    ЧИСТОЕ ПОЛНОЭКРАННОЕ МЕНЮ С ЖИВЫМ 3D-ФОНОМ + ПОЛНЫЙ АДАПТИВ
    ==================================================================== */
@@ -9,12 +10,12 @@ body.in-menu #touch-controls,
 body.in-menu #boss-bar-wrap,
 body.in-menu #banner,
 body.in-menu #skill-points-pill {
-  display: none !important;
+  display: none;
 }
 
 /* Фикс наложения «Воронка» и «Ур.1» / точек на кнопках способностей */
 .ability-lvl {
-  display: none !important;
+  display: none;
 }
 
 .ability-btn {
@@ -30,7 +31,7 @@ body.in-menu #skill-points-pill {
 }
 
 .ability-pips {
-  bottom: 4px !important;
+  bottom: 4px;
   gap: 2.5px;
 }
 
@@ -45,12 +46,12 @@ body.in-menu #skill-points-pill {
 }
 
 #minimap:hover {
-  border-color: rgba(245, 196, 81, 0.72) !important;
+  border-color: rgba(245, 196, 81, 0.72);
   transform: scale(1.02);
 }
 
 #minimap.active-map {
-  border-color: #f5c451 !important;
+  border-color: #f5c451;
 }
 
 .audio-music-row {
@@ -61,24 +62,24 @@ body.in-menu #skill-points-pill {
 
 /* --- 1. Полноэкранная страница меню поверх живого 3D-подземелья --- */
 #start-screen.menu-page {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  display: flex !important;
-  align-items: stretch !important;
-  justify-content: center !important;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
   background: linear-gradient(
     180deg,
     rgba(11, 12, 16, 0.78) 0%,
     rgba(11, 12, 16, 0.22) 34%,
     rgba(11, 12, 16, 0.56) 64%,
     rgba(11, 12, 16, 0.94) 100%
-  ) !important;
-  overflow: hidden !important;
+  );
+  overflow: hidden;
   z-index: 40;
 }
 
@@ -87,11 +88,11 @@ body.in-menu #skill-points-pill {
     ellipse at 50% 35%,
     rgba(13, 14, 19, 0.66) 0%,
     rgba(10, 11, 15, 0.88) 100%
-  ) !important;
+  );
 }
 
 #start-screen.menu-page.hidden {
-  display: none !important;
+  display: none;
 }
 
 .menu-stage {
@@ -118,10 +119,10 @@ body.in-menu #skill-points-pill {
 }
 
 .menu-brand h1 {
-  margin: 0 !important;
-  font-size: clamp(1.38rem, 2.4vw, 1.8rem) !important;
-  font-weight: 800 !important;
-  color: #f4efe6 !important;
+  margin: 0;
+  font-size: clamp(1.38rem, 2.4vw, 1.8rem);
+  font-weight: 800;
+  color: #f4efe6;
   letter-spacing: 0.25px;
   white-space: nowrap;
 }
@@ -173,16 +174,16 @@ body.in-menu #skill-points-pill {
 
 .menu-top-icon-btn,
 #start-screen.menu-page .menu-help-btn {
-  position: static !important;
-  width: 40px !important;
-  height: 40px !important;
-  border-radius: 10px !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  background: rgba(16, 18, 24, 0.78) !important;
-  color: #d8dee9 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
+  position: static;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 18, 24, 0.78);
+  color: #d8dee9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   font-weight: 700;
   font-size: 1rem;
@@ -191,9 +192,9 @@ body.in-menu #skill-points-pill {
 
 .menu-top-icon-btn:hover,
 #start-screen.menu-page .menu-help-btn:hover {
-  background: rgba(36, 40, 52, 0.9) !important;
-  border-color: rgba(255, 255, 255, 0.24) !important;
-  color: #ffffff !important;
+  background: rgba(36, 40, 52, 0.9);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 
 .menu-top-icon-btn .svg-icon {
@@ -231,7 +232,7 @@ body.in-menu #skill-points-pill {
 }
 
 .menu-view.hidden {
-  display: none !important;
+  display: none;
 }
 
 /* --- 2. Вкладка «Игра»: живой 3D-герой в зале сверху + крупный слайдер и старт снизу --- */
@@ -325,23 +326,23 @@ body.in-menu #skill-points-pill {
 }
 
 .btn-start-primary {
-  width: auto !important;
-  min-width: 280px !important;
+  width: auto;
+  min-width: 280px;
   max-width: 100%;
-  margin: 0 !important;
-  padding: 15px 44px !important;
-  font-size: 1.08rem !important;
-  font-weight: 700 !important;
-  border-radius: 12px !important;
-  background: #bf3333 !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  color: #ffffff !important;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
-  transition: background 0.14s ease, transform 0.08s ease !important;
+  margin: 0;
+  padding: 15px 44px;
+  font-size: 1.08rem;
+  font-weight: 700;
+  border-radius: 12px;
+  background: #bf3333;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: background 0.14s ease, transform 0.08s ease;
 }
 
 .btn-start-primary:hover {
-  background: #d43e3e !important;
+  background: #d43e3e;
 }
 
 /* --- 3. Слайдер персонажей (крупнее и солиднее на ПК; на телефонах — свайп) --- */
@@ -418,44 +419,44 @@ body.in-menu #skill-points-pill {
 }
 
 #start-screen .char-grid.hero-slider-track {
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  gap: 14px !important;
-  width: max-content !important;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 14px;
+  width: max-content;
   min-width: 100%;
-  margin: 0 !important;
-  padding: 2px !important;
+  margin: 0;
+  padding: 2px;
 }
 
 #start-screen .char-card {
-  flex: 0 0 206px !important;
-  width: 206px !important;
+  flex: 0 0 206px;
+  width: 206px;
   scroll-snap-align: start;
-  padding: 20px 14px 18px !important;
-  border-radius: 14px !important;
-  background: rgba(20, 22, 29, 0.86) !important;
-  border: 1.5px solid rgba(255, 255, 255, 0.09) !important;
-  box-shadow: none !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 8px !important;
+  padding: 20px 14px 18px;
+  border-radius: 14px;
+  background: rgba(20, 22, 29, 0.86);
+  border: 1.5px solid rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   position: relative;
-  transition: border-color 0.14s ease, background 0.14s ease !important;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 #start-screen .char-card:hover {
-  transform: none !important;
-  border-color: rgba(255, 255, 255, 0.26) !important;
-  background: rgba(30, 33, 44, 0.92) !important;
+  transform: none;
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(30, 33, 44, 0.92);
 }
 
 #start-screen .char-card.selected {
-  border-color: #d9a84e !important;
-  background: rgba(38, 34, 28, 0.94) !important;
-  box-shadow: none !important;
+  border-color: #d9a84e;
+  background: rgba(38, 34, 28, 0.94);
+  box-shadow: none;
 }
 
 #start-screen .char-card.locked {
@@ -464,39 +465,39 @@ body.in-menu #skill-points-pill {
 }
 
 #start-screen .char-portrait {
-  width: 68px !important;
-  height: 68px !important;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
-  background: #0f1116 !important;
-  border: 1.5px solid rgba(255, 255, 255, 0.12) !important;
-  box-shadow: none !important;
+  background: #0f1116;
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  box-shadow: none;
 }
 
 #start-screen .char-card.selected .char-portrait {
-  border-color: #d9a84e !important;
-  box-shadow: none !important;
+  border-color: #d9a84e;
+  box-shadow: none;
 }
 
 #start-screen .char-name {
-  font-size: 1.04rem !important;
-  font-weight: 700 !important;
-  color: #f4f6f9 !important;
-  margin: 2px 0 0 !important;
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: #f4f6f9;
+  margin: 2px 0 0;
 }
 
 #start-screen .char-tag {
-  font-size: 0.78rem !important;
-  font-weight: 600 !important;
-  padding: 3px 10px !important;
-  border-radius: 7px !important;
-  background: rgba(255, 255, 255, 0.07) !important;
-  border: none !important;
-  color: #9ca3af !important;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  border: none;
+  color: #9ca3af;
 }
 
 #start-screen .char-card.selected .char-tag {
-  background: rgba(217, 168, 78, 0.2) !important;
-  color: #f3d080 !important;
+  background: rgba(217, 168, 78, 0.2);
+  color: #f3d080;
 }
 
 .hero-slider-dots {
@@ -530,23 +531,23 @@ body.in-menu #skill-points-pill {
 
 /* Слайдеры героев в сетевой игре, реванше и победе */
 #mp-screen .mp-lobby-chars.hero-slider-track {
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  gap: 8px !important;
-  width: max-content !important;
-  grid-template-columns: none !important;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: max-content;
+  grid-template-columns: none;
 }
 
 #mp-screen .mp-lobby-char-btn {
-  flex: 0 0 100px !important;
-  width: 100px !important;
+  flex: 0 0 100px;
+  width: 100px;
   scroll-snap-align: start;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  gap: 3px !important;
-  padding: 7px 6px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 6px;
 }
 
 .mp-lobby-char-role {
@@ -562,24 +563,24 @@ body.in-menu #skill-points-pill {
 }
 
 .mp-death-chars.hero-slider-track {
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  gap: 8px !important;
-  width: max-content !important;
-  grid-template-columns: none !important;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: max-content;
+  grid-template-columns: none;
 }
 
 .mp-death-chars.hero-slider-track .mp-mini-char {
-  flex: 0 0 136px !important;
-  width: 136px !important;
+  flex: 0 0 136px;
+  width: 136px;
   scroll-snap-align: start;
 }
 
 /* --- 4. Компактная подсказка героя (только ключевые характеристики) --- */
 .ui-tooltip.ui-tooltip-wide {
-  max-width: 290px !important;
-  padding: 11px 13px !important;
+  max-width: 290px;
+  padding: 11px 13px;
 }
 
 .hero-tip-head {
@@ -591,9 +592,9 @@ body.in-menu #skill-points-pill {
 }
 
 .hero-tip-head .ui-tip-title {
-  margin-bottom: 0 !important;
-  font-size: 0.94rem !important;
-  color: #f4efe6 !important;
+  margin-bottom: 0;
+  font-size: 0.94rem;
+  color: #f4efe6;
 }
 
 .hero-tip-sub-inline {
@@ -687,24 +688,24 @@ body.in-menu #skill-points-pill {
 }
 
 .menu-view-title {
-  margin: 0 !important;
-  font-size: 1.45rem !important;
-  font-weight: 700 !important;
-  color: #f4efe6 !important;
-  text-align: left !important;
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #f4efe6;
+  text-align: left;
 }
 
 .menu-subhead-row .subtitle {
-  margin: 3px 0 0 !important;
-  text-align: left !important;
-  font-size: 0.88rem !important;
+  margin: 3px 0 0;
+  text-align: left;
+  font-size: 0.88rem;
 }
 
 .btn-inline-sm {
-  width: auto !important;
-  margin: 0 !important;
-  padding: 8px 16px !important;
-  font-size: 0.84rem !important;
+  width: auto;
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 0.84rem;
 }
 
 /* Сетевая игра внутри меню — аккуратный 1 столбец на ПК */
@@ -723,8 +724,8 @@ body.in-menu #skill-points-pill {
 }
 
 .mp-inline-wrap .mp-box {
-  margin: 0 !important;
-  padding: 18px 20px !important;
+  margin: 0;
+  padding: 18px 20px;
 }
 
 .mp-inline-wrap .mp-box-title {
@@ -788,12 +789,12 @@ body.in-menu #skill-points-pill {
 }
 
 .ach-subtabs {
-  display: flex !important;
-  flex-wrap: nowrap !important;
-  align-items: center !important;
-  gap: 6px !important;
-  width: auto !important;
-  min-width: 0 !important;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
 }
 
 .ach-subtabs .settings-tab-btn {
@@ -802,14 +803,14 @@ body.in-menu #skill-points-pill {
 }
 
 .settings-inline-tabs {
-  width: auto !important;
-  min-width: 0 !important;
+  width: auto;
+  min-width: 0;
 }
 
 .ach-badge {
-  border-color: rgba(255, 255, 255, 0.14) !important;
-  background: rgba(255, 255, 255, 0.06) !important;
-  color: #d8dee9 !important;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d8dee9;
   font-size: 0.84rem;
   padding: 5px 12px;
 }
@@ -928,8 +929,8 @@ body.in-menu #skill-points-pill {
 
 #menu-view-settings .settings-section-box,
 #menu-view-settings .voice-settings-box {
-  padding: 14px 16px !important;
-  margin: 0 !important;
+  padding: 14px 16px;
+  margin: 0;
 }
 
 #menu-view-settings .voice-settings-title {
@@ -955,23 +956,23 @@ body.in-menu #skill-points-pill {
 }
 
 .settings-body-wrap .settings-footer-btns .btn {
-  width: auto !important;
+  width: auto;
   min-width: 170px;
-  padding: 10px 18px !important;
-  font-size: 0.88rem !important;
+  padding: 10px 18px;
+  font-size: 0.88rem;
 }
 
 /* --- 6. Пауза с полным инвентарём забега (жёсткий фикс адаптива на всех экранах!) --- */
 #pause-screen .parchment.pause-parchment {
-  display: flex !important;
-  flex-direction: column !important;
-  grid-template-columns: none !important;
-  width: min(940px, 94vw) !important;
-  max-width: 940px !important;
-  max-height: calc(100dvh - 20px) !important;
-  padding: 20px 24px !important;
-  text-align: left !important;
-  overflow: hidden !important;
+  display: flex;
+  flex-direction: column;
+  grid-template-columns: none;
+  width: min(940px, 94vw);
+  max-width: 940px;
+  max-height: calc(100dvh - 20px);
+  padding: 20px 24px;
+  text-align: left;
+  overflow: hidden;
 }
 
 .pause-layout {
@@ -994,14 +995,14 @@ body.in-menu #skill-points-pill {
 }
 
 .pause-actions-col h2 {
-  margin: 0 !important;
-  text-align: left !important;
+  margin: 0;
+  text-align: left;
 }
 
 .pause-actions-col .subtitle {
-  margin: 0 !important;
-  text-align: left !important;
-  font-size: 0.8rem !important;
+  margin: 0;
+  text-align: left;
+  font-size: 0.8rem;
 }
 
 .pause-hero-card {
@@ -1060,10 +1061,10 @@ body.in-menu #skill-points-pill {
 }
 
 .pause-btn-stack .btn {
-  width: 100% !important;
-  margin: 0 !important;
-  padding: 10px 14px !important;
-  font-size: 0.88rem !important;
+  width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 0.88rem;
 }
 
 .pause-inv-col {
@@ -1174,14 +1175,14 @@ body.in-menu #skill-points-pill {
 }
 
 .pause-item-card {
-  padding: 7px 10px !important;
-  gap: 8px !important;
+  padding: 7px 10px;
+  gap: 8px;
 }
 
 .pause-inv-empty {
   grid-column: 1 / -1;
-  padding: 28px 12px !important;
-  font-size: 0.84rem !important;
+  padding: 28px 12px;
+  font-size: 0.84rem;
 }
 
 /* --- 7. Адаптив для небольших ноутбуков (height <= 740px) --- */
@@ -1196,19 +1197,19 @@ body.in-menu #skill-points-pill {
   }
 
   #start-screen .char-card {
-    flex: 0 0 184px !important;
-    width: 184px !important;
-    padding: 14px 10px 12px !important;
+    flex: 0 0 184px;
+    width: 184px;
+    padding: 14px 10px 12px;
   }
 
   #start-screen .char-portrait {
-    width: 56px !important;
-    height: 56px !important;
+    width: 56px;
+    height: 56px;
   }
 
   .btn-start-primary {
-    padding: 11px 36px !important;
-    font-size: 0.98rem !important;
+    padding: 11px 36px;
+    font-size: 0.98rem;
   }
 
   .menu-panel-inner {
@@ -1217,37 +1218,37 @@ body.in-menu #skill-points-pill {
   }
 
   #pause-screen .parchment.pause-parchment {
-    padding: 14px 18px !important;
+    padding: 14px 18px;
   }
 
   .pause-btn-stack .btn {
-    padding: 8px 12px !important;
-    font-size: 0.82rem !important;
+    padding: 8px 12px;
+    font-size: 0.82rem;
   }
 }
 
 /* --- 8. Адаптив для телефонов и планшетов (слайдер свайпом, 0 скроллбаров, 0 обрезок) --- */
 @media (max-width: 920px), (pointer: coarse) {
   .hero-slider-arrow {
-    display: none !important;
+    display: none;
   }
 
   .hero-slider-wrap {
-    gap: 0 !important;
+    gap: 0;
   }
 
   /* В меню на телефонах вкладка "Управление" скрыта */
   #menu-view-settings .settings-inline-tabs,
   #menu-view-settings #tab-btn-controls,
   #menu-view-settings #tab-panel-controls {
-    display: none !important;
+    display: none;
   }
 }
 
 @media (max-width: 920px), (max-height: 540px) {
   .menu-stage {
-    padding: 8px 14px !important;
-    gap: 6px !important;
+    padding: 8px 14px;
+    gap: 6px;
   }
 
   .menu-header {
@@ -1256,7 +1257,7 @@ body.in-menu #skill-points-pill {
   }
 
   .menu-brand h1 {
-    font-size: 1rem !important;
+    font-size: 1rem;
   }
 
   .menu-nav {
@@ -1272,9 +1273,9 @@ body.in-menu #skill-points-pill {
 
   .menu-top-icon-btn,
   #start-screen.menu-page .menu-help-btn {
-    width: 28px !important;
-    height: 28px !important;
-    font-size: 0.78rem !important;
+    width: 28px;
+    height: 28px;
+    font-size: 0.78rem;
   }
 
   .menu-hero-stage {
@@ -1304,30 +1305,30 @@ body.in-menu #skill-points-pill {
   }
 
   #start-screen .char-grid.hero-slider-track {
-    gap: 6px !important;
+    gap: 6px;
   }
 
   #start-screen .char-card {
-    flex: 0 0 86px !important;
-    width: 86px !important;
-    padding: 5px 4px 5px !important;
-    border-radius: 9px !important;
-    gap: 2px !important;
+    flex: 0 0 86px;
+    width: 86px;
+    padding: 5px 4px 5px;
+    border-radius: 9px;
+    gap: 2px;
   }
 
   #start-screen .char-portrait {
-    width: 30px !important;
-    height: 30px !important;
+    width: 30px;
+    height: 30px;
   }
 
   #start-screen .char-name {
-    font-size: 0.67rem !important;
+    font-size: 0.67rem;
     line-height: 1.1;
   }
 
   #start-screen .char-tag {
-    font-size: 0.51rem !important;
-    padding: 1px 5px !important;
+    font-size: 0.51rem;
+    padding: 1px 5px;
   }
 
   .hero-slider-dots {
@@ -1345,10 +1346,10 @@ body.in-menu #skill-points-pill {
   }
 
   .btn-start-primary {
-    min-width: 154px !important;
-    padding: 6px 20px !important;
-    font-size: 0.76rem !important;
-    border-radius: 9px !important;
+    min-width: 154px;
+    padding: 6px 20px;
+    font-size: 0.76rem;
+    border-radius: 9px;
   }
 
   .menu-panel-inner {
@@ -1358,24 +1359,24 @@ body.in-menu #skill-points-pill {
   }
 
   .menu-view-title {
-    font-size: 0.96rem !important;
+    font-size: 0.96rem;
   }
 
   .menu-subhead-row .subtitle {
-    font-size: 0.66rem !important;
+    font-size: 0.66rem;
   }
 
   .btn-inline-sm {
-    padding: 5px 10px !important;
-    font-size: 0.68rem !important;
+    padding: 5px 10px;
+    font-size: 0.68rem;
   }
 
   .ach-subtabs {
-    min-width: 0 !important;
+    min-width: 0;
   }
 
   .settings-inline-tabs {
-    min-width: 0 !important;
+    min-width: 0;
   }
 
   /* На низких мобильных экранах Хост/Подключение в 2 колонки, чтобы не обрезалось по высоте */
@@ -1394,7 +1395,7 @@ body.in-menu #skill-points-pill {
   }
 
   .mp-inline-wrap .mp-box {
-    padding: 8px 10px !important;
+    padding: 8px 10px;
   }
 
   .mp-inline-wrap .mp-box-title {
@@ -1469,7 +1470,7 @@ body.in-menu #skill-points-pill {
 
   #menu-view-settings .settings-section-box,
   #menu-view-settings .voice-settings-box {
-    padding: 6px 8px !important;
+    padding: 6px 8px;
   }
 
   .settings-body-wrap #tab-panel-general:not(.hidden) {
@@ -1483,8 +1484,8 @@ body.in-menu #skill-points-pill {
   }
 
   .settings-body-wrap .voice-settings-title {
-    font-size: 0.68rem !important;
-    margin-bottom: 4px !important;
+    font-size: 0.68rem;
+    margin-bottom: 4px;
   }
 
   .settings-body-wrap .voice-settings-row {
@@ -1499,16 +1500,16 @@ body.in-menu #skill-points-pill {
 
   .settings-body-wrap .settings-footer-btns .btn {
     min-width: 120px;
-    padding: 6px 12px !important;
-    font-size: 0.7rem !important;
+    padding: 6px 12px;
+    font-size: 0.7rem;
   }
 
   /* Полностью исправленная компактная пауза-инвентарь (ни одна кнопка не обрезается!) */
   #pause-screen .parchment.pause-parchment {
-    width: min(96vw, 800px) !important;
-    max-width: 800px !important;
-    max-height: calc(100dvh - 12px) !important;
-    padding: 10px 14px !important;
+    width: min(96vw, 800px);
+    max-width: 800px;
+    max-height: calc(100dvh - 12px);
+    padding: 10px 14px;
   }
 
   .pause-layout {
@@ -1522,11 +1523,11 @@ body.in-menu #skill-points-pill {
   }
 
   .pause-actions-col h2 {
-    font-size: 0.98rem !important;
+    font-size: 0.98rem;
   }
 
   .pause-actions-col .subtitle {
-    display: none !important;
+    display: none;
   }
 
   .pause-hero-card {
@@ -1552,8 +1553,8 @@ body.in-menu #skill-points-pill {
   }
 
   .pause-btn-stack .btn {
-    padding: 6px 8px !important;
-    font-size: 0.7rem !important;
+    padding: 6px 8px;
+    font-size: 0.7rem;
   }
 
   .pause-inv-col {
@@ -1586,17 +1587,17 @@ body.in-menu #skill-points-pill {
   }
 
   .pause-item-card {
-    padding: 4px 6px !important;
+    padding: 4px 6px;
   }
 
   .pause-item-card canvas {
-    width: 24px !important;
-    height: 24px !important;
+    width: 24px;
+    height: 24px;
   }
 
   .pause-inv-empty {
-    padding: 18px 8px !important;
-    font-size: 0.72rem !important;
+    padding: 18px 8px;
+    font-size: 0.72rem;
   }
 
   .endings-grid {
@@ -1631,8 +1632,8 @@ body.in-menu #skill-points-pill {
   }
 
   .pause-btn-stack .btn {
-    padding: 6px 5px !important;
-    font-size: 0.66rem !important;
+    padding: 6px 5px;
+    font-size: 0.66rem;
     white-space: nowrap;
   }
 
@@ -1757,7 +1758,7 @@ body.in-menu #skill-points-pill {
   #pause-screen *,
   #client-pause-screen *,
   #controls-screen * {
-    animation: none !important;
+    animation: none;
   }
 }
 
@@ -1858,18 +1859,32 @@ body.in-menu #skill-points-pill {
 .mh-skill-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 4px 8px;
+  padding: 4.5px 8px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.11);
   font-family: inherit;
   font-size: 0.72rem;
   font-weight: 600;
+  line-height: 1;
   color: #eef0f4;
   cursor: pointer;
   pointer-events: auto;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.mh-skill-pill .st-ic {
+  display: block;
+  flex-shrink: 0;
+}
+
+.mh-skill-pill > span {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  transform: translateY(0.5px);
 }
 
 .mh-skill-pill:hover,
@@ -1967,8 +1982,8 @@ body.in-menu #skill-points-pill {
   }
 
   #start-screen .char-card {
-    flex: 0 0 var(--hero-card-w, calc((100% - 42px) / 4)) !important;
-    width: var(--hero-card-w, calc((100% - 42px) / 4)) !important;
+    flex: 0 0 var(--hero-card-w, calc((100% - 42px) / 4));
+    width: var(--hero-card-w, calc((100% - 42px) / 4));
     scroll-snap-align: start;
   }
 }
@@ -1997,7 +2012,7 @@ body.in-menu #skill-points-pill {
 /* Возвращаем компактную панель «Характеристики» на телефонах и небольших экранах */
 @media (max-width: 1040px), (max-height: 580px) {
   .menu-hero-stats-card {
-    display: flex !important;
+    display: flex;
     width: clamp(202px, 34vw, 254px);
     padding: 7px 10px;
     gap: 5px;
@@ -2117,27 +2132,27 @@ body.in-menu #skill-points-pill {
   }
 
   #start-screen .char-card {
-    flex: 0 0 78px !important;
-    width: 78px !important;
-    padding: 4px 3px !important;
+    flex: 0 0 78px;
+    width: 78px;
+    padding: 4px 3px;
   }
 
   #start-screen .char-portrait {
-    width: 26px !important;
-    height: 26px !important;
+    width: 26px;
+    height: 26px;
   }
 
   #start-screen .char-name {
-    font-size: 0.62rem !important;
+    font-size: 0.62rem;
   }
 
   #start-screen .char-tag {
-    font-size: 0.48rem !important;
+    font-size: 0.48rem;
   }
 
   .btn-start-primary {
-    padding: 5px 18px !important;
-    font-size: 0.72rem !important;
+    padding: 5px 18px;
+    font-size: 0.72rem;
   }
 
   .ui-tooltip {
@@ -2169,26 +2184,26 @@ body.in-menu #skill-points-pill {
 }
 
 .btn-continue-primary {
-  display: inline-flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 2px !important;
-  width: auto !important;
-  min-width: 260px !important;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: auto;
+  min-width: 260px;
   max-width: 100%;
-  margin: 0 !important;
-  padding: 10px 26px !important;
-  border-radius: 12px !important;
-  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
-  border: 1px solid rgba(128, 237, 153, 0.42) !important;
-  color: #f4fff8 !important;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
-  transition: background 0.14s ease, transform 0.08s ease !important;
+  margin: 0;
+  padding: 10px 26px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%);
+  border: 1px solid rgba(128, 237, 153, 0.42);
+  color: #f4fff8;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: background 0.14s ease, transform 0.08s ease;
 }
 
 .btn-continue-primary:hover {
-  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%) !important;
+  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%);
 }
 
 .btn-continue-primary .cont-main {
@@ -2206,33 +2221,33 @@ body.in-menu #skill-points-pill {
 }
 
 .btn-save-del {
-  width: 42px !important;
-  min-width: 42px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border-radius: 12px !important;
-  font-size: 1.25rem !important;
-  font-weight: 700 !important;
-  line-height: 1 !important;
-  color: #cbd5e1 !important;
-  background: rgba(20, 24, 34, 0.84) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  width: 42px;
+  min-width: 42px;
+  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #cbd5e1;
+  background: rgba(20, 24, 34, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .btn-save-del:hover {
-  color: #ff6b6b !important;
-  border-color: rgba(255, 107, 107, 0.5) !important;
+  color: #ff6b6b;
+  border-color: rgba(255, 107, 107, 0.5);
 }
 
 .btn-start-primary.has-continue {
-  min-width: 190px !important;
-  padding: 14px 26px !important;
-  background: rgba(34, 38, 50, 0.9) !important;
-  border-color: rgba(255, 255, 255, 0.18) !important;
+  min-width: 190px;
+  padding: 14px 26px;
+  background: rgba(34, 38, 50, 0.9);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .btn-start-primary.has-continue:hover {
-  background: rgba(52, 58, 76, 0.95) !important;
+  background: rgba(52, 58, 76, 0.95);
 }
 
 .pause-save-badge {
@@ -2266,29 +2281,29 @@ body.in-menu #skill-points-pill {
 }
 
 .mp-btn-load-coop {
-  flex: 1 1 auto !important;
-  margin: 0 !important;
-  padding: 8px 12px !important;
-  font-size: 0.84rem !important;
-  font-weight: 700 !important;
-  border-radius: 9px !important;
-  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
-  border: 1px solid rgba(128, 237, 153, 0.4) !important;
-  color: #f4fff8 !important;
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%);
+  border: 1px solid rgba(128, 237, 153, 0.4);
+  color: #f4fff8;
 }
 
 .mp-btn-load-coop:hover {
-  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%) !important;
+  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%);
 }
 
 .btn-save-del-sm {
-  width: 34px !important;
-  min-width: 34px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  font-size: 1.1rem !important;
-  border-radius: 9px !important;
-  line-height: 1 !important;
+  width: 34px;
+  min-width: 34px;
+  margin: 0;
+  padding: 0;
+  font-size: 1.1rem;
+  border-radius: 9px;
+  line-height: 1;
 }
 
 .mp-lobby-save-banner {
@@ -2332,13 +2347,13 @@ body.in-menu #skill-points-pill {
 }
 
 .mp-save-toggle-btn {
-  flex: 0 0 auto !important;
-  width: auto !important;
-  margin: 0 !important;
-  padding: 6px 12px !important;
-  font-size: 0.74rem !important;
-  font-weight: 700 !important;
-  border-radius: 8px !important;
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 8px;
 }
 
 #mp-lobby-chars.save-locked .mp-lobby-char-btn {
@@ -2356,10 +2371,10 @@ body.in-menu #skill-points-pill {
   }
 
   .btn-continue-primary {
-    min-width: 175px !important;
-    padding: 5px 14px !important;
-    border-radius: 9px !important;
-    gap: 1px !important;
+    min-width: 175px;
+    padding: 5px 14px;
+    border-radius: 9px;
+    gap: 1px;
   }
 
   .btn-continue-primary .cont-main {
@@ -2371,16 +2386,16 @@ body.in-menu #skill-points-pill {
   }
 
   .btn-save-del {
-    width: 30px !important;
-    min-width: 30px !important;
-    border-radius: 9px !important;
-    font-size: 1rem !important;
+    width: 30px;
+    min-width: 30px;
+    border-radius: 9px;
+    font-size: 1rem;
   }
 
   .btn-start-primary.has-continue {
-    min-width: 118px !important;
-    padding: 6px 14px !important;
-    font-size: 0.72rem !important;
+    min-width: 118px;
+    padding: 6px 14px;
+    font-size: 0.72rem;
   }
 
   .mp-coop-save-box {
@@ -2390,8 +2405,8 @@ body.in-menu #skill-points-pill {
   }
 
   .mp-btn-load-coop {
-    padding: 5px 8px !important;
-    font-size: 0.72rem !important;
+    padding: 5px 8px;
+    font-size: 0.72rem;
   }
 
   .mp-lobby-save-banner {
@@ -2408,8 +2423,8 @@ body.in-menu #skill-points-pill {
   }
 
   .mp-save-toggle-btn {
-    padding: 4px 8px !important;
-    font-size: 0.66rem !important;
+    padding: 4px 8px;
+    font-size: 0.66rem;
   }
 }
 
@@ -2419,8 +2434,8 @@ body.in-menu #skill-points-pill {
    КОМПАКТНАЯ ТАБЛИЦА ЛИДЕРОВ (ЯНДЕКС ИГРЫ bestScore)
    ==================================================================== */
 .menu-lb-btn.active {
-  background: rgba(245, 196, 81, 0.16) !important;
-  border-color: rgba(245, 196, 81, 0.58) !important;
+  background: rgba(245, 196, 81, 0.16);
+  border-color: rgba(245, 196, 81, 0.58);
   box-shadow: 0 0 14px rgba(245, 196, 81, 0.2);
 }
 
@@ -2491,18 +2506,18 @@ body.in-menu #skill-points-pill {
 }
 
 .lb-act-btn {
-  margin-top: 0 !important;
-  padding: 7px 14px !important;
-  font-size: 0.8rem !important;
-  border-radius: 9px !important;
+  margin-top: 0;
+  padding: 7px 14px;
+  font-size: 0.8rem;
+  border-radius: 9px;
   white-space: nowrap;
 }
 
 #btn-lb-auth {
-  background: linear-gradient(135deg, #ffd166, #f4a261) !important;
-  border-color: rgba(255, 232, 163, 0.7) !important;
-  color: #16181f !important;
-  font-weight: 800 !important;
+  background: linear-gradient(135deg, #ffd166, #f4a261);
+  border-color: rgba(255, 232, 163, 0.7);
+  color: #16181f;
+  font-weight: 800;
 }
 
 .lb-entries-grid {
@@ -2649,4 +2664,5 @@ body.in-menu #skill-points-pill {
 
 .lb-empty-sub b {
   color: #ffd166;
+}
 }

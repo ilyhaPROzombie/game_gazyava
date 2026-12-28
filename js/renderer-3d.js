@@ -2758,14 +2758,19 @@ class Renderer3D {
     this.scene.add(this.abyssFogGroup);
   }
 
-  updateAbyssFog(timeSec, fogColorHex, fogDeepHex, density = 1.0) {
+  updateAbyssFog(timeSec, fogColorHex, fogDeepHex, density = 1.0, customHalfW = null, customHalfH = null) {
     if (this.abyssFogGroup) {
       this.abyssFogGroup.visible = !!gameSettings.gfxFog;
     }
     if (!gameSettings.gfxFog || !this.abyssFogMats || !this.abyssFogMats.length) return;
+    const defHW = ((CANVAS_W - WALL_X * 2) * this.scale) / 2 + 1.4;
+    const defHH = ((CANVAS_H - WALL_Y * 2) * this.scale) / 2 + 1.4;
+    const hw = customHalfW !== null ? customHalfW : defHW;
+    const hh = customHalfH !== null ? customHalfH : defHH;
     for (let i = 0; i < this.abyssFogMats.length; i++) {
       const u = this.abyssFogMats[i].uniforms;
       u.uTime.value = timeSec;
+      u.uRoomHalf.value.set(hw, hh);
       u.uFogColor.value.set(fogColorHex);
       u.uFogDeep.value.set(fogDeepHex);
       u.uDensity.value = density;
@@ -2803,6 +2808,7 @@ class Renderer3D {
           uLowHp: { value: 0 },
           uHitPulse: { value: 0 },
           uMenuMode: { value: 0 },
+          uTransitionFog: { value: 0 },
         },
         vertexShader: `
           varying vec2 vUv;
@@ -2822,6 +2828,7 @@ class Renderer3D {
           uniform float uLowHp;
           uniform float uHitPulse;
           uniform float uMenuMode;
+          uniform float uTransitionFog;
           varying vec2 vUv;
 
           float lumaOf(vec3 c) {
@@ -2953,6 +2960,24 @@ class Renderer3D {
               float edgeRed = smoothstep(0.28, 0.84, length(toCenter));
               float pulse = 0.52 + 0.48 * sin(uTime * 5.0);
               col += vec3(0.42, 0.025, 0.055) * edgeRed * uLowHp * pulse;
+            }
+
+            // 9. Клубящийся туман Бездны при переходе Меню -> Подземелье (строго возрастающий smoothstep, единый цвет!)
+            if (uTransitionFog > 0.002) {
+              float tf = clamp(uTransitionFog, 0.0, 1.0);
+              float sw1 = mistLayer(vUv * 1.55 + vec2(uTime * 0.09, -uTime * 0.06), uTime * 1.65);
+              float sw2 = mistLayer(vUv * 2.45 - vec2(uTime * 0.08, uTime * 0.11), uTime * 1.25 + 3.7);
+              float swirl = clamp(sw1 * 0.58 + sw2 * 0.42, 0.0, 1.0);
+              // Строго возрастающий фронт (edge0 < edge1 всегда!): туман наплывает от краёв к центру и плавно расступается обратно
+              float field = edgeDist + (swirl - 0.5) * 0.36;
+              float front = mix(1.08, -0.78, tf);
+              float radialWave = smoothstep(front, front + 0.54, field);
+              float fogAlpha = clamp(max(radialWave, smoothstep(0.76, 0.96, tf)) * smoothstep(0.0, 0.14, tf), 0.0, 1.0);
+              // Единая палитра тумана Бездны Подвала (не зависит от uBiomeTint — 0 скачка цвета на кадре подмены сцены!)
+              vec3 fogDeep = vec3(0.085, 0.062, 0.068);
+              vec3 fogMid = vec3(0.245, 0.175, 0.165);
+              vec3 fogFinal = mix(fogDeep, fogMid, swirl * 0.78);
+              col = mix(col, fogFinal, fogAlpha);
             }
 
             gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -5696,15 +5721,89 @@ class Renderer3D {
   }
 
   // Кэшированный 3D-текст с динамической шириной и переносом строк (без обрезки!)
+  getPriceTagSprite(text, color = "#ffd166", borderCol = "rgba(255, 209, 102, 0.72)", scaleW = 1.65) {
+    const key = `price_${text}_${color}_${borderCol}`;
+    let entry = this.labelCache.get(key);
+    if (!entry) {
+      const fontSize = 56;
+      const padX = 26;
+      const padY = 14;
+      const c = document.createElement("canvas");
+      const g = c.getContext("2d");
+      const fontStr = `900 ${fontSize}px Rubik, sans-serif`;
+      g.font = fontStr;
+      const textW = Math.max(56, g.measureText(text).width);
+      c.width = Math.ceil(textW + padX * 2);
+      c.height = Math.ceil(fontSize * 1.18 + padY * 2);
+
+      const r = Math.min(28, c.height * 0.42);
+      const bx = 4, by = 4, bw = c.width - 8, bh = c.height - 8;
+      g.beginPath();
+      g.moveTo(bx + r, by);
+      g.lineTo(bx + bw - r, by);
+      g.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+      g.lineTo(bx + bw, by + bh - r);
+      g.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+      g.lineTo(bx + r, by + bh);
+      g.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+      g.lineTo(bx, by + r);
+      g.quadraticCurveTo(bx, by, bx + r, by);
+      g.closePath();
+      g.fillStyle = "rgba(10, 12, 18, 0.92)";
+      g.fill();
+      g.lineWidth = 4.5;
+      g.strokeStyle = borderCol;
+      g.stroke();
+
+      g.font = fontStr;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.lineWidth = 9;
+      g.lineJoin = "round";
+      g.strokeStyle = "#09060a";
+      g.fillStyle = color;
+      g.strokeText(text, c.width / 2, c.height / 2 + 1);
+      g.fillText(text, c.width / 2, c.height / 2 + 1);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      entry = {
+        mat: new THREE.SpriteMaterial({
+          map: tex,
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+          fog: false,
+        }),
+        aspect: c.width / Math.max(1, c.height),
+        linesCount: 1,
+      };
+      this.labelCache.set(key, entry);
+    }
+    const sp = this._usePool
+      ? this.allocSprite(entry.mat)
+      : new THREE.Sprite(entry.mat);
+    const isMobLbl = typeof isMobileLayout === "function" ? isMobileLayout() : window.innerWidth <= 920;
+    const mobMul = isMobLbl ? 1.85 : 1.05;
+    const worldH = clamp(scaleW * 0.28, 0.44, 0.64) * mobMul;
+    const worldW = worldH * entry.aspect;
+    sp.scale.set(worldW, worldH, 1);
+    sp.renderOrder = 61;
+    if (this._usePool && this._frameLabels) this._frameLabels.push(sp);
+    return sp;
+  }
+
   getLabelSprite(text, color = "#ffd166", scaleW = 2.6, maxChars = 16) {
-    const key = `${text}_${color}_${maxChars}`;
+    const key = `${text}_${color}_${maxChars}_v2`;
     let entry = this.labelCache.get(key);
     if (!entry) {
       const lines = this._wrapLabelLines(text, maxChars);
-      const fontSize = lines.length > 1 ? 42 : 48;
-      const lineH = Math.round(fontSize * 1.24);
-      const strokeW = 10;
-      const padX = 28;
+      const fontSize = lines.length > 1 ? 46 : 54;
+      const lineH = Math.round(fontSize * 1.2);
+      const strokeW = 9;
+      const padX = 30;
       const padY = 18;
 
       const c = document.createElement("canvas");
@@ -5712,7 +5811,7 @@ class Renderer3D {
       const fontStr = `800 ${fontSize}px Rubik, sans-serif`;
       g.font = fontStr;
 
-      let maxPx = 64;
+      let maxPx = 72;
       for (const ln of lines) {
         maxPx = Math.max(maxPx, g.measureText(ln).width);
       }
@@ -5720,12 +5819,32 @@ class Renderer3D {
       c.width = Math.ceil(maxPx + padX * 2);
       c.height = Math.ceil(lines.length * lineH + padY * 2);
 
+      // Чёткая тёмная плашка-подложка с тонкой рамкой — цены и названия в магазине читаются идеально!
+      const r = Math.min(26, c.height * 0.36);
+      const bx = 4, by = 4, bw = c.width - 8, bh = c.height - 8;
+      g.beginPath();
+      g.moveTo(bx + r, by);
+      g.lineTo(bx + bw - r, by);
+      g.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+      g.lineTo(bx + bw, by + bh - r);
+      g.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+      g.lineTo(bx + r, by + bh);
+      g.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+      g.lineTo(bx, by + r);
+      g.quadraticCurveTo(bx, by, bx + r, by);
+      g.closePath();
+      g.fillStyle = "rgba(10, 12, 18, 0.86)";
+      g.fill();
+      g.lineWidth = 3.5;
+      g.strokeStyle = "rgba(255, 255, 255, 0.22)";
+      g.stroke();
+
       g.font = fontStr;
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.lineWidth = strokeW;
       g.lineJoin = "round";
-      g.strokeStyle = "#120a0d";
+      g.strokeStyle = "#0b080c";
       g.fillStyle = color;
 
       lines.forEach((ln, idx) => {
@@ -5754,7 +5873,9 @@ class Renderer3D {
     const sp = this._usePool
       ? this.allocSprite(entry.mat)
       : new THREE.Sprite(entry.mat);
-    const lineWorldH = clamp(scaleW * 0.21, 0.44, 0.62);
+    const isMobLbl = typeof isMobileLayout === "function" ? isMobileLayout() : window.innerWidth <= 920;
+    const mobMul = isMobLbl ? 1.95 : 1.05;
+    const lineWorldH = clamp(scaleW * 0.22, 0.48, 0.66) * mobMul;
     const worldH = lineWorldH * entry.linesCount;
     const worldW = worldH * entry.aspect;
     sp.scale.set(worldW, worldH, 1);
@@ -12233,9 +12354,7 @@ class Renderer3D {
       );
       const u3d = this.buildUsable3D(u, t, bob);
       g.add(u3d);
-      const lbl = this.getLabelSprite(u.name, "#f3d5ff", 2.1);
-      lbl.position.set(0, 1.62, 0);
-      g.add(lbl);
+      // Название карманного предмета убрано, чтобы не дублировать описание — остаётся только ценник под ним
     } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
       const isGold = pk.kind === "chest_gold";
       const isOpened = !!pk.opened;
@@ -12484,8 +12603,8 @@ class Renderer3D {
 
     if (pk.price) {
       const isShopUsable = pk.kind === "shop_usable";
-      const pr = this.getLabelSprite(`${pk.price}$`, "#ffd166", 1.65);
-      pr.position.set(0, isShopUsable ? 0.96 : 1.12, isShopUsable ? 0.48 : 0.2);
+      const pr = this.getPriceTagSprite(`${pk.price}$`, "#ffe066", "rgba(255, 209, 102, 0.78)", 1.72);
+      pr.position.set(0, 0.08, isShopUsable ? 1.18 : 1.05);
       g.add(pr);
     }
     return g;
@@ -14936,9 +15055,69 @@ class Renderer3D {
       }
     }
   }
+  getTransitionFogStrength() {
+    const ci = this._camIntro;
+    if (!ci) return 0;
+    if (ci.startMs === null || ci.startMs === undefined) return 0;
+    const elapsed = Math.max(0, (performance.now() - ci.startMs) * 0.001);
+    const u = clamp(elapsed / ci.dur, 0, 1);
+    const swapU = ci.swapAt || 0.36;
+    const holdU = ci.holdEnd || 0.46;
+    if (u < swapU) {
+      const k = clamp(u / swapU, 0, 1);
+      return k * k * (3 - 2 * k);
+    }
+    if (u < holdU) return 1.0;
+    const k = clamp((u - holdU) / Math.max(0.05, 1 - holdU), 0, 1);
+    const inv = 1 - k;
+    return inv * inv * (3 - 2 * inv);
+  }
+
   render(game) {
     const room = game.currentRoom;
     if (!room) return;
+
+    // Фаза 1 бесшовного перехода Меню -> Игра: стартуем таймер только на первом реальном кадре (после генерации этажа!)
+    if (this._camIntro) {
+      const ci = this._camIntro;
+      if (ci.startMs === null || ci.startMs === undefined) {
+        ci.startMs = performance.now();
+      }
+      const elapsed = Math.max(0, (performance.now() - ci.startMs) * 0.001);
+      const u = clamp(elapsed / ci.dur, 0, 1);
+      const swapU = ci.swapAt || 0.36;
+      if (u < swapU) {
+        const fogStr = this.getTransitionFogStrength();
+        const e = u * u * u * (u * (u * 6 - 15) + 10);
+        const zScaleM = this.camZoom || 1;
+        const pM = game.getLocalPlayer ? game.getLocalPlayer() : game.player;
+        const c3 = this.to3D(pM.x, pM.y, 0);
+        const targetCamX = c3.x * (0.22 / zScaleM);
+        const targetCamY = 21.5 * zScaleM;
+        const targetCamZ = 18.8 * zScaleM + c3.z * (0.18 / zScaleM);
+        const curX = ci.sx + (targetCamX - ci.sx) * e;
+        const curY = ci.sy + (targetCamY - ci.sy) * e;
+        const curZ = ci.sz + (targetCamZ - ci.sz) * e;
+        const curLx = ci.slx + (c3.x * 0.12 - ci.slx) * e;
+        const curLy = ci.sly + (0 - ci.sly) * e;
+        const curLz = ci.slz + (c3.z * 0.12 + 1.1 - ci.slz) * e;
+        this._camBaseX = curX;
+        this._camBaseY = curY;
+        this._camBaseZ = curZ;
+        const heroIdM = (game.charConfig && game.charConfig.id) || selectedCharId;
+        this.renderMenuBackdrop(heroIdM, "play", {
+          px: curX,
+          py: curY,
+          pz: curZ,
+          lx: curLx,
+          ly: curLy,
+          lz: curLz,
+          fogStrength: fogStr,
+        });
+        return;
+      }
+    }
+
     const baseTheme =
       FLOOR_THEMES[game.floorIndex % FLOOR_THEMES.length];
     const theme = game.inFinalArena
@@ -16014,20 +16193,22 @@ class Renderer3D {
         if (ped.bloodCost > 0) {
           const localP = game.getLocalPlayer ? game.getLocalPlayer() : p;
           const useSouls = (localP.maxHp || 0) < 4;
-          const pr = this.getLabelSprite(
+          const pr = this.getPriceTagSprite(
             useSouls ? "-2 ДУШИ" : "-1 СЕРДЦЕ",
-            useSouls ? "#72efdd" : "#ff5c7c",
-            2.2,
+            useSouls ? "#72efdd" : "#ff6b8b",
+            useSouls ? "rgba(114, 239, 221, 0.72)" : "rgba(255, 77, 109, 0.78)",
+            1.85,
           );
-          pr.position.set(pp.x, 2.2, pp.z);
+          pr.position.set(pp.x, 0.14, pp.z + 1.38);
           this.dynamicGroup.add(pr);
         } else if (ped.price > 0) {
-          const pr = this.getLabelSprite(
+          const pr = this.getPriceTagSprite(
             `${ped.price}$`,
-            "#ffd166",
-            1.8,
+            "#ffe066",
+            "rgba(255, 209, 102, 0.78)",
+            1.82,
           );
-          pr.position.set(pp.x, 2.15, pp.z);
+          pr.position.set(pp.x, 0.14, pp.z + 1.38);
           this.dynamicGroup.add(pr);
         }
       }
@@ -16542,7 +16723,10 @@ class Renderer3D {
       }
     }
 
-    for (const pt of room.endingPortals) {
+    const isMobEnd = typeof isMobileLayout === "function" ? isMobileLayout() : window.innerWidth <= 920;
+    const endPortals = room.endingPortals || [];
+    for (let pi = 0; pi < endPortals.length; pi++) {
+      const pt = endPortals[pi];
       const end = ENDINGS[pt.endingId] || ENDINGS.mother;
       const pp = this.to3D(pt.x, pt.y, 0);
       const pCol = end.portalColor;
@@ -16572,8 +16756,15 @@ class Renderer3D {
         false,
       );
       r1.rotation.x = Math.PI / 2;
-      const lbl = this.getLabelSprite(end.portalLabel, "#fff8e8", 2.8, 16);
-      lbl.position.set(pp.x, 2.75, pp.z);
+      const lbl = this.getLabelSprite(end.portalLabel, "#fff8e8", isMobEnd ? 1.85 : 2.8, 12);
+      if (isMobEnd) {
+        const sc = 0.62;
+        lbl.scale.set(lbl.scale.x * sc, lbl.scale.y * sc, 1);
+        const staggerY = pi % 2 === 1 ? 3.22 : 2.52;
+        lbl.position.set(pp.x, staggerY, pp.z);
+      } else {
+        lbl.position.set(pp.x, 2.75, pp.z);
+      }
       this.dynamicGroup.add(lbl);
     }
 
@@ -18738,9 +18929,11 @@ class Renderer3D {
         ? clamp((game.shakeMag * sEnv) / 14, 0, 0.75)
         : 0.0;
       u.uMenuMode.value = 0.0;
+      const transFogNow = this.getTransitionFogStrength();
+      if (u.uTransitionFog) u.uTransitionFog.value = transFogNow;
 
       const labels = this._frameLabels;
-      const hasLabels = labels && labels.length > 0;
+      const hasLabels = labels && labels.length > 0 && transFogNow < 0.65;
       if (hasLabels) {
         this.scene.updateMatrixWorld(true);
         this.labelScene.children.length = 0;
@@ -18771,17 +18964,19 @@ class Renderer3D {
   }
 
   // Живая 3D-комната подземелья на фоне главного меню с выбранным героем
-  startMenuToGameTransition(duration = 0.95) {
+  startMenuToGameTransition(duration = 1.15) {
     const mc = this._lastMenuCam;
     const sx = mc ? mc.px : this.camera.position.x;
-    const sy = mc ? mc.py : Math.min(this.camera.position.y, 6.2);
-    const sz = mc ? mc.pz : Math.min(this.camera.position.z, 10.2);
+    const sy = mc ? mc.py : Math.min(this.camera.position.y, 4.6);
+    const sz = mc ? mc.pz : Math.min(this.camera.position.z, 8.2);
     const slx = mc ? mc.lx : 0;
-    const sly = mc ? mc.ly : 0.2;
-    const slz = mc ? mc.lz : 1.3;
+    const sly = mc ? mc.ly : 0.4;
+    const slz = mc ? mc.lz : 0.5;
     this._camIntro = {
-      startMs: performance.now(),
-      dur: Math.max(0.45, duration),
+      startMs: null,
+      dur: Math.max(0.8, duration),
+      swapAt: 0.36,
+      holdEnd: 0.46,
       sx,
       sy,
       sz,
@@ -18794,451 +18989,445 @@ class Renderer3D {
     this._camBaseZ = sz;
   }
 
-  // Новые процедурные 512x512 PBR-текстуры специально для Зала Пепельного Святилища в главном меню!
-  getMenuSanctuaryMats() {
-    const key = "menu_sanctuary_mats_v3";
+  // Процедурный бесшовный пол Подвала I (из тех же каменных плит, трещин и мха, что и FLOOR_THEMES[0])
+  getMenuBasementFloorMat() {
+    const key = "menu_basement_floor_v5";
     const cached = this.propMatCache.get(key);
     if (cached) return cached;
 
-    // 1. Новый пол: тёмный сланцево-обсидиановый соборный камень с резной диагональной мозаикой и золотистыми пепельными прожилками
-    const makeSanctuaryFloor = () => {
-      const S = 512;
-      const c = document.createElement("canvas");
-      c.width = S;
-      c.height = S;
-      const g = c.getContext("2d");
+    const theme = FLOOR_THEMES[0];
+    const colA = theme.floorA || "#7a5c47";
+    const colB = theme.floorB || "#715440";
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = S;
+    c.height = S;
+    const g = c.getContext("2d");
 
-      const bc = document.createElement("canvas");
-      bc.width = S;
-      bc.height = S;
-      const bg = bc.getContext("2d");
+    const bc = document.createElement("canvas");
+    bc.width = S;
+    bc.height = S;
+    const bg = bc.getContext("2d");
 
-      g.fillStyle = "#17161e";
-      g.fillRect(0, 0, S, S);
-      bg.fillStyle = "#222222";
-      bg.fillRect(0, 0, S, S);
+    g.fillStyle = this._shadeHex(colB, -42);
+    g.fillRect(0, 0, S, S);
+    bg.fillStyle = "#1a1a1a";
+    bg.fillRect(0, 0, S, S);
 
-      // Крупные обсидиановые соборные плиты (4x4 с фаской и декоративной золотой инкрустацией по углам)
-      const tiles = 4;
-      const cell = S / tiles;
-      for (let ty = 0; ty < tiles; ty++) {
-        for (let tx = 0; tx < tiles; tx++) {
-          const x = tx * cell;
-          const y = ty * cell;
-          const isAlt = (tx + ty) % 2 === 0;
-          const hShift = Math.round((this._hash2D(tx, ty, 701) - 0.5) * 10);
-          const baseCol = isAlt ? "#252432" : "#1f1e2a";
-          const tileCol = this._shadeHex(baseCol, hShift);
+    const tiles = 4;
+    const tileSz = S / tiles;
+    for (let r = 0; r < tiles; r++) {
+      for (let col = 0; col < tiles; col++) {
+        const tx = col * tileSz;
+        const ty = r * tileSz;
+        const rnd = this._hash2D(col, r, 103);
+        const baseCol = (r + col) % 2 === 1 ? colB : colA;
+        const toneShift = Math.round((rnd - 0.5) * 18) - 10;
 
-          // Основная плита с отступом под шов
-          g.fillStyle = tileCol;
-          g.fillRect(x + 3, y + 3, cell - 6, cell - 6);
-          bg.fillStyle = isAlt ? "#a6a6a6" : "#969696";
-          bg.fillRect(x + 3, y + 3, cell - 6, cell - 6);
+        const splitH = rnd > 0.74;
+        const splitV = !splitH && rnd < 0.22;
+        const subRects = splitH
+          ? [
+              [tx + 3, ty + 3, tileSz - 6, tileSz * 0.5 - 4],
+              [tx + 3, ty + tileSz * 0.5 + 1, tileSz - 6, tileSz * 0.5 - 4],
+            ]
+          : splitV
+            ? [
+                [tx + 3, ty + 3, tileSz * 0.5 - 4, tileSz - 6],
+                [tx + tileSz * 0.5 + 1, ty + 3, tileSz * 0.5 - 4, tileSz - 6],
+              ]
+            : [[tx + 3, ty + 3, tileSz - 6, tileSz - 6]];
 
-          // Внутренняя тонкая рельефная рамка на каждой плите
-          g.strokeStyle = isAlt ? "rgba(218, 178, 102, 0.14)" : "rgba(130, 140, 175, 0.1)";
-          g.lineWidth = 2;
-          g.strokeRect(x + 11, y + 11, cell - 22, cell - 22);
-          bg.strokeStyle = "#626262";
-          bg.lineWidth = 2;
-          bg.strokeRect(x + 11, y + 11, cell - 22, cell - 22);
+        subRects.forEach(([rx, ry, rw, rh], si) => {
+          const sShift = toneShift + (si ? -5 : 3);
+          g.fillStyle = this._shadeHex(baseCol, sShift);
+          g.fillRect(rx, ry, rw, rh);
 
-          // Малый золотисто-бронзовый ромб на пересечении швов
-          g.fillStyle = "rgba(214, 168, 86, 0.34)";
+          g.fillStyle = "rgba(255,244,228,0.06)";
+          g.fillRect(rx, ry, rw, 2);
+          g.fillRect(rx, ry, 2, rh);
+          g.fillStyle = "rgba(0,0,0,0.26)";
+          g.fillRect(rx, ry + rh - 2.5, rw, 2.5);
+          g.fillRect(rx + rw - 2.5, ry, 2.5, rh);
+
+          const bVal = clamp(150 + sShift * 2, 90, 210);
+          bg.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+          bg.fillRect(rx, ry, rw, rh);
+        });
+
+        // Пятна сырости и выветривания камня
+        for (let m = 0; m < 4; m++) {
+          const mx0 = tx + 6 + this._hash2D(col * 11 + m, r * 13, 71) * (tileSz - 12);
+          const my0 = ty + 6 + this._hash2D(col * 13, r * 11 + m, 79) * (tileSz - 12);
+          const mr = 7 + this._hash2D(col + m, r + m, 83) * 14;
+          const isDark = this._hash2D(m, col * 5 + r, 89) > 0.35;
+          g.fillStyle = isDark ? "rgba(0,0,0,0.09)" : "rgba(255,240,220,0.045)";
           g.beginPath();
-          g.moveTo(x, y - 5);
-          g.lineTo(x + 5, y);
-          g.lineTo(x, y + 5);
-          g.lineTo(x - 5, y);
-          g.closePath();
+          g.arc(mx0, my0, mr, 0, Math.PI * 2);
           g.fill();
-
-          // Мягкая естественная фактура камня и пепельная патина (без резкого шума)
-          for (let k = 0; k < 5; k++) {
-            const px = x + 12 + this._hash2D(tx * 7 + k, ty, 733) * (cell - 24);
-            const py = y + 12 + this._hash2D(tx, ty * 7 + k, 743) * (cell - 24);
-            const pr = 12 + this._hash2D(tx + k, ty + k, 751) * 26;
-            const gr = g.createRadialGradient(px, py, 0, px, py, pr);
-            const warm = this._hash2D(tx, k, 761) > 0.65;
-            gr.addColorStop(0, warm ? "rgba(215, 165, 95, 0.045)" : "rgba(0, 0, 0, 0.08)");
-            gr.addColorStop(1, "rgba(0, 0, 0, 0)");
-            g.fillStyle = gr;
-            g.beginPath();
-            g.arc(px, py, pr, 0, Math.PI * 2);
-            g.fill();
-          }
         }
-      }
 
-      const map = this._prepTex(c, true, 6, 4);
-      const bump = this._prepTex(bc, true, 6, 4);
-      return new THREE.MeshStandardMaterial({
-        map,
-        bumpMap: bump,
-        bumpScale: 0.075,
-        roughness: 0.72,
-        metalness: 0.16,
-      });
-    };
-
-    // 2. Новые стены: готическая тёмно-базальтовая кладка с арочными нишами и тонким бронзовым молдингом
-    const makeSanctuaryWall = () => {
-      const S = 512;
-      const c = document.createElement("canvas");
-      c.width = S;
-      c.height = S;
-      const g = c.getContext("2d");
-
-      const bc = document.createElement("canvas");
-      bc.width = S;
-      bc.height = S;
-      const bg = bc.getContext("2d");
-
-      g.fillStyle = "#16151d";
-      g.fillRect(0, 0, S, S);
-      bg.fillStyle = "#262626";
-      bg.fillRect(0, 0, S, S);
-
-      // Ряды тёмной готической каменной кладки
-      const rows = 8;
-      const rowH = S / rows;
-      for (let r = 0; r < rows; r++) {
-        const cols = 4;
-        const bw = S / cols;
-        const off = (r % 2) * (bw * 0.5);
-        for (let cl = -1; cl <= cols; cl++) {
-          const x = cl * bw + off;
-          const y = r * rowH;
-          const sh = Math.round((this._hash2D(cl + 10, r, 809) - 0.5) * 14);
-          g.fillStyle = this._shadeHex("#262430", sh);
-          g.fillRect(x + 2, y + 2, bw - 4, rowH - 4);
-          bg.fillStyle = `rgb(${135 + sh * 2},${135 + sh * 2},${135 + sh * 2})`;
-          bg.fillRect(x + 2, y + 2, bw - 4, rowH - 4);
-        }
-      }
-
-      // Готические стрельчатые рельефные арки-ниши и горизонтальный золочёный фриз
-      for (let i = 0; i < 2; i++) {
-        const ax = (i + 0.5) * (S / 2);
-        g.strokeStyle = "rgba(10, 9, 14, 0.55)";
-        g.lineWidth = 8;
-        g.beginPath();
-        g.moveTo(ax - 76, S - 32);
-        g.lineTo(ax - 76, 175);
-        g.quadraticCurveTo(ax - 76, 86, ax, 44);
-        g.quadraticCurveTo(ax + 76, 86, ax + 76, 175);
-        g.lineTo(ax + 76, S - 32);
-        g.stroke();
-
-        g.strokeStyle = "rgba(218, 174, 92, 0.22)";
-        g.lineWidth = 2.5;
-        g.stroke();
-
-        bg.strokeStyle = "#181818";
-        bg.lineWidth = 10;
-        bg.stroke();
-      }
-
-      // Нижний цоколь и верхний карниз с бронзовой нитью
-      g.fillStyle = "#1b1924";
-      g.fillRect(0, S - 46, S, 46);
-      g.fillStyle = "rgba(218, 174, 92, 0.32)";
-      g.fillRect(0, S - 48, S, 4);
-      g.fillRect(0, 26, S, 4);
-
-      const map = this._prepTex(c, true, 1, 1);
-      const bump = this._prepTex(bc, true, 1, 1);
-      return new THREE.MeshStandardMaterial({
-        map,
-        bumpMap: bump,
-        bumpScale: 0.1,
-        roughness: 0.78,
-        metalness: 0.14,
-      });
-    };
-
-    // 3. Новый резной подиум героя: тёмный полированный базальт с позолоченной рунной инкрустацией
-    const makeSanctuaryDais = (baseHex, isInner) => {
-      const S = 512;
-      const cx = S * 0.5;
-      const cy = S * 0.5;
-      const R = S * 0.49;
-      const c = document.createElement("canvas");
-      c.width = S;
-      c.height = S;
-      const g = c.getContext("2d");
-
-      const bc = document.createElement("canvas");
-      bc.width = S;
-      bc.height = S;
-      const bg = bc.getContext("2d");
-
-      g.fillStyle = this._shadeHex(baseHex, -10);
-      g.fillRect(0, 0, S, S);
-      bg.fillStyle = "#888888";
-      bg.fillRect(0, 0, S, S);
-
-      const segs = 16;
-      for (let i = 0; i < segs; i++) {
-        const a0 = (i / segs) * Math.PI * 2;
-        const a1 = ((i + 1) / segs) * Math.PI * 2;
-        const sh = Math.round((this._hash2D(i, isInner ? 1 : 2, 881) - 0.5) * 10);
-        g.fillStyle = this._shadeHex(baseHex, sh);
-        g.beginPath();
-        g.moveTo(cx, cy);
-        g.arc(cx, cy, R, a0, a1);
-        g.closePath();
-        g.fill();
-
-        const bv = clamp(142 + sh * 2, 100, 188);
-        bg.fillStyle = `rgb(${bv},${bv},${bv})`;
-        bg.beginPath();
-        bg.moveTo(cx, cy);
-        bg.arc(cx, cy, R, a0, a1);
-        bg.closePath();
-        bg.fill();
-      }
-
-      // Инкрустированные бронзово-золотые соборные кольца и 16 радиальных насечек
-      g.strokeStyle = "rgba(8, 7, 12, 0.65)";
-      g.lineWidth = 3;
-      for (let i = 0; i < segs; i++) {
-        const a = (i / segs) * Math.PI * 2;
-        const r0 = isInner ? R * 0.36 : R * 0.66;
-        g.beginPath();
-        g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-        g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
-        g.stroke();
-      }
-      g.strokeStyle = isInner ? "rgba(232, 188, 82, 0.72)" : "rgba(218, 172, 82, 0.42)";
-      g.lineWidth = isInner ? 5 : 4;
-      g.beginPath();
-      g.arc(cx, cy, R * 0.9, 0, Math.PI * 2);
-      g.stroke();
-      if (isInner) {
-        g.lineWidth = 3;
-        g.beginPath();
-        g.arc(cx, cy, R * 0.62, 0, Math.PI * 2);
-        g.stroke();
-        // 8-лучевая звезда в центре подиума
-        g.strokeStyle = "rgba(232, 188, 82, 0.46)";
-        g.lineWidth = 2.4;
-        for (let k = 0; k < 8; k++) {
-          const a = (k * Math.PI) / 4;
+        // Трещины камня
+        if (rnd > 0.54) {
+          const cx0 = tx + 10 + this._hash2D(col, r, 41) * (tileSz - 20);
+          const cy0 = ty + 10 + this._hash2D(col, r, 43) * (tileSz - 20);
+          const cx1 = cx0 + (this._hash2D(col, r, 47) - 0.5) * 32;
+          const cy1 = cy0 + (this._hash2D(col, r, 53) - 0.5) * 32;
+          const cx2 = cx1 + (this._hash2D(col, r, 59) - 0.5) * 20;
+          const cy2 = cy1 + (this._hash2D(col, r, 61) - 0.5) * 20;
+          g.strokeStyle = "rgba(10,6,10,0.38)";
+          g.lineWidth = 1.6;
           g.beginPath();
-          g.moveTo(cx + Math.cos(a) * R * 0.22, cy + Math.sin(a) * R * 0.22);
-          g.lineTo(cx + Math.cos(a) * R * 0.6, cy + Math.sin(a) * R * 0.6);
+          g.moveTo(cx0, cy0);
+          g.lineTo(cx1, cy1);
+          g.lineTo(cx2, cy2);
           g.stroke();
+          bg.strokeStyle = "#101010";
+          bg.lineWidth = 2.4;
+          bg.beginPath();
+          bg.moveTo(cx0, cy0);
+          bg.lineTo(cx1, cy1);
+          bg.lineTo(cx2, cy2);
+          bg.stroke();
+        }
+
+        // Мох Подвала I в швах между плитами
+        if (rnd < 0.32) {
+          g.fillStyle = "rgba(74, 126, 62, 0.25)";
+          g.beginPath();
+          g.arc(tx + 5, ty + 5, 5 + rnd * 15, 0, Math.PI * 2);
+          g.fill();
         }
       }
+    }
 
-      const map = this._prepTex(c, false);
-      const bump = this._prepTex(bc, false);
-      return new THREE.MeshStandardMaterial({
-        map,
-        bumpMap: bump,
-        bumpScale: 0.08,
-        roughness: isInner ? 0.58 : 0.72,
-        metalness: isInner ? 0.24 : 0.16,
-      });
-    };
-
-    const mats = {
-      floor: makeSanctuaryFloor(),
-      wall: makeSanctuaryWall(),
-      cap: this.getCapMat("#161520", "#2a2838"),
-      pillar: this.getMobMat("#2b2938", "stone", { rough: 0.74, metal: 0.18 }),
-      darkStone: this.getMobMat("#1c1a26", "obsidian", { rough: 0.56, metal: 0.28 }),
-      gold: this.getMobMat("#d9a648", "brass", { rough: 0.28, metal: 0.82 }),
-      iron: this.getMobMat("#282c38", "armor", { rough: 0.42, metal: 0.72 }),
-      crimson: this.getMobMat("#6d1726", "cloth", { rough: 0.88 }),
-      daisOuter: makeSanctuaryDais("#272535", false),
-      daisInner: makeSanctuaryDais("#322f42", true),
-    };
-    this.propMatCache.set(key, mats);
-    return mats;
+    const map = this._prepTex(c, true, 6.2, 4.2);
+    const bump = this._prepTex(bc, true, 6.2, 4.2);
+    const mat = new THREE.MeshStandardMaterial({
+      map,
+      bumpMap: bump,
+      bumpScale: 0.085,
+      roughness: 0.86,
+      metalness: 0.06,
+    });
+    this.propMatCache.set(key, mat);
+    return mat;
   }
 
+  // Живая 3D-комната реального Подвала I (FLOOR_THEMES[0]) на фоне главного меню:
+  // настоящие стены, контрфорсы, ниши с факелами, 3 реальные двери (обычная, Сокровищница, Босс),
+  // пьедестал артефакта, люк вниз с лестницей, пороховые бочки, мшистые камни и щебень!
   syncMenuRoom() {
-    const sig = "menu_sanctuary_v3";
+    const sig = "menu_basement_v5";
     if (this.lastRoomSig === sig) return;
     this.lastRoomSig = sig;
 
     this.clearGroup(this.roomGroup);
     this.torchFlames = [];
+    this.menuSpinCrystals = [];
     this.updatePitMask(null);
 
-    const innerW = (CANVAS_W - WALL_X * 2) * this.scale;
-    const innerH = (CANVAS_H - WALL_Y * 2) * this.scale;
-    const m = this.getMenuSanctuaryMats();
+    const theme = FLOOR_THEMES[0];
+    const wallMat = this.getWallMat(theme.wall, theme.wallDark);
+    const capMat = this.getCapMat(theme.wallDark, theme.wall);
+    const ironMat = this.getMobMat("#2b2f3d", "armor", { metal: 0.72, rough: 0.42 });
+    const wallBrassMat = this.getMobMat("#a87d34", "brass", { metal: 0.72, rough: 0.38 });
+    const nicheBackMat = this.getMobMat(this._shadeHex(theme.wallDark, -22), "stone", { rough: 0.96, metal: 0.04 });
+    const trimStoneMat = this.getMobMat(this._shadeHex(theme.wallDark, -6), "stone", { rough: 0.88, metal: 0.08 });
+    const rockMat = this.getRockMat(theme.rock);
+    const rockDarkMat = this.getRockMat(this._shadeHex(theme.rock, -22));
+    const mossMat = this.getMobMat("#2b4226", "moss", { rough: 0.96, metal: 0.02 });
+    const openBaseMat = this.getMat("#060408", { unlit: true });
 
-    // 1. Пол соборного зала с новой обсидианово-золотой мозаикой
-    const floor = new THREE.Mesh(this.geo.box, m.floor);
-    floor.scale.set(innerW, 0.4, innerH);
-    floor.position.set(0, -0.2, 0);
+    // Широкая комната (46x30) — боковые и передняя стены за пределами камеры даже на 21:9!
+    const hallW = 46;
+    const hallD = 30;
+    const backZ = -6.8;
+    const wallH = 5.2;
+    const wallT = 1.4;
+
+    // 1. Пол Подвала I из настоящих каменных плит со мхом и трещинами
+    const floor = new THREE.Mesh(this.geo.box, this.getMenuBasementFloorMat());
+    floor.scale.set(hallW, 0.4, hallD);
+    floor.position.set(0, -0.2, backZ + hallD * 0.5 - 1.2);
     floor.receiveShadow = true;
     this.roomGroup.add(floor);
 
-    // 2. Высокие готические стены с арочными нишами и карнизами
-    const wallH = 3.6;
-    const wallT = 1.4;
-    const capH = 0.18;
-    const walls = [
-      [0, wallH / 2, -innerH / 2 - wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
-      [0, wallH / 2, innerH / 2 + wallT / 2, innerW + wallT * 2, wallH, wallT, innerW + wallT * 2 + 0.12, wallT + 0.12],
-      [-innerW / 2 - wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
-      [innerW / 2 + wallT / 2, wallH / 2, 0, wallT, wallH, innerH, wallT + 0.12, innerH - 0.14],
+    // Тонкая каменная гравировка под героем (в стиле печатей пола в комнатах игры, без жёлтого подиума и ковра!)
+    const floorRingMat = this.getMat("#2d1f18", { rough: 0.94, opacity: 0.48, depthWrite: false, side: THREE.DoubleSide });
+    const fRing1 = this.addPart(this.roomGroup, this.getFlatRingGeo(1.72, 0.075), floorRingMat, 1.72, 1.72, 1, 0, 0.012, -0.3, false);
+    fRing1.rotation.x = -Math.PI / 2;
+    const fRing2 = this.addPart(this.roomGroup, this.getFlatRingGeo(1.22, 0.045), floorRingMat, 1.22, 1.22, 1, 0, 0.013, -0.3, false);
+    fRing2.rotation.x = -Math.PI / 2;
+    const heroShadow = this.addPart(this.roomGroup, this.geo.cylSmooth, this.getMat("#0b0709", { unlit: true, opacity: 0.32, depthWrite: false }), 0.72, 0.01, 0.72, 0, 0.016, -0.3, false);
+    heroShadow.renderOrder = 2;
+
+    // 2. Кирпичная задняя стена Подвала I с карнизом, плинтусом и контрфорсами (1-в-1 как syncStaticRoom!)
+    this.addTiledBox(this.roomGroup, wallMat, hallW, wallH, wallT, 0, wallH * 0.5, backZ - wallT * 0.5, 3.8, 2.2, true, true);
+    this.addTiledBox(this.roomGroup, capMat, hallW, 0.2, wallT + 0.14, 0, wallH + 0.1, backZ - wallT * 0.5, 2.6, 2.6, false, true);
+
+    // Плинтус вдоль задней стены с прорезами под 3 двери (x = -6.7, 0, +6.7)
+    const plinthSegs = [
+      [-22.5, -8.2],
+      [-5.2, -1.5],
+      [1.5, 5.2],
+      [8.2, 22.5],
     ];
-    for (const [wx, wy, wz, sx, sy, sz, csx, csz] of walls) {
-      this.addTiledBox(this.roomGroup, m.wall, sx, sy, sz, wx, wy, wz, 4.2, 2.6, true, true);
-      this.addTiledBox(this.roomGroup, m.cap, csx, capH, csz, wx, wallH + capH / 2, wz, 2.6, 2.6, false, true);
+    for (const [a0, a1] of plinthSegs) {
+      const segLen = a1 - a0;
+      this.addTiledBox(this.roomGroup, trimStoneMat, segLen, 0.26, 0.2, (a0 + a1) * 0.5, 0.13, backZ + 0.1, 2.0, 2.0, false, true);
+    }
+    this.addPart(this.roomGroup, this.geo.box, trimStoneMat, hallW - 1, 0.12, 0.12, 0, wallH - 0.12, backZ + 0.06, false);
+
+    // Контрфорсы с железными стяжками (как в боевых комнатах Подвала I)
+    for (const bx of [-13.2, -8.8, -4.6, -2.05, 2.05, 4.6, 8.8, 13.2]) {
+      this.addTiledBox(this.roomGroup, capMat, 0.58, 0.36, 0.3, bx, 0.18, backZ + 0.12, 1.6, 1.6, false, true);
+      this.addTiledBox(this.roomGroup, capMat, 0.44, wallH, 0.24, bx, wallH * 0.5, backZ + 0.11, 1.6, 1.6, false, true);
+      this.addPart(this.roomGroup, this.geo.box, ironMat, 0.49, 0.09, 0.27, bx, 1.68, backZ + 0.11, false);
+      this.addPart(this.roomGroup, this.geo.box, ironMat, 0.49, 0.09, 0.27, bx, 3.25, backZ + 0.11, false);
+      this.addTiledBox(this.roomGroup, capMat, 0.58, 0.18, 0.32, bx, wallH - 0.06, backZ + 0.12, 1.6, 1.6, false, true);
     }
 
-    // 3. Величественный готический соборный портал с витражной розой на задней стене
-    const gz = -innerH / 2 + 0.1;
-    const gateVoidMat = this.getMat("#08070d", { rough: 1.0, flat: true });
-    const stainedGlassMat = this.getMat("#ff9f1c", { emissive: "#d95d16", emissiveInt: 0.95, opacity: 0.72, hero: true });
-    // Боковые каменные пилоны портала + готическая арка mobArch сверху
-    for (const sx of [-1.45, 1.45]) {
-      this.addPart(this.roomGroup, this.geo.box, m.darkStone, 0.56, 3.05, 0.62, sx, 1.52, gz, true);
-      this.addPart(this.roomGroup, this.geo.box, m.gold, 0.66, 0.12, 0.7, sx, 2.88, gz, false);
-      this.addPart(this.roomGroup, this.geo.box, m.gold, 0.64, 0.14, 0.7, sx, 0.08, gz, false);
-    }
-    this.addPart(this.roomGroup, this.geo.mobArch, m.darkStone, 3.6, 1.35, 0.68, 0, 2.96, gz, true);
-    this.addPart(this.roomGroup, this.geo.mobArch, m.gold, 3.35, 1.15, 0.24, 0, 2.94, gz + 0.26, false);
-    this.addPart(this.roomGroup, this.geo.box, gateVoidMat, 2.38, 2.85, 0.32, 0, 1.42, gz + 0.14, false);
-    // Тёплое витражное окно-роза в глубине арки
-    const roseGlow = this.addPart(this.roomGroup, this.geo.plane, this.getVfxTexMat("sacred_rose", "#ffae42", { opacity: 0.45, additive: true }), 2.05, 2.05, 1, 0, 2.15, gz + 0.32, false);
-    roseGlow.renderOrder = 3;
-    const roseRing = this.addPart(this.roomGroup, this.geo.torusThin, m.gold, 0.68, 0.68, 0.68, 0, 2.15, gz + 0.33, false);
-    roseRing.renderOrder = 4;
-    this.addPart(this.roomGroup, this.geo.sphere, stainedGlassMat, 0.24, 0.24, 0.08, 0, 2.15, gz + 0.31, false);
-    // Кованая решётка соборных врат
-    for (let bx = -0.92; bx <= 0.94; bx += 0.37) {
-      this.addPart(this.roomGroup, this.geo.cyl, m.iron, 0.048, 2.6, 0.048, bx, 1.3, gz + 0.36, false);
-    }
-    this.addPart(this.roomGroup, this.geo.box, m.iron, 2.35, 0.08, 0.07, 0, 1.25, gz + 0.36, false);
-    this.addPart(this.roomGroup, this.geo.box, m.gold, 2.35, 0.055, 0.08, 0, 2.45, gz + 0.36, false);
-
-    // 4. Багрово-золотые соборные знамёна по обе стороны от портала
-    for (const bx of [-3.25, 3.25]) {
-      const bz = -innerH / 2 + 0.18;
-      this.addPart(this.roomGroup, this.geo.cyl, m.gold, 0.05, 1.38, 0.05, bx, 2.92, bz + 0.06, false).rotation.z = Math.PI / 2;
-      this.addPart(this.roomGroup, this.geo.box, m.crimson, 1.02, 2.05, 0.06, bx, 1.88, bz + 0.04, false);
-      this.addPart(this.roomGroup, this.geo.box, m.gold, 0.08, 1.9, 0.07, bx - 0.44, 1.88, bz + 0.05, false);
-      this.addPart(this.roomGroup, this.geo.box, m.gold, 0.08, 1.9, 0.07, bx + 0.44, 1.88, bz + 0.05, false);
-      this.addPart(this.roomGroup, this.geo.mobCrystal, m.gold, 0.22, 0.46, 0.08, bx, 1.92, bz + 0.08, false);
-    }
-
-    // 5. Ковровая дорожка Святилища от портала к подиуму героя
-    const runnerLen = innerH * 0.44;
-    this.addPart(this.roomGroup, this.geo.box, m.crimson, 1.72, 0.025, runnerLen, 0, 0.015, -innerH * 0.25, false);
-    for (const sx of [-0.82, 0.82]) {
-      this.addPart(this.roomGroup, this.geo.box, m.gold, 0.07, 0.028, runnerLen, sx, 0.018, -innerH * 0.25, false);
-    }
-
-    // 6. Центральный двухступенчатый обсидианово-золотой подиум Святилища с мягким рунным ореолом
-    const daisOuter = new THREE.Mesh(this.geo.cylSmooth, m.daisOuter);
-    daisOuter.scale.set(2.55, 0.16, 2.55);
-    daisOuter.position.set(0, 0.08, -0.3);
-    daisOuter.receiveShadow = true;
-    this.roomGroup.add(daisOuter);
-
-    const daisInner = new THREE.Mesh(this.geo.cylSmooth, m.daisInner);
-    daisInner.scale.set(1.86, 0.28, 1.86);
-    daisInner.position.set(0, 0.14, -0.3);
-    daisInner.receiveShadow = true;
-    this.roomGroup.add(daisInner);
-
-    const rimMat = this.getMat("#e8bc52", {
-      hero: true,
-      emissive: "#a86c16",
-      emissiveInt: 0.42,
-      metal: 0.72,
-      rough: 0.3,
-    });
-    const rimIn = new THREE.Mesh(this.geo.ringSmooth, rimMat);
-    rimIn.scale.set(1.84, 1.84, 1);
-    rimIn.rotation.x = -Math.PI / 2;
-    rimIn.position.set(0, 0.286, -0.3);
-    this.roomGroup.add(rimIn);
-
-    const rimOut = new THREE.Mesh(this.geo.ringSmooth, rimMat);
-    rimOut.scale.set(2.53, 2.53, 1);
-    rimOut.rotation.x = -Math.PI / 2;
-    rimOut.position.set(0, 0.166, -0.3);
-    this.roomGroup.add(rimOut);
-
-    // Мягкий светящийся рунный узор на полу вокруг подиума
-    const podiumSigil = this.addPart(
-      this.roomGroup,
-      this.geo.plane,
-      this.getVfxTexMat("sacred_rose", "#f0be4f", { opacity: 0.22, additive: true }),
-      6.4,
-      6.4,
-      1,
-      0,
-      0.025,
-      -0.3,
-      false,
-    );
-    podiumSigil.rotation.x = -Math.PI / 2;
-    podiumSigil.renderOrder = 2;
-
-    // 7. Четыре гранёные готические колонны с позолоченными капителями и бронзовыми чашами огня (mobBowl)
+    // 3. Арочные ниши и настоящие игровые настенные факелы-жаровни (1-в-1 как в syncStaticRoom!)
     const flameMat = this.getMat("#ff9f1c", {
       emissive: "#ff6b00",
-      emissiveInt: 1.65,
+      emissiveInt: 1.35,
       rough: 0.2,
     });
-    const flameCoreMat = this.getMat("#fff3b0", { unlit: true, opacity: 0.92 });
-    const pillars = [
-      [-5.5, -4.3],
-      [5.5, -4.3],
-      [-7.6, 1.5],
-      [7.6, 1.5],
-    ];
-    for (const [px, pz] of pillars) {
-      // Ступенчатая база + восьмигранный ствол + капитель + бронзовая чаша жаровни
-      this.addPart(this.roomGroup, this.geo.box, m.darkStone, 1.38, 0.34, 1.38, px, 0.17, pz, true);
-      this.addPart(this.roomGroup, this.geo.cyl, m.pillar, 0.56, 2.35, 0.56, px, 1.46, pz, true);
-      this.addPart(this.roomGroup, this.geo.torusThin, m.gold, 0.62, 0.62, 0.62, px, 0.44, pz, false).rotation.x = Math.PI / 2;
-      this.addPart(this.roomGroup, this.geo.torusThin, m.gold, 0.62, 0.62, 0.62, px, 2.52, pz, false).rotation.x = Math.PI / 2;
-      this.addPart(this.roomGroup, this.geo.box, m.darkStone, 1.32, 0.22, 1.32, px, 2.68, pz, false);
-      this.addPart(this.roomGroup, this.geo.mobBowl, m.iron, 0.92, 0.44, 0.92, px, 2.94, pz, false);
-      this.addPart(this.roomGroup, this.geo.torusThin, m.gold, 0.48, 0.48, 0.48, px, 3.04, pz, false).rotation.x = Math.PI / 2;
-      const fl = this.addPart(this.roomGroup, this.geo.mobCrystal, flameMat, 0.42, 0.84, 0.42, px, 3.38, pz, false);
-      this.addPart(this.roomGroup, this.geo.mobCrystal, flameCoreMat, 0.2, 0.44, 0.2, px, 3.28, pz, false);
+    const flameCoreMat = this.getMat("#fff3b0", {
+      emissive: "#ff9f1c",
+      emissiveInt: 1.5,
+      unlit: true,
+    });
+    for (const nx of [-11.0, -3.32, 3.32, 11.0]) {
+      const ng = new THREE.Group();
+      ng.position.set(nx, 0, backZ);
+      this.addPart(ng, this.geo.box, nicheBackMat, 1.38, 1.85, 0.06, 0, 1.25, 0.03, false);
+      this.addPart(ng, this.geo.mobArch, trimStoneMat, 1.62, 0.96, 0.15, 0, 1.76, 0.06, false);
+      for (const s of [-1, 1]) {
+        this.addPart(ng, this.geo.box, trimStoneMat, 0.14, 1.66, 0.12, s * 0.74, 1.1, 0.05, false);
+      }
+      this.addPart(ng, this.geo.box, trimStoneMat, 1.78, 0.11, 0.16, 0, 0.3, 0.06, false);
+      // Кованый факел в центре ниши
+      this.addPart(ng, this.geo.box, ironMat, 0.22, 0.34, 0.08, 0, 1.48, 0.07, false);
+      this.addPart(ng, this.geo.sphere, wallBrassMat, 0.045, 0.045, 0.04, 0, 1.48, 0.12, false);
+      const arm = this.addPart(ng, this.geo.cyl, ironMat, 0.048, 0.44, 0.048, 0, 1.62, 0.2, false);
+      arm.rotation.x = 0.46;
+      this.addPart(ng, this.geo.mobBowl, ironMat, 0.4, 0.3, 0.4, 0, 1.84, 0.3, false);
+      const tRim = this.addPart(ng, this.geo.torusThin, wallBrassMat, 0.2, 0.2, 0.2, 0, 1.92, 0.3, false);
+      tRim.rotation.x = Math.PI / 2;
+      const fl = this.addPart(ng, this.geo.cone, flameMat, 0.32, 0.48, 0.32, 0, 2.14, 0.3, false);
+      this.addPart(fl, this.geo.cone, flameCoreMat, 0.48, 0.56, 0.48, 0, -0.06, 0, false);
       this.torchFlames.push(fl);
+      this.roomGroup.add(ng);
     }
 
-    // 8. Боковые каменные реликварии-жаровни Святилища (вместо старых бочек и кубических камней!)
-    const sideAltars = [
-      [-6.3, -1.5],
-      [6.3, -1.5],
+    // 4. Три настоящие игровые двери Подвала на задней стене:
+    //    слева — Сокровищница (золото), в центре — Обычная дверь Подвала, справа — Дверь Босса (багровая с рогами)
+    const addRealDungeonDoor = (dx, doorStyle) => {
+      let frameCol = "#6c4b34";
+      let trimCol = "#2e313d";
+      let gemCol = null;
+      if (doorStyle === "treasure") {
+        frameCol = "#b8872c";
+        trimCol = "#dfba5e";
+        gemCol = "#ffd166";
+      } else if (doorStyle === "boss") {
+        frameCol = "#851b22";
+        trimCol = "#23191e";
+        gemCol = "#ff3b5c";
+      }
+      const frameMat = this.getDoorFrameMat(frameCol);
+      const darkFrameMat = this.getDoorFrameMat(this._shadeHex(frameCol, -22));
+      const trimMat = this.getMobMat(trimCol, doorStyle === "treasure" ? "brass" : "armor", {
+        rough: doorStyle === "treasure" ? 0.34 : 0.44,
+        metal: doorStyle === "treasure" ? 0.78 : 0.68,
+      });
+      const stepMat = this.getMobMat(theme.wallDark, "stone", { rough: 0.92, metal: 0.08 });
+
+      const sy = 2.35;
+      const spanW = 2.25;
+      const postX = spanW * 0.5 + 0.12;
+      const doorG = new THREE.Group();
+      doorG.position.set(dx, 0, backZ + 0.02);
+
+      this.addPart(doorG, this.geo.box, stepMat, spanW + 0.72, 0.1, 0.62, 0, 0.05, 0.14, false);
+      for (const sideS of [-1, 1]) {
+        const cx = sideS * postX;
+        this.addPart(doorG, this.geo.box, darkFrameMat, 0.5, 0.26, 0.66, cx, 0.15, 0.06, false);
+        this.addPart(doorG, this.geo.box, frameMat, 0.38, sy + 0.06, 0.54, cx, (sy + 0.06) * 0.5 + 0.08, 0.04, true);
+        this.addPart(doorG, this.geo.box, darkFrameMat, 0.14, sy * 0.94, 0.48, cx - sideS * 0.2, sy * 0.47 + 0.04, 0.04, false);
+        for (const by of [0.74, 1.62]) {
+          this.addPart(doorG, this.geo.box, trimMat, 0.43, 0.1, 0.59, cx, by, 0.05, false);
+        }
+        this.addPart(doorG, this.geo.box, darkFrameMat, 0.52, 0.22, 0.68, cx, sy + 0.08, 0.07, false);
+        this.addPart(doorG, this.geo.box, trimMat, 0.56, 0.07, 0.72, cx, sy + 0.2, 0.08, false);
+      }
+      this.addPart(doorG, this.geo.box, frameMat, spanW + 0.66, 0.3, 0.6, 0, sy + 0.18, 0.06, false);
+      this.addPart(doorG, this.geo.box, darkFrameMat, spanW + 0.9, 0.14, 0.72, 0, sy + 0.36, 0.09, false);
+      this.addPart(doorG, this.geo.mobArch, trimMat, spanW * 0.94, 0.68, 0.26, 0, sy - 0.16, 0.26, false);
+      this.addPart(doorG, this.geo.box, darkFrameMat, 0.52, 0.46, 0.18, 0, sy + 0.24, 0.33, false);
+      this.addPart(doorG, this.geo.box, trimMat, 0.4, 0.36, 0.22, 0, sy + 0.24, 0.34, false);
+      this.addPart(doorG, this.geo.box, openBaseMat, spanW * 0.86, sy * 0.94, 0.42, 0, sy * 0.47 + 0.02, 0.08, false);
+
+      if (doorStyle === "boss") {
+        for (const sideS of [-1, 1]) {
+          const horn = this.addPart(doorG, this.geo.mobHorn, trimMat, 0.24, 0.58, 0.22, sideS * 0.5, sy + 0.36, 0.26, false);
+          horn.rotation.set(0.12, sideS < 0 ? Math.PI : 0, -0.48, "XYZ");
+          this.addPart(doorG, this.geo.octa, trimMat, 0.13, 0.22, 0.13, sideS * postX, sy + 0.36, 0.14, false);
+        }
+      } else if (doorStyle === "treasure") {
+        for (const [oxC, ohC] of [[-0.25, 0.24], [0, 0.38], [0.25, 0.24]]) {
+          this.addPart(doorG, this.geo.mobCrystal, trimMat, 0.17, ohC, 0.15, oxC, sy + 0.48 + ohC * 0.25, 0.26, false);
+        }
+      } else {
+        for (const rx of [-0.74, 0, 0.74]) {
+          this.addPart(doorG, this.geo.sphere, trimMat, 0.065, 0.065, 0.055, rx, sy + 0.2, 0.36, false);
+        }
+      }
+
+      if (gemCol) {
+        const gemMat = this.getMat(gemCol, { emissive: gemCol, emissiveInt: 0.72, rough: 0.28, metal: 0.25 });
+        this.addPart(doorG, this.geo.octa, gemMat, 0.18, 0.24, 0.15, 0, sy + 0.24, 0.46, false);
+      }
+      this.roomGroup.add(doorG);
+    };
+
+    addRealDungeonDoor(-6.7, "treasure");
+    addRealDungeonDoor(0, "normal");
+    addRealDungeonDoor(6.7, "boss");
+
+    // 5. Настоящий 3-ярусный каменный пьедестал Сокровищницы слева (-3.85, -2.55)
+    //    (сам 3D-артефакт buildItem3D парит над ним в renderMenuBackdrop!)
+    const pxP = -3.85;
+    const pzP = -2.55;
+    const pedBase = this.getMobMat("#323740", "stone", { rough: 0.9, metal: 0.12 });
+    const pedShaft = this.getMobMat("#4a505c", "stone", { rough: 0.84, metal: 0.16 });
+    const pedTop = this.getMobMat("#4b515c", "stone", { rough: 0.86, metal: 0.14 });
+    const pedTrim = this.getMobMat("#b88732", "brass", { rough: 0.46, metal: 0.62 });
+    this.addPart(this.roomGroup, this.geo.box, pedBase, 1.42, 0.16, 1.42, pxP, 0.08, pzP, false);
+    this.addPart(this.roomGroup, this.geo.cylBand, pedShaft, 0.54, 0.38, 0.54, pxP, 0.34, pzP, true);
+    this.addPart(this.roomGroup, this.geo.torusThin, pedTrim, 0.58, 0.58, 0.58, pxP, 0.2, pzP, false).rotation.x = Math.PI / 2;
+    this.addPart(this.roomGroup, this.geo.box, pedTrim, 1.3, 0.055, 1.3, pxP, 0.53, pzP, false);
+    this.addPart(this.roomGroup, this.geo.box, pedTop, 1.24, 0.12, 1.24, pxP, 0.61, pzP, false);
+    for (const cx of [-0.62, 0.62]) {
+      for (const cz of [-0.62, 0.62]) {
+        this.addPart(this.roomGroup, this.geo.box, pedTrim, 0.11, 0.15, 0.11, pxP + cx, 0.59, pzP + cz, false);
+      }
+    }
+    const rarGold = this.getMat("#f5c451", { emissive: "#f5c451", emissiveInt: 0.48, rough: 0.42, opacity: 0.78 });
+    for (const [fx, fz, fsx, fsz] of [
+      [0, -0.81, 1.68, 0.068],
+      [0, 0.81, 1.68, 0.068],
+      [-0.81, 0, 0.068, 1.54],
+      [0.81, 0, 0.068, 1.54],
+    ]) {
+      this.addPart(this.roomGroup, this.geo.box, rarGold, fsx, 0.032, fsz, pxP + fx, 0.022, pzP + fz, false);
+    }
+
+    // 6. Настоящий открытый люк вниз с деревянной лестницей справа (+2.85, -3.1) — точная копия люка босса!
+    const txT = 2.85;
+    const tzT = -3.1;
+    const stoneCurb = this.getMobMat("#453d44", "stone", { rough: 0.9, metal: 0.1 });
+    const shaftWall = this.getMobMat("#1a151c", "stone", { rough: 0.96, metal: 0.05 });
+    const oakM = this.getMobMat("#5c3d28", "leather", { rough: 0.88, metal: 0.05 });
+    const oakDark = this.getMobMat("#382315", "leather", { rough: 0.92, metal: 0.05 });
+    const brassM = this.getMobMat("#c4963c", "brass", { metal: 0.78, rough: 0.34 });
+    const holeM = this.getMat("#040307", { unlit: true });
+    const tdOuter = 2.1;
+    const curbW = 0.27;
+    const tdInner = tdOuter - curbW * 2;
+    const tdEdge = (tdOuter - curbW) * 0.5;
+    this.addPart(this.roomGroup, this.geo.box, stoneCurb, tdOuter, 0.14, curbW, txT, 0.07, tzT - tdEdge, true);
+    this.addPart(this.roomGroup, this.geo.box, stoneCurb, tdOuter, 0.14, curbW, txT, 0.07, tzT + tdEdge, true);
+    this.addPart(this.roomGroup, this.geo.box, stoneCurb, curbW, 0.14, tdInner, txT - tdEdge, 0.07, tzT, true);
+    this.addPart(this.roomGroup, this.geo.box, stoneCurb, curbW, 0.14, tdInner, txT + tdEdge, 0.07, tzT, true);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addPart(this.roomGroup, this.geo.box, ironMat, 0.29, 0.032, 0.29, txT + sx * tdEdge, 0.158, tzT + sz * tdEdge, false);
+        this.addPart(this.roomGroup, this.geo.sphere, brassM, 0.036, 0.024, 0.036, txT + sx * tdEdge, 0.18, tzT + sz * tdEdge, false);
+      }
+    }
+    this.addPart(this.roomGroup, this.geo.box, holeM, tdInner - 0.02, 0.02, tdInner - 0.02, txT, 0.01, tzT, false);
+    const shW = 0.08;
+    const shE = tdInner * 0.5 - shW * 0.5;
+    this.addPart(this.roomGroup, this.geo.box, shaftWall, tdInner - 0.02, 0.07, shW, txT, 0.056, tzT - shE, false);
+    this.addPart(this.roomGroup, this.geo.box, shaftWall, tdInner - 0.02, 0.07, shW, txT, 0.056, tzT + shE, false);
+    this.addPart(this.roomGroup, this.geo.box, shaftWall, shW, 0.07, tdInner - shW * 2 - 0.02, txT - shE, 0.056, tzT, false);
+    this.addPart(this.roomGroup, this.geo.box, shaftWall, shW, 0.07, tdInner - shW * 2 - 0.02, txT + shE, 0.056, tzT, false);
+    const ladG = new THREE.Group();
+    ladG.position.set(txT, 0.1, tzT - 0.02);
+    ladG.rotation.x = 0.1;
+    for (const lx of [-0.34, 0.34]) {
+      this.addPart(ladG, this.geo.box, oakM, 0.08, 0.06, 1.28, lx, 0, 0, false);
+    }
+    for (let ri = 0; ri < 5; ri++) {
+      const rung = this.addPart(ladG, this.geo.cyl, oakDark, 0.032, 0.6, 0.032, 0, 0, -0.46 + ri * 0.23, false);
+      rung.rotation.z = Math.PI / 2;
+    }
+    this.roomGroup.add(ladG);
+    const lidG = new THREE.Group();
+    lidG.position.set(txT, 0.172, tzT - tdInner * 0.5);
+    lidG.rotation.x = -Math.PI * 0.62;
+    const lidW = tdInner - 0.06;
+    for (let pi = 0; pi < 4; pi++) {
+      this.addPart(lidG, this.geo.box, pi % 2 === 0 ? oakM : oakDark, lidW, 0.056, 0.35, 0, 0.028, 0.18 + pi * 0.38, true);
+    }
+    for (const hx of [-0.44, 0.44]) {
+      this.addPart(lidG, this.geo.box, ironMat, 0.13, 0.02, 1.38, hx, 0.068, 0.74, false);
+      const hPin = this.addPart(lidG, this.geo.cyl, brassM, 0.045, 0.2, 0.045, hx, 0.04, 0, false);
+      hPin.rotation.z = Math.PI / 2;
+    }
+    this.roomGroup.add(lidG);
+
+    // 7. Настоящие игровые пороховые бочки с железными обручами и фитилями (getBarrelMat!)
+    const barrelMat = this.getBarrelMat(false);
+    const sparkMat = this.getMat("#ff9f1c", { emissive: "#ff7b00", emissiveInt: 1.25 });
+    const barrelSpots = [
+      [-6.8, -4.3, 0.4, 0],
+      [-7.7, -3.5, 1.2, 0.06],
+      [6.9, -4.4, -0.5, 0],
+      [7.8, -3.4, 0.9, -0.05],
     ];
-    for (const [ax, az] of sideAltars) {
-      this.addPart(this.roomGroup, this.geo.box, m.darkStone, 1.05, 0.24, 1.05, ax, 0.12, az, true);
-      this.addPart(this.roomGroup, this.geo.cyl, m.pillar, 0.34, 0.95, 0.34, ax, 0.68, az, true);
-      this.addPart(this.roomGroup, this.geo.mobBowl, m.gold, 0.72, 0.34, 0.72, ax, 1.24, az, false);
-      const flA = this.addPart(this.roomGroup, this.geo.mobCrystal, flameMat, 0.32, 0.62, 0.32, ax, 1.56, az, false);
-      this.torchFlames.push(flA);
-      // Мягкое световое пятно на полу под жаровней
-      const glowFloor = this.addPart(
-        this.roomGroup,
-        this.geo.plane,
-        this.getVfxTexMat("soft_glow", "#ff9f1c", { opacity: 0.28, additive: true }),
-        2.9,
-        2.9,
-        1,
-        ax,
-        0.03,
-        az,
-        false,
-      );
-      glowFloor.rotation.x = -Math.PI / 2;
-      glowFloor.renderOrder = 2;
+    for (const [bx, bz, ry, tilt] of barrelSpots) {
+      const bG = new THREE.Group();
+      bG.position.set(bx, 0, bz);
+      bG.rotation.set(0, ry, tilt);
+      this.addPart(bG, this.geo.cylBarrel, barrelMat, 0.48, 1.04, 0.48, 0, 0.52, 0, true);
+      this.addPart(bG, this.geo.cyl, ironMat, 0.51, 0.09, 0.51, 0, 0.25, 0, false);
+      this.addPart(bG, this.geo.cyl, ironMat, 0.51, 0.09, 0.51, 0, 0.79, 0, false);
+      this.addPart(bG, this.geo.cyl, ironMat, 0.12, 0.1, 0.12, 0, 1.06, 0, false);
+      this.addPart(bG, this.geo.octa, sparkMat, 0.16, 0.2, 0.16, 0, 1.18, 0, false);
+      this.roomGroup.add(bG);
+    }
+
+    // 8. Настоящие игровые мшистые камни и щебень Подвала I (getRockMat + mossMat)
+    const rockSpots = [
+      [-5.1, -5.2, 0.92, 0.74, 0.86, 0.3],
+      [-8.7, -1.8, 1.02, 0.82, 0.94, 1.4],
+      [4.9, -5.3, 0.88, 0.7, 0.82, -0.6],
+      [8.8, -1.6, 0.96, 0.78, 0.9, 2.1],
+      [-6.2, 0.4, 0.76, 0.58, 0.72, 0.8],
+      [6.4, 0.5, 0.8, 0.6, 0.74, -1.1],
+    ];
+    for (const [rx, rz, sx, sy, sz, ry] of rockSpots) {
+      const rk = this.addPart(this.roomGroup, this.geo.mobRock, rockMat, sx, sy, sz, rx, sy * 0.45, rz, true);
+      rk.rotation.y = ry;
+      const rk2 = this.addPart(this.roomGroup, this.geo.mobRock, rockDarkMat, sx * 0.56, sy * 0.5, sz * 0.54, rx + sx * 0.42, sy * 0.24, rz + sz * 0.32, false);
+      rk2.rotation.y = ry + 1.2;
+      this.addPart(this.roomGroup, this.geo.mobRock, mossMat, sx * 0.46, 0.06, sz * 0.42, rx - 0.08, sy * 0.82, rz + 0.06, false).rotation.y = ry;
+    }
+
+    // 9. Напольный мелкий щебень и мох в стиле игровых комнат
+    const pebbles = [
+      [-2.1, -4.4, 0.22], [-1.7, -4.1, 0.14], [1.9, -4.6, 0.2], [2.4, -4.3, 0.13],
+      [-3.1, 0.9, 0.19], [-2.7, 1.1, 0.12], [3.3, 0.8, 0.21], [3.7, 1.1, 0.13],
+      [-5.2, -1.1, 0.18], [5.4, -1.3, 0.17],
+    ];
+    for (let pi = 0; pi < pebbles.length; pi++) {
+      const [kx, kz, ks] = pebbles[pi];
+      const pb = this.addPart(this.roomGroup, this.geo.mobRock, pi % 2 === 0 ? rockDarkMat : rockMat, ks, ks * 0.36, ks * 0.85, kx, ks * 0.18, kz, false);
+      pb.rotation.y = pi * 1.15;
     }
   }
 
@@ -20207,7 +20396,7 @@ class Renderer3D {
         ? { x: x, z: y - 0.3 }
         : this.to3D(x, y, 0);
     const scR = (r) => (isMenuSpace ? r : r * this.scale);
-    const yBase = isMenuSpace ? 0.28 : 0;
+    const yBase = 0;
     const inPit = (wx, wz, pad = 0.04) => !isMenuSpace && this.isWorldInPit(wx, wz, pad);
     const fPit = !isMenuSpace;
     const getFlatRingGeo = (r3, thickness = 0.14) => {
@@ -22273,7 +22462,7 @@ class Renderer3D {
     }
   }
 
-  renderMenuBackdrop(charId, tab = "play") {
+  renderMenuBackdrop(charId, tab = "play", camOverride = null) {
     this._usePool = false;
     this.syncMenuRoom();
     this.resetDynamicPool();
@@ -22322,8 +22511,9 @@ class Renderer3D {
     const hero = this.buildHero3D(ch.id, dummyPlayer, t);
     hero.position.x = 0;
     hero.position.z = -0.3;
-    hero.position.y += 0.28 + (1 - popEase) * 0.22;
-    const baseSc = 1.26 * (0.86 + popEase * 0.14);
+    hero.position.y += (1 - popEase) * 0.2;
+    const shortMobileMenu = tab === "play" && window.innerHeight <= 460;
+    const baseSc = (shortMobileMenu ? 1.12 : 1.26) * (0.86 + popEase * 0.14);
     hero.scale.multiplyScalar(baseSc);
     this.dynamicGroup.add(hero);
 
@@ -22363,27 +22553,53 @@ class Renderer3D {
       this.renderAbilityVfx([demoVfx], t, true);
     }
 
-    // Парящие золотые угольки и пепельные искры в Зале Святилища
-    const emberMat = this.getMat("#ffd166", { unlit: true, opacity: 0.88 });
-    const ashMat = this.getMat("#c7b8d6", { unlit: true, opacity: 0.52 });
-    for (let i = 0; i < 12; i++) {
-      const phase = t * 0.32 + i * 1.17;
-      const ex = Math.sin(phase * 0.85 + i * 1.3) * 6.8;
-      const ez = -4.2 + ((i * 1.25) % 6.4);
-      const ey = 0.45 + ((phase * 0.65 + i * 0.52) % 3.8);
-      const sz = i % 3 === 0 ? 0.055 : 0.038;
-      this.addPart(this.dynamicGroup, this.geo.mobCrystal, i % 3 === 0 ? emberMat : ashMat, sz, sz * 1.6, sz, ex, ey, ez, false).rotation.y = phase * 3;
+    // Настоящие живые 3D-объекты Подвала I вокруг героя (из тех же buildItem3D / buildPickup3D, что и в забеге!)
+    // 1. Вращающийся 3D-артефакт на 3-ярусном пьедестале слева (-3.85, -2.55)
+    const menuItem3D = this.buildItem3D("crown", "#ffd166", t);
+    menuItem3D.position.x = -3.85;
+    menuItem3D.position.z = -2.55;
+    this.dynamicGroup.add(menuItem3D);
+
+    // 2. Золотой сундук слева-сзади и деревянный сундук справа-сзади (реальная 3D-модель сундуков игры!)
+    const goldChest = this.buildPickup3D({ kind: "chest_gold", opened: false, x: -50, y: -40 }, t);
+    goldChest.position.set(-5.35, 0, -4.35);
+    goldChest.rotation.y = 0.42;
+    this.dynamicGroup.add(goldChest);
+
+    const woodChest = this.buildPickup3D({ kind: "chest_wood", opened: false, x: 50, y: -40 }, t);
+    woodChest.position.set(5.35, 0, -4.35);
+    woodChest.rotation.y = -0.45;
+    this.dynamicGroup.add(woodChest);
+
+    // 3. Несколько настоящих игровых пикапов на каменном полу (золотые монеты и красное сердце)
+    const mCoin1 = this.buildPickup3D({ kind: "coin", x: -24, y: -18 }, t);
+    mCoin1.position.set(-2.45, 0, -1.65);
+    this.dynamicGroup.add(mCoin1);
+
+    const mCoin2 = this.buildPickup3D({ kind: "coin", x: -29, y: -13 }, t);
+    mCoin2.position.set(-2.95, 0, -1.15);
+    this.dynamicGroup.add(mCoin2);
+
+    const mHeart = this.buildPickup3D({ kind: "heart", x: 25, y: -15 }, t);
+    mHeart.position.set(2.55, 0, -1.45);
+    this.dynamicGroup.add(mHeart);
+
+    // Тёплые пепельные искры от факелов Подвала I
+    const emberMat = this.getMat("#ffbe5c", { unlit: true, opacity: 0.84 });
+    for (let i = 0; i < 10; i++) {
+      const phase = t * 0.28 + i * 1.19;
+      const ex = Math.sin(phase * 0.75 + i * 1.6) * 6.4;
+      const ez = -5.8 + ((i * 1.15) % 6.2);
+      const ey = 0.4 + ((phase * 0.58 + i * 0.46) % 3.4);
+      const sz = i % 2 === 0 ? 0.044 : 0.03;
+      this.addPart(this.dynamicGroup, this.geo.mobCrystal, emberMat, sz, sz * 1.5, sz, ex, ey, ez, false).rotation.y = phase * 3.0;
     }
 
-    // Мерцание огня в бронзовых жаровнях Святилища
+    // Живое мерцание пламени настоящих настенных факелов Подвала I (как в render(game)!)
     for (let i = 0; i < this.torchFlames.length; i++) {
       const fl = this.torchFlames[i];
-      const f = 0.88 + Math.sin(now * 0.011 + i * 2.1) * 0.16;
-      const isSide = i >= 4;
-      const baseW = isSide ? 0.32 : 0.42;
-      const baseH = isSide ? 0.62 : 0.84;
-      fl.scale.set(baseW * (0.95 + (f - 0.88) * 0.35), baseH * f, baseW * (0.95 + (f - 0.88) * 0.35));
-      fl.rotation.y = now * 0.0018 * (i % 2 === 0 ? 1 : -1);
+      const flick = 0.88 + Math.sin(t * 3.4 + i * 1.7) * 0.16;
+      fl.scale.set(0.32 * (0.94 + flick * 0.08), 0.48 * flick, 0.32 * (0.94 + flick * 0.08));
     }
 
     const zScale = this.camZoom || 1;
@@ -22393,44 +22609,114 @@ class Renderer3D {
       (window.innerWidth <= 1040 ||
         window.innerHeight <= 580 ||
         (typeof isMobileLayout === "function" && isMobileLayout()));
-    const mobileShiftX = 0;
     const parScale = isPlay ? 1.0 : 0.65;
-    const camX = mobileShiftX + Math.sin(t * 0.1) * 0.48 + mp.x * 1.15 * parScale;
-    const targetY = (isPlay ? (isCompactMenu ? 5.9 : 5.6) : 7.8) * Math.min(1.25, zScale) - mp.y * 0.44 * parScale;
-    const targetZ = (isPlay ? (isCompactMenu ? 10.2 : 9.6) : 12.2) * Math.min(1.25, zScale) - mp.y * 0.32 * parScale;
-    const lookX = mobileShiftX + mp.x * 0.26 * parScale;
-    const lookY = (isPlay ? 0.15 : 0.75) - mp.y * 0.14 * parScale;
-    const lookZ = isPlay ? 1.55 : -0.2;
+    let camX, targetY, targetZ, lookX, lookY, lookZ;
+    if (camOverride) {
+      camX = camOverride.px;
+      targetY = camOverride.py;
+      targetZ = camOverride.pz;
+      lookX = camOverride.lx;
+      lookY = camOverride.ly;
+      lookZ = camOverride.lz;
+    } else {
+      // Точное динамическое кадрирование 3D-героя строго по центру свободного окна между шапкой/лобби и подписью!
+      camX = Math.sin(t * 0.1) * 0.4 + mp.x * 0.9 * parScale;
+      lookX = mp.x * 0.22 * parScale;
+      if (isPlay) {
+        const vhM = Math.max(240, window.innerHeight || 600);
+        if (!this._menuStageMeasMs || now - this._menuStageMeasMs > 120) {
+          this._menuStageMeasMs = now;
+          const hdrEl = document.querySelector("#start-screen .menu-header");
+          const pillEl = document.getElementById("lobby-floating-pill");
+          const capEl = document.getElementById("menu-hero-caption");
+          const playWrapEl = document.querySelector("#menu-view-play .menu-play-wrap");
+          const hdrBot = hdrEl ? hdrEl.getBoundingClientRect().bottom : vhM * 0.1;
+          const pillBot =
+            pillEl && !pillEl.classList.contains("hidden")
+              ? pillEl.getBoundingClientRect().bottom
+              : 0;
+          const safeTopPx = Math.max(hdrBot, pillBot) + 4;
+          const capTop =
+            capEl && capEl.getBoundingClientRect().height > 0
+              ? capEl.getBoundingClientRect().top
+              : playWrapEl
+                ? playWrapEl.getBoundingClientRect().top - 22
+                : vhM * 0.55;
+          const safeBotPx = Math.max(safeTopPx + 70, capTop - 2);
+          this._menuTargetTopF = clamp(safeTopPx / vhM, 0.06, 0.36);
+          this._menuTargetBotF = clamp(safeBotPx / vhM, this._menuTargetTopF + 0.22, 0.72);
+        }
+        const wantTopF = this._menuTargetTopF ?? (isCompactMenu ? 0.14 : 0.1);
+        const wantBotF = this._menuTargetBotF ?? (isCompactMenu ? 0.52 : 0.58);
+        if (this._menuCurTopF === undefined) {
+          this._menuCurTopF = wantTopF;
+          this._menuCurBotF = wantBotF;
+        } else {
+          this._menuCurTopF += (wantTopF - this._menuCurTopF) * 0.14;
+          this._menuCurBotF += (wantBotF - this._menuCurBotF) * 0.14;
+        }
+
+        const heroZ = -0.3;
+        const heroScRef = shortMobileMenu ? 1.12 : 1.26;
+        const yBot = 0.57 - 0.54 * heroScRef;
+        const yTop = 0.57 + 1.24 * heroScRef;
+        const yMid = (yBot + yTop) * 0.5;
+        const halfH = (yTop - yBot) * 0.5;
+
+        const ndcTop = 1 - 2 * (this._menuCurTopF + 0.015);
+        const ndcBot = 1 - 2 * (this._menuCurBotF - 0.015);
+        const ndcMid = (ndcTop + ndcBot) * 0.5;
+        const ndcHalf = Math.max(0.16, (ndcTop - ndcBot) * 0.5);
+
+        const pitch = isCompactMenu ? 0.35 : 0.42;
+        const tanHalf = Math.tan(THREE.MathUtils.degToRad((this.camera.fov || 42) * 0.5));
+        const minDist = isCompactMenu ? 7.2 : 8.2;
+        const dist =
+          clamp((halfH * Math.cos(pitch)) / (ndcHalf * tanHalf), minDist, 13.8) *
+          Math.min(1.18, zScale);
+
+        targetY = yMid + dist * Math.sin(pitch) - mp.y * 0.34 * parScale;
+        targetZ = heroZ + dist * Math.cos(pitch) - mp.y * 0.26 * parScale;
+        const shiftUp = -ndcMid * dist * tanHalf;
+        lookY = yMid + shiftUp * Math.cos(pitch) - mp.y * 0.12 * parScale;
+        lookZ = heroZ - shiftUp * Math.sin(pitch);
+      } else {
+        targetY = 6.4 * Math.min(1.22, zScale) - mp.y * 0.36 * parScale;
+        targetZ = 10.2 * Math.min(1.22, zScale) - mp.y * 0.28 * parScale;
+        lookY = 0.68 - mp.y * 0.12 * parScale;
+        lookZ = -0.35;
+      }
+      this._lastMenuCam = { px: camX, py: targetY, pz: targetZ, lx: lookX, ly: lookY, lz: lookZ };
+      this._camBaseX = undefined;
+      this._camIntro = null;
+    }
     this.camera.position.set(camX, targetY, targetZ);
     this.camera.lookAt(lookX, lookY, lookZ);
-    // Запоминаем точный ракурс меню для плавного взлёта камеры в игру при нажатии «Играть»!
-    this._lastMenuCam = { px: camX, py: targetY, pz: targetZ, lx: lookX, ly: lookY, lz: lookZ };
-    this._camBaseX = undefined;
-    this._camIntro = null;
 
-    this.playerLight.position.set(0.35, 3.4, 1.65);
-    this.playerLight.color.set("#ffca7a");
-    this.playerLight.intensity = 1.68 + Math.sin(now * 0.008) * 0.12;
+    this.playerLight.position.set(0.3, 3.3, 1.65);
+    this.playerLight.color.set("#ffbe73");
+    this.playerLight.intensity = 1.48 + Math.sin(now * 0.008) * 0.1;
 
     this._usedGroups = Math.max(this._usedGroups, this._groupPoolIdx);
     this._usedMeshes = Math.max(this._usedMeshes, this._meshPoolIdx);
     this._usedSprites = Math.max(this._usedSprites, this._spritePoolIdx);
 
     this.updateWallCutout(null);
-    this.updateAbyssFog(now * 0.001, "#3b354d", "#15131f", 0.78);
+    this.updateAbyssFog(now * 0.001, "#7d5c50", "#362321", 0.92, 23, 15);
     if (gameSettings.gfxPostFx && this.rt && this.postMat) {
       const u = this.postMat.uniforms;
       u.uTime.value = now * 0.001;
-      const pv = this._tmpVec3.set(0, 1.1, -0.3).project(this.camera);
+      const pv = this._tmpVec3.set(0, 0.85, -0.3).project(this.camera);
       u.uPlayerUv.value.set(
         clamp(pv.x * 0.5 + 0.5, 0.1, 0.9),
         clamp(pv.y * 0.5 + 0.5, 0.1, 0.9),
       );
-      u.uBiomeTint.value.set("#f2be7a");
-      u.uShadowTint.value.set("#111018");
+      u.uBiomeTint.value.set("#ffca8a");
+      u.uShadowTint.value.set("#1b1014");
       u.uLowHp.value = 0.0;
       u.uHitPulse.value = 0.0;
       u.uMenuMode.value = 1.0;
+      if (u.uTransitionFog) u.uTransitionFog.value = camOverride ? (camOverride.fogStrength || 0) : 0.0;
 
       this.renderer.setRenderTarget(this.rt);
       this.renderer.render(this.scene, this.camera);

@@ -98,6 +98,7 @@ function formatKeyCode(code) {
 }
 
 function isActionDown(action) {
+  if (action === "restart" && touchInput.restartHold) return true;
   return !!keys[keybinds[action]];
 }
 
@@ -120,8 +121,7 @@ function updateAbilityKeyLabels() {
 function renderControlsModal() {
   const grid = document.getElementById("controls-grid");
   if (!grid) return;
-  grid.innerHTML = "";
-  Object.entries(BIND_LABELS).forEach(([action, label]) => {
+  const rows = Object.entries(BIND_LABELS).map(([action, label]) => {
     const row = document.createElement("div");
     row.className = "bind-row";
 
@@ -141,11 +141,27 @@ function renderControlsModal() {
     });
 
     row.append(lbl, btn);
-    grid.appendChild(row);
+    return row;
   });
+  if (typeof renderPagedSlider === "function") {
+    const vwC = window.innerWidth || 1000;
+    const vhC = window.innerHeight || 700;
+    const cCols = vwC <= 780 ? 2 : vwC <= 1080 ? 3 : 4;
+    const cRows = vhC <= 500 ? 2 : vhC <= 660 ? 3 : 4;
+    renderPagedSlider(grid, rows, {
+      key: "settings_controls",
+      cols: cCols,
+      rows: cRows,
+      gap: "6px 8px",
+      compact: true,
+    });
+  } else {
+    grid.innerHTML = "";
+    rows.forEach((r) => grid.appendChild(r));
+  }
 }
 
-const SETTINGS_TABS = ["general", "audio", "controls"];
+const SETTINGS_TABS = ["general", "effects", "audio", "controls"];
 let activeSettingsTab = "general";
 
 function switchSettingsTab(tab) {
@@ -370,7 +386,9 @@ function clearAllActiveInputs() {
   touchInput.sx = 0;
   touchInput.sy = 0;
   touchInput.roll = false;
+  touchInput.restartHold = false;
   rHoldLocked = false;
+  document.getElementById("btn-coop-restart")?.classList.remove("is-holding");
 }
 
 function handleAppSuspend() {
@@ -442,7 +460,7 @@ window.addEventListener("focus", () => {
 });
 
 // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака
-const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false };
+const touchInput = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
 let touchMapOpen = false;
 let touchItemsOpen = false;
 let itemsExpandRect = null;

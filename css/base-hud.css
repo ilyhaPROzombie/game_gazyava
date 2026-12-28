@@ -1,3 +1,4 @@
+@layer base {
 /* style.css — mobile polish v2 */
 * {
   box-sizing: border-box;
@@ -392,6 +393,7 @@ body {
 .ability-cd {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   background: rgba(8, 6, 10, 0.78);
   display: flex;
   align-items: center;
@@ -448,7 +450,7 @@ body {
 }
 
 .hidden {
-  display: none !important;
+  display: none;
 }
 
 .parchment {
@@ -750,14 +752,14 @@ body {
 }
 
 .ds-died-title {
-  font-family: Georgia, "Times New Roman", serif !important;
-  font-size: clamp(2.1rem, 5vw, 3.1rem) !important;
-  letter-spacing: 6px !important;
-  color: #b81d1d !important;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(2.1rem, 5vw, 3.1rem);
+  letter-spacing: 6px;
+  color: #b81d1d;
   text-shadow:
     0 0 22px rgba(200, 20, 20, 0.85),
-    0 3px 0 #1a0505 !important;
-  margin-bottom: 6px !important;
+    0 3px 0 #1a0505;
+  margin-bottom: 6px;
 }
 
 .ending-badge {
@@ -773,12 +775,12 @@ body {
 }
 
 .victory-title {
-  font-family: Georgia, "Times New Roman", serif !important;
-  font-size: clamp(1.7rem, 4vw, 2.35rem) !important;
-  letter-spacing: 1.5px !important;
-  color: #7a4b00 !important;
-  text-shadow: 0 2px 0 rgba(255, 244, 214, 0.8) !important;
-  margin-bottom: 8px !important;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(1.7rem, 4vw, 2.35rem);
+  letter-spacing: 1.5px;
+  color: #7a4b00;
+  text-shadow: 0 2px 0 rgba(255, 244, 214, 0.8);
+  margin-bottom: 8px;
 }
 
 .ending-lore {
@@ -963,8 +965,8 @@ body {
   left: 50%;
   transform: translateX(-50%);
   width: min(96vw, 1020px);
-  display: flex !important;
-  flex-direction: row !important;
+  display: flex;
+  flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
@@ -986,8 +988,8 @@ body {
   transform: translateX(-50%);
   width: fit-content;
   max-width: 96vw;
-  display: flex !important;
-  flex-direction: row !important;
+  display: flex;
+  flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
@@ -1033,19 +1035,19 @@ body {
 }
 
 #boss-bar-wrap {
-  position: fixed !important;
-  bottom: 84px !important;
-  left: 50% !important;
-  transform: translateX(-50%) !important;
-  width: min(84vw, 560px) !important;
-  z-index: 30 !important;
+  position: fixed;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(84vw, 560px);
+  z-index: 30;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;
 }
 
 #boss-bar-wrap.show {
-  opacity: 1 !important;
+  opacity: 1;
 }
 
 .mp-box {
@@ -1234,4 +1236,4 @@ body {
   cursor: not-allowed;
   filter: grayscale(0.4);
 }
-
+}

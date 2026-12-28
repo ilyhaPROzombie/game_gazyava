@@ -1,3 +1,4 @@
+@layer effects {
 /* ====================================================================
    ЭТАП 1: ДЕБАФФЫ ГЕРОЯ/БОССА, ПОДРОБНЫЕ ОПИСАНИЯ НАВЫКОВ, ИНДИКАТОР ЛОББИ
    ==================================================================== */
@@ -137,27 +138,27 @@
 }
 
 .lfp-return-btn {
-  width: auto !important;
-  margin: 0 !important;
-  padding: 5px 12px !important;
-  font-size: 0.74rem !important;
-  font-weight: 700 !important;
-  border-radius: 8px !important;
-  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
-  border: 1px solid rgba(128, 237, 153, 0.45) !important;
-  color: #ffffff !important;
+  width: auto;
+  margin: 0;
+  padding: 5px 12px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%);
+  border: 1px solid rgba(128, 237, 153, 0.45);
+  color: #ffffff;
   white-space: nowrap;
 }
 
 .lfp-leave-btn {
-  width: 28px !important;
-  min-width: 28px !important;
-  height: 28px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  font-size: 1rem !important;
-  line-height: 1 !important;
-  border-radius: 8px !important;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+  border-radius: 8px;
 }
 
 @media (max-width: 920px), (max-height: 540px) {
@@ -187,17 +188,17 @@
   }
 
   .lfp-return-btn {
-    padding: 3.5px 8px !important;
-    font-size: 0.64rem !important;
-    border-radius: 6px !important;
+    padding: 3.5px 8px;
+    font-size: 0.64rem;
+    border-radius: 6px;
   }
 
   .lfp-leave-btn {
-    width: 22px !important;
-    min-width: 22px !important;
-    height: 22px !important;
-    font-size: 0.85rem !important;
-    border-radius: 6px !important;
+    width: 22px;
+    min-width: 22px;
+    height: 22px;
+    font-size: 0.85rem;
+    border-radius: 6px;
   }
 }
 
@@ -207,7 +208,7 @@
    ==================================================================== */
 body.in-menu #hud-status-bar,
 body.in-menu #hud-party-panel {
-  display: none !important;
+  display: none;
 }
 
 .hud-status-bar {
@@ -365,8 +366,8 @@ body.in-menu #hud-party-panel {
 }
 
 .guide-subtab-btn {
-  padding: 6px 12px !important;
-  font-size: 0.8rem !important;
+  padding: 6px 12px;
+  font-size: 0.8rem;
   white-space: nowrap;
 }
 
@@ -517,10 +518,10 @@ body.in-menu #hud-party-panel {
 
 .guide-practice-actions .btn {
   flex: 1 1 0;
-  width: auto !important;
-  margin: 0 !important;
-  padding: 8px 10px !important;
-  font-size: 0.78rem !important;
+  width: auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
@@ -625,13 +626,13 @@ body.in-menu #hud-party-panel {
   }
 
   .guide-practice-actions .btn {
-    padding: 5px 7px !important;
-    font-size: 0.64rem !important;
+    padding: 5px 7px;
+    font-size: 0.64rem;
   }
 
   .guide-subtab-btn {
-    padding: 4px 7px !important;
-    font-size: 0.64rem !important;
+    padding: 4px 7px;
+    font-size: 0.64rem;
   }
 
   .guide-cards-grid {
@@ -658,7 +659,7 @@ body.in-menu #hud-party-panel {
    ЖИВОЕ 3D-ОБУЧЕНИЕ В ИГРЕ (HUD-ПАНЕЛЬ, ФИНАЛ, ЛАУНЧЕР В МЕНЮ И ТОСТ)
    ==================================================================== */
 body.in-menu #tutorial-hud {
-  display: none !important;
+  display: none;
 }
 
 .tutorial-hud {
@@ -801,7 +802,7 @@ body.in-tutorial #banner {
 
 /* Финальное окно завершения обучения */
 .tut-complete-card {
-  max-width: 480px !important;
+  max-width: 480px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -817,7 +818,7 @@ body.in-tutorial #banner {
 }
 
 .tut-complete-actions .btn {
-  margin: 0 !important;
+  margin: 0;
 }
 
 /* Вкладка «Обучение» в меню (Лаунчер 3D-обучения + справочник эффектов) */
@@ -827,9 +828,9 @@ body.in-tutorial #banner {
 }
 
 .menu-nav-btn.tut-highlight {
-  border-color: #f5c451 !important;
-  background: rgba(245, 196, 81, 0.2) !important;
-  color: #ffffff !important;
+  border-color: #f5c451;
+  background: rgba(245, 196, 81, 0.2);
+  color: #ffffff;
   box-shadow: 0 0 18px rgba(245, 196, 81, 0.45);
 }
 
@@ -919,17 +920,17 @@ body.in-tutorial #banner {
 }
 
 .btn-tut-play-main {
-  width: auto !important;
+  width: auto;
   min-width: 240px;
-  margin: 0 !important;
-  padding: 12px 26px !important;
-  font-size: 0.96rem !important;
-  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%) !important;
-  border: 1px solid rgba(128, 237, 153, 0.45) !important;
+  margin: 0;
+  padding: 12px 26px;
+  font-size: 0.96rem;
+  background: linear-gradient(180deg, #2d8a5e 0%, #1f6a47 100%);
+  border: 1px solid rgba(128, 237, 153, 0.45);
 }
 
 .btn-tut-play-main:hover {
-  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%) !important;
+  background: linear-gradient(180deg, #359f6d 0%, #247b52 100%);
 }
 
 .tut-stages-grid {
@@ -1013,10 +1014,11 @@ body.in-tutorial #banner {
 
 @media (max-width: 920px), (max-height: 540px) {
   .tutorial-hud {
-    top: 52px;
-    width: min(86vw, 520px);
-    padding: 6px 10px;
-    gap: 3.5px;
+    top: auto;
+    bottom: 8px;
+    width: min(50vw, 310px);
+    padding: 5px 9px;
+    gap: 2.5px;
     border-radius: 9px;
   }
 
@@ -1025,7 +1027,7 @@ body.in-tutorial #banner {
   }
 
   body.in-tutorial #banner {
-    top: 158px !important;
+    top: 158px;
   }
 
   .tut-mini-btn.skip-primary {
@@ -1086,8 +1088,8 @@ body.in-tutorial #banner {
 
   .btn-tut-play-main {
     min-width: 0;
-    padding: 7px 14px !important;
-    font-size: 0.72rem !important;
+    padding: 7px 14px;
+    font-size: 0.72rem;
   }
 
   .tut-stages-grid {
@@ -1128,4 +1130,5 @@ body.in-tutorial #banner {
     font-size: 0.58rem;
     line-height: 1.22;
   }
+}
 }
