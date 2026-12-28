@@ -199,8 +199,12 @@ let activeMenuTab = "play";
 
 // Железобетонная резиновая автоподгонка ВСЕХ вкладок меню и ВСЕХ игровых модалок под любой экран (0 скроллов, 0 обрезок!)
 function fitFluidMenuLayout() {
-  const vh = window.innerHeight || 600;
-  const vw = window.innerWidth || 800;
+  const vsFit =
+    typeof getViewSize === "function"
+      ? getViewSize()
+      : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vh = vsFit.h || window.innerHeight || 600;
+  const vw = vsFit.w || window.innerWidth || 800;
 
   const clearBoxFit = (box) => {
     if (!box) return;
@@ -2238,6 +2242,8 @@ function continueSoloRun() {
 function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNetState = null) {
   const fromMenu = gameState === STATE.MENU;
   if (document.activeElement) document.activeElement.blur();
+  if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+  clientLocalPauseOpen = false;
   ensureAudio(true);
   hideAllOverlays();
   document.body.classList.remove("in-menu");
@@ -2267,6 +2273,7 @@ function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNe
     window.game.applyNetState(initialNetState);
   }
   gameState = STATE.PLAYING;
+  syncMenuBodyClass();
   window.YaBridge?.gameplayStart();
   requestAnimationFrame(syncFpsPosition);
   if (role === "host") {
@@ -2839,14 +2846,15 @@ canvas.addEventListener("click", (ev) => {
     toggleTouchMap(ev);
     return;
   }
+  const cRect = canvas.getBoundingClientRect();
+  const localX = ev.clientX - cRect.left;
+  const localY = ev.clientY - cRect.top;
   if (itemsExpandRect) {
-    const cx = ev.clientX;
-    const cy = ev.clientY;
     if (
-      cx >= itemsExpandRect.x &&
-      cx <= itemsExpandRect.x + itemsExpandRect.w &&
-      cy >= itemsExpandRect.y &&
-      cy <= itemsExpandRect.y + itemsExpandRect.h
+      localX >= itemsExpandRect.x &&
+      localX <= itemsExpandRect.x + itemsExpandRect.w &&
+      localY >= itemsExpandRect.y &&
+      localY <= itemsExpandRect.y + itemsExpandRect.h
     ) {
       openItemsModal();
       return;
@@ -2859,11 +2867,10 @@ canvas.addEventListener("click", (ev) => {
   const hitWorldPoint = (wx, wy, wh, screenR) => {
     if (r3d && typeof r3d.projectTo2D === "function") {
       const sp = r3d.projectTo2D(wx, wy, wh);
-      return Math.hypot(ev.clientX - sp.x, ev.clientY - sp.y) <= screenR;
+      return Math.hypot(localX - sp.x, localY - sp.y) <= screenR;
     }
-    const rect = canvas.getBoundingClientRect();
-    const mx = (ev.clientX - rect.left) * (CANVAS_W / rect.width);
-    const my = (ev.clientY - rect.top) * (CANVAS_H / rect.height);
+    const mx = localX * (CANVAS_W / Math.max(1, cRect.width));
+    const my = localY * (CANVAS_H / Math.max(1, cRect.height));
     return Math.hypot(mx - wx, my - wy) < 38;
   };
   if (room.type === "shop" && room.rerollMachine) {
@@ -2958,8 +2965,12 @@ function gameLoop(timestamp) {
       fadeEl.style.opacity =
         progress > 0.02 ? String(Math.min(1, 0.25 + progress * 0.75)) : "0";
       fillEl.style.width = `${progress * 100}%`;
-      if (keyEl && typeof formatKeyCode === "function") {
-        keyEl.textContent = formatKeyCode(keybinds.restart);
+      if (keyEl) {
+        const mobR = typeof isMobileLayout === "function" && isMobileLayout();
+        keyEl.classList.toggle("hidden", mobR);
+        if (!mobR && typeof formatKeyCode === "function") {
+          keyEl.textContent = formatKeyCode(keybinds.restart);
+        }
       }
       if (coopRestartActive && window.game) {
         if (txtEl) txtEl.textContent = "Совместный перезапуск";
@@ -3238,6 +3249,10 @@ function syncFpsPosition() {
   const fpsEl = document.getElementById("fps-counter");
   const mobile = isMobileLayout();
   const rightPad = mobile ? 8 : 16;
+  const shellEl = document.getElementById("game-shell");
+  const shellRect = shellEl ? shellEl.getBoundingClientRect() : null;
+  const shellLeft = shellRect && shellRect.width > 0 ? shellRect.left : 0;
+  const shellW = shellRect && shellRect.width > 0 ? Math.round(shellRect.width) : window.innerWidth;
   const hudTop = document.getElementById("hud-top");
   let hudBottom = mobile ? 42 : 76;
   let hudRight = 0;
@@ -3246,7 +3261,7 @@ function syncFpsPosition() {
     const hr = hudTop.getBoundingClientRect();
     if (hr.width > 0 && hr.bottom > 0) {
       hudBottom = Math.round(hr.bottom);
-      hudRight = Math.round(hr.right);
+      hudRight = Math.max(0, Math.round(hr.right - shellLeft));
       hudTopY = Math.round(hr.top);
     }
   }
@@ -3256,7 +3271,7 @@ function syncFpsPosition() {
   if (!fpsEl) return;
   fpsEl.style.right = `${rightPad}px`;
   if (hudRight > 0) {
-    if (hudRight > window.innerWidth - 155) {
+    if (hudRight > shellW - 155) {
       fpsEl.style.top = `${hudBottom + (mobile ? 3 : 6)}px`;
     } else {
       fpsEl.style.top = `${hudTopY + 4}px`;
@@ -3267,7 +3282,7 @@ function syncFpsPosition() {
   if (gameSettings.showFps && !fpsEl.classList.contains("hidden")) {
     const fr = fpsEl.getBoundingClientRect();
     cachedHudRects.fpsBottom = fr.bottom > 0 ? Math.round(fr.bottom) : 0;
-    cachedHudRects.fpsLeft = fr.left > 0 ? Math.round(fr.left) : 0;
+    cachedHudRects.fpsLeft = fr.width > 0 ? Math.max(0, Math.round(fr.left - shellLeft)) : 0;
   } else {
     cachedHudRects.fpsBottom = 0;
     cachedHudRects.fpsLeft = 0;

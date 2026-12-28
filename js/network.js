@@ -61,10 +61,14 @@ class WorkerRelayClient {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let timer = null;
       const done = (ok, err) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         if (ok) {
           this.connectMs = Math.max(1, Math.round(performance.now() - t0));
           resolve(this);
@@ -74,7 +78,7 @@ class WorkerRelayClient {
         }
       };
 
-      const timer = setTimeout(
+      timer = setTimeout(
         () => done(false, new Error("Таймаут подключения к серверу")),
         timeoutMs,
       );
@@ -777,15 +781,28 @@ class NetManager {
   }
 
   _onHostLost() {
-    if (gameState === STATE.PLAYING && window.game) {
-      window.game.showBanner(
-        "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА",
-        "Вернись в меню",
-        "#ff595e",
-      );
-    }
-    if (gameState === STATE.PAUSED) {
-      document.getElementById("client-pause-screen")?.classList.add("hidden");
+    if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
+      if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+      gameState = STATE.PAUSED;
+      window.YaBridge?.gameplayStop();
+      this.pauseStartTs = 0;
+      const cp = document.getElementById("client-pause-screen");
+      if (cp) {
+        const badge = cp.querySelector(".dota-pause-badge");
+        const title = cp.querySelector(".dota-pause-title");
+        const byEl = document.getElementById("client-pause-by");
+        const tEl = document.getElementById("client-pause-timer");
+        const hintEl = cp.querySelector(".dota-pause-hint");
+        if (badge) badge.textContent = "ПОТЕРЯ СВЯЗИ";
+        if (title) title.textContent = "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА";
+        if (byEl) byEl.textContent = "Хост вышел из комнаты или соединение прервалось";
+        if (tEl) tEl.textContent = "—";
+        if (hintEl) hintEl.textContent = "Вернитесь в главное меню, чтобы начать новый забег";
+        cp.classList.remove("hidden");
+        if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
+      } else {
+        window.game.showBanner("СВЯЗЬ С ХОСТОМ ПОТЕРЯНА", "Вернись в меню", "#ff595e");
+      }
     }
     if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
     if (gameState === STATE.VICTORY) this.prepareVictoryLobby(null);
@@ -1159,7 +1176,9 @@ class NetManager {
       if (msg.action === "estus") window.game.tryEstusFor(rp);
       else if (msg.action === "bomb") window.game.placeBombFor(rp);
       else if (msg.action === "usable") window.game.usePocketItemFor(rp);
-      else if (msg.action === "reroll") window.game.tryShopReroll();
+      else if (msg.action === "reroll") {
+        if (rp.alive !== false && !rp.isGhost) window.game.tryShopReroll();
+      }
       else if (msg.action === "upgrade")
         window.game.upgradeAbilityFor(rp, msg.slotIdx);
       else if (msg.action === "cast")
@@ -1241,6 +1260,13 @@ class NetManager {
         window.YaBridge?.gameplayStop();
         this.pauseStartTs = performance.now();
         this.pausedBy = msg.by || "Хост";
+        const cpEl = document.getElementById("client-pause-screen");
+        const badgeEl = cpEl ? cpEl.querySelector(".dota-pause-badge") : null;
+        const titleEl = cpEl ? cpEl.querySelector(".dota-pause-title") : null;
+        const hintEl = cpEl ? cpEl.querySelector(".dota-pause-hint") : null;
+        if (badgeEl) badgeEl.textContent = "СЕТЕВАЯ ПАУЗА";
+        if (titleEl) titleEl.textContent = "ИГРА ПРИОСТАНОВЛЕНА";
+        if (hintEl) hintEl.textContent = "Ожидание хоста";
         const byEl = document.getElementById("client-pause-by");
         if (byEl) byEl.textContent = `${this.pausedBy} поставил игру на паузу`;
         const tEl = document.getElementById("client-pause-timer");

@@ -281,6 +281,9 @@ window.addEventListener("keydown", (e) => {
     }
   }
 
+  // Не перехватываем системные сочетания клавиш ОС и браузера (Ctrl/Cmd/Alt + клавиша)
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
   if (
     Object.values(keybinds).includes(e.code) ||
     [
@@ -457,6 +460,9 @@ window.addEventListener("blur", () => {
 });
 window.addEventListener("focus", () => {
   handleAppResume();
+});
+window.addEventListener("pagehide", () => {
+  handleAppSuspend();
 });
 
 // Виртуальные джойстики (мультитач + мышь для теста) и 4-сторонняя атака

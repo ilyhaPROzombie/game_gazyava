@@ -101,7 +101,7 @@
 
   #canvas-wrap {
     max-height: none;
-    height: 100vh;
+    height: 100dvh;
   }
 
   #hud-top {

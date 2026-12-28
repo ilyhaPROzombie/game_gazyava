@@ -236,7 +236,7 @@ body.in-menu #hud-party-panel {
   font-weight: 700;
   line-height: 1.15;
   background: rgba(14, 16, 24, 0.9);
-  border: 1px solid var(--se-col, rgba(255, 255, 255, 0.25));
+  border: 1px solid var(--se-col);
   color: #f3f4f6;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
   white-space: nowrap;
@@ -264,7 +264,7 @@ body.in-menu #hud-party-panel {
 }
 
 .status-pill .se-time {
-  color: var(--se-col, #ffd166);
+  color: var(--se-col);
   font-variant-numeric: tabular-nums;
 }
 
@@ -512,12 +512,12 @@ body.in-menu #hud-party-panel {
 
 .guide-eff-item:hover {
   background: rgba(255, 255, 255, 0.09);
-  border-color: var(--se-col, #ffd166);
+  border-color: var(--se-col);
 }
 
 .guide-eff-item.active {
   background: rgba(255, 255, 255, 0.12);
-  border-color: var(--se-col, #ffd166);
+  border-color: var(--se-col);
   color: #ffffff;
 }
 
@@ -1016,7 +1016,7 @@ body.in-tutorial #banner {
   height: 28px;
   border-radius: 7px;
   background: rgba(10, 12, 18, 0.9);
-  border: 1px solid var(--se-col, rgba(255, 255, 255, 0.2));
+  border: 1px solid var(--se-col);
   display: inline-flex;
   align-items: center;
   justify-content: center;

@@ -46,6 +46,40 @@ class Renderer3D {
     this.renderer.domElement.style.display = "block";
     this.container.innerHTML = "";
     this.container.appendChild(this.renderer.domElement);
+    this.contextLost = false;
+    this.viewW = window.innerWidth || CANVAS_W;
+    this.viewH = window.innerHeight || CANVAS_H;
+    this.renderer.domElement.addEventListener(
+      "webglcontextlost",
+      (ev) => {
+        ev.preventDefault();
+        this.contextLost = true;
+      },
+      false,
+    );
+    this.renderer.domElement.addEventListener(
+      "webglcontextrestored",
+      () => {
+        this.contextLost = false;
+        this._lastResizeKey = "";
+        this.lastRoomSig = "";
+        if (this.rt) {
+          try {
+            this.rt.dispose();
+          } catch (_) {}
+          this.rt = null;
+        }
+        if (this._portraitRT) {
+          try {
+            this._portraitRT.dispose();
+          } catch (_) {}
+          this._portraitRT = null;
+        }
+        this.initPostShader();
+        this.resize();
+      },
+      false,
+    );
 
     // Мрачное готическое освещение подземелья: глубокие тени по углам и тёплый контрастный свет факела
     this.ambient = new THREE.AmbientLight("#b8a098", 0.24);
@@ -3038,8 +3072,11 @@ class Renderer3D {
   }
 
   resize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const vs = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    const w = vs.w;
+    const h = vs.h;
+    this.viewW = w;
+    this.viewH = h;
     const isMob = typeof isMobileLayout === "function" ? isMobileLayout() : w <= 920;
     const maxDpr = isMob ? 1.25 : 1.5;
     const dpr2d = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -3092,9 +3129,11 @@ class Renderer3D {
       h * this.scale,
       (y - CANVAS_H / 2) * this.scale,
     ).project(this.camera);
+    const vw = this.viewW || window.innerWidth;
+    const vh = this.viewH || window.innerHeight;
     return {
-      x: (v.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+      x: (v.x * 0.5 + 0.5) * vw,
+      y: (-v.y * 0.5 + 0.5) * vh,
     };
   }
 
@@ -15074,6 +15113,7 @@ class Renderer3D {
   }
 
   render(game) {
+    if (this.contextLost) return;
     const room = game.currentRoom;
     if (!room) return;
 
@@ -22463,6 +22503,7 @@ class Renderer3D {
   }
 
   renderMenuBackdrop(charId, tab = "play", camOverride = null) {
+    if (this.contextLost) return;
     this._usePool = false;
     this.syncMenuRoom();
     this.resetDynamicPool();

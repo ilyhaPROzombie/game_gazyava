@@ -69,6 +69,9 @@ window.YANDEX_BUILD = true;
     _applyBodyCompliance() {
       if (document.body) {
         document.body.classList.add("yandex-build");
+        if (typeof window.YaGames !== "undefined") {
+          document.body.classList.add("yandex-runtime");
+        }
       }
       if (!document.getElementById("yandex-build-style")) {
         const st = document.createElement("style");

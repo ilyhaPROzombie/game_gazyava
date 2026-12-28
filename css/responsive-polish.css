@@ -1004,7 +1004,7 @@
 }
 
 #start-screen.has-lobby-pill:not([data-active-tab="play"]):not([data-active-tab="mp"]) .menu-body {
-  padding-top: var(--lobby-pill-offset, 48px);
+  padding-top: var(--lobby-pill-offset);
   box-sizing: border-box;
 }
 
@@ -1046,8 +1046,8 @@
   }
 
   #start-screen .char-card {
-    flex: 0 0 var(--hero-card-w, calc((100% - 30px) / 6));
-    width: var(--hero-card-w, calc((100% - 30px) / 6));
+    flex: 0 0 var(--hero-card-w);
+    width: var(--hero-card-w);
     scroll-snap-align: start;
     box-sizing: border-box;
   }
@@ -1060,8 +1060,8 @@
   }
 
   #start-screen .char-card {
-    flex: 0 0 var(--hero-card-w, calc((100% - 30px) / 6));
-    width: var(--hero-card-w, calc((100% - 30px) / 6));
+    flex: 0 0 var(--hero-card-w);
+    width: var(--hero-card-w);
   }
 }
 /* ====================================================================
@@ -4732,10 +4732,10 @@ html body.portrait-mobile #rotate-screen {
 
 #start-screen .char-card:hover:not(.locked) .char-portrait {
   transform: scale(1.045);
-  border-color: var(--hero-accent, #e8bc52);
+  border-color: var(--hero-accent);
   box-shadow:
     inset 0 0 8px rgba(0, 0, 0, 0.48),
-    0 0 14px var(--hero-accent-glow, rgba(232, 188, 82, 0.34)),
+    0 0 14px var(--hero-accent-glow),
     0 3px 10px rgba(0, 0, 0, 0.5);
 }
 
@@ -4744,7 +4744,7 @@ html body.portrait-mobile #rotate-screen {
   box-shadow:
     inset 0 0 8px rgba(0, 0, 0, 0.42),
     0 0 0 1.5px rgba(232, 188, 82, 0.32),
-    0 0 16px var(--hero-accent-glow, rgba(232, 188, 82, 0.38));
+    0 0 16px var(--hero-accent-glow);
 }
 
 #start-screen .char-card.locked .char-portrait {
@@ -4754,10 +4754,10 @@ html body.portrait-mobile #rotate-screen {
 #pause-inv-hero .pause-hero-portrait {
   border-radius: 50%;
   background: #090a0f;
-  border: 1.5px solid var(--hero-accent, #e8bc52);
+  border: 1.5px solid var(--hero-accent);
   box-shadow:
     inset 0 0 7px rgba(0, 0, 0, 0.55),
-    0 0 10px var(--hero-accent-glow, rgba(232, 188, 82, 0.28));
+    0 0 10px var(--hero-accent-glow);
   flex-shrink: 0;
 }
 
@@ -4771,8 +4771,8 @@ html body.portrait-mobile #rotate-screen {
 
 .mp-lobby-char-btn:hover canvas,
 .mp-mini-char:hover canvas {
-  border-color: var(--hero-accent, #e8bc52);
-  box-shadow: 0 0 9px var(--hero-accent-glow, rgba(232, 188, 82, 0.3));
+  border-color: var(--hero-accent);
+  box-shadow: 0 0 9px var(--hero-accent-glow);
 }
 
 .mp-lobby-char-btn.selected canvas,
@@ -4780,7 +4780,7 @@ html body.portrait-mobile #rotate-screen {
   border-color: #e8bc52;
   box-shadow:
     0 0 0 1px rgba(232, 188, 82, 0.3),
-    0 0 11px var(--hero-accent-glow, rgba(232, 188, 82, 0.34));
+    0 0 11px var(--hero-accent-glow);
 }
 /* ====================================================================
    МОБИЛЬНАЯ КНОПКА СОВМЕСТНОГО РЕСТАРТА [R] В ВЕРХНЕМ HUD (МУЛЬТИПЛЕЕР)
@@ -4837,6 +4837,20 @@ body:not(.mobile-layout) #btn-coop-restart,
   /* === 1. ГЛОБАЛЬНАЯ РЕЗИНОВАЯ БАЗА (БЕЗ СКРОЛЛОВ, ЧИСТЫЙ КАСКАД) === */
   #game-shell {
     height: 100dvh;
+  }
+
+  /* Ограничение пропорций игрового поля не более 2:1 на сверхшироких десктопах (требование Яндекс Игр п. 1.6.2.2) */
+  @media (min-aspect-ratio: 2/1) {
+    body.desktop-layout {
+      background: #09070b;
+    }
+
+    body.desktop-layout #game-shell {
+      max-width: 200dvh;
+      margin: 0 auto;
+      overflow: hidden;
+      contain: layout;
+    }
   }
 
   #start-screen .menu-view:not(#menu-view-play):not(.hidden) {

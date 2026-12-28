@@ -257,7 +257,11 @@ function showUiTooltip(targetEl, pinned = false) {
   } else {
     const ttl = targetEl.dataset.tipTitle || "";
     const sub = targetEl.dataset.tipSub || "";
-    const body = targetEl.dataset.tip || "";
+    const isMobTip = typeof isMobileLayout === "function" && isMobileLayout();
+    const body =
+      isMobTip && targetEl.dataset.tipMobile
+        ? targetEl.dataset.tipMobile
+        : targetEl.dataset.tip || "";
     if (!ttl && !body) return;
     tip.innerHTML =
       (ttl ? `<div class="ui-tip-title">${escapeTipText(ttl)}</div>` : "") +
@@ -1498,7 +1502,7 @@ function renderGuideSectionBody() {
     const infoItems =
       activeGuideSection === "world"
         ? [
-            ["Комнаты этажа", `<b>Сокровищница</b> — бесплатный артефакт. <b>Магазин</b> — товары и автомат реролла <b>[${formatKeyCode(keybinds.reroll)}]</b>. <b>Склеп Элиты</b> — 2 волны за редкую награду. <b>Алтарь</b> — сделка кровью, испытание или Кузница.`],
+            ["Комнаты этажа", `<b>Сокровищница</b> — бесплатный артефакт. <b>Магазин</b> — товары и автомат реролла${isMobileLayout() ? "" : ` <b>[${formatKeyCode(keybinds.reroll)}]</b>`}. <b>Склеп Элиты</b> — 2 волны за редкую награду. <b>Алтарь</b> — сделка кровью, испытание или Кузница.`],
             ["Чемпионы (элитные враги)", `<b>[Алый]</b> — больше HP, ярость и залп при гибели.<br><b>[Быстрый]</b> — рывки, уклонение и частые атаки.<br><b>[Броня]</b> — периодический энергощит и боевой клич союзникам.`],
             ["Артефакты, стаки и синергии", `Часть предметов <b>стакается (×2–×4)</b>. Рисковые предметы дают огромную силу с ценой, а <b>Синергии</b> открывают скрытые комбинации и часто снимают штрафы!`],
             ["Боссы, 4 концовки и Печати Тьмы", `Каждый из 8 этажей имеет <b>уникальный бестиарий</b> и босса. На 8-м этаже открываются 4 портала к разным концовкам. Включай <b>Печати Тьмы</b> в «Испытаниях» для открытия секретных героев.`],
@@ -2125,7 +2129,7 @@ window.onload = function () {
   syncMenuBodyClass();
   const fsBtn = document.getElementById("btn-fullscreen");
   const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
-  if (fsBtn && (!canFs || window.YaBridge?.isYandexRuntime?.())) {
+  if (fsBtn && (!canFs || window.YaBridge?.isYandexRuntime?.() || typeof window.YaGames !== "undefined")) {
     fsBtn.classList.add("hidden");
   }
   lastTime = performance.now();

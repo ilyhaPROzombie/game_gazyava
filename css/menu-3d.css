@@ -65,7 +65,7 @@ body.in-menu #skill-points-pill {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   height: 100dvh;
   padding: 0;
   margin: 0;
@@ -869,7 +869,7 @@ body.in-menu #skill-points-pill {
 
 .ending-ach-card.unlocked {
   opacity: 1;
-  border-color: var(--end-col, #d9a84e);
+  border-color: var(--end-col);
   background: rgba(255, 255, 255, 0.045);
 }
 
@@ -884,7 +884,7 @@ body.in-menu #skill-points-pill {
   font-size: 0.7rem;
   font-weight: 800;
   letter-spacing: 0.6px;
-  color: var(--end-col, #d9a84e);
+  color: var(--end-col);
 }
 
 .ending-ach-status {
@@ -1982,8 +1982,8 @@ body.in-menu #skill-points-pill {
   }
 
   #start-screen .char-card {
-    flex: 0 0 var(--hero-card-w, calc((100% - 42px) / 4));
-    width: var(--hero-card-w, calc((100% - 42px) / 4));
+    flex: 0 0 var(--hero-card-w);
+    width: var(--hero-card-w);
     scroll-snap-align: start;
   }
 }

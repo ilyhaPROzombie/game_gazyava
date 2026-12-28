@@ -46,6 +46,14 @@ const ctx = canvas.getContext("2d");
 const miniCanvas = document.getElementById("minimap");
 const miniCtx = miniCanvas.getContext("2d");
 
+function getViewSize() {
+  const shell = document.getElementById("game-shell");
+  if (shell && shell.clientWidth > 0 && shell.clientHeight > 0) {
+    return { w: shell.clientWidth, h: shell.clientHeight };
+  }
+  return { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+}
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }

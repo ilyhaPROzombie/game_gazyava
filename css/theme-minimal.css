@@ -3,6 +3,12 @@
    ЕДИНАЯ ТЕМА ИНТЕРФЕЙСА (ТЁМНОЕ ПОДЗЕМЕЛЬЕ И ЗОЛОТО — КАК СЕТЕВАЯ ПАУЗА И HUD)
    ==================================================================== */
 :root {
+  --se-col: #ffd166;
+  --end-col: #d9a84e;
+  --hero-accent: #e8bc52;
+  --hero-accent-glow: rgba(232, 188, 82, 0.34);
+  --lobby-pill-offset: 48px;
+  --hero-card-w: calc((100% - 30px) / 6);
   --ui-bg-top: rgba(46, 20, 28, 0.96);
   --ui-bg-bot: rgba(12, 9, 14, 0.98);
   --ui-surface: rgba(255, 255, 255, 0.045);
@@ -793,7 +799,7 @@
    ==================================================================== */
 @media (max-width: 960px), (pointer: coarse) {
   .overlay {
-    height: 100vh;
+    height: 100dvh;
     height: 100dvh;
     padding:
       max(4px, env(safe-area-inset-top))
@@ -813,7 +819,7 @@
   #victory-screen .parchment,
   #pause-screen .parchment,
   .dota-pause-card {
-    max-height: calc(100vh - 10px);
+    max-height: calc(100dvh - 10px);
     max-height: calc(100dvh - 10px);
     overflow: hidden;
     touch-action: none;
@@ -1326,7 +1332,7 @@
 
   /* 7. Окно собранных предметов */
   .items-modal {
-    height: 100vh;
+    height: 100dvh;
     height: 100dvh;
     padding:
       max(8px, env(safe-area-inset-top))
@@ -1336,7 +1342,7 @@
   }
 
   .items-modal-box {
-    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     max-height: calc(100dvh - 16px);
   }
 }

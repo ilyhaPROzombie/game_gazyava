@@ -2040,10 +2040,12 @@ const _unlockMusicOnce = () => {
   music.unlock();
   if (audioCtx && audioCtx.state === "running") {
     window.removeEventListener("pointerdown", _unlockMusicOnce);
+    window.removeEventListener("touchstart", _unlockMusicOnce);
     window.removeEventListener("keydown", _unlockMusicOnce);
   }
 };
 window.addEventListener("pointerdown", _unlockMusicOnce, { passive: true });
+window.addEventListener("touchstart", _unlockMusicOnce, { passive: true });
 window.addEventListener("keydown", _unlockMusicOnce, { passive: true });
 
 const ICON_SOUND_ON =
@@ -2058,6 +2060,7 @@ function syncAudioSettingsUI() {
     btn.innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
     btn.removeAttribute("title");
     btn.dataset.tip = muted ? "Звук и музыка: ВЫКЛ (M)" : "Звук и музыка: ВКЛ (M)";
+    btn.dataset.tipMobile = muted ? "Звук и музыка: ВЫКЛ" : "Звук и музыка: ВКЛ";
     btn.classList.toggle("is-muted", muted);
   });
   const sfxChk = document.getElementById("opt-sfx-enabled");

@@ -320,7 +320,7 @@ function createEnemy(
   const modSpd = modId === "blood_moon" ? 1.14 : 1;
   const hpMult = Math.pow(1.36, floorIndex) * coopMult * pactHp;
   const spdMult = (1 + Math.min(0.52, floorIndex * 0.06)) * pactSpd * modSpd;
-  const soulMult = Math.pow(1.11, floorIndex) * (modId === "abyss_fog" ? 1.15 : 1) * 0.78;
+  const soulMult = Math.pow(1.11, floorIndex) * (modId === "abyss_fog" ? 1.18 : 1) * 0.78;
   const cdBoost =
     (pacts && pacts.has("blood") ? 1.38 : 1) *
     (modId === "dark_pact" ? 1.22 : modId === "blood_moon" ? 1.12 : 1);
@@ -619,8 +619,8 @@ function createEnemy(
 
   if (allowChampion && !base.isBoss) {
     const champMult =
-      (pacts && pacts.has("blood") ? 2.8 : 1) *
-      (modId === "champion_call" ? 1.85 : 1);
+      (pacts && pacts.has("blood") ? 3.0 : 1) *
+      (modId === "champion_call" ? 2.0 : 1);
     const champChance = Math.min(0.82, (0.14 + floorIndex * 0.045) * champMult);
     if (Math.random() < champChance) {
       const types = ["crimson", "swift", "armored"];
@@ -1274,12 +1274,12 @@ const FORGE_BLESSINGS = [
     name: "Печать Алчности",
     short: "ЗОЛОТО",
     color: "#ffd166",
-    desc: "+7 монет, +1 бомба и +20 душ для отряда",
+    desc: "+7 монет, +1 бомба и +20 душ",
     apply: (actor, game) => {
       if (game && game.player) {
         addCoins(game.player, 7);
         addBombs(game.player, 1);
-        game.gainSouls(12);
+        game.gainSouls(20);
       }
     },
   },

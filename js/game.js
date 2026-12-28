@@ -591,6 +591,7 @@ class Game {
       currentRoomKey: this.currentRoomKey,
       kills: this.kills || 0,
       secretsFound: this.secretsFound || 0,
+      reviveUsed: !!this.reviveUsed,
       runUnlocks: (this.runUnlocks || []).slice(),
       itemsCount: totalItems,
       player: this.serializeActorSave(
@@ -613,6 +614,7 @@ class Game {
     this.activePacts = new Set(save.activePacts || []);
     this.kills = save.kills || 0;
     this.secretsFound = save.secretsFound || 0;
+    this.reviveUsed = !!save.reviveUsed;
     this.runUnlocks = Array.isArray(save.runUnlocks)
       ? save.runUnlocks.slice()
       : [];
@@ -3046,9 +3048,6 @@ class Game {
       tut.castCount = 0;
       p.x = WALL_X + 145;
       p.y = CANVAS_H / 2;
-      p.pyro = true;
-      p.skadi = true;
-      p.desolator = true;
       p.hasteTimer = 4.5;
       p.slowTimer = 2.6;
       const e1 = createEnemy("gaper", CANVAS_W - WALL_X - 165, CANVAS_H / 2 - 70, 0, 1, false);
@@ -3146,7 +3145,7 @@ class Game {
         : `[${formatKeyCode(keybinds.ab0)} / ${formatKeyCode(keybinds.ab1)} / ${formatKeyCode(keybinds.ab2)}]`;
       return {
         title: "Способности и иконки эффектов",
-        desc: `Открыты все 3 навыка! Наведи/удержи ${kAbAll} для показа 3D-радиуса и примени способность. Следи за иконками эффектов над врагами и сверху в HUD.`,
+        desc: `Открыты все 3 навыка! Наведи/удержи ${kAbAll} для показа 3D-радиуса и примени способность. Следи за иконками эффектов над врагами и внизу над навыками.`,
         tasks: [
           { done: castOk, text: "Примени любую способность" },
           { done: killOk, text: `Добей врагов под эффектами (${2 - enemiesLeft}/2)` },
@@ -3245,7 +3244,9 @@ class Game {
         this.addFloatText(
           CANVAS_W - WALL_X - 58,
           CANVAS_H / 2 - 22,
-          `ТРЕЩИНА · [${formatKeyCode(keybinds.bomb)}]`,
+          isMobileLayout()
+            ? "ТРЕЩИНА · БОМБА"
+            : `ТРЕЩИНА · [${formatKeyCode(keybinds.bomb)}]`,
           "#ffd166",
         );
         this.spawnParticles(CANVAS_W - WALL_X - 8, CANVAS_H / 2, "#ffd166", 6, 65);
@@ -5235,7 +5236,7 @@ class Game {
     } else if (slot.id === "permafrost_fall") {
       const hits = lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1;
       const rad = 64 + tier * 12;
-      const cageDur = 1.15 + tier * 0.22;
+      const cageDur = [1.2, 1.26, 1.37, 1.48, 1.6][clamp(lvl - 1, 0, 4)];
       const shatterDmg = (13 + actor.damage * 1.95) * (1 + tier * 0.26) * ddMult;
       const targets = room.enemies
         .filter((e) => e && e.jumpHeight <= 35)
@@ -5348,7 +5349,7 @@ class Game {
       for (const e of candidates) {
         linkPts.push({ x: e.x, y: e.y });
         if (e.isBoss) hitBoss = true;
-        e.slowTimer = Math.max(e.slowTimer || 0, 2.6);
+        e.slowTimer = Math.max(e.slowTimer || 0, 2.6 + tier * 0.6);
         if (lvl >= 3) {
           e.armorBroken = true;
           const d = Math.hypot(e.x - actor.x, e.y - actor.y) || 1;
@@ -5364,7 +5365,9 @@ class Game {
       if (candidates.length >= 2 || hitBoss) {
         if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
           actor.hp = Math.min(actor.maxHp, actor.hp + 1);
-        } else if (actor.maxHp === 0 && (actor.soulHearts || 0) < 8) {
+        } else if (lvl >= 5) {
+          addSoulHearts(actor, 2);
+        } else if (actor.maxHp === 0) {
           addSoulHearts(actor, 1);
         }
       }
@@ -5618,7 +5621,7 @@ class Game {
       const safePos = findSafeDropPos(room, tx, ty, actor.r);
       actor.x = safePos.x;
       actor.y = safePos.y;
-      actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.42 : 0.28);
+      actor.invuln = Math.max(actor.invuln, lvl >= 3 ? 0.42 : lvl === 2 ? 0.35 : 0.28);
       if (lvl >= 5) {
         addVfx({
           kind: "null_step_mine",
@@ -5725,7 +5728,7 @@ class Game {
       this.spawnParticles(actor.x, actor.y, "#80ed99", 24, 170);
       this.addFloatText(actor.x, actor.y - 26, "ОБНУЛЕНИЕ КД!", "#80ed99");
     } else if (u.id === "ash_grimoire") {
-      const bonusSouls = Math.max(20, Math.round(this.player.nextLevelSouls * 0.3));
+      const bonusSouls = Math.max(20, Math.round(this.player.nextLevelSouls * 0.45));
       this.gainSouls(bonusSouls);
       sfx.item();
       this.spawnParticles(actor.x, actor.y, "#ffd166", 22, 160);
@@ -5738,13 +5741,19 @@ class Game {
       this.spawnParticles(actor.x, actor.y, "#80ed99", 20, 150);
       this.addFloatText(actor.x, actor.y - 26, "+ЗДОРОВЬЕ И ФЛЯГА", "#80ed99");
     } else if (u.id === "gold_stamp") {
-      const nonBoss = room.enemies.filter((e) => !e.isBoss);
+      const nonBoss = room.enemies
+        .filter((e) => e && !e.isBoss && e.hp > 0)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - actor.x, a.y - actor.y) -
+            Math.hypot(b.x - actor.x, b.y - actor.y),
+        );
       if (nonBoss.length > 0) {
         const target = nonBoss[0];
         this.spawnParticles(target.x, target.y, "#ffd166", 24, 170);
         this.damageEnemy(target, 9999, "#ffd166", true);
         const cg = addCoins(this.player, 5);
-        this.gainSouls(15);
+        this.gainSouls(30);
         sfx.coin();
         this.addFloatText(
           actor.x,
@@ -7362,7 +7371,7 @@ class Game {
       }
     }
 
-    if (isMelee && syn.has("thorn_juggernaut") && cnt > 0 && cnt % 3 === 0) {
+    if (syn.has("thorn_juggernaut") && cnt > 0 && cnt % 3 === 0) {
       this.spawnThornRing(actor, 6, 0.85);
     }
 
@@ -9423,7 +9432,7 @@ class Game {
       (0.11 +
         (e.champion ? 0.1 : 0) +
         teamCoinBonus +
-        (hasGoldFever ? 0.14 : 0) +
+        (hasGoldFever ? 0.25 : 0) +
         (this.floorModId === "gold_rush" ? 0.12 : 0)) *
       greedCoinMult;
     if (!e.isBoss && this.player.coins < MAX_COINS && Math.random() < coinChance) {
@@ -9628,7 +9637,7 @@ class Game {
         const flawless = !this.roomDamageTaken;
         const cx = CANVAS_W / 2,
           cy = CANVAS_H / 2;
-        if (this.floorModId === "blood_moon" && Math.random() < 0.5) {
+        if (this.floorModId === "blood_moon") {
           addCoins(this.player, 1);
         }
         if (flawless) {
@@ -15962,9 +15971,12 @@ class Game {
       } else if (pk.kind === "shop_usable" && pk.usable) {
         actor.usableItem = pk.usable;
         sfx.item();
+        const usableKeyHint = isMobileLayout()
+          ? ""
+          : ` (Нажми ${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"})`;
         this.showBanner(
           pk.usable.fullName.toUpperCase(),
-          `${whoPk}${pk.usable.desc} (Нажми F)`,
+          `${whoPk}${pk.usable.desc}${usableKeyHint}`,
           pk.usable.color,
         );
       } else if (pk.kind === "rune_dd") {
@@ -16557,6 +16569,7 @@ class Game {
     const p = this.player;
     if (!p) return false;
     this.reviveUsed = true;
+    if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
     p.isGhost = false;
     p.animState = null;
     p.deathFall = 0;
@@ -16905,7 +16918,8 @@ class Game {
     const dpr = this.renderer3d?.dpr || Math.min(window.devicePixelRatio || 1, 1.5);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // Прозрачный 2D-слой поверх 3D для HUD, всплывающего текста и карты
-    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    const viewSz = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    ctx.clearRect(0, 0, viewSz.w, viewSz.h);
     const transFogNow =
       this.renderer3d && typeof this.renderer3d.getTransitionFogStrength === "function"
         ? this.renderer3d.getTransitionFogStrength()
@@ -16917,7 +16931,7 @@ class Game {
     }
 
     const mobileView = isMobileLayout();
-    const ftMaxW = Math.min(mobileView ? 190 : 320, window.innerWidth - 28);
+    const ftMaxW = Math.min(mobileView ? 190 : 320, viewSz.w - 28);
     const ftLineH = mobileView ? 13 : 22;
     const ftGap = mobileView ? 3 : 6;
     const ftFont = mobileView
@@ -16962,7 +16976,7 @@ class Game {
         const drawX = clamp(
           pos.x,
           maxLW / 2 + 12,
-          Math.max(maxLW / 2 + 12, window.innerWidth - maxLW / 2 - 12),
+          Math.max(maxLW / 2 + 12, viewSz.w - maxLW / 2 - 12),
         );
         const totalH = lines.length * ftLineH;
         ftItems.push({
@@ -17021,11 +17035,11 @@ class Game {
       const a = clamp((this.roomTransition / 0.22) * 0.56, 0, 0.56);
       ctx.save();
       ctx.fillStyle = `rgba(8, 6, 12, ${a.toFixed(3)})`;
-      ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      ctx.fillRect(0, 0, viewSz.w, viewSz.h);
       ctx.restore();
     }
     if (!gameSettings.gfxPostFx && transFogNow > 0.01) {
-      const w = window.innerWidth, h = window.innerHeight;
+      const w = viewSz.w, h = viewSz.h;
       ctx.save();
       const innerR = Math.max(0, Math.min(w, h) * 0.32 * (1 - transFogNow));
       const gr = ctx.createRadialGradient(w * 0.5, h * 0.5, innerR, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
@@ -17322,6 +17336,7 @@ class Game {
     }
 
     if (ownedList.length > 0) {
+      const hudViewW = typeof getViewSize === "function" ? getViewSize().w : window.innerWidth;
       const bPad = mobile ? 4 : 6;
       let cols = mobile ? 4 : 2;
       let cell = mobile ? (window.innerHeight <= 360 ? 19 : 22) : 32;
@@ -17330,7 +17345,7 @@ class Game {
       let placeLeftOfFps = false;
 
       if (!mobile) {
-        const tmpStartX = window.innerWidth - cols * cell - 18;
+        const tmpStartX = hudViewW - cols * cell - 18;
         if (cachedHudRects.hudBottom > 0 && cachedHudRects.hudRight > tmpStartX - 16) {
           startY = Math.max(startY, cachedHudRects.hudBottom + 10);
         }
@@ -17382,7 +17397,7 @@ class Game {
       const totalCells = hasMore ? maxSlots : visible.length;
       const usedCols = Math.min(cols, totalCells);
       const rows = Math.ceil(totalCells / cols);
-      let startX = window.innerWidth - usedCols * cell - (mobile ? 10 : 18);
+      let startX = hudViewW - usedCols * cell - (mobile ? 10 : 18);
       if (placeLeftOfFps && cachedHudRects.fpsLeft > 0) {
         startX = Math.max(160, cachedHudRects.fpsLeft - usedCols * cell - bPad * 2 - 6);
       }
@@ -17526,7 +17541,9 @@ class Game {
           color: pk.usable.color,
           icon: `usable_${pk.usable.id}`,
           price: pk.price || 0,
-          tag: "КАРМАН [F]",
+          tag: isMobileLayout()
+            ? "КАРМАННЫЙ ПРЕДМЕТ"
+            : `КАРМАН [${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"}]`,
         };
       }
     }
@@ -17806,8 +17823,9 @@ class Game {
       if (found) ownedList.push(found);
     }
 
-    const W = window.innerWidth;
-    const H = window.innerHeight;
+    const vsM = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    const W = vsM.w;
+    const H = vsM.h;
     const mob = isMobileLayout();
 
     // Окно помещается строго между левыми и правыми кнопками управления и ниже верхнего HUD
@@ -17970,8 +17988,9 @@ class Game {
     const cur = this.currentRoom;
     if (!cur) return;
 
-    const W = window.innerWidth;
-    const H = window.innerHeight;
+    const vsFm = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    const W = vsFm.w;
+    const H = vsFm.h;
     const mobMap = isMobileLayout();
 
     ctx.save();
@@ -18463,7 +18482,9 @@ class Game {
         ? `РЕСТАРТ ${holders}/${total}`
         : isHolding
           ? `ГОТОВ ${holders}/${total}`
-          : `ЗАЖМИ ${rKey} (${holders}/${total})`;
+          : mob
+            ? `РЕСТАРТ (${holders}/${total})`
+            : `ЗАЖМИ ${rKey} (${holders}/${total})`;
 
       const fontPx = mob ? 10 : 12;
       ctx.font = `700 ${fontPx}px Rubik, sans-serif`;
@@ -18473,8 +18494,9 @@ class Game {
       const gap = mob ? 6 : 7;
       const pillH = mob ? 24 : 28;
       const pillW = padX + ringR * 2 + gap + textW + padX;
-      const drawX = clamp(pos.x, pillW * 0.5 + 8, Math.max(pillW * 0.5 + 8, window.innerWidth - pillW * 0.5 - 8));
-      const drawY = clamp(pos.y - (mob ? 12 : 16), pillH * 0.5 + 8, window.innerHeight - pillH * 0.5 - 12);
+      const vsCr = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+      const drawX = clamp(pos.x, pillW * 0.5 + 8, Math.max(pillW * 0.5 + 8, vsCr.w - pillW * 0.5 - 8));
+      const drawY = clamp(pos.y - (mob ? 12 : 16), pillH * 0.5 + 8, vsCr.h - pillH * 0.5 - 12);
       const leftX = drawX - pillW * 0.5;
       const topY = drawY - pillH * 0.5;
 
@@ -18532,11 +18554,29 @@ class Game {
         ctx.stroke();
       }
 
-      // Символ клавиши R в центре кольца
-      ctx.font = `800 ${mob ? 9 : 10.5}px Rubik, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.fillStyle = accentCol;
-      ctx.fillText(rKey.slice(0, 2), cx, cy + 0.5);
+      // В центре кольца: на мобильных — векторная стрелка рестарта, на ПК — символ клавиши R
+      if (mob) {
+        const ir = 4.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ir, -Math.PI * 0.2, Math.PI * 1.35);
+        ctx.lineWidth = 1.65;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = accentCol;
+        ctx.stroke();
+        const ax = cx + Math.cos(-Math.PI * 0.2) * ir;
+        const ay = cy + Math.sin(-Math.PI * 0.2) * ir;
+        ctx.beginPath();
+        ctx.moveTo(ax - 2.6, ay - 0.6);
+        ctx.lineTo(ax + 0.3, ay + 0.5);
+        ctx.lineTo(ax - 0.3, ay - 2.6);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else {
+        ctx.font = "800 10.5px Rubik, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = accentCol;
+        ctx.fillText(rKey.slice(0, 2), cx, cy + 0.5);
+      }
 
       // Подпись статуса справа от кольца
       ctx.font = `700 ${fontPx}px Rubik, sans-serif`;

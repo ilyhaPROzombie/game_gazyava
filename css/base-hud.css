@@ -37,7 +37,7 @@ body {
 /* Главный контейнер игры */
 #game-shell {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   padding: 0;
   gap: 0;
   position: relative;
@@ -182,7 +182,7 @@ body {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   max-height: none;
   aspect-ratio: auto;
   border: none;
@@ -941,7 +941,7 @@ body {
 /* Полноэкранный режим */
 #game-shell {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   padding: 0;
   gap: 0;
   position: relative;
@@ -951,7 +951,7 @@ body {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   max-height: none;
   aspect-ratio: auto;
   border: none;
