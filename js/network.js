@@ -292,6 +292,7 @@ class NetManager {
         sx: 0,
         sy: 0,
         roll: false,
+        restartHold: false,
       }
     );
   }
@@ -571,7 +572,7 @@ class NetManager {
         lastStaticSig: "",
         lastInputSeq: 0,
         charId: msg.charId || "warden",
-        input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false },
+        input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false },
         pingMs: 0,
         ready: false,
         lastSeen: performance.now(),
@@ -629,6 +630,8 @@ class NetManager {
       if (rp) {
         rp.alive = false;
         rp.isGhost = true;
+        rp.disconnected = true;
+        rp.restartHold = false;
         rp.waitingLevelUp = false;
         rp.pendingLevelUps = 0;
       }
@@ -1060,6 +1063,16 @@ class NetManager {
 
   hostStartGame(forceFresh = false) {
     if (this.role !== "host" || this.conns.size === 0) return;
+    // При рестарте прямо из забега сохраняем текущих выбранных героев хоста и всех подключённых гостей
+    if (forceFresh && window.game) {
+      if (window.game.charConfig && window.game.charConfig.id) {
+        selectedCharId = window.game.charConfig.id;
+      }
+      for (const [s, entry] of this.conns.entries()) {
+        const curRp = window.game.getPlayerBySlot ? window.game.getPlayerBySlot(s) : null;
+        if (curRp && curRp.charId) entry.charId = curRp.charId;
+      }
+    }
     const coopSave = !forceFresh && this.lobbyUseSave ? loadRunSave("coop") : null;
     const roster = this.getLobbyRoster();
     this.lobbyHostReady = false;
@@ -1069,7 +1082,10 @@ class NetManager {
       entry.lastStaticSig = "";
       entry.lastInputSeq = 0;
       entry.ready = false;
+      if (entry.input) entry.input.restartHold = false;
     }
+    rHoldTimer = 0;
+    rHoldLocked = isActionDown("restart");
     if (!coopSave) clearRunSave("coop");
     startOnlineGame("host", roster, 0, coopSave);
     const initState = coopSave && window.game ? window.game.serializeNetState(true) : null;
@@ -1115,6 +1131,7 @@ class NetManager {
         sx: clamp(msg.sx || 0, -1, 1),
         sy: clamp(msg.sy || 0, -1, 1),
         roll: !!(msg.roll || entry.input.roll),
+        restartHold: !!msg.restartHold,
       };
     } else if (
       msg.type === "action" &&
@@ -1190,6 +1207,8 @@ class NetManager {
       this.clientJoined = true;
       this.inputSeq = 0;
       this.lastInputSent = null;
+      rHoldTimer = 0;
+      rHoldLocked = isActionDown("restart");
       startOnlineGame("client", msg.roster || [], this.mySlot, null, msg.state || null);
     } else if (msg.type === "ng_plus" && window.game) {
       this.clientJoined = true;
@@ -1858,20 +1877,27 @@ class NetManager {
     const sx = q(sh.sx);
     const sy = q(sh.sy);
     const rollNow = this.pendingRoll || isActionDown("roll") || touchInput.roll;
+    const restartNow =
+      gameState === STATE.PLAYING &&
+      !window.YaBridge?.isAudioBlocked() &&
+      isActionDown("restart") &&
+      !rHoldLocked;
 
     const prev = this.lastInputSent;
+    const restartChanged = !prev || prev.restartHold !== restartNow;
     const changed =
       !prev ||
       prev.mx !== mx ||
       prev.my !== my ||
       prev.sx !== sx ||
       prev.sy !== sy ||
-      rollNow;
+      rollNow ||
+      restartChanged;
 
     const now = performance.now();
     const elapsed = now - this.lastInputSendTs;
-    const keepaliveMs = mx !== 0 || my !== 0 || sx !== 0 || sy !== 0 ? 33 : 90;
-    const minGapMs = rollNow ? 0 : 12;
+    const keepaliveMs = mx !== 0 || my !== 0 || sx !== 0 || sy !== 0 || restartNow ? 33 : 90;
+    const minGapMs = rollNow || restartChanged ? 0 : 12;
 
     if (!changed && elapsed < keepaliveMs) return;
     if (changed && elapsed < minGapMs) return;
@@ -1879,7 +1905,7 @@ class NetManager {
     this.pendingRoll = false;
     touchInput.roll = false;
     this.lastInputSendTs = now;
-    this.lastInputSent = { mx, my, sx, sy };
+    this.lastInputSent = { mx, my, sx, sy, restartHold: restartNow };
 
     this._clientSend(
       {
@@ -1890,8 +1916,9 @@ class NetManager {
         sx,
         sy,
         roll: rollNow,
+        restartHold: restartNow,
       },
-      !rollNow,
+      !(rollNow || restartChanged),
       true,
     );
   }

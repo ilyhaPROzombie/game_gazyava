@@ -217,6 +217,9 @@ class Game {
     this.combo = 0;
     this.comboTimer = 0;
     this.roomDamageTaken = false;
+    this.coopRestartTimer = 0;
+    this.coopRestartHolders = 0;
+    this.coopRestartTotal = 0;
     this.renderer3d =
       window.renderer3d || (window.renderer3d = new Renderer3D());
     this.initPlayer();
@@ -2027,6 +2030,10 @@ class Game {
       combo: this.combo || 0,
       comboTimer: r1(this.comboTimer),
       roomGraceTimer: Math.round((this.roomGraceTimer || 0) * 100) / 100,
+      timeFreezeTimer: r2(this.timeFreezeTimer || 0),
+      coopRestartTimer: r2(this.coopRestartTimer || 0),
+      coopRestartHolders: this.coopRestartHolders || 0,
+      coopRestartTotal: this.coopRestartTotal || 0,
       gameState,
       player: {
         x: r1(p.x),
@@ -2101,6 +2108,7 @@ class Game {
         skillPoints: p.skillPoints || 0,
         manaCostMult: p.manaCostMult || 1,
         usableItemId: p.usableItem ? p.usableItem.id : null,
+        restartHold: !!p.restartHold,
       },
       remotePlayers: this.remotePlayers.map((rp) => {
         const ro = {
@@ -2180,6 +2188,8 @@ class Game {
           manaCostMult: rp.manaCostMult || 1,
           usableItemId: rp.usableItem ? rp.usableItem.id : null,
           alive: rp.alive,
+          restartHold: !!rp.restartHold,
+          ...(rp.disconnected ? { disconnected: true } : {}),
         };
         if (includeStatic) {
           ro.ownedItems = Array.from(rp.ownedItems || []);
@@ -2432,6 +2442,10 @@ class Game {
     this.combo = s.combo || 0;
     this.comboTimer = s.comboTimer || 0;
     this.roomGraceTimer = s.roomGraceTimer || 0;
+    this.timeFreezeTimer = s.timeFreezeTimer || 0;
+    this.coopRestartTimer = s.coopRestartTimer || 0;
+    this.coopRestartHolders = s.coopRestartHolders || 0;
+    this.coopRestartTotal = s.coopRestartTotal || 0;
 
     Object.assign(this.player, s.player);
     if (s.player && s.player.usableItemId !== undefined) {
@@ -2748,14 +2762,38 @@ class Game {
       }
     }
 
+    if ((this.timeFreezeTimer || 0) > 0) {
+      this.timeFreezeTimer = Math.max(0, this.timeFreezeTimer - dt);
+    }
+    if (this.netRole === "client") {
+      const me = this.getLocalPlayer();
+      if (me) {
+        me.restartHold =
+          gameState === STATE.PLAYING &&
+          !window.YaBridge?.isAudioBlocked() &&
+          isActionDown("restart") &&
+          !rHoldLocked;
+      }
+      const allHoldCl =
+        (this.coopRestartTotal || 0) > 0 &&
+        (this.coopRestartHolders || 0) >= (this.coopRestartTotal || 1);
+      if (allHoldCl) {
+        this.coopRestartTimer = Math.min(R_HOLD_DURATION, (this.coopRestartTimer || 0) + dt);
+      } else if ((this.coopRestartTimer || 0) > 0) {
+        this.coopRestartTimer = Math.max(0, this.coopRestartTimer - dt * 2.8);
+      }
+    }
+    const clientFrozen = (this.timeFreezeTimer || 0) > 0;
     if (room) {
       for (const e of room.enemies) {
-        lerpEnt(e);
+        if (!clientFrozen) {
+          lerpEnt(e);
+          if ((e.atkWindup || 0) > 0) e.atkWindup = Math.max(0, e.atkWindup - dt);
+          if ((e.atkStrike || 0) > 0) e.atkStrike = Math.max(0, e.atkStrike - dt);
+          if ((e.stunTimer || 0) > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
+          if ((e.phase2Anim || 0) > 0) e.phase2Anim = Math.max(0, e.phase2Anim - dt);
+        }
         if ((e.hitFlash || 0) > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
-        if ((e.atkWindup || 0) > 0) e.atkWindup = Math.max(0, e.atkWindup - dt);
-        if ((e.atkStrike || 0) > 0) e.atkStrike = Math.max(0, e.atkStrike - dt);
-        if ((e.stunTimer || 0) > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
-        if ((e.phase2Anim || 0) > 0) e.phase2Anim = Math.max(0, e.phase2Anim - dt);
       }
       for (const pk of room.pickups || []) {
         if ((pk.kind === "chest_wood" || pk.kind === "chest_gold") && pk.opened) {
@@ -2769,9 +2807,11 @@ class Game {
       tr.x = clamp(tr.x + (tr.vx || 0) * dt, WALL_X, CANVAS_W - WALL_X);
       tr.y = clamp(tr.y + (tr.vy || 0) * dt, WALL_Y, CANVAS_H - WALL_Y);
     }
-    for (const s of this.enemyShots) {
-      s.x = clamp(s.x + (s.vx || 0) * dt, WALL_X, CANVAS_W - WALL_X);
-      s.y = clamp(s.y + (s.vy || 0) * dt, WALL_Y, CANVAS_H - WALL_Y);
+    if (!clientFrozen) {
+      for (const s of this.enemyShots) {
+        s.x = clamp(s.x + (s.vx || 0) * dt, WALL_X, CANVAS_W - WALL_X);
+        s.y = clamp(s.y + (s.vy || 0) * dt, WALL_Y, CANVAS_H - WALL_Y);
+      }
     }
     for (const b of this.bombs) b.fuse = Math.max(0, b.fuse - dt);
     for (const sw of this.shockwaves) {
@@ -4343,12 +4383,13 @@ class Game {
         life: 0.45,
         maxLife: 0.45,
       });
-      if (lvl >= 3) clearShotsInRadius(actor.x, actor.y, 900, "#72efdd");
+      // Снаряды в воздухе не исчезают, а замирают во времени и продолжают полёт после окончания стазиса!
       const dmg = lvl >= 5 ? (9 + actor.damage * 1.4) * ddMult : 0;
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         const e = room.enemies[i];
         if (!e) continue;
         e.slowTimer = Math.max(e.slowTimer || 0, dur + 1.4);
+        if (lvl >= 3) e.armorBroken = true;
         if (dmg > 0) this.damageEnemy(e, dmg, "#72efdd", false, actor);
       }
       casted = true;
@@ -5741,7 +5782,6 @@ class Game {
       this.spawnParticles(actor.x, actor.y, "#4cc9f0", 22, 160);
       this.addFloatText(actor.x, actor.y - 26, "ПРИЗМЕННЫЙ БАРЬЕР 6с!", "#4cc9f0");
     } else if (u.id === "stasis_flask") {
-      this.enemyShots = [];
       this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 4.0);
       for (const e of room.enemies) e.slowTimer = Math.max(e.slowTimer, 6.0);
       this.shockwaves.push({
@@ -5806,6 +5846,53 @@ class Game {
   }
 
   // --- ОБНОВЛЕНИЕ ---
+  tickCoopRestart(dt) {
+    if (this.netRole !== "host") return false;
+    const hostHold =
+      gameState === STATE.PLAYING &&
+      !window.YaBridge?.isAudioBlocked() &&
+      isActionDown("restart") &&
+      !rHoldLocked;
+    this.player.restartHold = hostHold;
+
+    const participants = [this.player];
+    for (const rp of this.remotePlayers) {
+      if (!rp) continue;
+      if (net.conns && net.conns.has(rp.slot) && !rp.disconnected) {
+        rp.restartHold = !!net.getInput(rp.slot).restartHold;
+        participants.push(rp);
+      } else {
+        rp.restartHold = false;
+      }
+    }
+
+    const total = participants.length;
+    let holders = 0;
+    for (const pl of participants) {
+      if (pl.restartHold) holders++;
+    }
+    this.coopRestartHolders = holders;
+    this.coopRestartTotal = total;
+
+    if (total > 0 && holders === total) {
+      this.coopRestartTimer = Math.min(R_HOLD_DURATION, (this.coopRestartTimer || 0) + dt);
+      if (this.coopRestartTimer >= R_HOLD_DURATION) {
+        this.coopRestartTimer = 0;
+        rHoldTimer = 0;
+        rHoldLocked = isActionDown("restart");
+        if (net.conns && net.conns.size > 0) {
+          net.hostStartGame(true);
+        } else {
+          startNewRun(true, getCurrentRunCharId());
+        }
+        return true;
+      }
+    } else if ((this.coopRestartTimer || 0) > 0) {
+      this.coopRestartTimer = Math.max(0, this.coopRestartTimer - dt * 2.8);
+    }
+    return false;
+  }
+
   update(dt) {
     if (this._floorTransitionPending) return;
     if (this.netRole === "client") {
@@ -5877,6 +5964,9 @@ class Game {
     }
     if (this.camKick > 0) this.camKick = Math.max(0, this.camKick - dt * 5.2);
     if (this.lightFlashTimer > 0) this.lightFlashTimer = Math.max(0, this.lightFlashTimer - dt);
+    if (this.netRole === "host" && this.tickCoopRestart(dt)) {
+      return;
+    }
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       return;
@@ -9646,11 +9736,41 @@ class Game {
     const titanDmg =
       this.activePacts && this.activePacts.has("titan") ? 2 : 1;
     const floorSpd = 1 + Math.min(0.42, this.floorIndex * 0.08);
+    const timeFrozen = (this.timeFreezeTimer || 0) > 0;
     const effDt = dt * slowFactor * floorSpd * furySpd;
     const snap = this.enemyShots.slice();
     for (let i = snap.length - 1; i >= 0; i--) {
       const s = snap[i];
       if (!s || !this.enemyShots.includes(s)) continue;
+
+      // Во время стазиса вражеские снаряды полностью замирают в воздухе, сохраняя вектор (vx, vy) и остаток времени полёта!
+      if (timeFrozen) {
+        let hitWhileFrozen = false;
+        for (const pl of living) {
+          if (Math.hypot(s.x - pl.x, s.y - pl.y) < s.r + pl.r) {
+            if (pl.bkbTimer > 0 || this.roomGraceTimer > 0) {
+              this.spawnParticles(s.x, s.y, "#72efdd", 6, 80);
+              hitWhileFrozen = true;
+            } else if (pl.rollTimer > 0) {
+              if (this.triggerPerfectDodge(pl, s.x, s.y, "ИДЕАЛЬНЫЙ ПЕРЕКАТ!")) {
+                hitWhileFrozen = true;
+              }
+            } else {
+              const hitDmg = s.fromBoss ? titanDmg : 1;
+              if (pl.slot === 0) this.hurtPlayer(hitDmg, "Сражён вражеским снарядом");
+              else this.hurtRemotePlayer(pl, hitDmg);
+              hitWhileFrozen = true;
+            }
+            if (hitWhileFrozen) break;
+          }
+        }
+        if (hitWhileFrozen) {
+          const curIdx = this.enemyShots.indexOf(s);
+          if (curIdx !== -1) this.enemyShots.splice(curIdx, 1);
+        }
+        continue;
+      }
+
       s.age = (s.age || 0) + dt;
       s.life -= dt;
 
@@ -9842,6 +9962,18 @@ class Game {
 
   updateHazards(dt, room) {
     if (!this.hazards || this.hazards.length === 0) return;
+    // Во время стазиса все бегущие волны, пилы, валуны, лучи и таймеры атак боссов тоже замирают на месте,
+    // а после выхода из стазиса продолжают лететь и вращаться в своём прежнем направлении!
+    if ((this.timeFreezeTimer || 0) > 0) {
+      for (let i = this.hazards.length - 1; i >= 0; i--) {
+        const hz = this.hazards[i];
+        if (!hz) continue;
+        if (hz.followOwner && (!hz.owner || hz.owner.hp <= 0 || !room.enemies.includes(hz.owner))) {
+          this.hazards.splice(i, 1);
+        }
+      }
+      return;
+    }
     const living = this.getLivingPlayers();
     const titanDmg =
       this.activePacts && this.activePacts.has("titan") ? 2 : 1;
@@ -16774,6 +16906,7 @@ class Game {
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     this.renderEnemyHealthBars();
     this.renderBrimChargeBar();
+    this.renderCoopRestartIndicators();
 
     const mobileView = isMobileLayout();
     const ftMaxW = Math.min(mobileView ? 210 : 320, window.innerWidth - 28);
@@ -18182,6 +18315,142 @@ class Game {
         : { x: pl.x, y: pl.y - 36 };
       drawBadgeRow(pos.x, pos.y, pBadges.slice(0, 5), 16);
     }
+    ctx.restore();
+  }
+
+  renderCoopRestartIndicators() {
+    if (this.netRole === "none") return;
+    const activePlayers = [
+      this.player,
+      ...this.remotePlayers.filter((rp) => {
+        if (!rp || rp.disconnected) return false;
+        if (this.netRole === "host") return !!(net.conns && net.conns.has(rp.slot));
+        return true;
+      }),
+    ].filter(Boolean);
+    if (activePlayers.length === 0) return;
+
+    const localHolders = activePlayers.filter((pl) => pl.restartHold).length;
+    const total = Math.max(activePlayers.length, this.coopRestartTotal || activePlayers.length);
+    const holders = Math.max(localHolders, this.coopRestartHolders || 0);
+    const prog = clamp((this.coopRestartTimer || 0) / Math.max(0.1, R_HOLD_DURATION), 0, 1);
+    if (holders <= 0 && prog <= 0.01) return;
+
+    const allHolding = holders >= total;
+    const mob = isMobileLayout();
+    const rKey =
+      typeof formatKeyCode === "function" && typeof keybinds !== "undefined"
+        ? formatKeyCode(keybinds.restart)
+        : "R";
+    const nowSec = performance.now() * 0.001;
+
+    ctx.save();
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+
+    for (const pl of activePlayers) {
+      const hasBadges =
+        !pl.isGhost &&
+        ((pl.slowTimer || 0) > 0 ||
+          (pl.burnTimer || 0) > 0 ||
+          (pl.poisonTimer || 0) > 0 ||
+          (pl.bkbTimer || 0) > 0 ||
+          (pl.ddTimer || 0) > 0 ||
+          (pl.hasteTimer || 0) > 0 ||
+          (pl.refractTimer || 0) > 0 ||
+          (pl.counterTimer || 0) > 0);
+      const headZ = (pl.flying ? 86 : 74) + (hasBadges ? 22 : 0);
+      const pos = this.renderer3d
+        ? this.renderer3d.projectTo2D(pl.x, pl.y, headZ)
+        : { x: pl.x, y: pl.y - 44 };
+
+      const isHolding = !!pl.restartHold;
+      const label = allHolding
+        ? `РЕСТАРТ ${holders}/${total}`
+        : isHolding
+          ? `ГОТОВ ${holders}/${total}`
+          : `ЗАЖМИ ${rKey} (${holders}/${total})`;
+
+      const fontPx = mob ? 10 : 12;
+      ctx.font = `700 ${fontPx}px Rubik, sans-serif`;
+      const textW = ctx.measureText(label).width;
+      const ringR = mob ? 9 : 11;
+      const padX = mob ? 7 : 9;
+      const gap = mob ? 6 : 7;
+      const pillH = mob ? 24 : 28;
+      const pillW = padX + ringR * 2 + gap + textW + padX;
+      const drawX = clamp(pos.x, pillW * 0.5 + 8, Math.max(pillW * 0.5 + 8, window.innerWidth - pillW * 0.5 - 8));
+      const drawY = clamp(pos.y - (mob ? 12 : 16), pillH * 0.5 + 8, window.innerHeight - pillH * 0.5 - 12);
+      const leftX = drawX - pillW * 0.5;
+      const topY = drawY - pillH * 0.5;
+
+      const accentCol = allHolding ? "#80ed99" : isHolding ? "#f5c451" : "#e2e8f0";
+      const pulse = !isHolding ? 0.72 + Math.sin(nowSec * 7.5) * 0.24 : 1.0;
+
+      // Тёмная готическая плашка над головой
+      ctx.globalAlpha = pulse;
+      drawRoundRect(ctx, leftX, topY, pillW, pillH, pillH * 0.5);
+      ctx.fillStyle = allHolding
+        ? "rgba(12, 26, 20, 0.94)"
+        : isHolding
+          ? "rgba(24, 20, 14, 0.92)"
+          : "rgba(14, 17, 24, 0.88)";
+      ctx.fill();
+      ctx.lineWidth = allHolding ? 1.8 : 1.4;
+      ctx.strokeStyle = allHolding
+        ? "rgba(128, 237, 153, 0.92)"
+        : isHolding
+          ? "rgba(245, 196, 81, 0.88)"
+          : "rgba(255, 255, 255, 0.26)";
+      ctx.stroke();
+
+      // Маленький указатель вниз к голове героя
+      ctx.beginPath();
+      ctx.moveTo(drawX - 4.5, topY + pillH - 0.5);
+      ctx.lineTo(drawX + 4.5, topY + pillH - 0.5);
+      ctx.lineTo(drawX, topY + pillH + 5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Кольцевой индикатор прогресса вокруг кнопки [R]
+      const cx = leftX + padX + ringR;
+      const cy = drawY;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(8, 10, 16, 0.85)";
+      ctx.fill();
+      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.stroke();
+
+      if (allHolding && prog > 0.005) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = "#80ed99";
+        ctx.stroke();
+      } else if (isHolding) {
+        const spinA = nowSec * 3.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, spinA, spinA + Math.PI * 1.15);
+        ctx.lineWidth = 2.3;
+        ctx.strokeStyle = "#f5c451";
+        ctx.stroke();
+      }
+
+      // Символ клавиши R в центре кольца
+      ctx.font = `800 ${mob ? 9 : 10.5}px Rubik, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = accentCol;
+      ctx.fillText(rKey.slice(0, 2), cx, cy + 0.5);
+
+      // Подпись статуса справа от кольца
+      ctx.font = `700 ${fontPx}px Rubik, sans-serif`;
+      ctx.textAlign = "left";
+      ctx.fillStyle = allHolding ? "#d8ffe2" : isHolding ? "#ffe8a3" : "#f1f5f9";
+      ctx.fillText(label, cx + ringR + gap, cy + 0.5);
+    }
+
     ctx.restore();
   }
 

@@ -370,6 +370,7 @@ function clearAllActiveInputs() {
   touchInput.sx = 0;
   touchInput.sy = 0;
   touchInput.roll = false;
+  rHoldLocked = false;
 }
 
 function handleAppSuspend() {

@@ -3935,7 +3935,7 @@ html body.portrait-mobile #rotate-screen {
   }
 
   .menu-hero-stats-card {
-    width: clamp(194px, 32vw, 238px) !important;
+    width: clamp(214px, 34.5vw, 258px) !important;
     padding: 6px 8px !important;
     gap: 3.5px !important;
     max-height: calc(100% - 4px) !important;
@@ -4318,7 +4318,7 @@ html body.portrait-mobile #rotate-screen {
 @media (max-height: 430px) and (max-width: 960px),
        (max-height: 430px) and (pointer: coarse) {
   .menu-hero-stats-card {
-    width: clamp(186px, 31vw, 224px) !important;
+    width: clamp(206px, 33.5vw, 246px) !important;
     padding: 4.5px 7px !important;
     gap: 2.5px !important;
   }
@@ -4606,25 +4606,30 @@ html body.portrait-mobile #rotate-screen {
   }
 
   .mh-skills-row {
-    display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
     gap: 3px !important;
+    width: 100% !important;
   }
 
   .mh-skill-pill {
-    width: 100% !important;
+    flex: 1 0 auto !important;
+    width: auto !important;
     min-width: 0 !important;
     justify-content: center !important;
-    padding: 2.5px 3px !important;
-    font-size: 0.56rem !important;
+    padding: 2.5px 4px !important;
+    gap: 2.5px !important;
+    font-size: clamp(0.5rem, 0.92vw, 0.6rem) !important;
     white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
   }
 
   .mh-skill-pill .st-ic {
-    width: 10px !important;
-    height: 10px !important;
+    width: 9.5px !important;
+    height: 9.5px !important;
     flex-shrink: 0 !important;
   }
 
@@ -4651,8 +4656,14 @@ html body.portrait-mobile #rotate-screen {
   }
 
   .mh-skill-pill {
-    font-size: 0.53rem !important;
-    padding: 2px 2.5px !important;
+    font-size: clamp(0.48rem, 0.88vw, 0.55rem) !important;
+    padding: 2px 3.5px !important;
+  }
+
+  #start-screen[data-active-tab="play"] .lobby-floating-pill {
+    padding: 2.5px 6px !important;
+    gap: 4px !important;
+    border-radius: 7px !important;
   }
 
   .ui-tooltip.ui-tooltip-menu-ability {

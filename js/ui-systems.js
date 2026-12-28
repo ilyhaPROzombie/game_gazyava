@@ -912,6 +912,7 @@ const TUTORIAL_STAGE_TITLES = [
 let tutorialLaunchedFromPlay = false;
 
 function startTutorialRun(startStep = 0, fromPlayBtn = false) {
+  const fromMenu = gameState === STATE.MENU;
   tutorialLaunchedFromPlay = !!fromPlayBtn;
   if (net.role !== "none") net.disconnect();
   if (document.activeElement) document.activeElement.blur();
@@ -921,6 +922,9 @@ function startTutorialRun(startStep = 0, fromPlayBtn = false) {
   const tutHero = isCharUnlocked(menuPreviewCharId)
     ? menuPreviewCharId
     : "alchemist";
+  if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
+    window.renderer3d.startMenuToGameTransition(0.95);
+  }
   window.game = new Game(tutHero, { isTutorial: true, tutorialStep: startStep });
   gameState = STATE.PLAYING;
   syncMenuBodyClass();

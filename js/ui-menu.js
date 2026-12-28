@@ -309,7 +309,7 @@ function positionLobbyFloatingBadge() {
     (typeof isMobileLayout === "function" && isMobileLayout()) ||
     window.innerWidth <= 920 ||
     window.innerHeight <= 540;
-  const gap = compact ? 4 : 10;
+  const gap = compact ? 2 : 8;
   const headerBot = headerEl
     ? Math.round(headerEl.getBoundingClientRect().bottom)
     : compact
@@ -851,6 +851,7 @@ function buildCharacterSelector() {
       menuPreviewCharId = ch.id;
       if (unlocked) {
         selectedCharId = ch.id;
+        saveLastHeroId(ch.id);
         sfx.coin();
       } else {
         sfx.hurt();
@@ -1909,6 +1910,13 @@ function syncRunSaveUI() {
   renderLobbySaveBanner();
 }
 
+function getCurrentRunCharId() {
+  if (window.game && window.game.charConfig && window.game.charConfig.id) {
+    return window.game.charConfig.id;
+  }
+  return activeRunCharId || selectedCharId || menuPreviewCharId || "alchemist";
+}
+
 function openMainMenu() {
   if (
     window.game &&
@@ -1917,12 +1925,23 @@ function openMainMenu() {
   ) {
     saveRunSnapshot(window.game, "exit");
   }
+  // Сохраняем в памяти героя текущего/завершённого забега, чтобы меню открывалось на нём
+  const lastPlayed = getCurrentRunCharId();
+  if (lastPlayed && isCharUnlocked(lastPlayed)) {
+    selectedCharId = lastPlayed;
+    menuPreviewCharId = lastPlayed;
+    saveLastHeroId(lastPlayed);
+  }
   net.disconnect();
   gameState = STATE.MENU;
   window.YaBridge?.gameplayStop();
   syncMenuBodyClass();
   hideAllOverlays();
   document.getElementById("start-screen").classList.remove("hidden");
+  document
+    .querySelectorAll(".char-card")
+    .forEach((c) => c.classList.toggle("selected", c.dataset.id === menuPreviewCharId));
+  syncMenuHeroCaption(menuPreviewCharId);
   syncTrialsMenuBadge();
   syncAchievementsMenuBadge();
   syncRunSaveUI();
@@ -1931,14 +1950,24 @@ function openMainMenu() {
   music.play("menu");
 }
 
-function startNewRun(forceSkipTutorial = false) {
-  if (!isCharUnlocked(menuPreviewCharId)) {
+function startNewRun(forceSkipTutorial = false, overrideCharId = null) {
+  const fromMenu = gameState === STATE.MENU;
+  const chosenId =
+    typeof overrideCharId === "string" && overrideCharId
+      ? overrideCharId
+      : fromMenu
+        ? menuPreviewCharId
+        : getCurrentRunCharId();
+  if (!isCharUnlocked(chosenId)) {
     sfx.hurt();
-    const lockedCard = document.querySelector(`.char-card[data-id="${menuPreviewCharId}"]`);
+    const lockedCard = document.querySelector(`.char-card[data-id="${chosenId}"]`);
     if (lockedCard) showUiTooltip(lockedCard, true);
     return;
   }
-  selectedCharId = menuPreviewCharId;
+  selectedCharId = chosenId;
+  menuPreviewCharId = chosenId;
+  activeRunCharId = chosenId;
+  saveLastHeroId(chosenId);
   if (forceSkipTutorial !== true && !tutorialProfile.seen) {
     startTutorialRun(0, true);
     return;
@@ -1949,6 +1978,9 @@ function startNewRun(forceSkipTutorial = false) {
   hideAllOverlays();
   clearRunSave("solo");
   music.setDuck(1.0);
+  if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
+    window.renderer3d.startMenuToGameTransition(0.95);
+  }
   window.game = new Game(selectedCharId);
   gameState = STATE.PLAYING;
   syncMenuBodyClass();
@@ -1964,12 +1996,19 @@ function continueSoloRun() {
     startNewRun();
     return;
   }
+  const fromMenu = gameState === STATE.MENU;
   if (net.role !== "none") net.disconnect();
   if (document.activeElement) document.activeElement.blur();
   ensureAudio(true);
   hideAllOverlays();
   music.setDuck(1.0);
   selectedCharId = save.charId || selectedCharId;
+  menuPreviewCharId = selectedCharId;
+  activeRunCharId = selectedCharId;
+  saveLastHeroId(selectedCharId);
+  if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
+    window.renderer3d.startMenuToGameTransition(0.95);
+  }
   window.game = new Game(selectedCharId, { restoreSave: save });
   gameState = STATE.PLAYING;
   syncMenuBodyClass();
@@ -1984,6 +2023,7 @@ function continueSoloRun() {
 }
 
 function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNetState = null) {
+  const fromMenu = gameState === STATE.MENU;
   if (document.activeElement) document.activeElement.blur();
   ensureAudio(true);
   hideAllOverlays();
@@ -1997,7 +2037,13 @@ function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNe
       ? hostEntry.charId
       : selectedCharId;
   if (myEntry) selectedCharId = myEntry.charId;
+  menuPreviewCharId = selectedCharId;
+  activeRunCharId = selectedCharId;
+  saveLastHeroId(selectedCharId);
   net.initRematch(roster);
+  if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
+    window.renderer3d.startMenuToGameTransition(0.95);
+  }
   window.game = new Game(hostCharId, {
     netRole: role,
     roster,
@@ -2112,14 +2158,15 @@ document.getElementById("btn-mp-join").addEventListener("click", () => {
 
 document
   .getElementById("btn-start")
-  .addEventListener("click", startNewRun);
+  .addEventListener("click", () => startNewRun(false, null));
 document
   .getElementById("btn-restart")
   .addEventListener("click", () => {
+    const runHero = getCurrentRunCharId();
     if (window.YANDEX_BUILD && window.YaBridge) {
-      window.YaBridge.showInterstitial(() => startNewRun());
+      window.YaBridge.showInterstitial(() => startNewRun(true, runHero));
     } else {
-      startNewRun();
+      startNewRun(true, runHero);
     }
   });
 
@@ -2279,18 +2326,20 @@ document
     } else if (net.role === "host" && net.isConnected()) {
       net.hostStartGame(true);
     } else if (window.YANDEX_BUILD && window.YaBridge) {
-      window.YaBridge.showInterstitial(() => startNewRun());
+      const runHero = getCurrentRunCharId();
+      window.YaBridge.showInterstitial(() => startNewRun(true, runHero));
     } else {
-      startNewRun();
+      startNewRun(true, getCurrentRunCharId());
     }
   });
 document
   .getElementById("btn-victory-restart")
   .addEventListener("click", () => {
+    const runHero = getCurrentRunCharId();
     if (window.YANDEX_BUILD && window.YaBridge) {
-      window.YaBridge.showInterstitial(() => startNewRun());
+      window.YaBridge.showInterstitial(() => startNewRun(true, runHero));
     } else {
-      startNewRun();
+      startNewRun(true, runHero);
     }
   });
 document.getElementById("btn-ng-plus").addEventListener("click", () => {
@@ -2564,22 +2613,45 @@ function gameLoop(timestamp) {
       rHoldTimer = 0;
       rHoldLocked = true;
       if (window.game && window.game.isTutorial) startTutorialRun(0, false);
-      else startNewRun();
+      else startNewRun(true, getCurrentRunCharId());
     }
   } else if (rHoldTimer > 0) {
     rHoldTimer = Math.max(0, rHoldTimer - dt * 2.8);
   }
 
-  const fadeActive = rHoldTimer > 0.001;
+  const coopRestartActive =
+    net.role !== "none" &&
+    gameState === STATE.PLAYING &&
+    window.game &&
+    (window.game.coopRestartTimer || 0) > 0.001;
+  const effRestartTimer = coopRestartActive
+    ? window.game.coopRestartTimer || 0
+    : rHoldTimer;
+  const fadeActive = effRestartTimer > 0.001;
   if (fadeActive || lastFadeActive) {
     lastFadeActive = fadeActive;
     const fadeEl = document.getElementById("restart-fade");
     const fillEl = document.getElementById("restart-fade-fill");
+    const txtEl = document.getElementById("restart-fade-text");
+    const subEl = fadeEl ? fadeEl.querySelector(".restart-fade-sub") : null;
+    const keyEl = fadeEl ? fadeEl.querySelector(".restart-fade-key") : null;
     if (fadeEl && fillEl) {
-      const progress = clamp(rHoldTimer / R_HOLD_DURATION, 0, 1);
+      const progress = clamp(effRestartTimer / R_HOLD_DURATION, 0, 1);
       fadeEl.style.opacity =
         progress > 0.02 ? String(Math.min(1, 0.25 + progress * 0.75)) : "0";
       fillEl.style.width = `${progress * 100}%`;
+      if (keyEl && typeof formatKeyCode === "function") {
+        keyEl.textContent = formatKeyCode(keybinds.restart);
+      }
+      if (coopRestartActive && window.game) {
+        if (txtEl) txtEl.textContent = "Совместный перезапуск";
+        if (subEl) {
+          subEl.textContent = `Удерживают все игроки (${window.game.coopRestartHolders || 0}/${window.game.coopRestartTotal || 0})`;
+        }
+      } else {
+        if (txtEl) txtEl.textContent = "Перезапуск забега";
+        if (subEl) subEl.textContent = "Удерживайте для нового старта";
+      }
     }
   }
 

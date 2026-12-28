@@ -22,8 +22,24 @@ const STATE = {
 };
 
 let gameState = STATE.MENU;
-let selectedCharId = "alchemist";
-let menuPreviewCharId = "alchemist";
+const LAST_HERO_KEY = "doa_last_hero_v1";
+function loadLastHeroId() {
+  try {
+    const v = localStorage.getItem(LAST_HERO_KEY);
+    return v && typeof v === "string" ? v : "alchemist";
+  } catch (_) {
+    return "alchemist";
+  }
+}
+function saveLastHeroId(id) {
+  if (!id || typeof id !== "string") return;
+  try {
+    localStorage.setItem(LAST_HERO_KEY, id);
+  } catch (_) {}
+}
+let selectedCharId = loadLastHeroId();
+let menuPreviewCharId = selectedCharId;
+let activeRunCharId = null;
 
 const canvas = document.getElementById("game-canvas");
 const ctx = canvas.getContext("2d");
