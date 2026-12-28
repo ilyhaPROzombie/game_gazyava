@@ -4835,6 +4835,10 @@ body:not(.mobile-layout) #btn-coop-restart,
 }
 @layer fluid {
   /* === 1. ГЛОБАЛЬНАЯ РЕЗИНОВАЯ БАЗА (БЕЗ СКРОЛЛОВ, ЧИСТЫЙ КАСКАД) === */
+  #game-shell {
+    height: 100dvh;
+  }
+
   #start-screen .menu-view:not(#menu-view-play):not(.hidden) {
     align-items: center;
     justify-content: center;
@@ -5960,8 +5964,9 @@ body:not(.mobile-layout) #btn-coop-restart,
     }
 
     #hud-party-panel {
+      left: 6px;
       min-width: 104px;
-      max-width: min(22vw, 152px);
+      max-width: min(26vw, 164px);
       gap: 3px;
     }
 

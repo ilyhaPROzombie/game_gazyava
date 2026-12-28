@@ -322,9 +322,36 @@ body.in-menu #hud-party-panel {
 }
 
 .party-hp-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
   color: #fb7185;
   font-size: 0.68rem;
   white-space: nowrap;
+}
+
+.party-hp-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-hp-item.is-red {
+  color: #fca5a5;
+}
+
+.party-hp-item.is-soul {
+  color: #7dd3fc;
+}
+
+.party-hp-item .st-ic {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .party-ghost-tag {
@@ -589,7 +616,13 @@ body.in-menu #hud-party-panel {
   }
 
   .party-hp-txt {
+    gap: 4px;
     font-size: 0.54rem;
+  }
+
+  .party-hp-item .st-ic {
+    width: 10px;
+    height: 10px;
   }
 
   .guide-split {

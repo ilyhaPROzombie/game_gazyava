@@ -3150,9 +3150,13 @@ function syncPartyPanelPosition() {
   }
   const mobile = isMobileLayout();
   if (mobile) {
+    const hudTopEl = document.getElementById("hud-top");
+    const hudTopBot = hudTopEl ? Math.round(hudTopEl.getBoundingClientRect().bottom) : 0;
+    const baseHudBot = hudTopBot > 0 ? hudTopBot : (cachedHudRects.hudBottom || 40);
+    if (hudTopBot > 0) cachedHudRects.hudBottom = hudTopBot;
     const topY = Math.max(
-      (cachedHudRects.hudBottom || 42) + 6,
-      cachedHudRects.statsBottom > 0 ? cachedHudRects.statsBottom + 6 : 104,
+      baseHudBot + 6,
+      cachedHudRects.statsBottom > 0 ? cachedHudRects.statsBottom + 6 : baseHudBot + 38,
     );
     partyEl.style.top = `${topY}px`;
     cachedHudRects.partyBottom = 0;

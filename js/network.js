@@ -191,6 +191,7 @@ class NetManager {
     this.roomId = "";
     this.sendTimer = 0;
     this.inputSeq = 0;
+    this.runEpoch = 0;
     this.pendingRoll = false;
     this.lastInputSent = null;
     this.lastInputSendTs = 0;
@@ -391,6 +392,7 @@ class NetManager {
     this.mySlot = 0;
     this.roomId = "";
     this.inputSeq = 0;
+    this.runEpoch = 0;
     this.pendingRoll = false;
     this.lastInputSent = null;
     this.pingMs = 0;
@@ -571,6 +573,7 @@ class NetManager {
         closed: false,
         lastStaticSig: "",
         lastInputSeq: 0,
+        lastInputEpoch: -1,
         charId: msg.charId || "warden",
         input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false },
         pingMs: 0,
@@ -1078,21 +1081,23 @@ class NetManager {
     }
     const coopSave = !forceFresh && this.lobbyUseSave ? loadRunSave("coop") : null;
     const roster = this.getLobbyRoster();
+    this.runEpoch = (this.runEpoch || 0) + 1;
     this.lobbyHostReady = false;
     this.lobbyUseSave = false;
     this.lobbySaveInfo = null;
     for (const entry of this.conns.values()) {
       entry.lastStaticSig = "";
       entry.lastInputSeq = 0;
+      entry.lastInputEpoch = this.runEpoch;
       entry.ready = false;
-      if (entry.input) entry.input.restartHold = false;
+      entry.input = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
     }
     rHoldTimer = 0;
     rHoldLocked = isActionDown("restart");
     if (!coopSave) clearRunSave("coop");
     startOnlineGame("host", roster, 0, coopSave);
     const initState = coopSave && window.game ? window.game.serializeNetState(true) : null;
-    this.broadcast({ type: "start", roster, state: initState });
+    this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
     if (initState) {
       const curSig = window.game.getNetStaticSig();
       for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
@@ -1123,6 +1128,14 @@ class NetManager {
     } else if (msg.type === "pause_req") {
       // Игнорируем запросы паузы от гостей — паузой управляет только хост
     } else if (msg.type === "input") {
+      const msgEpoch = Number.isFinite(msg.epoch) ? msg.epoch : 0;
+      if (msgEpoch < (this.runEpoch || 0)) {
+        return;
+      }
+      if (entry.lastInputEpoch === undefined || msgEpoch > entry.lastInputEpoch) {
+        entry.lastInputEpoch = msgEpoch;
+        entry.lastInputSeq = 0;
+      }
       if (msg.seq && entry.lastInputSeq && msg.seq <= entry.lastInputSeq) {
         if (msg.roll) entry.input.roll = true;
         return;
@@ -1208,8 +1221,10 @@ class NetManager {
       this.renderLobbyUI();
     } else if (msg.type === "start") {
       this.clientJoined = true;
-      this.inputSeq = 0;
+      this.runEpoch = Number.isFinite(msg.epoch) ? msg.epoch : (this.runEpoch || 0) + 1;
       this.lastInputSent = null;
+      this.pendingRoll = false;
+      touchInput.roll = false;
       rHoldTimer = 0;
       rHoldLocked = isActionDown("restart");
       startOnlineGame("client", msg.roster || [], this.mySlot, null, msg.state || null);
@@ -1558,13 +1573,16 @@ class NetManager {
       slot: p.slot,
       charId: p.charId,
     }));
+    this.runEpoch = (this.runEpoch || 0) + 1;
     this.rematch.hostReady = false;
     for (const entry of this.conns.values()) {
       entry.ready = false;
       entry.lastStaticSig = "";
       entry.lastInputSeq = 0;
+      entry.lastInputEpoch = this.runEpoch;
+      entry.input = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
     }
-    this.broadcast({ type: "start", roster });
+    this.broadcast({ type: "start", epoch: this.runEpoch, roster });
     startOnlineGame("host", roster, 0);
   }
 
@@ -1766,13 +1784,16 @@ class NetManager {
         slot: p.slot,
         charId: p.charId,
       }));
+      this.runEpoch = (this.runEpoch || 0) + 1;
       this.rematch.hostReady = false;
       for (const entry of this.conns.values()) {
         entry.ready = false;
         entry.lastStaticSig = "";
         entry.lastInputSeq = 0;
+        entry.lastInputEpoch = this.runEpoch;
+        entry.input = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
       }
-      this.broadcast({ type: "start", roster });
+      this.broadcast({ type: "start", epoch: this.runEpoch, roster });
       startOnlineGame("host", roster, 0);
     } else {
       this.rematch.hostReady = false;
@@ -1914,6 +1935,7 @@ class NetManager {
     this._clientSend(
       {
         type: "input",
+        epoch: this.runEpoch || 0,
         seq: ++this.inputSeq,
         mx,
         my,

@@ -17228,46 +17228,49 @@ class Game {
 
     const mobile = isMobileLayout();
     if (mobile) {
-      // В обучении статы в 1 узкий столбец, на сверхнизких экранах — компактнее, чтобы не касаться кнопки Бомбы
+      // Компактные характеристики на телефонах, чтобы не наезжать на плашку союзника и кнопку Бомбы
       const shortMob = window.innerHeight <= 360;
       const colsS = this.isTutorial ? 1 : 2;
       const rowsS = Math.ceil(stats.length / colsS);
-      const colW = shortMob ? 74 : 82;
-      const rowH = shortMob ? 14.5 : 16;
-      const hudBotL = cachedHudRects.hudBottom || 42;
-      const sx = 8,
-        sy = Math.max(40, hudBotL + 5);
-      const boxW = colsS * colW + 12;
-      const boxH = rowsS * rowH + (shortMob ? 7 : 9);
+      const colW = shortMob ? 60 : 66;
+      const rowH = shortMob ? 11.5 : 12.5;
+      const hudBotL = cachedHudRects.hudBottom || 40;
+      const sx = 6,
+        sy = Math.max(36, hudBotL + 4);
+      const boxW = colsS * colW + 10;
+      const boxH = rowsS * rowH + (shortMob ? 6 : 7);
       const newStatsBot = Math.round(sy + boxH);
+      const pEl = document.getElementById("hud-party-panel");
+      const wantPartyTop = `${newStatsBot + 6}px`;
       if (cachedHudRects.statsBottom !== newStatsBot) {
         cachedHudRects.statsBottom = newStatsBot;
-        const pEl = document.getElementById("hud-party-panel");
         if (pEl && !pEl.classList.contains("hidden")) {
-          pEl.style.top = `${newStatsBot + 6}px`;
+          pEl.style.top = wantPartyTop;
         }
+      } else if (pEl && !pEl.classList.contains("hidden") && pEl.style.top !== wantPartyTop) {
+        pEl.style.top = wantPartyTop;
       }
 
-      ctx.fillStyle = "rgba(14, 16, 21, 0.66)";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
+      ctx.fillStyle = "rgba(14, 16, 21, 0.68)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
       ctx.lineWidth = 1;
-      drawRoundRect(ctx, sx, sy, boxW, boxH, 7);
+      drawRoundRect(ctx, sx, sy, boxW, boxH, 6);
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = shortMob ? "700 10.5px Rubik, sans-serif" : "700 11.5px Rubik, sans-serif";
+      ctx.font = shortMob ? "700 8.5px Rubik, sans-serif" : "700 9.2px Rubik, sans-serif";
       ctx.textBaseline = "middle";
       stats.forEach((st, idx) => {
         const cIdx = idx % colsS;
         const rIdx = Math.floor(idx / colsS);
         const cx = sx + 5 + cIdx * colW;
-        const cy = sy + 4 + rIdx * rowH + rowH / 2;
+        const cy = sy + (shortMob ? 3 : 3.5) + rIdx * rowH + rowH / 2;
         ctx.textAlign = "left";
         ctx.fillStyle = st.col;
         ctx.fillText(st.lbl, cx, cy);
         ctx.textAlign = "right";
         ctx.fillStyle = "#f8efe2";
-        ctx.fillText(st.val, cx + colW - 6, cy);
+        ctx.fillText(st.val, cx + colW - 5, cy);
       });
     } else {
       const sx = 14,
@@ -18810,9 +18813,20 @@ class Game {
             const nameStr = chDef ? chDef.name : al.name || `Игрок ${(al.slot || 0) + 1}`;
             const roleStr = al.slot === 0 ? "Хост" : `P${(al.slot || 0) + 1}`;
             const ringCol = PLAYER_RING_COLORS[al.slot || 0] || "#ffd166";
+            const redHpNum = al.hp > 0 ? (al.hp / 2).toFixed(al.hp % 2 ? 1 : 0) : "";
+            const soulHpNum = al.soulHearts > 0 ? (al.soulHearts / 2).toFixed(al.soulHearts % 2 ? 1 : 0) : "";
+            const hpParts = [];
+            if (redHpNum) {
+              hpParts.push(`<span class="party-hp-item is-red">${STAT_SVG.heart}<b>${redHpNum}</b></span>`);
+            }
+            if (soulHpNum) {
+              hpParts.push(`<span class="party-hp-item is-soul">${STAT_SVG.soul}<b>${soulHpNum}</b></span>`);
+            }
             const hpStr = al.isGhost
               ? '<span class="party-ghost-tag">ПРИЗРАК</span>'
-              : `<span class="party-hp-txt">${al.maxHp > 0 ? `♥ ${(al.hp / 2).toFixed(al.hp % 2 ? 1 : 0)}/${(al.maxHp / 2).toFixed(al.maxHp % 2 ? 1 : 0)}` : ""}${al.soulHearts > 0 ? ` <b style="color:#4cc9f0">♦ ${(al.soulHearts / 2).toFixed(al.soulHearts % 2 ? 1 : 0)}</b>` : ""}</span>`;
+              : hpParts.length
+                ? `<span class="party-hp-txt">${hpParts.join("")}</span>`
+                : "";
             const efList = al.isGhost ? [] : getActorStatusList(al, false, this);
             const efHtml = efList.length
               ? `<div class="party-eff-row">${efList.map((ef) => renderStatusPillHtml(ef.id, ef.timer, ef.label)).join("")}</div>`
