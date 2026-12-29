@@ -2666,3 +2666,13 @@ body.in-menu #skill-points-pill {
   color: #ffd166;
 }
 }
+
+@layer state {
+  .mp-lobby-char-btn.taken-by-other,
+  .mp-mini-char.taken-by-other {
+    opacity: 0.36;
+    filter: grayscale(0.85);
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+}

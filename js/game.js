@@ -550,7 +550,7 @@ class Game {
                   : undefined,
               }
             : null,
-          enemies: (rm.enemies || []).map((e) => ({
+          enemies: (rm.enemies || []).filter((e) => e && !e._isBossConstruct).map((e) => ({
             kind: e.kind,
             x: Math.round(e.x),
             y: Math.round(e.y),
@@ -777,7 +777,16 @@ class Game {
         if (!pl) continue;
         pl.x = clamp(pl.x, WALL_X + pl.r + 4, CANVAS_W - WALL_X - pl.r - 4);
         pl.y = clamp(pl.y, WALL_Y + pl.r + 4, CANVAS_H - WALL_Y - pl.r - 4);
-        if (!pl.flying) pushOutOfObstacles(pl, curRoom);
+        if (!pl.flying) {
+          if (typeof findSafeDropPos === "function") {
+            const safePl = findSafeDropPos(curRoom, pl.x, pl.y, pl.r);
+            if (safePl) {
+              pl.x = safePl.x;
+              pl.y = safePl.y;
+            }
+          }
+          pushOutOfObstacles(pl, curRoom);
+        }
       }
     }
 
@@ -1587,19 +1596,25 @@ class Game {
           rp.shootMaxAnim = 0.24;
           rp.shootAnim = 0.24;
           rp.shootHand = -(rp.shootHand || 1);
-          this.tears.push({
-            ownerSlot: rp.slot,
-            x: rp.x + dx * 14,
-            y: rp.y + dy * 14,
-            vx: dx * 390 + rp.vx * 0.25,
-            vy: dy * 390 + rp.vy * 0.25,
-            r: 6,
-            life: 0.85,
-            bounces: 0,
-            hitSet: new Set(),
-            isGhostTear: true,
-          });
-          sfx.tear();
+          if (rp.melee) {
+            rp.attackCombo = (rp.attackComboTimer || 0) > 0 ? ((rp.attackCombo || 0) + 1) % 3 : 0;
+            rp.attackComboTimer = 0.92;
+            this.performMeleeAttack(rp, dx, dy, room, false);
+          } else {
+            this.tears.push({
+              ownerSlot: rp.slot,
+              x: rp.x + dx * 14,
+              y: rp.y + dy * 14,
+              vx: dx * 390 + rp.vx * 0.25,
+              vy: dy * 390 + rp.vy * 0.25,
+              r: 6,
+              life: 0.85,
+              bounces: 0,
+              hitSet: new Set(),
+              isGhostTear: true,
+            });
+            sfx.tear();
+          }
         }
       } else if (rp.brimstone && !rp.melee) {
         const cTierRb = this.getComboTier();
@@ -1906,8 +1921,9 @@ class Game {
       .join(",");
     const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
     const altSig = room.altar ? `${room.altar.kind}:${room.altar.state}` : "0";
+    const barrelSig = room.obstacles.filter((o) => o && o.kind === "barrel").map((o) => o.hp ?? 2).join("");
     const spSig = `${this.player.skillPoints || 0}:${this.remotePlayers.map((rp) => rp.skillPoints || 0).join(",")}`;
-    return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? (room.trapdoor.closed ? "c" : "o") : "0"}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
+    return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}:${barrelSig}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? (room.trapdoor.closed ? "c" : "o") : "0"}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
   }
 
   serializeNetState(includeStatic = true) {
@@ -2090,6 +2106,7 @@ class Game {
         attackFaceX: r1(p.attackFaceX ?? p.faceX ?? 0),
         attackFaceY: r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY)),
         melee: p.melee || null,
+        brimstone: p.brimstone || null,
         brimCharging: p.brimCharging,
         brimCharge: r1(p.brimCharge),
         homing: p.homing,
@@ -2183,7 +2200,6 @@ class Game {
           poison: !!rp.poison,
           explosive: !!rp.explosive,
           bloodOath: !!rp.bloodOath,
-          mantleActive: !!rp.mantleActive,
           orbitals: rp.orbitals || 0,
           orbitAngle: r1(rp.orbitAngle),
           skillPoints: rp.skillPoints || 0,
@@ -2406,6 +2422,8 @@ class Game {
         faceX: rp.faceX,
         faceY: rp.faceY,
         ownedItems: rp.ownedItems,
+        itemStacks: rp.itemStacks,
+        hurtAnim: rp.hurtAnim || 0,
         castAnim: rp.castAnim || 0,
         castAbilityId: rp.castAbilityId || null,
       });
@@ -2419,6 +2437,8 @@ class Game {
       }
     }
 
+    const prevFloorIdx = this.floorIndex;
+    const prevFinalArena = !!this.inFinalArena;
     this.floorIndex = s.floorIndex;
     this.floorModId = s.floorModId || null;
     if (Array.isArray(s.activePacts)) {
@@ -2426,6 +2446,19 @@ class Game {
     }
     this.inFinalArena = s.inFinalArena;
     this.finalEndingId = s.finalEndingId;
+    if (
+      this.netRole === "client" &&
+      (this.floorIndex !== prevFloorIdx || !!this.inFinalArena !== prevFinalArena) &&
+      typeof music !== "undefined" &&
+      music &&
+      music.play
+    ) {
+      music.play(
+        this.inFinalArena
+          ? "final"
+          : `floor_${(this.floorIndex || 0) % FLOOR_THEMES.length}`,
+      );
+    }
     this.currentRoomKey = s.currentRoomKey;
     if (s.ownedItems !== undefined) {
       this.ownedItems = new Set(s.ownedItems || []);
@@ -2637,6 +2670,13 @@ class Game {
     this.abilityVfx = s.abilityVfx || [];
     this.lightningArcs = s.lightningArcs || [];
     this.hazards = s.hazards || [];
+    if (s.gameState === STATE.PLAYING && gameState === STATE.PAUSED && this.netRole === "client") {
+      document.getElementById("client-pause-screen")?.classList.add("hidden");
+      gameState = STATE.PLAYING;
+      if (!document.hidden && !window.YaBridge?.isAudioBlocked()) {
+        window.YaBridge?.gameplayStart();
+      }
+    }
     if (s.gameState === STATE.DEAD && gameState !== STATE.DEAD) {
       hideAllOverlays();
       this.showDeath("Все герои пали в подземелье");
@@ -3207,9 +3247,12 @@ class Game {
       for (const e of room.enemies) {
         if (e.isTutTurret) {
           e.hp = e.maxHp;
+          if ((e._tutShotLockTimer || 0) > 0) {
+            e._tutShotLockTimer = Math.max(0, e._tutShotLockTimer - dt);
+          }
           if (e.shootTimer > 1.25) e.shootTimer = 1.25;
-          if (e.shootTimer <= 0.08 && !e._tutShotLock) {
-            e._tutShotLock = true;
+          if (e.shootTimer <= 0.08 && (e._tutShotLockTimer || 0) <= 0) {
+            e._tutShotLockTimer = 0.2;
             const a = Math.atan2(p.y - e.y, p.x - e.x);
             this.enemyShots.push({
               x: e.x,
@@ -3223,9 +3266,6 @@ class Game {
             });
             e.shootTimer = 1.35;
             sfx.enemy("turret", "attack");
-            setTimeout(() => {
-              if (e) e._tutShotLock = false;
-            }, 200);
           }
         }
       }
@@ -6149,18 +6189,24 @@ class Game {
         p.shootMaxAnim = 0.24;
         p.shootAnim = 0.24;
         p.shootHand = -(p.shootHand || 1);
-        this.tears.push({
-          x: p.x + dx * 14,
-          y: p.y + dy * 14,
-          vx: dx * 390 + p.vx * 0.25,
-          vy: dy * 390 + p.vy * 0.25,
-          r: 6,
-          life: 0.85,
-          bounces: 0,
-          hitSet: new Set(),
-          isGhostTear: true,
-        });
-        sfx.tear();
+        if (p.melee) {
+          p.attackCombo = (p.attackComboTimer || 0) > 0 ? ((p.attackCombo || 0) + 1) % 3 : 0;
+          p.attackComboTimer = 0.92;
+          this.performMeleeAttack(p, dx, dy, room, false);
+        } else {
+          this.tears.push({
+            x: p.x + dx * 14,
+            y: p.y + dy * 14,
+            vx: dx * 390 + p.vx * 0.25,
+            vy: dy * 390 + p.vy * 0.25,
+            r: 6,
+            life: 0.85,
+            bounces: 0,
+            hitSet: new Set(),
+            isGhostTear: true,
+          });
+          sfx.tear();
+        }
       }
     } else if (p.brimstone && !p.melee) {
       if (p.flywheel) {
@@ -6623,6 +6669,7 @@ class Game {
       color: "#1b0c0c",
       alpha: 0.5,
     });
+    if (room.decals.length > 36) room.decals.shift();
 
     // Ломаем соседние камни и цепно детонируем другие бочки
     const chain = [];
@@ -6853,9 +6900,10 @@ class Game {
       maxLife: 0.2,
     });
     this.spawnParticles(e.x, e.y, "#caf0f8", 14, 145);
-    for (let i = room.enemies.length - 1; i >= 0; i--) {
-      const other = room.enemies[i];
-      if (other && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
+    const shockSnap = room.enemies.slice();
+    for (let i = shockSnap.length - 1; i >= 0; i--) {
+      const other = shockSnap[i];
+      if (other && other.hp > 0 && room.enemies.includes(other) && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
         if (!other.isBoss && !other.immobile) {
           other.stunTimer = Math.max(other.stunTimer || 0, 0.25);
         }
@@ -6879,10 +6927,13 @@ class Game {
     });
     this.spawnParticles(x, y, "#80b918", 14, 150);
     sfx.hit();
-    for (let j = room.enemies.length - 1; j >= 0; j--) {
-      const other = room.enemies[j];
+    const expSnap = room.enemies.slice();
+    for (let j = expSnap.length - 1; j >= 0; j--) {
+      const other = expSnap[j];
       if (
         other &&
+        other.hp > 0 &&
+        room.enemies.includes(other) &&
         other.jumpHeight <= 22 &&
         Math.hypot(other.x - x, other.y - y) < rad + other.r
       ) {
@@ -6999,9 +7050,10 @@ class Game {
         }
 
         // Рубим врагов
-        for (let j = room.enemies.length - 1; j >= 0; j--) {
-          const e = room.enemies[j];
-          if (!e || e.jumpHeight > 22) continue;
+        const orbSnap = room.enemies.slice();
+        for (let j = orbSnap.length - 1; j >= 0; j--) {
+          const e = orbSnap[j];
+          if (!e || e.hp <= 0 || !room.enemies.includes(e) || e.jumpHeight > 22 || (e.burrowed || 0) > 0) continue;
           if (
             (e._orbCd || 0) <= 0 &&
             Math.hypot(e.x - bx, e.y - by) < e.r + 14
@@ -7401,14 +7453,15 @@ class Game {
   // --- ПОЛНОЦЕННЫЙ БЛИЖНИЙ БОЙ СО СТАКОМ ВСЕХ ПРЕДМЕТОВ И СИНЕРГИЙ ---
   performMeleeAttack(actor, dx, dy, room, isEcho = false) {
     if (!actor || !actor.melee || !room) return;
+    const isGhostSwing = !!actor.isGhost;
     const m = actor.melee;
-    const syn = actor.synergies;
+    const syn = isGhostSwing ? null : actor.synergies;
     const hasPrismVolley = !!(syn && syn.has("prism_volley"));
     const hasAshTitan = !!(syn && syn.has("ash_titan"));
     const hasBloodWhirl = !!(syn && syn.has("blood_whirl"));
     const hasAmberPrism = !!(syn && syn.has("amber_prism"));
     const hasFate = !!(syn && syn.has("fate_dice"));
-    const isFurnace = !!(actor.brimstone || actor.beamBurst);
+    const isFurnace = !isGhostSwing && !!(actor.brimstone || actor.beamBurst);
     const comboStep = isEcho ? 1 : (actor.attackCombo || 0);
     const isFinisher = !isEcho && comboStep === 2;
 
@@ -7455,7 +7508,7 @@ class Game {
     const halfArc = arc * 0.5;
 
     // Магнитный Компас (homing): сильный доворот удара (до ±68°) на ближайшего врага впереди + магнитная стяжка!
-    if (actor.homing && !isEcho && room.enemies.length > 0) {
+    if (!isGhostSwing && actor.homing && !isEcho && room.enemies.length > 0) {
       let bestTarget = null;
       let bestScore = Infinity;
       for (const e of room.enemies) {
@@ -7487,9 +7540,9 @@ class Game {
 
     const aimX = Math.cos(baseA);
     const aimY = Math.sin(baseA);
-    const dynamoReady = !isEcho && actor.dynamoBoots && (actor.dynamoCharge || 0) >= 0.98;
+    const dynamoReady = !isGhostSwing && !isEcho && actor.dynamoBoots && (actor.dynamoCharge || 0) >= 0.98;
     if (dynamoReady) actor.dynamoCharge = 0;
-    const isCounter = !isEcho && (actor.counterTimer || 0) > 0;
+    const isCounter = !isGhostSwing && !isEcho && (actor.counterTimer || 0) > 0;
     if (isCounter) actor.counterTimer = 0;
 
     const ddMult = actor.ddTimer > 0 ? 2 : 1;
@@ -7509,13 +7562,15 @@ class Game {
       (actor.critBonusMult || 0);
     const cTier = this.getComboTier();
     const comboCrit = cTier === 3 ? 0.14 : cTier === 2 ? 0.06 : 0;
-    const fxCol = dynamoReady
-      ? "#38bdf8"
-      : isFurnace
-        ? "#ff7b00"
-        : actor.glueRicochet
-          ? "#f4a261"
-          : m.color || getActorBoltColor(actor, this);
+    const fxCol = isGhostSwing
+      ? "#9be7ff"
+      : dynamoReady
+        ? "#38bdf8"
+        : isFurnace
+          ? "#ff7b00"
+          : actor.glueRicochet
+            ? "#f4a261"
+            : m.color || getActorBoltColor(actor, this);
 
     const inArc = (tx, ty, targetR, maxR = range, checkWall = true) => {
       const vx = tx - actor.x;
@@ -7542,7 +7597,7 @@ class Game {
     }
 
     // 1.5. Магнитный Компас (homing): подтягивает врагов в переднем секторе (до +58px за краем дуги) прямо под удар!
-    if (actor.homing && !isEcho && this.timeFreezeTimer <= 0) {
+    if (!isGhostSwing && actor.homing && !isEcho && this.timeFreezeTimer <= 0) {
       const pullMaxR = range + 58;
       let pulledAny = false;
       for (const e of room.enemies) {
@@ -7593,7 +7648,9 @@ class Game {
         prismSweet = 1 + 0.15 + edgeFrac * 0.3;
       }
 
-      let dmg = effDmg * stackDmgMult * prismSweet * ddMult;
+      let dmg = isGhostSwing
+        ? effDmg * 0.5
+        : effDmg * stackDmgMult * prismSweet * ddMult;
       let isCrit = false;
       if (isCounter) {
         dmg *= critMult * 1.35;
@@ -7607,7 +7664,7 @@ class Game {
         dmg *= 0.5;
       }
 
-      if (actor.desolator) {
+      if (!isGhostSwing && actor.desolator) {
         if (e.champion === "armored" && (e.champShieldTimer || 0) > 0 && !e.armorBroken) {
           e.champShieldTimer = 0;
           this.spawnParticles(e.x, e.y, "#7dd3fc", 16, 175);
@@ -7626,7 +7683,7 @@ class Game {
       if (actor.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
 
       this.damageEnemy(e, dmg, prismSweet > 1.25 ? "#ffe066" : isCrit ? "#ffbe0b" : fxCol, isCrit, actor);
-      if (isCrit && actor.mirrorSustain) {
+      if (!isGhostSwing && isCrit && actor.mirrorSustain) {
         actor._mirageCrits = (actor._mirageCrits || 0) + 1;
         if (actor._mirageCrits >= 8) {
           actor._mirageCrits = 0;
@@ -7790,7 +7847,7 @@ class Game {
     }
 
     // 5. Детонация уже взведённых бомб при ударе вплотную
-    if (this.bombs.length > 0) {
+    if (!isGhostSwing && this.bombs.length > 0) {
       const bSnap = this.bombs.slice();
       for (let bi = bSnap.length - 1; bi >= 0; bi--) {
         const bm = bSnap[bi];
@@ -7805,7 +7862,7 @@ class Game {
     }
 
     // 6. Сбивание вражеских снарядов (молот, колокол, кинжалы, или любой ближник с Маской Фантома / Горнилом)
-    if ((m.cutShots || actor.spectral || isFurnace) && this.enemyShots.length > 0) {
+    if (!isGhostSwing && (m.cutShots || actor.spectral || isFurnace) && this.enemyShots.length > 0) {
       for (let si = this.enemyShots.length - 1; si >= 0; si--) {
         const s = this.enemyShots[si];
         if (!s) continue;
@@ -7833,14 +7890,14 @@ class Game {
       hand: swingHand,
       count: 1 + extraShots,
       comboStep,
-      isEcho: !!isEcho,
-      spectral: !!actor.spectral,
+      isEcho: !!(isEcho || isGhostSwing),
+      spectral: !!(actor.spectral || isGhostSwing),
       fiery: isFurnace,
       color: fxCol,
       life: vfxDur,
       maxLife: vfxDur,
     };
-    if (actor.boomerang && !isEcho) {
+    if (!isGhostSwing && actor.boomerang && !isEcho) {
       slashVfx.sim = {
         type: "melee_echo",
         ownerSlot: actor.slot || 0,
@@ -7852,7 +7909,7 @@ class Game {
     }
     this.abilityVfx.push(slashVfx);
 
-    if ((m.style === "hammer" || m.style === "bell") && hitCount > 0 && !isEcho) {
+    if (!isGhostSwing && (m.style === "hammer" || m.style === "bell") && hitCount > 0 && !isEcho) {
       this.shockwaves.push({
         x: actor.x + aimX * (range * 0.62),
         y: actor.y + aimY * (range * 0.62),
@@ -8150,9 +8207,10 @@ class Game {
             }
           }
         }
-        for (let j = room.enemies.length - 1; j >= 0; j--) {
-          const e = room.enemies[j];
-          if (!e || e.jumpHeight > 22) continue;
+        const beamEnemies = room.enemies.slice();
+        for (let j = beamEnemies.length - 1; j >= 0; j--) {
+          const e = beamEnemies[j];
+          if (!e || e.hp <= 0 || !room.enemies.includes(e) || e.jumpHeight > 22 || (e.burrowed || 0) > 0) continue;
           let hit = false;
           for (let s = 0; s < pts.length - 1; s++) {
             const ax = pts[s].x,
@@ -8785,7 +8843,7 @@ class Game {
           t.vy = (hitTop ? 1 : -1) * Math.abs(t.vy) * 0.55;
         } else dead = true;
       }
-      if (!dead && !t.isGhostTear) {
+      if (!dead) {
         for (let oi = room.obstacles.length - 1; oi >= 0; oi--) {
           const o = room.obstacles[oi];
           if (
@@ -9273,9 +9331,10 @@ class Game {
         maxLife: 0.34,
       });
       this.spawnParticles(e.x, e.y, "#70e000", 16, 150);
-      for (let i = room.enemies.length - 1; i >= 0; i--) {
-        const other = room.enemies[i];
-        if (other && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
+      const plagueSnap = room.enemies.slice();
+      for (let i = plagueSnap.length - 1; i >= 0; i--) {
+        const other = plagueSnap[i];
+        if (other && other.hp > 0 && room.enemies.includes(other) && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
           other.poisonTimer = 4.5;
           this.damageEnemy(other, 14, "#70e000", false);
         }
@@ -10505,6 +10564,7 @@ class Game {
       color: "#140c0e",
       alpha: 0.48,
     });
+    if (room.decals.length > 36) room.decals.shift();
 
     const chainBarrels = [];
     for (let i = room.obstacles.length - 1; i >= 0; i--) {
@@ -10623,6 +10683,7 @@ class Game {
       color: "#140c0e",
       alpha: 0.46,
     });
+    if (room.decals.length > 36) room.decals.shift();
 
     // Разрушает камни и запускает цепную реакцию бочек и заложенных бомб
     const chainBarrels = [];
@@ -10830,7 +10891,8 @@ class Game {
             if (e.kind === "boss_egg") {
               e._hatched = true;
               this.spawnParticles(e.x, e.y, "#80ed99", 14, 130);
-              if (room.enemies.length < 5) {
+              const bossAlive = !e.ownerBoss || (e.ownerBoss.hp > 0 && room.enemies.includes(e.ownerBoss));
+              if (bossAlive && room.enemies.length < 5) {
                 room.enemies.push(createEnemy("fly", e.x, e.y, this.floorIndex, 1, false));
               }
               this.spawnBossZone({
@@ -15842,6 +15904,9 @@ class Game {
         if ((pk.openGlow || 0) > 0) {
           pk.openGlow = Math.max(0, pk.openGlow - dt);
           if (pk.openGlow > 0.2 && Math.random() < dt * 16) {
+            const pScaleG = clamp((gameSettings.gfxParticles || 100) / 100, 0.25, 1.0);
+            const maxPtG = Math.max(45, Math.round(140 * pScaleG));
+            if (this.particles.length >= maxPtG) this.particles.shift();
             const isG = pk.kind === "chest_gold";
             this.particles.push({
               x: pk.x + randRange(-14, 14),
@@ -16023,7 +16088,12 @@ class Game {
           maxLife: 0.28,
         });
         // Искры и пыль, вылетающие вверх из-под откидывающейся крышки
-        const burstCnt = isGold ? 22 : 16;
+        const pScaleC = clamp((gameSettings.gfxParticles || 100) / 100, 0.25, 1.0);
+        const maxPtC = Math.max(45, Math.round(140 * pScaleC));
+        const burstCnt = Math.max(4, Math.round((isGold ? 22 : 16) * pScaleC));
+        if (this.particles.length + burstCnt > maxPtC) {
+          this.particles.splice(0, Math.min(this.particles.length, this.particles.length + burstCnt - maxPtC));
+        }
         for (let bi = 0; bi < burstCnt; bi++) {
           const ba = (Math.PI * 2 * bi) / burstCnt + randRange(-0.2, 0.2);
           const bSpd = randRange(55, isGold ? 175 : 135);
@@ -16184,6 +16254,8 @@ class Game {
             this._floorTransitionPending = false;
             if (window.game === this && gameState === STATE.PLAYING) {
               this.loadFloor(nextFloorIdx);
+            } else if (room && room.trapdoor) {
+              room.trapdoor.readyTimer = 0.8;
             }
           });
         } else {
@@ -16233,10 +16305,20 @@ class Game {
           challenge: "АЛТАРЬ ИСПЫТАНИЯ",
           forge: "КУЗНИЦА ПЕПЛА",
         };
+        const isMobAltar = typeof isMobileLayout === "function" && isMobileLayout();
+        const rKeyAltar =
+          typeof formatKeyCode === "function" && typeof keybinds !== "undefined"
+            ? formatKeyCode(keybinds.reroll)
+            : "G";
         const subMap = {
           blood: "Пожертвуй здоровьем ради редкого артефакта",
-          challenge: "Встань в круг обелиска (или G), чтобы начать волну чемпионов",
-          forge: "Выбери одно из двух благословений для всего отряда",
+          challenge: isMobAltar
+            ? "Встань в круг обелиска, чтобы начать волну чемпионов"
+            : `Встань в круг обелиска (или ${rKeyAltar}), чтобы начать волну чемпионов`,
+          forge:
+            this.netRole !== "none"
+              ? "Выбери одно из двух благословений для всего отряда"
+              : "Выбери одно из двух благословений",
         };
         this.showBanner(
           titleMap[nextRoom.altar.kind] || "АЛТАРЬ ПЕПЛА",
@@ -16927,7 +17009,8 @@ class Game {
     if (transFogNow < 0.55) {
       this.renderEnemyHealthBars();
       this.renderBrimChargeBar();
-      this.renderCoopRestartIndicators();
+      this.renderOnlineSelfIndicator();
+    this.renderCoopRestartIndicators();
     }
 
     const mobileView = isMobileLayout();
@@ -18431,6 +18514,59 @@ class Game {
     ctx.restore();
   }
 
+  renderOnlineSelfIndicator() {
+    if (this.netRole === "none" || gameState !== STATE.PLAYING) return;
+    const me = this.getLocalPlayer();
+    if (!me || me.disconnected) return;
+    if ((this.coopRestartHolders || 0) > 0 || me.restartHold) return;
+    const mob = isMobileLayout();
+    const mySlot = this.netRole === "client" ? this.mySlot || 1 : 0;
+    const ringCol =
+      (typeof PLAYER_RING_COLORS !== "undefined" && PLAYER_RING_COLORS[mySlot]) ||
+      "#ffd166";
+    const hasBadges =
+      !me.isGhost &&
+      ((me.slowTimer || 0) > 0 ||
+        (me.burnTimer || 0) > 0 ||
+        (me.poisonTimer || 0) > 0 ||
+        (me.bkbTimer || 0) > 0 ||
+        (me.ddTimer || 0) > 0 ||
+        (me.hasteTimer || 0) > 0 ||
+        (me.refractTimer || 0) > 0 ||
+        (me.counterTimer || 0) > 0);
+    const headZ = (me.flying ? 78 : 66) + (hasBadges ? 22 : 0);
+    const pos = this.renderer3d
+      ? this.renderer3d.projectTo2D(me.x, me.y, headZ)
+      : { x: me.x, y: me.y - 38 };
+    const vs = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    const label = "ТЫ";
+    ctx.save();
+    ctx.font = `800 ${mob ? 9 : 10.5}px Rubik, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tw = ctx.measureText(label).width;
+    const pw = tw + (mob ? 10 : 12);
+    const ph = mob ? 15 : 17;
+    const dx = clamp(pos.x, pw * 0.5 + 6, Math.max(pw * 0.5 + 6, vs.w - pw * 0.5 - 6));
+    const dy = clamp(pos.y - (mob ? 8 : 10), ph * 0.5 + 6, vs.h - ph * 0.5 - 10);
+    drawRoundRect(ctx, dx - pw * 0.5, dy - ph * 0.5, pw, ph, ph * 0.5);
+    ctx.fillStyle = "rgba(12, 14, 22, 0.82)";
+    ctx.fill();
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = ringCol;
+    ctx.stroke();
+    ctx.fillStyle = ringCol;
+    ctx.beginPath();
+    ctx.moveTo(dx - 3.5, dy + ph * 0.5);
+    ctx.lineTo(dx + 3.5, dy + ph * 0.5);
+    ctx.lineTo(dx, dy + ph * 0.5 + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, dx, dy + 0.5);
+    ctx.restore();
+  }
+
   renderCoopRestartIndicators() {
     if (this.netRole === "none") return;
     const activePlayers = [
@@ -18849,7 +18985,8 @@ class Game {
         partyEl.classList.remove("hidden");
         partyEl.innerHTML = allies
           .map((al) => {
-            const chDef = CHARACTERS.find((c) => c.id === al.charId);
+            const cid = al.charId || (al.slot === 0 && this.charConfig ? this.charConfig.id : "");
+            const chDef = CHARACTERS.find((c) => c.id === cid);
             const nameStr = chDef ? chDef.name : al.name || `Игрок ${(al.slot || 0) + 1}`;
             const roleStr = al.slot === 0 ? "Хост" : `P${(al.slot || 0) + 1}`;
             const ringCol = PLAYER_RING_COLORS[al.slot || 0] || "#ffd166";

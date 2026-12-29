@@ -1057,9 +1057,29 @@ function buildCharacterSelector() {
       if (typeof hideUiTooltip === "function") hideUiTooltip();
       menuPreviewCharId = ch.id;
       if (unlocked) {
-        selectedCharId = ch.id;
-        saveLastHeroId(ch.id);
-        sfx.coin();
+        const inOnlineLobby =
+          typeof net !== "undefined" &&
+          net &&
+          net.role !== "none" &&
+          gameState === STATE.MENU;
+        const takenByOther =
+          inOnlineLobby &&
+          (net.lobbyPlayers || []).some(
+            (x) => x.slot !== net.mySlot && x.charId === ch.id,
+          );
+        const lockedBySave =
+          inOnlineLobby &&
+          (net.lobbyPlayers || []).some(
+            (x) => x.slot === net.mySlot && x.lockedBySave,
+          );
+        if (takenByOther || lockedBySave) {
+          sfx.hurt();
+        } else {
+          selectedCharId = ch.id;
+          saveLastHeroId(ch.id);
+          if (inOnlineLobby) net.setLobbyHero(ch.id);
+          sfx.coin();
+        }
       } else {
         sfx.hurt();
       }
@@ -1463,8 +1483,9 @@ function renderItemsModalPage(maxRowsOverride = null) {
         : `Предметы (${ownedList.length})`;
   }
 
-  const vw = window.innerWidth || 800;
-  const vh = window.innerHeight || 600;
+  const vsIm = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vw = vsIm.w || window.innerWidth || 800;
+  const vh = vsIm.h || window.innerHeight || 600;
   const mobile = isMobileLayout();
   const ultraLow = vh <= 390;
   const cols = vw <= 480 ? 1 : vw <= 760 ? 2 : 3;
@@ -1735,8 +1756,9 @@ function renderPauseInventory(maxRowsOverride = null) {
   const pageInfo = document.getElementById("pause-inv-page");
   if (!gridEl) return;
 
-  const vwP = window.innerWidth || 800;
-  const vhP = window.innerHeight || 600;
+  const vsP = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vwP = vsP.w || window.innerWidth || 800;
+  const vhP = vsP.h || window.innerHeight || 600;
   const narrowPause = vwP <= 640;
   const colsP = narrowPause ? 1 : 2;
   // Синхронизируем колонки CSS строго с JS — исключаем разъезд 2 колонок JS против 1 колонки CSS!
@@ -2709,6 +2731,7 @@ document
 document
   .getElementById("btn-controls-reset")
   .addEventListener("click", () => {
+    listeningAction = null;
     keybinds = { ...DEFAULT_BINDS };
     saveKeybinds();
     gameSettings = { ...DEFAULT_GAME_SETTINGS };
@@ -2803,6 +2826,13 @@ function bindActionButton(id, fn) {
     mouseHeld = false;
     setHeld(false);
   });
+  if (typeof registerInputResetHook === "function") {
+    registerInputResetHook(() => {
+      activeTouchId = null;
+      mouseHeld = false;
+      setHeld(false);
+    });
+  }
 })();
 
 bindActionButton("btn-ab-slot-0", () => window.game.handleAbilityButtonClick(0));
@@ -3016,6 +3046,7 @@ function gameLoop(timestamp) {
     }
     if (portraitHold) {
       clearAllActiveInputs();
+      if (typeof hideUiTooltip === "function") hideUiTooltip();
     }
     if (gameState === STATE.PLAYING && (!portraitHold || net.role !== "none")) {
       window.game.update(dt);

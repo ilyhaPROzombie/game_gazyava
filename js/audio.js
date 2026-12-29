@@ -129,7 +129,7 @@ function ensureAudio(fromGesture = false) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC) audioCtx = new AC();
   }
-  if (audioCtx && audioCtx.state === "suspended") {
+  if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
     if (fromGesture || audioGestureUnlocked) {
       audioCtx.resume().catch(() => {});
     }
@@ -2133,7 +2133,7 @@ function toggleMute() {
   muted = !muted;
   if (muted && audioCtx && audioCtx.state === "running") {
     audioCtx.suspend().catch(() => {});
-  } else if (!muted && !appAudioSuspended && audioCtx && audioCtx.state === "suspended") {
+  } else if (!muted && !appAudioSuspended && audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
     audioCtx.resume().catch(() => {});
   }
   syncAudioSettingsUI();

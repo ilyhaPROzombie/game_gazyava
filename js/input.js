@@ -144,8 +144,9 @@ function renderControlsModal() {
     return row;
   });
   if (typeof renderPagedSlider === "function") {
-    const vwC = window.innerWidth || 1000;
-    const vhC = window.innerHeight || 700;
+    const vsC = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 1000, h: window.innerHeight || 700 };
+    const vwC = vsC.w || window.innerWidth || 1000;
+    const vhC = vsC.h || window.innerHeight || 700;
     const cCols = vwC <= 780 ? 2 : vwC <= 1080 ? 3 : 4;
     const cRows = vhC <= 500 ? 2 : vhC <= 660 ? 3 : 4;
     renderPagedSlider(grid, rows, {
@@ -235,11 +236,15 @@ function closeControlsModal() {
   document.getElementById("controls-screen")?.classList.add("hidden");
   mountSettingsBody("menu-settings-mount", false);
   if (controlsReturnState === STATE.PAUSED) {
-    if (net.role === "client" && !clientLocalPauseOpen) {
-      document
-        .getElementById("client-pause-screen")
-        ?.classList.remove("hidden");
-    } else {
+    if (net.role === "client") {
+      if (clientLocalPauseOpen) {
+        document.getElementById("pause-screen")?.classList.remove("hidden");
+      } else if (gameState === STATE.PAUSED) {
+        document
+          .getElementById("client-pause-screen")
+          ?.classList.remove("hidden");
+      }
+    } else if (gameState === STATE.PAUSED) {
       document.getElementById("pause-screen")?.classList.remove("hidden");
     }
   } else {
@@ -253,9 +258,22 @@ let rHoldLocked = false;
 const R_HOLD_DURATION = 1.15;
 
 window.addEventListener("keydown", (e) => {
-  // Режим переназначения клавиши
+  // Режим переназначения клавиши (системные модификаторы Ctrl/Alt/Meta запрещены)
   if (listeningAction) {
     e.preventDefault();
+    if (
+      [
+        "ControlLeft",
+        "ControlRight",
+        "AltLeft",
+        "AltRight",
+        "MetaLeft",
+        "MetaRight",
+      ].includes(e.code)
+    ) {
+      if (typeof sfx !== "undefined" && sfx && sfx.hurt) sfx.hurt();
+      return;
+    }
     if (e.code !== "Escape") {
       keybinds[listeningAction] = e.code;
       saveKeybinds();
@@ -306,6 +324,8 @@ window.addEventListener("keydown", (e) => {
       shootKeyStack.push(act);
     }
   }
+
+  if (e.repeat) return;
 
   if (e.code === "KeyM") toggleMute();
 
@@ -380,6 +400,11 @@ window.addEventListener("keyup", (e) => {
 });
 
 let autoPausedByVisibility = false;
+const _inputResetHooks = [];
+
+function registerInputResetHook(fn) {
+  if (typeof fn === "function") _inputResetHooks.push(fn);
+}
 
 function clearAllActiveInputs() {
   for (const k of Object.keys(keys)) keys[k] = false;
@@ -392,10 +417,34 @@ function clearAllActiveInputs() {
   touchInput.restartHold = false;
   rHoldLocked = false;
   document.getElementById("btn-coop-restart")?.classList.remove("is-holding");
+  for (let i = 0; i < _inputResetHooks.length; i++) {
+    try {
+      _inputResetHooks[i]();
+    } catch (_) {}
+  }
 }
 
 function handleAppSuspend() {
   clearAllActiveInputs();
+  if (typeof net !== "undefined" && net && net.role === "client" && net.conn && net.conn.open) {
+    net.lastInputSent = { mx: 0, my: 0, sx: 0, sy: 0, restartHold: false };
+    net.pendingRoll = false;
+    net._clientSend(
+      {
+        type: "input",
+        epoch: net.runEpoch || 0,
+        seq: ++net.inputSeq,
+        mx: 0,
+        my: 0,
+        sx: 0,
+        sy: 0,
+        roll: false,
+        restartHold: false,
+      },
+      false,
+      false,
+    );
+  }
   appAudioSuspended = true;
   window.YaBridge?.gameplayStop();
   if (audioCtx && audioCtx.state === "running") {
@@ -428,8 +477,17 @@ function handleAppSuspend() {
 
 function handleAppResume() {
   if (document.hidden || window.YaBridge?.isAudioBlocked()) return;
+  if (typeof net !== "undefined" && net) {
+    if (net.role === "host") {
+      const now = performance.now();
+      net._hostResumeGraceUntil = now + 5000;
+      for (const entry of net.conns.values()) entry.lastSeen = now;
+    } else if (net.role === "client" && net.conn && net.conn.open) {
+      net.requestFullSync();
+    }
+  }
   appAudioSuspended = false;
-  if (!muted && audioCtx && audioCtx.state === "suspended") {
+  if (!muted && audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
     audioCtx.resume().catch(() => {});
   }
   if (typeof music !== "undefined" && music) music.syncVolume();
@@ -530,9 +588,13 @@ function bindJoystick(zoneId, knobId, axisX, axisY, snap4 = false) {
 
   const updateStick = (clientX, clientY) => {
     const rect = zone.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      resetStick();
+      return;
+    }
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.34;
+    const maxR = Math.max(1, rect.width * 0.34);
     const dx = clientX - cx;
     const dy = clientY - cy;
     const dist = Math.hypot(dx, dy);
@@ -565,6 +627,7 @@ function bindJoystick(zoneId, knobId, axisX, axisY, snap4 = false) {
     touchInput[axisX] = 0;
     touchInput[axisY] = 0;
   };
+  registerInputResetHook(resetStick);
 
   zone.addEventListener(
     "touchstart",

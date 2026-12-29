@@ -203,6 +203,8 @@ class NetManager {
     this.pingMs = 0;
     this.pingSamples = [];
     this.pingTimer = 0;
+    this._bgPingInterval = null;
+    this._hostResumeGraceUntil = 0;
     this.connectTimeout = null;
     this.lobbyPlayers = [];
     this.lobbyHostReady = false;
@@ -303,14 +305,15 @@ class NetManager {
   }
 
   _hostSendRaw(entry, jsonStr, mqttStr, fast = false, checkBuffer = false) {
-    if (!entry || entry.closed) return;
+    if (!entry || entry.closed) return false;
     if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
-      if (checkBuffer && this.mqtt.bufferedAmount > 8192) return;
-      this.mqtt.publishRaw(
+      if (checkBuffer && this.mqtt.bufferedAmount > 8192) return false;
+      return !!this.mqtt.publishRaw(
         entry.clientTopic,
         mqttStr || `{"_app":${jsonStr}}`,
       );
     }
+    return false;
   }
 
   _hostSendToEntry(entry, payload, checkBuffer = false, fast = false) {
@@ -359,6 +362,10 @@ class NetManager {
     if (this.joinRetryTimer) {
       clearInterval(this.joinRetryTimer);
       this.joinRetryTimer = null;
+    }
+    if (this._bgPingInterval) {
+      clearInterval(this._bgPingInterval);
+      this._bgPingInterval = null;
     }
 
     if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
@@ -481,7 +488,23 @@ class NetManager {
       if (this.sessionGen !== myGen) return;
       this.log("HOST", "Все сигнальные серверы отключились");
       if (gameState === STATE.MENU) {
+        this.disconnect();
         this.setStatus("Потеряна связь с сервером лобби. Пересоздай комнату.", true);
+        return;
+      }
+      for (const s of Array.from(this.conns.keys())) {
+        this.onHostClientClose(s);
+      }
+      if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
+        window.game.showBanner(
+          "СВЯЗЬ С СЕРВЕРОМ ПОТЕРЯНА",
+          "Онлайн-сессия завершена, забег продолжается соло",
+          "#ff595e",
+        );
+      } else if (gameState === STATE.DEAD) {
+        this.prepareDeathLobby(null);
+      } else if (gameState === STATE.VICTORY) {
+        this.prepareVictoryLobby(null);
       }
     };
 
@@ -517,6 +540,56 @@ class NetManager {
     this.setStatus(
       `Комната открыта (${this.broker.name}, ${bus.connectMs} мс)`,
     );
+  }
+
+  _getTakenHeroes(excludeSlot = -1, mode = "lobby") {
+    const taken = new Set();
+    if (mode === "lobby") {
+      const coopSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      const hostChar = coopSave ? coopSave.charId : selectedCharId;
+      if (excludeSlot !== 0 && hostChar) taken.add(hostChar);
+      for (const [s, e] of this.conns.entries()) {
+        if (s === excludeSlot || !e) continue;
+        const savedSlot = coopSave
+          ? (coopSave.remotePlayers || []).find((rp) => rp.slot === s)
+          : null;
+        const cid = savedSlot ? savedSlot.charId : e.charId;
+        if (cid) taken.add(cid);
+      }
+    } else {
+      if (excludeSlot !== 0 && this.rematch?.hostCharId) taken.add(this.rematch.hostCharId);
+      for (const [s, e] of this.conns.entries()) {
+        if (s !== excludeSlot && e && e.charId) taken.add(e.charId);
+      }
+    }
+    return taken;
+  }
+
+  _pickFreeHero(preferredId, excludeSlot = -1, mode = "lobby") {
+    const taken = this._getTakenHeroes(excludeSlot, mode);
+    if (preferredId && CHARACTERS.some((c) => c.id === preferredId) && !taken.has(preferredId)) {
+      return preferredId;
+    }
+    for (const c of CHARACTERS) {
+      if (!taken.has(c.id)) return c.id;
+    }
+    return preferredId || "warden";
+  }
+
+  _startClientBgPing() {
+    if (this._bgPingInterval) {
+      clearInterval(this._bgPingInterval);
+      this._bgPingInterval = null;
+    }
+    this._bgPingInterval = setInterval(() => {
+      if (this.role === "client" && this.conn && this.conn.open) {
+        this._clientSend(
+          { type: "ping", ts: performance.now(), pingMs: this.pingMs },
+          false,
+          true,
+        );
+      }
+    }, 2000);
   }
 
   _findSlotByPeer(peerId) {
@@ -578,7 +651,7 @@ class NetManager {
         lastStaticSig: "",
         lastInputSeq: 0,
         lastInputEpoch: -1,
-        charId: msg.charId || "warden",
+        charId: this._pickFreeHero(msg.charId || "warden", freeSlot, "lobby"),
         input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false },
         pingMs: 0,
         ready: false,
@@ -752,7 +825,7 @@ class NetManager {
     bus.subscribe(this.topicSelf);
 
     setTimeout(sendJoin, 120);
-    this.joinRetryTimer = setInterval(sendJoin, 1500);
+    this.joinRetryTimer = setInterval(sendJoin, 900);
 
     this.connectTimeout = setTimeout(() => {
       if (this.sessionGen !== myGen) return;
@@ -777,10 +850,34 @@ class NetManager {
           true,
         );
       }
-    }, 15000);
+    }, 20000);
   }
 
   _onHostLost() {
+    if (this.connectTimeout) {
+      clearTimeout(this.connectTimeout);
+      this.connectTimeout = null;
+    }
+    if (this.joinRetryTimer) {
+      clearInterval(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
+    if (this._bgPingInterval) {
+      clearInterval(this._bgPingInterval);
+      this._bgPingInterval = null;
+    }
+    this.clientJoined = false;
+    if (gameState === STATE.MENU) {
+      this.disconnect();
+      this.setStatus("Соединение с комнатой разорвано.", true);
+      return;
+    }
+    if (this.mqtt) {
+      try {
+        this.mqtt.close();
+      } catch (e) {}
+      this.mqtt = null;
+    }
     if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
       if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
       gameState = STATE.PAUSED;
@@ -806,14 +903,6 @@ class NetManager {
     }
     if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
     if (gameState === STATE.VICTORY) this.prepareVictoryLobby(null);
-    if (gameState === STATE.MENU) {
-      document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
-      document.getElementById("mp-host-box")?.classList.remove("hidden");
-      document.getElementById("mp-join-box")?.classList.remove("hidden");
-      const closeBtn = document.getElementById("btn-mp-close");
-      if (closeBtn) closeBtn.classList.add("hidden");
-      this.setStatus("Соединение с комнатой разорвано.", true);
-    }
   }
 
   _onClientMqtt(raw) {
@@ -836,6 +925,7 @@ class NetManager {
           clearInterval(this.joinRetryTimer);
           this.joinRetryTimer = null;
         }
+        this._startClientBgPing();
       }
       return;
     }
@@ -887,7 +977,16 @@ class NetManager {
     const coopSave = loadRunSave("coop");
     this.lobbyUseSave = !!(useSave && coopSave);
     this.lobbyHostReady = false;
-    for (const entry of this.conns.values()) entry.ready = false;
+    for (const [s, entry] of this.conns.entries()) {
+      entry.ready = false;
+      const savedSlot =
+        this.lobbyUseSave && coopSave
+          ? (coopSave.remotePlayers || []).find((rp) => rp.slot === s)
+          : null;
+      if (!savedSlot) {
+        entry.charId = this._pickFreeHero(entry.charId, s, "lobby");
+      }
+    }
     this.syncLobby();
   }
 
@@ -943,6 +1042,7 @@ class NetManager {
 
   setLobbyHero(charId) {
     if (!CHARACTERS.some((c) => c.id === charId)) return;
+    if ((this.lobbyPlayers || []).some((x) => x.slot !== this.mySlot && x.charId === charId)) return;
     const meLocked = (this.lobbyPlayers || []).find(
       (x) => x.slot === this.mySlot && x.lockedBySave,
     );
@@ -1041,9 +1141,14 @@ class NetManager {
     const myHeroLocked = !!(me && me.lockedBySave);
     if (charsWrap) {
       charsWrap.classList.toggle("save-locked", myHeroLocked);
+      const takenLobby = new Set(
+        players.filter((x) => x.slot !== this.mySlot).map((x) => x.charId),
+      );
       charsWrap.querySelectorAll(".mp-lobby-char-btn").forEach((btn) => {
+        const isTaken = takenLobby.has(btn.dataset.id);
         btn.classList.toggle("selected", btn.dataset.id === myCharId);
-        btn.disabled = myHeroLocked;
+        btn.classList.toggle("taken-by-other", isTaken);
+        btn.disabled = myHeroLocked || isTaken;
       });
     }
     if (typeof renderLobbySaveBanner === "function") renderLobbySaveBanner();
@@ -1128,20 +1233,30 @@ class NetManager {
     entry.lastSeen = performance.now();
 
     if (msg.type === "hello") {
-      entry.charId = msg.charId || "warden";
+      entry.charId = this._pickFreeHero(msg.charId || "warden", slot, "lobby");
       entry.ready = false;
       this.sendToSlot(slot, { type: "welcome", slot });
       this.syncLobby();
       this.setStatus(`В лобби: ${this.conns.size + 1}/4`);
     } else if (msg.type === "lobby_update") {
       if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
-        entry.charId = msg.charId;
+        const taken = this._getTakenHeroes(slot, "lobby");
+        if (!taken.has(msg.charId)) entry.charId = msg.charId;
       }
       if (msg.ready !== undefined) entry.ready = !!msg.ready;
       this.syncLobby();
       this.checkLobbyStart();
     } else if (msg.type === "need_sync") {
       entry.lastStaticSig = "";
+      if (gameState === STATE.PAUSED) {
+        this.sendToSlot(slot, {
+          type: "pause_sync",
+          paused: true,
+          by: this.pausedBy || "Хост",
+        });
+      } else if (gameState === STATE.PLAYING) {
+        this.sendToSlot(slot, { type: "pause_sync", paused: false });
+      }
     } else if (msg.type === "pause_req") {
       // Игнорируем запросы паузы от гостей — паузой управляет только хост
     } else if (msg.type === "input") {
@@ -1190,7 +1305,8 @@ class NetManager {
       if (gameState === STATE.VICTORY) this.sendVictorySync();
     } else if (msg.type === "rematch_update") {
       if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
-        entry.charId = msg.charId;
+        const taken = this._getTakenHeroes(slot, "rematch");
+        if (!taken.has(msg.charId)) entry.charId = msg.charId;
       }
       entry.ready = !!msg.ready;
       this.sendRematchSync();
@@ -1205,7 +1321,8 @@ class NetManager {
         }
       }
       if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
-        entry.charId = msg.charId;
+        const taken = this._getTakenHeroes(slot, "victory");
+        if (!taken.has(msg.charId)) entry.charId = msg.charId;
       }
       if (msg.ready !== undefined) entry.ready = !!msg.ready;
       this.sendVictorySync();
@@ -1225,8 +1342,9 @@ class NetManager {
   onClientData(msg) {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "rejected") {
-      this.setStatus(msg.reason || "Вход отклонён хостом", true);
+      const rejectReason = msg.reason || "Вход отклонён хостом";
       this.disconnect();
+      this.setStatus(rejectReason, true);
     } else if (msg.type === "welcome") {
       this.clientJoined = true;
       this.mySlot = msg.slot || 1;
@@ -1252,6 +1370,12 @@ class NetManager {
       hideAllOverlays();
       if (msg.state) window.game.applyNetState(msg.state);
       gameState = STATE.PLAYING;
+      music.setDuck(1.0);
+      music.play(
+        window.game.inFinalArena
+          ? "final"
+          : `floor_${(window.game.floorIndex || 0) % FLOOR_THEMES.length}`,
+      );
       window.YaBridge?.gameplayStart();
     } else if (msg.type === "pause_sync") {
       this.clientJoined = true;
@@ -1556,6 +1680,7 @@ class NetManager {
 
   setRematchHero(charId) {
     if (!this._canUseOnlineLobby(window.game)) return;
+    if (this.getRematchPlayers().some((x) => x.slot !== this.mySlot && x.charId === charId)) return;
     selectedCharId = charId;
     if (this.role === "host") {
       this.rematch.hostCharId = charId;
@@ -1608,8 +1733,11 @@ class NetManager {
       entry.lastInputEpoch = this.runEpoch;
       entry.input = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
     }
-    this.broadcast({ type: "start", epoch: this.runEpoch, roster });
+    rHoldTimer = 0;
+    rHoldLocked = isActionDown("restart");
+    clearRunSave("coop");
     startOnlineGame("host", roster, 0);
+    this.broadcast({ type: "start", epoch: this.runEpoch, roster });
   }
 
   renderRematchUI() {
@@ -1641,11 +1769,17 @@ class NetManager {
     }
 
     const myCharId = me ? me.charId : selectedCharId;
+    const takenRematch = new Set(
+      players.filter((x) => x.slot !== this.mySlot).map((x) => x.charId),
+    );
     document
       .querySelectorAll("#mp-death-chars .mp-mini-char")
-      .forEach((btn) =>
-        btn.classList.toggle("selected", btn.dataset.id === myCharId),
-      );
+      .forEach((btn) => {
+        const isTaken = takenRematch.has(btn.dataset.id);
+        btn.classList.toggle("selected", btn.dataset.id === myCharId);
+        btn.classList.toggle("taken-by-other", isTaken);
+        btn.disabled = isTaken;
+      });
   }
 
   // --- ОНЛАЙН-ЛОББИ ПОСЛЕ ПОБЕДЫ (ВЫБОР: НОВЫЙ ЗАБЕГ / НОВАЯ ИГРА+ И ГОТОВНОСТЬ) ---
@@ -1767,6 +1901,7 @@ class NetManager {
 
   setVictoryHero(charId) {
     if (!this._canUseOnlineLobby(window.game)) return;
+    if (this.getVictoryPlayers().some((x) => x.slot !== this.mySlot && x.charId === charId)) return;
     selectedCharId = charId;
     if (this.role === "host") {
       this.rematch.hostCharId = charId;
@@ -1819,8 +1954,11 @@ class NetManager {
         entry.lastInputEpoch = this.runEpoch;
         entry.input = { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false };
       }
-      this.broadcast({ type: "start", epoch: this.runEpoch, roster });
+      rHoldTimer = 0;
+      rHoldLocked = isActionDown("restart");
+      clearRunSave("coop");
       startOnlineGame("host", roster, 0);
+      this.broadcast({ type: "start", epoch: this.runEpoch, roster });
     } else {
       this.rematch.hostReady = false;
       for (const entry of this.conns.values()) {
@@ -1880,11 +2018,17 @@ class NetManager {
     }
 
     const myCharId = me ? me.charId : selectedCharId;
+    const takenVic = new Set(
+      players.filter((x) => x.slot !== this.mySlot).map((x) => x.charId),
+    );
     document
       .querySelectorAll("#mp-victory-chars .mp-mini-char")
-      .forEach((btn) =>
-        btn.classList.toggle("selected", btn.dataset.id === myCharId),
-      );
+      .forEach((btn) => {
+        const isTaken = takenVic.has(btn.dataset.id);
+        btn.classList.toggle("selected", btn.dataset.id === myCharId);
+        btn.classList.toggle("taken-by-other", isTaken);
+        btn.disabled = isTaken;
+      });
   }
 
   // Пульс соединения в любых состояниях (даже в паузе и при выборе способностей)
@@ -1906,11 +2050,13 @@ class NetManager {
     } else if (
       this.role === "host" &&
       this.conns.size > 0 &&
-      gameState !== STATE.MENU
+      gameState !== STATE.PAUSED &&
+      !document.hidden &&
+      performance.now() >= (this._hostResumeGraceUntil || 0)
     ) {
       const now = performance.now();
       for (const [slot, entry] of Array.from(this.conns.entries())) {
-        if (now - entry.lastSeen > 8000) {
+        if (now - entry.lastSeen > 20000) {
           this.onHostClientClose(slot);
         }
       }
@@ -1998,8 +2144,9 @@ class NetManager {
       });
       const fullMqtt = `{"_app":${fullStr}}`;
       for (const entry of needFull) {
-        this._hostSendRaw(entry, fullStr, fullMqtt, false, false);
-        entry.lastStaticSig = curSig;
+        if (this._hostSendRaw(entry, fullStr, fullMqtt, false, false)) {
+          entry.lastStaticSig = curSig;
+        }
       }
     }
 

@@ -763,8 +763,9 @@ function renderTrialsModal() {
       });
       return btn;
     });
-    const vw = window.innerWidth || 800;
-    const vh = window.innerHeight || 600;
+    const vsT = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+    const vw = vsT.w || window.innerWidth || 800;
+    const vh = vsT.h || window.innerHeight || 600;
     const pCols = vw <= 560 ? 1 : vw <= 720 ? 2 : 3;
     const pRows = vh <= 480 ? 1 : vw <= 960 && vh <= 580 ? 1 : 2;
     renderPagedSlider(pactsGrid, cards, {
@@ -819,8 +820,9 @@ function renderAchievementsModal() {
       .join("");
   }
 
-  const vwA = window.innerWidth || 800;
-  const vhA = window.innerHeight || 600;
+  const vsA = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vwA = vsA.w || window.innerWidth || 800;
+  const vhA = vsA.h || window.innerHeight || 600;
   const compactA = vwA <= 960 || vhA <= 580 || (typeof isMobileLayout === "function" && isMobileLayout());
 
   const featsGrid = document.getElementById("trials-feats-grid");
@@ -914,7 +916,8 @@ function renderLeaderboardView(res) {
     if (titleEl) titleEl.textContent = "Таблица лидеров";
     if (subEl) subEl.textContent = localBest > 0 ? `Твой лучший счёт: ${formatScoreNum(localBest)}` : "Загрузка рекордов…";
     if (authBtn) authBtn.classList.add("hidden");
-    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact");
+    listEl.classList.add("is-state");
     listEl.innerHTML = `<div class="lb-empty">Загрузка таблицы лидеров…</div>`;
     return;
   }
@@ -929,7 +932,8 @@ function renderLeaderboardView(res) {
           : "Заверши забег, чтобы записать первый рекорд";
     }
     if (authBtn) authBtn.classList.add("hidden");
-    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact");
+    listEl.classList.add("is-state");
     listEl.innerHTML =
       `<div class="lb-empty">` +
       `<div class="lb-empty-title">Таблица лидеров доступна на Яндекс Играх</div>` +
@@ -956,7 +960,8 @@ function renderLeaderboardView(res) {
           ? `Твой лучший счёт: ${formatScoreNum(localBest)}`
           : "Проверь подключение и нажми «Обновить»";
     }
-    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
+    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact");
+    listEl.classList.add("is-state");
     listEl.innerHTML = `<div class="lb-empty">Не удалось получить таблицу лидеров. Попробуй обновить чуть позже.</div>`;
     return;
   }
@@ -990,7 +995,7 @@ function renderLeaderboardView(res) {
   const topEntries = (res.entries || []).slice(0, 10);
   if (topEntries.length === 0) {
     listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact");
-    listEl.classList.remove("is-paged-slider", "is-paged-multi", "is-paged-compact"); listEl.classList.add("is-state");
+    listEl.classList.add("is-state");
     listEl.innerHTML =
       `<div class="lb-empty">` +
       `<div class="lb-empty-title">Таблица пока пуста</div>` +
@@ -1025,8 +1030,9 @@ function renderLeaderboardView(res) {
       `<span class="lb-score">${escapeTipText(formatScoreNum(entry.score))}</span>`;
     return rowEl;
   });
-  const vwLb = window.innerWidth || 800;
-  const vhLb = window.innerHeight || 600;
+  const vsLb = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vwLb = vsLb.w || window.innerWidth || 800;
+  const vhLb = vsLb.h || window.innerHeight || 600;
   const lbCols = vwLb <= 560 ? 1 : 2;
   const lbRows = vhLb <= 420 ? 2 : vwLb <= 960 || vhLb <= 620 ? 3 : 5;
   renderPagedSlider(listEl, lbNodes, {
@@ -1391,8 +1397,9 @@ function switchGuideSection(sec) {
 function renderGuideSectionBody() {
   const body = document.getElementById("guide-content-body");
   if (!body) return;
-  const vwG = window.innerWidth || 800;
-  const vhG = window.innerHeight || 600;
+  const vsG = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
+  const vwG = vsG.w || window.innerWidth || 800;
+  const vhG = vsG.h || window.innerHeight || 600;
   const compactG = vwG <= 960 || vhG <= 580 || (typeof isMobileLayout === "function" && isMobileLayout());
 
   if (activeGuideSection === "play_tut") {
@@ -1509,7 +1516,7 @@ function renderGuideSectionBody() {
           ]
         : [
             ["Онлайн-кооператив (до 4 игроков)", `Создай комнату во вкладке <b>Сетевая</b> и отправь код друзьям. Можно переключаться на другие вкладки — лобби не закроется, а сверху появится кнопка быстрого возврата.`],
-            ["Механика Призрака", `Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми выстрелами. Как только отряд зачистит комнату или победит босса — Призрак воскресает с 1 сердцем!`],
+            ["Механика Призрака", `Если один игрок пал, он становится <b>Призраком</b> и может помогать слабыми атаками. После победы над боссом этажа Призрак воскресает с 1 сердцем!`],
             ["Облачное сохранение", `Прогресс, открытые герои, достижения, концовки и текущий забег автоматически сохраняются между сессиями.`],
             isMobileLayout()
               ? ["Управление на телефоне", `<b>Левый джойстик</b> — движение, вокруг него: Бомба, Карман и Нектар. <b>Правый джойстик</b> — огонь в 4 стороны, вокруг него: 3 способности и Перекат. Тап по <b>миникарте</b> открывает карту этажа.`]

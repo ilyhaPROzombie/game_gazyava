@@ -4851,6 +4851,13 @@ body:not(.mobile-layout) #btn-coop-restart,
       overflow: hidden;
       contain: layout;
     }
+
+    body.desktop-layout .overlay:not(#rotate-screen),
+    body.desktop-layout .items-modal,
+    body.desktop-layout #restart-fade {
+      max-width: 200dvh;
+      margin-inline: auto;
+    }
   }
 
   #start-screen .menu-view:not(#menu-view-play):not(.hidden) {

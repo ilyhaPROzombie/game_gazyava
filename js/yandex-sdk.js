@@ -158,7 +158,7 @@ window.YANDEX_BUILD = true;
         !muted &&
         typeof audioCtx !== "undefined" &&
         audioCtx &&
-        audioCtx.state === "suspended"
+        (audioCtx.state === "suspended" || audioCtx.state === "interrupted")
       ) {
         audioCtx.resume().catch(() => {});
       }
@@ -208,13 +208,15 @@ window.YANDEX_BUILD = true;
       if (typeof autoPausedByVisibility !== "undefined") {
         autoPausedByVisibility = false;
       }
+      const isClientLocalPaused =
+        typeof clientLocalPauseOpen !== "undefined" && clientLocalPauseOpen;
       if (
         shouldResume &&
         !this.platformPaused &&
         !document.hidden &&
         typeof gameState !== "undefined" &&
         typeof STATE !== "undefined" &&
-        gameState === STATE.PAUSED
+        (gameState === STATE.PAUSED || isClientLocalPaused)
       ) {
         if (typeof setGamePaused === "function") setGamePaused(false);
       }
@@ -238,13 +240,15 @@ window.YANDEX_BUILD = true;
     _onPlatformResume() {
       this.platformPaused = false;
       this._restoreAudioNow();
+      const isClientLocalPaused =
+        typeof clientLocalPauseOpen !== "undefined" && clientLocalPauseOpen;
       if (
         this._platPausedGameplay &&
         !this.adOpen &&
         !document.hidden &&
         typeof gameState !== "undefined" &&
         typeof STATE !== "undefined" &&
-        gameState === STATE.PAUSED
+        (gameState === STATE.PAUSED || isClientLocalPaused)
       ) {
         this._platPausedGameplay = false;
         if (typeof setGamePaused === "function") setGamePaused(false);
@@ -429,17 +433,33 @@ window.YANDEX_BUILD = true;
       }
 
       let opened = false;
+      let cleaned = false;
+      let pendingWatchdog = null;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (pendingWatchdog !== null) {
+          clearTimeout(pendingWatchdog);
+          pendingWatchdog = null;
+        }
         this.adPending = false;
         if (opened) this._exitAdBlock();
         else this._restoreAudioNow();
         done();
       };
       this.adPending = true;
+      pendingWatchdog = setTimeout(() => {
+        if (!opened && !cleaned) cleanup();
+      }, 10000);
       try {
         this.ysdk.adv.showFullscreenAdv({
           callbacks: {
             onOpen: () => {
+              if (cleaned) return;
+              if (pendingWatchdog !== null) {
+                clearTimeout(pendingWatchdog);
+                pendingWatchdog = null;
+              }
               opened = true;
               this.lastInterstitialTs = Date.now();
               this._enterAdBlock();
@@ -486,17 +506,33 @@ window.YANDEX_BUILD = true;
       }
 
       let opened = false;
+      let cleaned = false;
+      let pendingWatchdog = null;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (pendingWatchdog !== null) {
+          clearTimeout(pendingWatchdog);
+          pendingWatchdog = null;
+        }
         this.adPending = false;
         if (opened) this._exitAdBlock();
         else this._restoreAudioNow();
         finish();
       };
       this.adPending = true;
+      pendingWatchdog = setTimeout(() => {
+        if (!opened && !cleaned) cleanup();
+      }, 10000);
       try {
         this.ysdk.adv.showRewardedVideo({
           callbacks: {
             onOpen: () => {
+              if (cleaned) return;
+              if (pendingWatchdog !== null) {
+                clearTimeout(pendingWatchdog);
+                pendingWatchdog = null;
+              }
               opened = true;
               this._enterAdBlock();
             },

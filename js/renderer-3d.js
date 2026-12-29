@@ -1282,10 +1282,14 @@ class Renderer3D {
       "pointermove",
       (ev) => {
         if (gameState !== STATE.MENU || ev.pointerType !== "mouse") return;
-        const w = window.innerWidth || 1;
-        const h = window.innerHeight || 1;
-        this.menuParallax.tx = clamp((ev.clientX / w) * 2 - 1, -1, 1);
-        this.menuParallax.ty = clamp((ev.clientY / h) * 2 - 1, -1, 1);
+        const shellEl = document.getElementById("game-shell");
+        const sr = shellEl ? shellEl.getBoundingClientRect() : null;
+        const left = sr && sr.width > 0 ? sr.left : 0;
+        const top = sr && sr.height > 0 ? sr.top : 0;
+        const w = (sr && sr.width > 0 ? sr.width : window.innerWidth) || 1;
+        const h = (sr && sr.height > 0 ? sr.height : window.innerHeight) || 1;
+        this.menuParallax.tx = clamp(((ev.clientX - left) / w) * 2 - 1, -1, 1);
+        this.menuParallax.ty = clamp(((ev.clientY - top) / h) * 2 - 1, -1, 1);
       },
       { passive: true },
     );
@@ -2813,8 +2817,10 @@ class Renderer3D {
 
   initPostShader() {
     try {
-      const w = Math.max(1, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.5)));
-      const h = Math.max(1, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.5)));
+      const vsPost = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+      const dprPost = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.max(1, Math.floor((vsPost.w || window.innerWidth || 800) * dprPost));
+      const h = Math.max(1, Math.floor((vsPost.h || window.innerHeight || 600) * dprPost));
       const rtOpts = {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -5759,10 +5765,30 @@ class Renderer3D {
     return result.length ? result : [raw];
   }
 
+  _setLabelCacheEntry(key, entry) {
+    if (this.labelCache.has(key)) this.labelCache.delete(key);
+    this.labelCache.set(key, entry);
+    if (this.labelCache.size > 120) {
+      const oldestKey = this.labelCache.keys().next().value;
+      const oldEntry = this.labelCache.get(oldestKey);
+      this.labelCache.delete(oldestKey);
+      if (oldEntry && oldEntry.mat) {
+        try {
+          if (oldEntry.mat.map) oldEntry.mat.map.dispose();
+          oldEntry.mat.dispose();
+        } catch (_) {}
+      }
+    }
+  }
+
   // Кэшированный 3D-текст с динамической шириной и переносом строк (без обрезки!)
   getPriceTagSprite(text, color = "#ffd166", borderCol = "rgba(255, 209, 102, 0.72)", scaleW = 1.65) {
     const key = `price_${text}_${color}_${borderCol}`;
     let entry = this.labelCache.get(key);
+    if (entry) {
+      this.labelCache.delete(key);
+      this.labelCache.set(key, entry);
+    }
     if (!entry) {
       const fontSize = 56;
       const padX = 26;
@@ -5819,7 +5845,7 @@ class Renderer3D {
         aspect: c.width / Math.max(1, c.height),
         linesCount: 1,
       };
-      this.labelCache.set(key, entry);
+      this._setLabelCacheEntry(key, entry);
     }
     const sp = this._usePool
       ? this.allocSprite(entry.mat)
@@ -5837,6 +5863,10 @@ class Renderer3D {
   getLabelSprite(text, color = "#ffd166", scaleW = 2.6, maxChars = 16) {
     const key = `${text}_${color}_${maxChars}_v2`;
     let entry = this.labelCache.get(key);
+    if (entry) {
+      this.labelCache.delete(key);
+      this.labelCache.set(key, entry);
+    }
     if (!entry) {
       const lines = this._wrapLabelLines(text, maxChars);
       const fontSize = lines.length > 1 ? 46 : 54;
@@ -5907,7 +5937,7 @@ class Renderer3D {
         aspect: c.width / Math.max(1, c.height),
         linesCount: lines.length,
       };
-      this.labelCache.set(key, entry);
+      this._setLabelCacheEntry(key, entry);
     }
     const sp = this._usePool
       ? this.allocSprite(entry.mat)
@@ -15326,7 +15356,7 @@ class Renderer3D {
       if (hero.userData && hero.userData.weaponTipGroup) {
         hero.updateMatrixWorld(true);
         const tipYVal = hero.userData.weaponTipY ?? 0.78;
-        const tipW = new THREE.Vector3(0, tipYVal, 0).applyMatrix4(
+        const tipW = this._tmpVec3.set(0, tipYVal, 0).applyMatrix4(
           hero.userData.weaponTipGroup.matrixWorld,
         );
         this._heroMuzzles.set(0, { x: tipW.x, y: tipW.y, z: tipW.z, isWeapon: true });
@@ -15351,7 +15381,7 @@ class Renderer3D {
       if (heroN.userData && heroN.userData.weaponTipGroup) {
         heroN.updateMatrixWorld(true);
         const tipYValN = heroN.userData.weaponTipY ?? 0.78;
-        const tipWN = new THREE.Vector3(0, tipYValN, 0).applyMatrix4(
+        const tipWN = this._tmpVec3.set(0, tipYValN, 0).applyMatrix4(
           heroN.userData.weaponTipGroup.matrixWorld,
         );
         if (!this._heroMuzzles) this._heroMuzzles = new Map();
@@ -16153,9 +16183,13 @@ class Renderer3D {
       const haloR = this.addPart(mg, this.geo.torusThin, brassR, 0.56, 0.56, 0.56, 0, dieY, 0, false);
       haloR.rotation.set(Math.PI / 2 + 0.35, t * 0.85, 0);
 
+      const rerollKeyLbl =
+        typeof formatKeyCode === "function" && typeof keybinds !== "undefined"
+          ? formatKeyCode(keybinds.reroll)
+          : "G";
       const rerollLabel = isMobileLayout()
         ? `Тап: Реролл ${room.rerollMachine.cost}$`
-        : `[G] Реролл ${room.rerollMachine.cost}$`;
+        : `[${rerollKeyLbl}] Реролл ${room.rerollMachine.cost}$`;
       const lbl = this.getLabelSprite(
         rerollLabel,
         "#ffd166",
@@ -22047,7 +22081,7 @@ class Renderer3D {
   // Гармоничный 3D-портрет героя в дарк-фэнтези стиле игры:
   // реальная 3D-модель + тематический контровой свет + HD-печать класса + дымка + фирменные частицы + виньетка медальона
   getHeroPortraitCanvas(charId, flying = false) {
-    if (!this.renderer || !this.geo) return null;
+    if (!this.renderer || !this.geo || this.contextLost) return null;
     const key = `${charId}_${flying ? 1 : 0}`;
     if (this.heroPortraitCache.has(key)) {
       return this.heroPortraitCache.get(key);
@@ -22553,7 +22587,8 @@ class Renderer3D {
     hero.position.x = 0;
     hero.position.z = -0.3;
     hero.position.y += (1 - popEase) * 0.2;
-    const shortMobileMenu = tab === "play" && window.innerHeight <= 460;
+    const vsMenu = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth, h: window.innerHeight };
+    const shortMobileMenu = tab === "play" && (vsMenu.h || window.innerHeight) <= 460;
     const baseSc = (shortMobileMenu ? 1.12 : 1.26) * (0.86 + popEase * 0.14);
     hero.scale.multiplyScalar(baseSc);
     this.dynamicGroup.add(hero);
@@ -22647,8 +22682,8 @@ class Renderer3D {
     const isPlay = tab === "play";
     const isCompactMenu =
       isPlay &&
-      (window.innerWidth <= 1040 ||
-        window.innerHeight <= 580 ||
+      ((vsMenu.w || window.innerWidth) <= 1040 ||
+        (vsMenu.h || window.innerHeight) <= 580 ||
         (typeof isMobileLayout === "function" && isMobileLayout()));
     const parScale = isPlay ? 1.0 : 0.65;
     let camX, targetY, targetZ, lookX, lookY, lookZ;
@@ -22664,7 +22699,7 @@ class Renderer3D {
       camX = Math.sin(t * 0.1) * 0.4 + mp.x * 0.9 * parScale;
       lookX = mp.x * 0.22 * parScale;
       if (isPlay) {
-        const vhM = Math.max(240, window.innerHeight || 600);
+        const vhM = Math.max(240, vsMenu.h || window.innerHeight || 600);
         if (!this._menuStageMeasMs || now - this._menuStageMeasMs > 120) {
           this._menuStageMeasMs = now;
           const hdrEl = document.querySelector("#start-screen .menu-header");
