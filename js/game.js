@@ -2164,6 +2164,10 @@ class Game {
           faceY: r1(p.faceY),
         };
         if (p.isGhost) po.isGhost = true;
+        if (p.animState) {
+          po.animState = p.animState;
+          po.deathFall = r2(p.deathFall || 0);
+        }
         if (p.aegis) po.aegis = true;
         if (p.mantleActive) po.mantleActive = true;
         if (p.runeArmorActive) po.runeArmorActive = true;
@@ -2272,6 +2276,10 @@ class Game {
         };
         if ((rp.rollCd || 0) > 0.05) ro.rollCd = r1(rp.rollCd);
         if (rp.isGhost) ro.isGhost = true;
+        if (rp.animState) {
+          ro.animState = rp.animState;
+          ro.deathFall = r2(rp.deathFall || 0);
+        }
         if (rp.aegis) ro.aegis = true;
         if (rp.mantleActive) ro.mantleActive = true;
         if (rp.runeArmorActive) ro.runeArmorActive = true;
@@ -2575,9 +2583,13 @@ class Game {
       if (typeof net !== "undefined" && net) net.pendingInputs = [];
     }
 
+    const prevBombs = (this.bombs || []).slice();
     const oldP1 = {
       x: this.player.x,
       y: this.player.y,
+      rollTimer: this.player.rollTimer || 0,
+      drinkTimer: this.player.drinkTimer || 0,
+      hurtAnim: this.player.hurtAnim || 0,
       castAnim: this.player.castAnim || 0,
       castAbilityId: this.player.castAbilityId || null,
     };
@@ -2593,9 +2605,18 @@ class Game {
         faceY: rp.faceY,
         ownedItems: rp.ownedItems,
         itemStacks: rp.itemStacks,
+        rollTimer: rp.rollTimer || 0,
+        rollDx: rp.rollDx || 0,
+        rollDy: rp.rollDy || 0,
+        drinkTimer: rp.drinkTimer || 0,
+        shootAnim: rp.shootAnim || 0,
+        shootMaxAnim: rp.shootMaxAnim || 0.24,
+        shootStance: rp.shootStance || 0,
         hurtAnim: rp.hurtAnim || 0,
         castAnim: rp.castAnim || 0,
+        castMaxAnim: rp.castMaxAnim || 0.48,
         castAbilityId: rp.castAbilityId || null,
+        _locAnimUntil: rp._locAnimUntil || 0,
       });
     }
 
@@ -2699,14 +2720,19 @@ class Game {
       this.player.x = oldP1.x;
       this.player.y = oldP1.y;
     }
-    if (
-      !roomChanged &&
-      this.netRole === "client" &&
-      s.player &&
-      s.player.castAbilityId &&
-      (s.player.castAnim || 0) > (oldP1.castAnim || 0) + 0.08
-    ) {
-      sfx.ability(s.player.castAbilityId, 0.65, false);
+    if (!roomChanged && this.netRole === "client" && s.player) {
+      if (s.player.castAbilityId && (s.player.castAnim || 0) > (oldP1.castAnim || 0) + 0.08) {
+        sfx.ability(s.player.castAbilityId, 0.65, false);
+      }
+      if ((s.player.rollTimer || 0) > (oldP1.rollTimer || 0) + 0.08) {
+        this.spawnParticles(this.player.x, this.player.y, "#d8c3a5", 7, 85);
+      }
+      if ((s.player.drinkTimer || 0) > (oldP1.drinkTimer || 0) + 0.12) {
+        this.spawnParticles(this.player.x, this.player.y, "#ffd166", 10, 90);
+      }
+      if ((s.player.hurtAnim || 0) > (oldP1.hurtAnim || 0) + 0.08) {
+        this.spawnParticles(this.player.x, this.player.y, "#e63946", 10, 125);
+      }
     }
 
     const nextRemotes = [];
@@ -2821,22 +2847,50 @@ class Game {
           }
         }
       }
-      if (
-        !roomChanged &&
-        isMe &&
-        (srp.hurtAnim || 0) > ((prev && prev.hurtAnim) || 0) + 0.08
-      ) {
-        sfx.hurt();
-        this.shake(7.2, 0.24);
-        this.flashLight("#e63946", 0.2);
+      if (isMe && prev && (prev._locAnimUntil || 0) > performance.now()) {
+        rp._locAnimUntil = prev._locAnimUntil;
+        if ((srp.rollTimer || 0) <= 0 && (prev.rollTimer || 0) > 0) {
+          rp.rollTimer = prev.rollTimer;
+          rp.rollDx = prev.rollDx;
+          rp.rollDy = prev.rollDy;
+        }
+        if ((srp.drinkTimer || 0) <= 0 && (prev.drinkTimer || 0) > 0) {
+          rp.drinkTimer = prev.drinkTimer;
+        }
+        if ((srp.castAnim || 0) <= 0 && (prev.castAnim || 0) > 0) {
+          rp.castAnim = prev.castAnim;
+          rp.castMaxAnim = prev.castMaxAnim;
+          rp.castAbilityId = prev.castAbilityId;
+        }
       }
-      if (
-        !roomChanged &&
-        !isMe &&
-        srp.castAbilityId &&
-        (srp.castAnim || 0) > ((prev && prev.castAnim) || 0) + 0.08
-      ) {
-        sfx.ability(srp.castAbilityId, 0.65, false);
+      if (isMe && prev && (srp.shootStance || 0) < (prev.shootStance || 0)) {
+        const shNow = getShootInput();
+        if (shNow.sx !== 0 || shNow.sy !== 0) {
+          rp.shootStance = prev.shootStance;
+        }
+      }
+      if (!roomChanged && prev) {
+        if ((srp.hurtAnim || 0) > (prev.hurtAnim || 0) + 0.08) {
+          this.spawnParticles(rp.x, rp.y, "#e63946", 12, 130);
+          if (isMe) {
+            sfx.hurt();
+            this.shake(7.2, 0.24);
+            this.flashLight("#e63946", 0.2);
+          }
+        }
+        if ((srp.rollTimer || 0) > (prev.rollTimer || 0) + 0.08) {
+          this.spawnParticles(rp.x, rp.y, "#d8c3a5", 8, 90);
+          if (isMe) sfx.roll();
+        }
+        if ((srp.drinkTimer || 0) > (prev.drinkTimer || 0) + 0.12) {
+          this.spawnParticles(rp.x, rp.y, "#ffd166", 10, 90);
+        }
+        if (isMe && (srp.shootAnim || 0) > (prev.shootAnim || 0) + 0.06 && !rp.melee && !rp.brimstone) {
+          sfx.tear(getActorCharId(rp, this));
+        }
+        if (!isMe && srp.castAbilityId && (srp.castAnim || 0) > (prev.castAnim || 0) + 0.08) {
+          sfx.ability(srp.castAbilityId, 0.65, false);
+        }
       }
       nextRemotes.push(rp);
     }
@@ -2869,8 +2923,54 @@ class Game {
         if (prev._visFaceA !== undefined) e._visFaceA = prev._visFaceA;
         if (prev._visFaceMs !== undefined) e._visFaceMs = prev._visFaceMs;
       }
+      if (!roomChanged && prev && prev.hp > 0 && e.hp < prev.hp) {
+        const lostHp = Math.round((prev.hp - e.hp) * 10) / 10;
+        e.hitFlash = Math.max(e.hitFlash || 0, 0.12);
+        this.spawnParticles(e.x, e.y, "#ffd166", 6, 115);
+        if (lostHp >= 0.5 && this.floatingTexts.length < 18) {
+          const bigHit = lostHp >= Math.max(12, (e.maxHp || 30) * 0.28);
+          this.addFloatText(
+            e.x + randRange(-8, 8),
+            e.y - (e.r || 14) - 6,
+            bigHit ? `${lostHp}!` : `${lostHp}`,
+            bigHit ? "#ffbe0b" : "#fff3d6",
+          );
+        }
+      }
       return e;
     });
+    if (!roomChanged && prevEnemies.size > 0) {
+      const aliveIds = new Set(syncedEnemies.map((en) => en._netId).filter(Boolean));
+      for (const [eid, oldE] of prevEnemies.entries()) {
+        if (!aliveIds.has(eid) && oldE && oldE.kind !== "bomber") {
+          if (this.dyingEnemies.length < 24) {
+            const dDur = oldE.isBoss ? 0.68 : 0.34;
+            this.dyingEnemies.push({
+              kind: oldE.kind,
+              bossStyle: oldE.bossStyle,
+              isBoss: !!oldE.isBoss,
+              isFinalBoss: !!oldE.isFinalBoss,
+              floorTier: oldE.floorTier || 0,
+              champion: oldE.champion || null,
+              phase2: !!oldE.phase2,
+              x: oldE.x,
+              y: oldE.y,
+              r: oldE.r || 14,
+              jumpHeight: oldE.jumpHeight || 0,
+              hitFlash: 0.1,
+              slowTimer: 0,
+              poisonTimer: 0,
+              burrowed: 0,
+              life: dDur,
+              maxLife: dDur,
+              spinDir: Math.random() < 0.5 ? -1 : 1,
+            });
+          }
+          this.spawnParticles(oldE.x, oldE.y, oldE.isBoss ? "#ff9f1c" : "#e63946", oldE.isBoss ? 24 : 11, oldE.isBoss ? 190 : 135);
+          if (typeof sfx !== "undefined" && sfx.enemyDie) sfx.enemyDie();
+        }
+      }
+    }
     const syncedPickups = (rm.pickups || []).map((pk) => ({
       ...pk,
       usable: pk.usableId
@@ -2963,7 +3063,22 @@ class Game {
 
     this.tears = s.tears || [];
     this.enemyShots = s.enemyShots || [];
-    this.bombs = s.bombs || [];
+    const nextBombs = s.bombs || [];
+    if (!roomChanged && prevBombs.length > nextBombs.length) {
+      for (const pb of prevBombs) {
+        const stillThere = nextBombs.some(
+          (nb) => Math.hypot(nb.x - pb.x, nb.y - pb.y) < 18,
+        );
+        if (!stillThere) {
+          this.spawnParticles(pb.x, pb.y, "#ff7b00", 22, 200);
+          this.spawnParticles(pb.x, pb.y, "#ffd166", 12, 140);
+          this.shake(4.5, 0.18);
+          this.flashLight("#ff7b00", 0.2);
+          if (typeof sfx !== "undefined" && sfx.bombExplode) sfx.bombExplode();
+        }
+      }
+    }
+    this.bombs = nextBombs;
     this.beams = s.beams || [];
     this.shockwaves = s.shockwaves || [];
     this.abilityVfx = s.abilityVfx || [];
@@ -3019,6 +3134,8 @@ class Game {
     lerpEnt(this.player);
     if (this.player.rollTimer > 0)
       this.player.rollTimer = Math.max(0, this.player.rollTimer - dt);
+    if ((this.player.drinkTimer || 0) > 0)
+      this.player.drinkTimer = Math.max(0, this.player.drinkTimer - dt);
     if (this.player.hurtBlink > 0)
       this.player.hurtBlink = Math.max(0, this.player.hurtBlink - dt);
     if (this.player.castAnim > 0)
@@ -3039,6 +3156,12 @@ class Game {
     for (const rp of this.remotePlayers) {
       if (rp.rollTimer > 0)
         rp.rollTimer = Math.max(0, rp.rollTimer - dt);
+      if ((rp.drinkTimer || 0) > 0) {
+        rp.drinkTimer = Math.max(0, rp.drinkTimer - dt);
+        if (Math.random() < dt * 12) {
+          this.spawnParticles(rp.x + randRange(-8, 8), rp.y + randRange(-8, 8), "#ffd166", 1, 50);
+        }
+      }
       if (rp.hurtBlink > 0)
         rp.hurtBlink = Math.max(0, rp.hurtBlink - dt);
       if (rp.hurtAnim > 0)
@@ -3088,6 +3211,7 @@ class Game {
             const slen = Math.hypot(sx, sy);
             rp.faceX = sx / slen;
             rp.faceY = sy / slen;
+            rp.shootStance = Math.min(1, (rp.shootStance || 0) + dt * 11);
           }
           this.moveEntityWithObstacles(
             rp,
@@ -3993,6 +4117,15 @@ class Game {
     }
   }
 
+  showBannerFor(actor, title, sub = "", color = "#ffd166", sfxKind = null) {
+    if (!actor || actor.slot === 0 || this.netRole === "none") {
+      if (sfxKind === "item" && typeof sfx !== "undefined" && sfx.item) sfx.item();
+      this.showBanner(title, sub, color, true);
+    } else if (this.netRole === "host") {
+      net.sendBannerToSlot(actor.slot, title, sub, color, sfxKind);
+    }
+  }
+
   shake(mag, dur) {
     if (!gameSettings.screenShake) {
       this.shakeTimer = 0;
@@ -4206,7 +4339,30 @@ class Game {
   tryRoll() {
     if (this.netRole === "client") {
       const me = this.getLocalPlayer();
-      if (me && (me.drinkTimer || 0) > 0) return;
+      if (!me || me.isGhost || (me.drinkTimer || 0) > 0 || (me.rollTimer || 0) > 0 || (me.rollCd || 0) > 0) return;
+      const rollCostC = me.melee ? 20 : 26;
+      if ((me.stamina || 0) < rollCostC) {
+        const nowMs = performance.now();
+        if (!me._noStamMsgMs || nowMs - me._noStamMsgMs > 900) {
+          me._noStamMsgMs = nowMs;
+          this.addFloatText(me.x, me.y - 26, "НЕТ ВЫНОСЛИВОСТИ", "#f59e0b");
+        }
+        return;
+      }
+      let { mx: rdx, my: rdy } = getMoveInput();
+      if (rdx === 0 && rdy === 0) {
+        rdx = me.faceX ?? 0;
+        rdy = me.faceY ?? 1;
+      }
+      const rlen = Math.hypot(rdx, rdy) || 1;
+      me.rollDx = rdx / rlen;
+      me.rollDy = rdy / rlen;
+      me.faceX = me.rollDx;
+      me.faceY = me.rollDy;
+      me.rollTimer = 0.32;
+      me._locAnimUntil = performance.now() + 260;
+      this.spawnParticles(me.x, me.y, "#d8c3a5", 8, 90);
+      sfx.roll();
       net.queueRoll();
       return;
     }
@@ -4263,6 +4419,9 @@ class Game {
       if (!me || me.isGhost || me.estus <= 0 || (me.drinkTimer || 0) > 0 || (me.rollTimer || 0) > 0) return;
       if (me.maxHp > 0 && me.hp >= me.maxHp) return;
       if (me.maxHp === 0 && (me.soulHearts || 0) >= getMaxSoulHearts(me)) return;
+      me.drinkTimer = 0.68;
+      me._locAnimUntil = performance.now() + 340;
+      this.spawnParticles(me.x, me.y, "#ffd166", 10, 85);
       net.sendAction("estus");
       sfx.estus();
       return;
@@ -4355,6 +4514,11 @@ class Game {
       const lvlManaMult = 1 + Math.max(0, (slot.level || 1) - 1) * 0.06;
       const reqMana = def ? Math.round(def.mana * lvlManaMult * (me.manaCostMult || 1)) : 0;
       if (!def || me.mana < reqMana) return;
+      me.castAbilityId = slot.id;
+      me.castMaxAnim = 0.44;
+      me.castAnim = 0.44;
+      me.shootAnim = Math.max(me.shootAnim || 0, 0.16);
+      me._locAnimUntil = performance.now() + 300;
       net.sendAction("cast", slotIdx);
       sfx.ability(slot.id, 1.0, false);
       return;
@@ -6350,6 +6514,12 @@ class Game {
         }
         pt.life -= dt;
         if (pt.life <= 0) this.particles.splice(i, 1);
+      }
+      for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+        const de = this.dyingEnemies[i];
+        de.life -= dt;
+        de.hitFlash = Math.max(0, (de.life / Math.max(0.05, de.maxLife)) * 0.1);
+        if (de.life <= 0) this.dyingEnemies.splice(i, 1);
       }
       for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
         const ft = this.floatingTexts[i];
@@ -16256,30 +16426,27 @@ class Game {
         this.tutorial.itemsPicked = (this.tutorial.itemsPicked || 0) + 1;
       }
 
-      sfx.item();
-      const whoPed =
-        this.netRole !== "none"
-          ? actor.slot === 0
-            ? "[Хост] "
-            : `[Игрок ${actor.slot + 1}] `
-          : "";
       const rarInfo = ITEM_RARITIES[ped.item.rarity] || ITEM_RARITIES.common;
       const stackSuffix = newStack > 1 ? ` ×${newStack}` : "";
       if (unlockedSyns.length > 0) {
         const syn = unlockedSyns[0];
-        this.showBanner(
+        this.showBannerFor(
+          actor,
           `СИНЕРГИЯ: ${syn.name.toUpperCase()}`,
-          `${whoPed}${ped.item.name}${stackSuffix} • ${syn.desc}`,
+          `${ped.item.name}${stackSuffix} • ${syn.desc}`,
           syn.color,
+          "item",
         );
         this.spawnParticles(ped.x, ped.y, syn.color, 34, 210);
       } else {
-        this.showBanner(
+        this.showBannerFor(
+          actor,
           `${ped.item.name.toUpperCase()}${stackSuffix}`,
-          `${whoPed}[${rarInfo.label}] ${ped.item.desc}`,
+          `[${rarInfo.label}] ${ped.item.desc}`,
           ped.item.rarity === "legendary" || ped.item.rarity === "epic"
             ? rarInfo.color
             : ped.item.color,
+          "item",
         );
         this.spawnParticles(ped.x, ped.y, rarInfo.color, 24, 170);
       }
@@ -16442,39 +16609,44 @@ class Game {
             const sIdx = pk.shopSlotIdx !== undefined ? pk.shopSlotIdx : (pk.x < CANVAS_W / 2 - 40 ? 0 : 1);
             room.shopUsableSold[sIdx] = true;
           }
-          sfx.item();
-          const usableKeyHint = isMobileLayout()
-            ? ""
-            : ` (Нажми ${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"})`;
-          this.showBanner(
+          const usableKeyHint =
+            actor.slot === 0 && !isMobileLayout()
+              ? ` (Нажми ${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"})`
+              : "";
+          this.showBannerFor(
+            actor,
             pk.usable.fullName.toUpperCase(),
-            `${whoPk}${pk.usable.desc}${usableKeyHint}`,
+            `${pk.usable.desc}${usableKeyHint}`,
             pk.usable.color,
+            "item",
           );
         }
       } else if (pk.kind === "rune_dd") {
         actor.ddTimer = Math.max(actor.ddTimer || 0, 14);
-        sfx.item();
-        this.showBanner(
+        this.showBannerFor(
+          actor,
           "РУНА ДВОЙНОГО УРОНА",
-          `${whoPk}Урон x2 на 14 секунд!`,
+          "Урон x2 на 14 секунд!",
           "#4cc9f0",
+          "item",
         );
       } else if (pk.kind === "rune_haste") {
         actor.hasteTimer = Math.max(actor.hasteTimer || 0, 12);
-        sfx.item();
-        this.showBanner(
+        this.showBannerFor(
+          actor,
           "РУНА УСКОРЕНИЯ",
-          `${whoPk}Максимальная скорость на 12 сек!`,
+          "Максимальная скорость на 12 сек!",
           "#ff4d6d",
+          "item",
         );
       } else if (pk.kind === "rune_regen") {
         actor.regenTimer = Math.max(actor.regenTimer || 0, 10);
-        sfx.item();
-        this.showBanner(
+        this.showBannerFor(
+          actor,
           "РУНА РЕГЕНЕРАЦИИ",
-          `${whoPk}Быстрое восстановление Маны и Выносл.!`,
+          "Быстрое восстановление Маны и Выносл.!",
           "#52b788",
+          "item",
         );
       } else if (pk.kind === "chest_wood" || pk.kind === "chest_gold") {
         // Плавное открытие сундука с фонтаном физических 3D-предметов по дуге — без лишних всплывающих надписей!

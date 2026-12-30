@@ -294,6 +294,40 @@
   max-width: 280px;
 }
 
+.mp-slot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mp-slot-kick {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 107, 107, 0.45);
+  background: rgba(230, 57, 70, 0.16);
+  color: #ff8fa3;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.mp-slot-kick:hover,
+.mp-slot-kick:active {
+  background: rgba(230, 57, 70, 0.34);
+  border-color: rgba(255, 107, 107, 0.85);
+  color: #ffffff;
+}
+
 .dota-pause-actions {
   display: flex;
   flex-direction: column;

@@ -104,7 +104,7 @@ class WorkerRelayClient {
               this.ws.send('{"_ping":1}');
             } catch (e) {}
           }
-        }, 25000);
+        }, 10000);
         done(true);
       };
 
@@ -228,21 +228,31 @@ class WorkerRelayClient {
     }
   }
 
-  close() {
+  close(delayMs = 0) {
     this.closed = true;
     this.connected = false;
+    this.onMessage = null;
+    this.onClose = null;
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch (e) {}
-      this.ws = null;
-    }
+    const wsRef = this.ws;
+    this.ws = null;
     this.topics.clear();
     this._chunks.clear();
+    if (wsRef) {
+      const doClose = () => {
+        try {
+          wsRef.close();
+        } catch (e) {}
+      };
+      if (delayMs > 0 && wsRef.readyState === WebSocket.OPEN) {
+        setTimeout(doClose, delayMs);
+      } else {
+        doClose();
+      }
+    }
   }
 }
 
@@ -269,6 +279,8 @@ class NetManager {
     this._pauseSyncTs = 0;
     this.pendingInputs = [];
     this._lastHostMsgTs = 0;
+    this._hostReconnectTimer = null;
+    this._hostReconnecting = false;
     this.pendingRoll = false;
     this.lastInputSent = null;
     this.lastInputSendTs = 0;
@@ -471,23 +483,28 @@ class NetManager {
       clearInterval(this._bgPingInterval);
       this._bgPingInterval = null;
     }
+    if (this._hostReconnectTimer) {
+      clearTimeout(this._hostReconnectTimer);
+      this._hostReconnectTimer = null;
+    }
+    this._hostReconnecting = false;
 
+    let sentBye = false;
     if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
       try {
-        this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
+        sentBye = !!this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
       } catch (e) {}
     } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
       if (this.topicRoom) {
         try {
-          this.mqtt.publish(this.topicRoom, { _sig: "host_closed" });
+          sentBye = !!this.mqtt.publish(this.topicRoom, { _sig: "host_closed" });
         } catch (e) {}
-      } else {
-        for (const entry of this.conns.values()) {
-          if (entry.clientTopic) {
-            try {
-              this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
-            } catch (e) {}
-          }
+      }
+      for (const entry of this.conns.values()) {
+        if (entry.clientTopic) {
+          try {
+            if (this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" })) sentBye = true;
+          } catch (e) {}
         }
       }
     }
@@ -499,7 +516,7 @@ class NetManager {
 
     if (this.mqtt) {
       try {
-        this.mqtt.close();
+        this.mqtt.close(sentBye ? 160 : 0);
       } catch (e) {}
     }
 
@@ -607,34 +624,37 @@ class NetManager {
     this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
     this.topicRoom = `tears_gazyava/${this.roomId}/from_host`;
 
-    bus.onMessage = (topic, raw, relayCode) => {
-      this._onHostMqtt(raw, relayCode);
+    const attachHostBus = (activeBus) => {
+      this.mqtt = activeBus;
+      this.broker = { name: activeBus.activeNames.join(" + ") };
+      activeBus.onMessage = (topic, raw, relayCode) => {
+        this._onHostMqtt(raw, relayCode);
+      };
+      activeBus.onClose = () => {
+        if (this.sessionGen !== myGen) return;
+        this.log("HOST", "Соединение с релеем прервалось");
+        if (gameState === STATE.MENU) {
+          this._tryReconnectHostLobby(myGen, attachHostBus);
+          return;
+        }
+        for (const s of Array.from(this.conns.keys())) {
+          this.onHostClientClose(s);
+        }
+        if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
+          window.game.showBanner(
+            "СВЯЗЬ С СЕРВЕРОМ ПОТЕРЯНА",
+            "Онлайн-сессия завершена, забег продолжается соло",
+            "#ff595e",
+          );
+        } else if (gameState === STATE.DEAD) {
+          this.prepareDeathLobby(null);
+        } else if (gameState === STATE.VICTORY) {
+          this.prepareVictoryLobby(null);
+        }
+      };
+      activeBus.subscribe(this.topicHost);
     };
-    bus.onClose = () => {
-      if (this.sessionGen !== myGen) return;
-      this.log("HOST", "Все сигнальные серверы отключились");
-      if (gameState === STATE.MENU) {
-        this.disconnect();
-        this.setStatus("Потеряна связь с сервером лобби. Пересоздай комнату.", true);
-        return;
-      }
-      for (const s of Array.from(this.conns.keys())) {
-        this.onHostClientClose(s);
-      }
-      if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
-        window.game.showBanner(
-          "СВЯЗЬ С СЕРВЕРОМ ПОТЕРЯНА",
-          "Онлайн-сессия завершена, забег продолжается соло",
-          "#ff595e",
-        );
-      } else if (gameState === STATE.DEAD) {
-        this.prepareDeathLobby(null);
-      } else if (gameState === STATE.VICTORY) {
-        this.prepareVictoryLobby(null);
-      }
-    };
-
-    bus.subscribe(this.topicHost);
+    attachHostBus(bus);
     this.log(
       "HOST",
       "Комната открыта:",
@@ -666,6 +686,78 @@ class NetManager {
     this.setStatus(
       `Комната открыта (${this.broker.name}, ${bus.connectMs} мс)`,
     );
+  }
+
+  _getStableClientId() {
+    try {
+      let cid = sessionStorage.getItem("ash_mp_tab_cid");
+      if (!cid || !/^c[a-z0-9]{6,14}$/i.test(cid)) {
+        cid = "c" + Math.random().toString(36).slice(2, 11);
+        sessionStorage.setItem("ash_mp_tab_cid", cid);
+      }
+      return cid;
+    } catch (_) {
+      return "c" + Math.random().toString(36).slice(2, 11);
+    }
+  }
+
+  async _tryReconnectHostLobby(myGen, attachHostBus) {
+    if (this._hostReconnecting || this.sessionGen !== myGen || this.role !== "host") return;
+    this._hostReconnecting = true;
+    const roomCode = this.roomId;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (this.sessionGen !== myGen || this.role !== "host" || gameState !== STATE.MENU) {
+        this._hostReconnecting = false;
+        return;
+      }
+      this.setStatus(`Переподключение лобби ${roomCode} (${attempt}/3)...`);
+      await new Promise((res) => {
+        this._hostReconnectTimer = setTimeout(() => {
+          this._hostReconnectTimer = null;
+          res();
+        }, attempt * 900);
+      });
+      if (this.sessionGen !== myGen || this.role !== "host" || gameState !== STATE.MENU) {
+        this._hostReconnecting = false;
+        return;
+      }
+      const nextBus = new WorkerRelayClient(RELAY_WS_URL, roomCode);
+      try {
+        warmupRelayConnection(true);
+        await nextBus.connect(8000);
+      } catch (_) {
+        nextBus.close();
+        continue;
+      }
+      if (this.sessionGen !== myGen || this.role !== "host" || gameState !== STATE.MENU) {
+        nextBus.close();
+        this._hostReconnecting = false;
+        return;
+      }
+      this._hostReconnecting = false;
+      attachHostBus(nextBus);
+      const nowR = performance.now();
+      for (const entry of this.conns.values()) {
+        entry.lastSeen = nowR;
+      }
+      this.syncLobby();
+      this.setStatus(`Комната ${roomCode} восстановлена (${nextBus.connectMs} мс)`);
+      return;
+    }
+    this._hostReconnecting = false;
+    if (this.sessionGen === myGen && gameState === STATE.MENU) {
+      this.disconnect();
+      this.setStatus("Потеряна связь с сервером лобби. Пересоздай комнату.", true);
+    }
+  }
+
+  kickSlot(slot) {
+    if (this.role !== "host" || slot <= 0 || !this.conns.has(slot)) return;
+    this.sendToSlot(slot, {
+      type: "rejected",
+      reason: "Хост освободил слот в лобби",
+    });
+    this.onHostClientClose(slot);
   }
 
   _getTakenHeroes(excludeSlot = -1, mode = "lobby") {
@@ -715,7 +807,7 @@ class NetManager {
           true,
         );
       }
-    }, 2000);
+    }, 1500);
   }
 
   _findSlotByPeer(peerId) {
@@ -902,7 +994,7 @@ class NetManager {
     const myGen = this.sessionGen;
     this.role = "client";
     this.roomId = cleanId;
-    this.clientId = "c" + Math.random().toString(36).slice(2, 11);
+    this.clientId = this._getStableClientId();
 
     this.setStatus(`Подключение к ${cleanId}...`);
     const bus = new WorkerRelayClient(RELAY_WS_URL, cleanId);
@@ -966,34 +1058,19 @@ class NetManager {
     this._joinInitTimer = setTimeout(() => {
       this._joinInitTimer = null;
       sendJoin();
-    }, 120);
-    this.joinRetryTimer = setInterval(sendJoin, 900);
+    }, 60);
+    this.joinRetryTimer = setInterval(sendJoin, 700);
 
     this.connectTimeout = setTimeout(() => {
       if (this.sessionGen !== myGen) return;
       if (!this.clientJoined) {
-        if (this.joinRetryTimer) {
-          clearInterval(this.joinRetryTimer);
-          this.joinRetryTimer = null;
-        }
-        this.connectTimeout = null;
-        try {
-          if (this.mqtt) this.mqtt.close();
-        } catch (e) {}
-        this.mqtt = null;
-        this.broker = null;
-        this.conn = null;
-        this.role = "none";
-        this.roomId = "";
-        this.topicHost = "";
-        this.topicSelf = "";
-        this.topicRoom = "";
+        this.disconnect();
         this.setStatus(
           `Комната ${cleanId} не найдена или уже закрыта.`,
           true,
         );
       }
-    }, 20000);
+    }, 5000);
   }
 
   _onHostLost() {
@@ -1102,7 +1179,12 @@ class NetManager {
 
     if (msg._sig === "host_closed") {
       this.clientJoined = false;
-      this._onHostLost();
+      if (gameState === STATE.MENU) {
+        this.disconnect();
+        this.setStatus("Комната закрыта хостом.", true);
+      } else {
+        this._onHostLost();
+      }
       return;
     }
 
@@ -1147,13 +1229,22 @@ class NetManager {
     const coopSave = loadRunSave("coop");
     this.lobbyUseSave = !!(useSave && coopSave);
     this.lobbyHostReady = false;
+    const nowT = performance.now();
+    for (const [s, entry] of Array.from(this.conns.entries())) {
+      if (nowT - (entry.lastSeen || 0) > 6500) {
+        this._closeHostEntry(s);
+        this.conns.delete(s);
+      }
+    }
     for (const [s, entry] of this.conns.entries()) {
       entry.ready = false;
       const savedSlot =
         this.lobbyUseSave && coopSave
           ? (coopSave.remotePlayers || []).find((rp) => rp.slot === s)
           : null;
-      if (!savedSlot) {
+      if (savedSlot) {
+        entry.charId = savedSlot.charId;
+      } else {
         entry.charId = this._pickFreeHero(entry.charId, s, "lobby");
       }
     }
@@ -1298,7 +1389,17 @@ class NetManager {
         const roleTag = pl.slot === 0 ? "Хост" : `Игрок ${s + 1}`;
         const youTag = pl.slot === this.mySlot ? " (вы)" : "";
         const badge = pl.ready ? "Готов" : "Ожидание";
-        div.innerHTML = `<div class="mp-slot-left"><span class="mp-dot" style="background:${dotCol}"></span><div class="mp-slot-meta"><div class="mp-slot-name">${roleTag}${youTag}</div><div class="mp-slot-hero">${heroName}</div></div></div><span class="mp-slot-badge">${badge}</span>`;
+        const canKick = this.role === "host" && pl.slot > 0;
+        div.innerHTML =
+          `<div class="mp-slot-left"><span class="mp-dot" style="background:${dotCol}"></span><div class="mp-slot-meta"><div class="mp-slot-name">${roleTag}${youTag}</div><div class="mp-slot-hero">${heroName}</div></div></div>` +
+          `<div class="mp-slot-right"><span class="mp-slot-badge">${badge}</span>${canKick ? `<button type="button" class="mp-slot-kick" data-kick-slot="${pl.slot}" title="Удалить игрока из лобби" aria-label="Удалить игрока из лобби">×</button>` : ""}</div>`;
+        if (canKick) {
+          div.querySelector(".mp-slot-kick")?.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (typeof sfx !== "undefined" && sfx.coin) sfx.coin();
+            this.kickSlot(pl.slot);
+          });
+        }
       } else {
         div.innerHTML = `<div class="mp-slot-left"><span class="mp-dot" style="background:#555"></span><div class="mp-slot-meta"><div class="mp-slot-name">Слот ${s + 1}</div><div class="mp-slot-hero">Свободно</div></div></div>`;
       }
@@ -1541,16 +1642,25 @@ class NetManager {
       this.disconnect();
       this.setStatus(rejectReason, true);
     } else if (msg.type === "welcome") {
-      this.clientJoined = true;
-      if (this.topicRoom) this.mqtt?.subscribe(this.topicRoom);
       this.mySlot = msg.slot || 1;
-      document.getElementById("mp-host-box")?.classList.add("hidden");
-      document.getElementById("mp-join-box")?.classList.add("hidden");
-      this.setStatus(`Подключено: Игрок ${this.mySlot + 1}`);
+      if (this.topicRoom) this.mqtt?.subscribe(this.topicRoom);
+      this.setStatus(`Подключение к лобби (Игрок ${this.mySlot + 1})...`);
     } else if (msg.type === "lobby_sync") {
+      const roster = Array.isArray(msg.players) ? msg.players : [];
+      if (!roster.some((p) => p && p.slot === 0)) return;
       this.clientJoined = true;
-      this.lobbyPlayers = msg.players || [];
+      if (this.connectTimeout) {
+        clearTimeout(this.connectTimeout);
+        this.connectTimeout = null;
+      }
+      if (this.joinRetryTimer) {
+        clearInterval(this.joinRetryTimer);
+        this.joinRetryTimer = null;
+      }
+      this._startClientBgPing();
+      this.lobbyPlayers = roster;
       this.lobbySaveInfo = msg.saveInfo || null;
+      this.setStatus(`Подключено: Игрок ${this.mySlot + 1}`);
       this.renderLobbyUI();
     } else if (msg.type === "start") {
       this.clientJoined = true;
@@ -1632,6 +1742,7 @@ class NetManager {
       window.game.applyNetState(msg.state);
     } else if (msg.type === "banner" && window.game && gameState !== STATE.MENU) {
       window.game.showBanner(msg.title, msg.sub, msg.color, true);
+      if (msg.sfx === "item" && typeof sfx !== "undefined" && sfx.item) sfx.item();
     } else if (msg.type === "death" && window.game) {
       this.clientJoined = true;
       if (
@@ -1710,6 +1821,17 @@ class NetManager {
 
   sendBanner(title, sub, color) {
     this.broadcast({ type: "banner", title, sub, color });
+  }
+
+  sendBannerToSlot(slot, title, sub, color, sfxKind = null) {
+    if (this.role !== "host" || slot <= 0) return;
+    this.sendToSlot(slot, {
+      type: "banner",
+      title,
+      sub,
+      color,
+      ...(sfxKind ? { sfx: sfxKind } : {}),
+    });
   }
 
   sendDeath(cause, game) {
@@ -2254,10 +2376,10 @@ class NetManager {
     if (this.role === "client" && this.conn && this.conn.open) {
       const nowC = performance.now();
       if (
-        gameState === STATE.PLAYING &&
+        (gameState === STATE.PLAYING || gameState === STATE.MENU) &&
         !document.hidden &&
         this._lastHostMsgTs > 0 &&
-        nowC - this._lastHostMsgTs > 9500
+        nowC - this._lastHostMsgTs > (gameState === STATE.MENU ? 7500 : 9500)
       ) {
         this._onHostLost();
         return;
@@ -2283,8 +2405,9 @@ class NetManager {
       performance.now() >= (this._hostResumeGraceUntil || 0)
     ) {
       const now = performance.now();
+      const staleLimitMs = gameState === STATE.MENU ? 6500 : 15000;
       for (const [slot, entry] of Array.from(this.conns.entries())) {
-        if (now - entry.lastSeen > 20000) {
+        if (now - entry.lastSeen > staleLimitMs) {
           this.onHostClientClose(slot);
         }
       }
