@@ -188,7 +188,7 @@
     font-size: 0.7rem;
   }
 
-  #boss-bar-wrap {
+  body.mobile-layout #boss-bar-wrap {
     bottom: 58px;
     width: min(76vw, 420px);
   }
@@ -410,7 +410,7 @@
     display: none;
   }
 
-  #boss-bar-wrap {
+  body.mobile-layout #boss-bar-wrap {
     bottom: 14px;
     width: min(60vw, 380px);
   }

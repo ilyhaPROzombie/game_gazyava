@@ -234,7 +234,7 @@
 .dota-pause-title {
   font-family: Georgia, serif;
   font-size: 1.55rem;
-  font-weight: 900;
+  font-weight: 800;
   letter-spacing: 1.4px;
   color: #fff3d6;
   margin: 0 0 6px;
@@ -622,7 +622,7 @@ input[type="range"] {
   color: #261404;
   font-family: inherit;
   font-size: 16px;
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -858,7 +858,7 @@ input[type="range"] {
     padding: 2px 6px;
   }
 
-  #skill-points-pill {
+  body.mobile-layout #skill-points-pill {
     bottom: 10px;
     font-size: 0.66rem;
     padding: 3px 10px;

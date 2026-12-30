@@ -852,6 +852,15 @@ const STATUS_EFFECTS_DB = {
     desc: "Полностью поглощает следующий полученный удар в комнате.",
     svg: '<circle cx="12" cy="12" r="8.5" fill="rgba(144,224,239,0.2)" stroke="#90e0ef" stroke-width="2"/><path d="M12 7.5l4.2 2v3c0 2.6-1.7 4.4-4.2 5.3-2.5-.9-4.2-2.7-4.2-5.3v-3l4.2-2z" fill="#e0fbfc"/>',
   },
+  rune_armor: {
+    id: "rune_armor",
+    name: "Рунная Броня",
+    short: "Рун. броня",
+    kind: "buff",
+    color: "#ffd166",
+    desc: "Каменный рунный щит Монолита: поглощает первый удар в комнате.",
+    svg: '<polygon points="12,2.5 20,7 18.5,16.5 12,21.5 5.5,16.5 4,7" fill="rgba(255,209,102,0.22)" stroke="#ffd166" stroke-width="2"/><polygon points="12,7.5 15,12 12,16.5 9,12" fill="#fff3b0"/>',
+  },
   aegis: {
     id: "aegis",
     name: "Печать Феникса",
@@ -976,7 +985,7 @@ function drawStatusGlyph(c, id, cx, cy, r, color) {
     c.lineTo(0, 0);
     c.closePath();
     c.stroke();
-  } else if (id === "bkb" || id === "mantle" || id === "champ_shield") {
+  } else if (id === "bkb" || id === "mantle" || id === "rune_armor" || id === "champ_shield") {
     c.lineWidth = 1.5;
     c.beginPath();
     c.moveTo(0, -r * 0.9);
@@ -1086,6 +1095,7 @@ function getActorStatusList(pl, isLocal = false, gameRef = null) {
   if ((pl.refractTimer || 0) > 0.05) list.push({ id: "refract", timer: pl.refractTimer });
   if ((pl.counterTimer || 0) > 0.05) list.push({ id: "counter", timer: pl.counterTimer });
   if (pl.mantleActive) list.push({ id: "mantle", timer: null });
+  if (pl.runeArmorActive) list.push({ id: "rune_armor", timer: null });
   if (pl.aegis && isLocal) list.push({ id: "aegis", timer: null });
 
   // Отрицательные эффекты
@@ -1223,7 +1233,7 @@ function getAbilityRangeSpec(abId, level = 1) {
     case "arc_pylon":
       return { kind: "room", label: "Вся комната", color };
     case "magnetic_pulse":
-      return { kind: "aoe_cast", fallbackDist: 170, radius: Math.round(175 + tier * 45), color };
+      return { kind: "aoe_cast", fallbackDist: 160, radius: Math.round(175 + tier * 45), color };
     case "overcharge_coil":
       return { kind: "circle", radius: Math.round(260 + tier * 35), color };
 
@@ -1250,7 +1260,7 @@ function getAbilityRangeSpec(abId, level = 1) {
     case "blizzard_ward":
       return { kind: "circle", radius: Math.round(120 + tier * 24), color };
     case "permafrost_fall":
-      return { kind: "aoe_cast", multiTargets: lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1, radius: Math.round(84 + tier * 14), color };
+      return { kind: "aoe_cast", multiTargets: lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1, radius: Math.round(84 + tier * 12), color };
 
     // 10. Сангвин
     case "crimson_scythe":
@@ -1333,9 +1343,9 @@ const USABLE_ITEMS_DB = [
     id: "ash_grimoire",
     name: "Гримуар",
     fullName: "Гримуар Пепла",
-    price: 11,
+    price: 12,
     color: "#ffd166",
-    desc: "Даёт +45% прогресса душ до следующего уровня",
+    desc: "Даёт +35% прогресса душ до следующего уровня",
     svg: '<rect x="5" y="4" width="14" height="16" rx="2" fill="#d97706" stroke="#ffe066" stroke-width="1.6"/><path d="M9 9h6M9 13h6" stroke="#fff" stroke-width="1.6"/>',
   },
   {
@@ -1354,42 +1364,42 @@ const USABLE_ITEMS_DB = [
     price: 7,
     color: "#f4b400",
     desc: "Обращает ближайшего врага в золото (+5$ и +30 душ) или даёт +4$",
-    svg: '<path d="M7 13V7a1.5 1.5 0 0 1 3 0v3m0-4a1.5 1.5 0 0 1 3 0v4m0-3a1.5 1.5 0 0 1 3 0v6a5 5 0 0 1-5 5H9a4 4 0 0 1-4-4v-2a1.5 1.5 0 0 1 2-1z" fill="#ffd166" stroke="#7a4b00" stroke-width="1.4"/>',
+    svg: '<circle cx="12" cy="6.5" r="3.4" fill="#ffd166" stroke="#7a4b00" stroke-width="1.3"/><path d="M10.2 9.4h3.6l.8 5.2H9.4z" fill="#8b5a2b" stroke="#3d2314" stroke-width="1.2" stroke-linejoin="round"/><rect x="4" y="14.5" width="16" height="4.2" rx="1.2" fill="#f4b400" stroke="#7a4b00" stroke-width="1.3"/><rect x="6" y="18.7" width="12" height="2" rx="0.8" fill="#ffe066"/>',
   },
   {
     id: "rift_scroll",
     name: "Разлом",
     fullName: "Свиток Разлома",
-    price: 8,
+    price: 9,
     color: "#c77dff",
-    desc: "Наносит 45 урона всем врагам в комнате и стирает вражеские снаряды",
-    svg: '<rect x="6" y="4" width="12" height="16" rx="2" fill="#7b2cbf" stroke="#e0aaff" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="#ffd166"/>',
+    desc: "Наносит 40 урона всем врагам в комнате и стирает вражеские снаряды",
+    svg: '<rect x="6" y="6.3" width="12" height="11.4" fill="#7b2cbf" stroke="#e0aaff" stroke-width="1.3"/><rect x="4" y="3.5" width="16" height="3" rx="1.4" fill="#ffd166" stroke="#7a4b00" stroke-width="1.1"/><rect x="4" y="17.5" width="16" height="3" rx="1.4" fill="#ffd166" stroke="#7a4b00" stroke-width="1.1"/><polygon points="12,8.5 15,12 12,15.5 9,12" fill="#ffd166" stroke="#fff3b0" stroke-width="0.9"/>',
   },
   {
     id: "prism_ward",
     name: "Барьер",
     fullName: "Призменный Барьер",
-    price: 7,
+    price: 9,
     color: "#4cc9f0",
-    desc: "Даёт 6 секунд полной неуязвимости и ускорения шага",
+    desc: "Даёт 4.5 секунды полной неуязвимости и ускорения шага",
     svg: '<path d="M12 3l7 3.5v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6.5L12 3z" fill="#4cc9f0" stroke="#caf0f8" stroke-width="1.5"/>',
   },
   {
     id: "stasis_flask",
     name: "Стазис",
     fullName: "Колба Стазиса",
-    price: 9,
+    price: 10,
     color: "#90e0ef",
-    desc: "Останавливает время на 4 сек: враги и все их снаряды замирают в воздухе",
+    desc: "Останавливает время на 3.5 сек: враги и все их снаряды замирают в воздухе",
     svg: '<path d="M7 3h10v3l-4 6 4 6v3H7v-3l4-6-4-6V3z" fill="#90e0ef" stroke="#023e8a" stroke-width="1.5"/>',
   },
   {
     id: "crimson_chalice",
     name: "Сосуд",
     fullName: "Багровый Сосуд",
-    price: 8,
+    price: 10,
     color: "#e63946",
-    desc: "Даёт +1 сердце души и двойной урон на 10 секунд",
+    desc: "Даёт +1 сердце души и двойной урон на 8 секунд",
     svg: '<path d="M6 4h12v4a6 6 0 0 1-12 0V4zM12 14v5M8 20h8" fill="#e63946" stroke="#ffd166" stroke-width="1.6" stroke-linecap="round"/>',
   },
 ];
@@ -1796,9 +1806,9 @@ const HERO_BEAM_PALETTES = {
 };
 
 function getActorCharId(actor, gameRef = null) {
-  if (!actor) return (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "warden";
+  if (!actor) return (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "alchemist";
   if (actor.slot === 0 && gameRef && gameRef.charConfig) return gameRef.charConfig.id;
-  return actor.charId || (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "warden";
+  return actor.charId || (gameRef && gameRef.charConfig && gameRef.charConfig.id) || "alchemist";
 }
 
 function getActorBoltColor(actor, gameRef = null) {
@@ -2086,16 +2096,34 @@ function loadTrialsProfile() {
     const raw = JSON.parse(
       localStorage.getItem("tears_dungeon_trials_v1") || "{}",
     );
+    if (!raw || typeof raw !== "object") return def;
+    const validPactIds = new Set(PACTS_DB.map((p) => p.id));
+    const num0 = (v, fb = 0) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fb;
+    };
     return {
       ...def,
-      ...raw,
-      pacts: Array.isArray(raw.pacts) ? raw.pacts : [],
-      feats: Array.isArray(raw.feats) ? raw.feats : [],
+      bestFloor: Math.max(1, num0(raw.bestFloor, 1)),
+      bestScore: num0(raw.bestScore, 0),
+      bestHeatWin: num0(raw.bestHeatWin, 0),
+      totalKills: num0(raw.totalKills, 0),
+      totalSecrets: num0(raw.totalSecrets, 0),
+      cryptsCleared: num0(raw.cryptsCleared, 0),
+      flawlessBosses: num0(raw.flawlessBosses, 0),
+      runs: num0(raw.runs, 0),
+      wins: num0(raw.wins, 0),
+      pacts: Array.isArray(raw.pacts)
+        ? Array.from(new Set(raw.pacts.filter((id) => validPactIds.has(id))))
+        : [],
+      feats: Array.isArray(raw.feats)
+        ? Array.from(new Set(raw.feats.filter((id) => typeof id === "string")))
+        : [],
       discoveredItems: Array.isArray(raw.discoveredItems)
-        ? raw.discoveredItems
+        ? Array.from(new Set(raw.discoveredItems.filter((id) => typeof id === "string")))
         : [],
       discoveredSynergies: Array.isArray(raw.discoveredSynergies)
-        ? raw.discoveredSynergies
+        ? Array.from(new Set(raw.discoveredSynergies.filter((id) => typeof id === "string")))
         : [],
     };
   } catch (e) {
@@ -2189,8 +2217,11 @@ function isCharUnlocked(charId) {
   return true;
 }
 
-function unlockFeat(id, runUnlocksArr = null) {
-  if (trialsProfile.feats.includes(id)) return false;
+function unlockFeat(id, runUnlocksArr = null, forceSave = false) {
+  if (trialsProfile.feats.includes(id)) {
+    if (forceSave) saveTrialsProfile();
+    return false;
+  }
   trialsProfile.feats.push(id);
   saveTrialsProfile();
   const def = FEATS_DB.find((f) => f.id === id);
@@ -2248,23 +2279,32 @@ const RUN_SAVE_KEYS = {
   coop: "tears_dungeon_run_save_coop_v1",
 };
 
+function isValidRunSave(data) {
+  if (
+    !data ||
+    typeof data !== "object" ||
+    data.v !== 1 ||
+    !data.player ||
+    typeof data.player !== "object" ||
+    !Array.isArray(data.rooms) ||
+    data.rooms.length === 0 ||
+    typeof data.currentRoomKey !== "string" ||
+    !data.currentRoomKey
+  ) {
+    return false;
+  }
+  return data.rooms.some(
+    (r) => Array.isArray(r) && r[0] === data.currentRoomKey && r[1] && typeof r[1] === "object",
+  );
+}
+
 function loadRunSave(mode = "solo") {
   const key = RUN_SAVE_KEYS[mode === "coop" ? "coop" : "solo"];
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (
-      !data ||
-      data.v !== 1 ||
-      !data.player ||
-      !Array.isArray(data.rooms) ||
-      data.rooms.length === 0 ||
-      !data.currentRoomKey
-    ) {
-      return null;
-    }
-    return data;
+    return isValidRunSave(data) ? data : null;
   } catch (e) {
     return null;
   }
@@ -2294,7 +2334,7 @@ function saveRunSnapshot(game, reason = "auto") {
     game._lastSaveTs = performance.now();
     if (mode === "solo") {
       window.YaBridge?.scheduleCloudSave(
-        reason === "pause" || reason === "exit" || reason === "floor",
+        reason === "pause" || reason === "exit" || reason === "unload" || reason === "floor" || reason === "revive",
       );
     }
     return true;
@@ -2391,21 +2431,21 @@ const ITEMS_DB = [
   {
     id: "clock_spring",
     name: "Заводная Пружина",
-    desc: "+1.0 к скорострельности",
+    desc: "+0.75 к скорострельности",
     icon: "spring",
     color: "#ffd166",
     apply: (p) => {
-      p.fireRate += 1.0;
+      p.fireRate += 0.75;
     },
   },
   {
     id: "ash_seal",
     name: "Печать Пепла",
-    desc: "+1.6 к урону",
+    desc: "+1.2 к урону",
     icon: "star",
     color: "#e63946",
     apply: (p) => {
-      p.damage += 1.6;
+      p.damage += 1.2;
     },
   },
   {
@@ -2422,7 +2462,7 @@ const ITEMS_DB = [
   {
     id: "amber_glue",
     name: "Янтарный Клей",
-    desc: "Вязкий рикошет и смола (ближ. бой: янтарная волна отскока +35% урона по соседям и замедление)",
+    desc: "Вязкий рикошет (+22% урона за отскок, −10% скорость пуль) и смола (ближ. бой: янтарная волна отскока +35% урона по соседям и замедление)",
     icon: "amber",
     color: "#f4a261",
     apply: (p) => {
@@ -2434,7 +2474,7 @@ const ITEMS_DB = [
   {
     id: "compass_star",
     name: "Магнитный Компас",
-    desc: "Сильная автонаводка снарядов и луча (ближ. бой: довод удара на врага, +14% радиус и стяжка)",
+    desc: "Плавная автонаводка снарядов и луча (ближ. бой: довод удара на врага, +8% радиус и стяжка)",
     icon: "spoon",
     color: "#c77dff",
     apply: (p) => {
@@ -2455,7 +2495,7 @@ const ITEMS_DB = [
   {
     id: "kiln_heart",
     name: "Сердце Горнила",
-    desc: "Мощный термолуч или Пылающий Удар Горнила в ближнем бою (+25% радиус, плазменный взрыв и поджог)",
+    desc: "Мощный термолуч (+1.6 урона, +12% время заряда) или Пылающий Удар Горнила в ближнем бою (+25% радиус, плазменный взрыв и поджог)",
     icon: "kilncore",
     color: "#ff6b00",
     apply: (p) => {
@@ -2480,23 +2520,27 @@ const ITEMS_DB = [
   {
     id: "oak_core",
     name: "Сердцевина Дуба",
-    desc: "+1 сердце и +0.8 к урону",
+    desc: "+1 сердце (или +1 душа) и +0.8 к урону",
     icon: "heart",
     color: "#e63946",
     apply: (p) => {
-      p.maxHp = Math.min(MAX_RED_HP, (p.maxHp || 0) + 2);
-      p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
+      if ((p.maxHp || 0) > 0) {
+        p.maxHp = Math.min(MAX_RED_HP, p.maxHp + 2);
+        p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
+      } else {
+        addSoulHearts(p, 2);
+      }
       p.damage += 0.8;
     },
   },
   {
     id: "sun_diadem",
     name: "Солнечная Диадема",
-    desc: "Урон ×1.35 и ещё +0.8 к урону",
+    desc: "Урон ×1.28 и ещё +0.6 к урону",
     icon: "crown",
     color: "#ffb703",
     apply: (p) => {
-      p.damage = p.damage * 1.35 + 0.8;
+      p.damage = p.damage * 1.28 + 0.6;
     },
   },
   {
@@ -2549,12 +2593,12 @@ const ITEMS_DB = [
   {
     id: "obsidian_fang",
     name: "Обсидиановый Клык",
-    desc: "+22% шанс критического удара (×2.5) и +1.0 к урону",
+    desc: "+18% шанс критического удара (×2.5) и +0.8 к урону",
     icon: "crossbow",
     color: "#e63946",
     apply: (p) => {
-      p.critChance = Math.min(0.8, p.critChance + 0.22);
-      p.damage += 1.0;
+      p.critChance = Math.min(0.8, p.critChance + 0.18);
+      p.damage += 0.8;
     },
   },
   {
@@ -2570,12 +2614,12 @@ const ITEMS_DB = [
   {
     id: "rust_monolith",
     name: "Ржавый Монолит",
-    desc: "Раскалывает броню врагов (+30% входящего урона) и +1.2 к урону",
+    desc: "Раскалывает броню врагов (+30% входящего урона) и +0.8 к урону",
     icon: "scythe",
     color: "#ff4d6d",
     apply: (p) => {
       p.desolator = true;
-      p.damage += 1.2;
+      p.damage += 0.8;
     },
   },
   {
@@ -2603,13 +2647,13 @@ const ITEMS_DB = [
   {
     id: "moth_cloak",
     name: "Плащ Мотылька",
-    desc: "+25% уклонения, +35 скорости и +0.8 к скорострельности",
+    desc: "+18% уклонения, +26 скорости и +0.5 к скорострельности",
     icon: "butterfly",
     color: "#80ed99",
     apply: (p) => {
-      p.evasion = Math.min(0.65, p.evasion + 0.25);
-      p.speed += 35;
-      p.fireRate += 0.8;
+      p.evasion = Math.min(0.65, p.evasion + 0.18);
+      p.speed += 26;
+      p.fireRate += 0.5;
     },
   },
   {
@@ -2627,12 +2671,16 @@ const ITEMS_DB = [
   {
     id: "living_heart",
     name: "Живое Сердце",
-    desc: "+1 сердце и восстановление +0.5 сердца в каждой новой комнате",
+    desc: "+1 сердце (или +1 душа) и восстановление +0.5 сердца/души в каждой новой комнате",
     icon: "tarrasque",
     color: "#ff006e",
     apply: (p) => {
-      p.maxHp = Math.min(MAX_RED_HP, (p.maxHp || 0) + 2);
-      p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
+      if ((p.maxHp || 0) > 0) {
+        p.maxHp = Math.min(MAX_RED_HP, p.maxHp + 2);
+        p.hp = Math.min(p.maxHp, (p.hp || 0) + 2);
+      } else {
+        addSoulHearts(p, 2);
+      }
       p.tarrasque = true;
     },
   },
@@ -2795,12 +2843,12 @@ const ITEMS_DB = [
     id: "crystal_crown",
     name: "Хрустальная Корона",
     risky: true,
-    desc: "+4.5 урона и +20% крит, НО получаемый урон удваивается (×2)",
+    desc: "+3.6 урона и +18% крит, НО получаемый урон удваивается (×2)",
     icon: "crystal_crown",
     color: "#e0fbfc",
     apply: (p) => {
-      p.damage += 4.5;
-      p.critChance = Math.min(0.85, p.critChance + 0.2);
+      p.damage += 3.6;
+      p.critChance = Math.min(0.85, p.critChance + 0.18);
       p.doubleDmgTaken = true;
     },
   },
@@ -2808,7 +2856,7 @@ const ITEMS_DB = [
     id: "changer_scales",
     name: "Весы Менялы",
     risky: true,
-    desc: "+0.16 урона за каждую монету (до +5.6), НО при ударе теряете 3$",
+    desc: "+0.12 урона за каждую монету (до +4.2), НО при ударе теряете 3$",
     icon: "scales",
     color: "#f4b400",
     apply: (p) => {
@@ -2957,11 +3005,11 @@ const ITEMS_DB = [
     id: "ash_guillotine",
     name: "Гильотина Пепла",
     risky: true,
-    desc: "Мгновенная казнь врагов ниже 22% HP (боссов ниже 12%), НО скорость −18",
+    desc: "Мгновенная казнь врагов ниже 18% HP (боссов ниже 10%), НО скорость −18",
     icon: "guillotine",
     color: "#ff2a5f",
     apply: (p) => {
-      p.executeThresh = 0.22;
+      p.executeThresh = 0.18;
       p.speed = Math.max(165, p.speed - 18);
     },
   },
@@ -2995,11 +3043,11 @@ const ITEMS_DB = [
     id: "oath_blade",
     name: "Клинок Клятвы",
     risky: true,
-    desc: "+5.2 к урону, НО −15% скорострельности и −1 макс. сердце (или душа)",
+    desc: "+4.0 к урону, НО −15% скорострельности и −1 макс. сердце (или душа)",
     icon: "sword",
     color: "#ffe066",
     apply: (p) => {
-      p.damage += 5.2;
+      p.damage += 4.0;
       p.fireRate = Math.max(1.4, p.fireRate * 0.85);
       if (p.maxHp >= 4) {
         p.maxHp -= 2;
@@ -3066,7 +3114,6 @@ const ITEM_RARITY_MAP = {
   rage_flywheel: "common",
   // Редкие (24)
   amber_glue: "rare",
-  compass_star: "rare",
   wind_wings: "rare",
   obsidian_fang: "rare",
   spark_coil: "rare",
@@ -3089,7 +3136,8 @@ const ITEM_RARITY_MAP = {
   ash_guillotine: "rare",
   thorn_crown: "rare",
   crimson_vessel: "rare",
-  // Эпические (8)
+  // Эпические (9)
+  compass_star: "epic",
   triple_lens: "epic",
   quad_lens: "epic",
   crystal_crown: "epic",
@@ -3251,7 +3299,7 @@ const SYNERGIES_DB = [
     name: "Кость Судьбы",
     requires: ["rigged_die", "ash_guillotine"],
     color: "#f43f5e",
-    desc: "Убирает пустышки Кости и поднимает порог казни до 30% (16% босс)",
+    desc: "Убирает пустышки Кости и поднимает порог казни до 24% (14% босс)",
   },
   {
     id: "thunder_fortress",
@@ -3365,8 +3413,8 @@ const SYNERGIES_DB = [
 ];
 
 const ITEM_STAT_TAGS = {
-  clock_spring: [["+1.0 скоростр.", "p"]],
-  ash_seal: [["+1.6 урон", "p"]],
+  clock_spring: [["+0.75 скоростр.", "p"]],
+  ash_seal: [["+1.2 урон", "p"]],
   triple_lens: [["×3 выстрел", "p"], ["−15% скоростр.", "n"]],
   amber_glue: [["3 рикошета +22%", "p"], ["Смола", "p"], ["−10% пули", "n"]],
   compass_star: [["Автонаводка", "p"]],
@@ -3374,17 +3422,17 @@ const ITEM_STAT_TAGS = {
   kiln_heart: [["Термолуч · Поджог", "p"], ["+1.6 урон", "p"], ["−12% заряд", "n"]],
   wind_wings: [["Полёт", "p"], ["+25 скор.", "p"]],
   oak_core: [["+1 ♥", "p"], ["+0.8 урон", "p"]],
-  sun_diadem: [["×1.35 урон", "p"], ["+0.8 урон", "p"]],
+  sun_diadem: [["×1.28 урон", "p"], ["+0.6 урон", "p"]],
   ember_hearth: [["Поджог", "p"], ["+0.7 урон", "p"], ["+1 бомба", "p"]],
   breath_ring: [["+65% рег. вын.", "p"], ["+25 вын.", "p"]],
   flame_vessel: [["+1 фляга", "p"], ["Полное лечение", "p"]],
   iron_shell: [["+1 душа", "p"], ["+18 скор.", "p"]],
-  obsidian_fang: [["+22% крит", "p"], ["+1.0 урон", "p"]],
+  obsidian_fang: [["+18% крит", "p"], ["+0.8 урон", "p"]],
   spark_coil: [["Цепная молния", "p"]],
-  rust_monolith: [["+30% по цели", "p"], ["+1.2 урон", "p"]],
+  rust_monolith: [["+30% по цели", "p"], ["+0.8 урон", "p"]],
   glacier_eye: [["Замедление", "p"], ["+30 маны", "p"]],
   phoenix_seal: [["Воскрешение", "p"]],
-  moth_cloak: [["+25% укл.", "p"], ["+35 скор.", "p"], ["+0.8 скоростр.", "p"]],
+  moth_cloak: [["+18% укл.", "p"], ["+26 скор.", "p"], ["+0.5 скоростр.", "p"]],
   chrono_core: [["−30% КД", "p"], ["+40 маны", "p"]],
   living_heart: [["+1 ♥", "p"], ["Реген HP", "p"]],
   split_seed: [["Раскол ×2", "p"]],
@@ -3402,8 +3450,8 @@ const ITEM_STAT_TAGS = {
   coin_bellows: [["+5$", "p"], ["+10% дроп золота", "p"]],
   sapphire_filter: [["+45 маны", "p"], ["+45% рег. маны", "p"]],
 
-  crystal_crown: [["+4.5 урон", "p"], ["+20% крит", "p"], ["Урон по вам ×2", "n"]],
-  changer_scales: [["+0.16 урон/$", "p"], ["−3$ при ударе", "n"]],
+  crystal_crown: [["+3.6 урон", "p"], ["+18% крит", "p"], ["Урон по вам ×2", "n"]],
+  changer_scales: [["+0.12 урон/$", "p"], ["−3$ при ударе", "n"]],
   flint_fan: [["×5 веер", "p"], ["+1.2 урон", "p"], ["−48% дальность", "n"]],
   rigged_die: [["+35% крит", "p"], ["+0.6 множ.", "p"], ["18% пустышек", "n"]],
   bastion_anchor: [["Стоя: +55% урон · +35% атк", "p"], ["−28 скор.", "n"]],
@@ -3414,10 +3462,10 @@ const ITEM_STAT_TAGS = {
   mana_reactor: [["Мана>70%: +45% урон", "p"], ["+25% цена", "n"]],
   abyss_leech: [["Вампиризм (6)", "p"], ["+1.8 урон", "p"], ["−1 макс. ♥", "n"]],
   boomerang_sickle: [["Бумеранг ×2", "p"], ["Пробой", "p"], ["−20% атк/с", "n"]],
-  ash_guillotine: [["Казнь ≤22% HP", "p"], ["−18 скор.", "n"]],
+  ash_guillotine: [["Казнь ≤18% HP", "p"], ["−18 скор.", "n"]],
   rage_flywheel: [["Разгон до +65%", "p"], ["−20 макс. маны", "n"]],
   thorn_crown: [["+1.5 души", "p"], ["8 шипов", "p"], ["−16 скор.", "n"]],
-  oath_blade: [["+5.2 урон", "p"], ["−15% атк/с", "n"], ["−1 ♥", "n"]],
+  oath_blade: [["+4.0 урон", "p"], ["−15% атк/с", "n"], ["−1 ♥", "n"]],
   crimson_vessel: [["+1.4 урон", "p"], ["+3.0 низк. HP", "p"], ["−1 фляга", "n"]],
   quad_lens: [["×4 выстрел", "p"], ["−22% скоростр.", "n"]],
 };
@@ -3435,10 +3483,18 @@ const SYNERGY_STAT_TAGS = {
   blade_ring: "Клинки ×2",
   golden_fever: "Без потерь $ · +25%",
   prism_volley: "Полн. дальность +25%",
-  fate_dice: "Без пустышек · Казнь 30%",
+  fate_dice: "Без пустышек · Казнь 24%",
   thunder_fortress: "Стоя: +30% укл. · −15% КД",
   running_storm: "Без штрафа · Заряд ×2",
   blood_whirl: "Бумеранг+ · Хилка ×2",
+  phantom_executioner: "+35% сквозь камни · Разрез",
+  seismic_quake: "3-й удар: волна +75% · Стан",
+  vampiric_nova: "Крит/казнь: +45% взрыв + рес.",
+  volcanic_tempest: "Лава +55% по горящим",
+  chrono_echo: "4-я атака: двойник 85% · Стазис",
+  thorn_juggernaut: "Шипы ×6 · Контршипы ×2",
+  frostbite_shatter: "Крит по льду: стан +65%",
+  plasma_vortex: "Магнитная стяжка",
 };
 
 function getSynergyPairLabel(syn, ownedSet) {
@@ -3580,10 +3636,21 @@ function applyYandexCloudData(data) {
     const fpsVal = Number(raw.maxFps);
     if ([0, 30, 60, 120].includes(fpsVal)) gameSettings.maxFps = fpsVal;
     if (raw.showFps !== undefined) gameSettings.showFps = !!raw.showFps;
-    if (Number.isFinite(Number(raw.sfxVolume))) {
+    if (
+      raw.sfxVolume !== undefined &&
+      raw.sfxVolume !== null &&
+      raw.sfxVolume !== "" &&
+      Number.isFinite(Number(raw.sfxVolume))
+    ) {
       gameSettings.sfxVolume = clamp(Math.round(Number(raw.sfxVolume)), 0, 100);
     }
-    if (Number.isFinite(Number(raw.musicVolume))) {
+    if (raw.sfxEnabled !== undefined) gameSettings.sfxEnabled = !!raw.sfxEnabled;
+    if (
+      raw.musicVolume !== undefined &&
+      raw.musicVolume !== null &&
+      raw.musicVolume !== "" &&
+      Number.isFinite(Number(raw.musicVolume))
+    ) {
       gameSettings.musicVolume = clamp(Math.round(Number(raw.musicVolume)), 0, 100);
     }
     if (raw.musicEnabled !== undefined) gameSettings.musicEnabled = !!raw.musicEnabled;

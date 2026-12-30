@@ -84,10 +84,11 @@ function getAbilityLevelStats(abId, charId, lvl, opts = {}) {
   const manaCost = Math.round(ab.mana * (1 + (n - 1) * 0.06) * manaMult);
   const cdAt = (k) => (ab.cd * cdMult * (1 - (k - 1) * 0.04)).toFixed(1);
   const spec = getAbilityRangeSpec(abId, n);
+  const rangeVal = spec.range || spec.radius || spec.placeDist || 0;
   const rangeText = spec.label
     ? spec.label
-    : (spec.range || spec.radius || spec.castRange)
-      ? String(Math.round(spec.range || spec.radius || spec.castRange))
+    : rangeVal > 0
+      ? String(Math.round(rangeVal))
       : "";
   return {
     lvl: n,
@@ -584,6 +585,9 @@ function syncLobbyFloatingBadge() {
 function switchMenuTab(tab) {
   const valid = ["play", "mp", "trials", "achievements", "guide", "settings"];
   const next = valid.includes(tab) ? tab : "play";
+  if (typeof listeningAction !== "undefined" && listeningAction) {
+    listeningAction = null;
+  }
   activeMenuTab = next;
   const startEl = document.getElementById("start-screen");
   if (startEl) startEl.dataset.activeTab = next;
@@ -1159,7 +1163,8 @@ document
     const wrap = document.getElementById("mp-death-chars");
     const track = document.getElementById("mp-death-chars-track");
     if (!wrap) return;
-    if (track && !track.children.length) buildDeathHeroPicker();
+    const unlockedCnt = CHARACTERS.filter((ch) => isCharUnlocked(ch.id)).length;
+    if (track && track.children.length !== unlockedCnt) buildDeathHeroPicker();
     wrap.classList.toggle("hidden");
     net.renderRematchUI();
     requestAnimationFrame(() => heroSliderRegistry.get("mp-death-viewport")?.refresh());
@@ -1264,8 +1269,8 @@ function renderSynergyBarSlider(barEl, activeSyns, myItems, opts = {}) {
   };
 
   const applyTransform = () => {
-    vp.scrollLeft = 0;
-    track.style.transform = `translate3d(${(-currentX).toFixed(2)}px, 0, 0)`;
+    if (track.style.transform) track.style.transform = "";
+    vp.scrollLeft = Math.round(clamp(currentX, 0, maxOffset));
   };
 
   const syncControls = () => {
@@ -1289,7 +1294,7 @@ function renderSynergyBarSlider(barEl, activeSyns, myItems, opts = {}) {
     lastTs = ts;
     const diff = targetX - currentX;
     if (Math.abs(diff) < 0.45) {
-      currentX = targetX;
+      currentX = Math.round(targetX);
       applyTransform();
       syncControls();
       rafId = null;
@@ -1316,8 +1321,8 @@ function renderSynergyBarSlider(barEl, activeSyns, myItems, opts = {}) {
     const tw = track.scrollWidth;
     if (vw <= 0) return;
     maxOffset = Math.max(0, Math.ceil(tw - vw));
-    currentX = clamp(currentX, 0, maxOffset);
-    targetX = clamp(targetX, 0, maxOffset);
+    currentX = Math.round(clamp(currentX, 0, maxOffset));
+    targetX = Math.round(clamp(targetX, 0, maxOffset));
     applyTransform();
     syncControls();
   };
@@ -1633,7 +1638,10 @@ function renderPauseInventory(maxRowsOverride = null) {
       ? p.charId || selectedCharId
       : window.game.charConfig.id;
   const ch = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
-  const theme = FLOOR_THEMES[window.game.floorIndex % FLOOR_THEMES.length];
+  const floorTitleTxt =
+    typeof window.game.getFloorTitle === "function"
+      ? window.game.getFloorTitle()
+      : FLOOR_THEMES[window.game.floorIndex % FLOOR_THEMES.length].name;
 
   // 1. Карточка героя в левой колонке паузы
   const heroBox = document.getElementById("pause-inv-hero");
@@ -1657,7 +1665,7 @@ function renderPauseInventory(maxRowsOverride = null) {
     meta.className = "pause-hero-meta";
     meta.innerHTML =
       `<div class="pause-hero-name">${escapeTipText(ch.name)} <span class="pause-hero-cls">${escapeTipText(ch.roleClass || "")}</span></div>` +
-      `<div class="pause-hero-sub">${escapeTipText(theme.name)} • Ур. ${window.game.player.level || 1}</div>`;
+      `<div class="pause-hero-sub">${escapeTipText(floorTitleTxt)} • Ур. ${window.game.player.level || 1}</div>`;
     heroBox.append(c, meta);
   }
 
@@ -1883,10 +1891,15 @@ function renderPauseInventory(maxRowsOverride = null) {
 function toggleClientLocalPause(forceState = null) {
   if (!window.game || window.game.netRole !== "client") return;
   const next = forceState !== null ? !!forceState : !clientLocalPauseOpen;
+  if (next && gameState !== STATE.PLAYING) return;
   clientLocalPauseOpen = next;
   const ps = document.getElementById("pause-screen");
   if (!ps) return;
   if (next) {
+    if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+    hideUiTooltip();
+    closeItemsModal();
+    hoveredAbilityPreview = null;
     pauseInvPage = 0;
     const sub = document.getElementById("pause-subtitle");
     if (sub) sub.textContent = "Меню гостя — игра у хоста продолжается";
@@ -1909,6 +1922,10 @@ function setGamePaused(paused, by = "Хост") {
   }
   if (paused) {
     if (gameState !== STATE.PLAYING) return;
+    if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+    hideUiTooltip();
+    closeItemsModal();
+    hoveredAbilityPreview = null;
     gameState = STATE.PAUSED;
     pauseInvPage = 0;
     net.pauseStartTs = performance.now();
@@ -2476,7 +2493,8 @@ document
     const wrap = document.getElementById("mp-victory-chars");
     const track = document.getElementById("mp-victory-chars-track");
     if (!wrap) return;
-    if (track && !track.children.length) buildVictoryHeroPicker();
+    const unlockedCnt = CHARACTERS.filter((ch) => isCharUnlocked(ch.id)).length;
+    if (track && track.children.length !== unlockedCnt) buildVictoryHeroPicker();
     wrap.classList.toggle("hidden");
     net.renderVictoryUI();
     requestAnimationFrame(() => heroSliderRegistry.get("mp-victory-viewport")?.refresh());
@@ -2580,8 +2598,9 @@ document.getElementById("opt-sfx-volume")?.addEventListener("input", (ev) => {
   syncAudioSettingsUI();
 });
 document.getElementById("opt-sfx-enabled")?.addEventListener("change", (ev) => {
-  const shouldMute = !ev.target.checked;
-  if (muted !== shouldMute) toggleMute();
+  gameSettings.sfxEnabled = !!ev.target.checked;
+  saveGameSettings();
+  syncAudioSettingsUI();
 });
 document.getElementById("opt-music-volume")?.addEventListener("input", (ev) => {
   gameSettings.musicVolume = clamp(Math.round(Number(ev.target.value) || 0), 0, 100);
@@ -2626,10 +2645,14 @@ document
     }
   });
 document.getElementById("btn-ng-plus").addEventListener("click", () => {
-  if (!window.game) return;
+  if (!window.game || gameState !== STATE.VICTORY || window.game.netRole !== "none") return;
   const goNg = () => {
-    if (!window.game) return;
+    if (!window.game || gameState !== STATE.VICTORY || window.game.netRole !== "none") return;
+    if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
     hideAllOverlays();
+    window.game.clearEndAnimState?.();
+    window.game.winRecorded = false;
+    music.setDuck(1.0);
     gameState = STATE.PLAYING;
     window.YaBridge?.gameplayStart();
     window.game.loadFloor(window.game.floorIndex + 1);

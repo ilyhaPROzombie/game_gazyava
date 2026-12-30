@@ -65,7 +65,7 @@ body.in-menu #skill-points-pill {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100dvh;
+  height: 100vh;
   height: 100dvh;
   padding: 0;
   margin: 0;
@@ -1228,14 +1228,15 @@ body.in-menu #skill-points-pill {
 }
 
 /* --- 8. Адаптив для телефонов и планшетов (слайдер свайпом, 0 скроллбаров, 0 обрезок) --- */
-@media (max-width: 920px), (pointer: coarse) {
-  .hero-slider-arrow {
-    display: none;
-  }
+body.mobile-layout .hero-slider-arrow {
+  display: none;
+}
 
-  .hero-slider-wrap {
-    gap: 0;
-  }
+body.mobile-layout .hero-slider-wrap {
+  gap: 0;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
 
   /* В меню на телефонах вкладка "Управление" скрыта */
   #menu-view-settings .settings-inline-tabs,

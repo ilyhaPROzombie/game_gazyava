@@ -26,7 +26,8 @@ const LAST_HERO_KEY = "doa_last_hero_v1";
 function loadLastHeroId() {
   try {
     const v = localStorage.getItem(LAST_HERO_KEY);
-    return v && typeof v === "string" ? v : "alchemist";
+    const trimmed = typeof v === "string" ? v.trim() : "";
+    return trimmed || "alchemist";
   } catch (_) {
     return "alchemist";
   }
@@ -42,9 +43,9 @@ let menuPreviewCharId = selectedCharId;
 let activeRunCharId = null;
 
 const canvas = document.getElementById("game-canvas");
-const ctx = canvas.getContext("2d");
+const ctx = canvas?.getContext("2d") || null;
 const miniCanvas = document.getElementById("minimap");
-const miniCtx = miniCanvas.getContext("2d");
+const miniCtx = miniCanvas?.getContext("2d") || null;
 
 function getViewSize() {
   const shell = document.getElementById("game-shell");
@@ -58,7 +59,8 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 function drawRoundRect(c, x, y, w, h, r = 8) {
-  const rad = Math.min(r, w / 2, h / 2);
+  if (!c || w <= 0 || h <= 0) return;
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   c.beginPath();
   c.moveTo(x + rad, y);
   c.arcTo(x + w, y, x + w, y + h, rad);
@@ -98,54 +100,69 @@ function circleRectCollide(cx, cy, cr, rx, ry, rw, rh) {
 
 // Выталкивание наземной сущности из камней/ям (пауки и боссы никогда не застревают в блоках)
 function pushOutOfObstacles(ent, room) {
-  if (!room || ent.flying) return;
+  if (!ent || !room || !room.obstacles || ent.flying || ent.isGhost) return;
+  const r = Number.isFinite(ent.r) && ent.r > 0 ? ent.r : 14;
+  const minX = WALL_X + r;
+  const maxX = CANVAS_W - WALL_X - r;
+  const minY = WALL_Y + r;
+  const maxY = CANVAS_H - WALL_Y - r;
   for (let pass = 0; pass < 4; pass++) {
     let overlapped = false;
     for (const o of room.obstacles) {
-      if (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "barrel") continue;
-      if (!circleRectCollide(ent.x, ent.y, ent.r, o.x, o.y, o.w, o.h))
+      if (!o || (o.kind !== "rock" && o.kind !== "pit" && o.kind !== "barrel")) continue;
+      if (!circleRectCollide(ent.x, ent.y, r, o.x, o.y, o.w, o.h))
         continue;
       overlapped = true;
 
-      const leftPen = ent.x + ent.r - o.x;
-      const rightPen = o.x + o.w - (ent.x - ent.r);
-      const topPen = ent.y + ent.r - o.y;
-      const bottomPen = o.y + o.h - (ent.y - ent.r);
-      const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
-
-      if (minPen === leftPen) ent.x = o.x - ent.r - 1;
-      else if (minPen === rightPen) ent.x = o.x + o.w + ent.r + 1;
-      else if (minPen === topPen) ent.y = o.y - ent.r - 1;
-      else ent.y = o.y + o.h + ent.r + 1;
-
-      ent.x = clamp(ent.x, WALL_X + ent.r, CANVAS_W - WALL_X - ent.r);
-      ent.y = clamp(ent.y, WALL_Y + ent.r, CANVAS_H - WALL_Y - ent.r);
+      const cands = [
+        { pen: ent.x + r - o.x, nx: o.x - r - 1, ny: ent.y },
+        { pen: o.x + o.w - (ent.x - r), nx: o.x + o.w + r + 1, ny: ent.y },
+        { pen: ent.y + r - o.y, nx: ent.x, ny: o.y - r - 1 },
+        { pen: o.y + o.h - (ent.y - r), nx: ent.x, ny: o.y + o.h + r + 1 },
+      ];
+      const inBounds = cands.filter(
+        (c) => c.nx >= minX && c.nx <= maxX && c.ny >= minY && c.ny <= maxY,
+      );
+      const pool = inBounds.length > 0 ? inBounds : cands;
+      pool.sort((a, b) => a.pen - b.pen);
+      ent.x = clamp(pool[0].nx, minX, maxX);
+      ent.y = clamp(pool[0].ny, minY, maxY);
     }
     if (!overlapped) return;
   }
   const cur = worldToTile(ent.x, ent.y);
-  let bestPos = null,
-    bestD = Infinity;
-  for (let r = 0; r < GRID_ROWS; r++) {
-    for (let c = 0; c < GRID_COLS; c++) {
-      const wp = tileToWorld(c, r);
+  const reachGrid =
+    typeof computeReachableTiles === "function" ? computeReachableTiles(room) : null;
+  let bestReachPos = null,
+    bestReachD = Infinity;
+  let bestAnyPos = null,
+    bestAnyD = Infinity;
+  for (let row = 0; row < GRID_ROWS; row++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      const wp = tileToWorld(col, row);
       const blocked = room.obstacles.some(
         (o) =>
-          (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel") &&
-          circleRectCollide(wp.x, wp.y, ent.r, o.x, o.y, o.w, o.h),
+          o &&
+          (o.kind === "rock" || o.kind === "pit" || o.kind === "barrel" || o.kind === "spikes") &&
+          circleRectCollide(wp.x, wp.y, r, o.x, o.y, o.w, o.h),
       );
       if (!blocked) {
-        const d = Math.hypot(c - cur.c, r - cur.r);
-        if (d < bestD) {
-          bestD = d;
-          bestPos = wp;
+        const d = Math.hypot(col - cur.c, row - cur.r);
+        if (d < bestAnyD) {
+          bestAnyD = d;
+          bestAnyPos = wp;
+        }
+        if ((!reachGrid || (reachGrid[row] && reachGrid[row][col])) && d < bestReachD) {
+          bestReachD = d;
+          bestReachPos = wp;
         }
       }
     }
   }
-  if (bestPos) {
-    ent.x = bestPos.x;
-    ent.y = bestPos.y;
+  const chosen = bestReachPos || bestAnyPos;
+  if (chosen) {
+    ent.x = chosen.x;
+    ent.y = chosen.y;
   }
 }
 
@@ -252,6 +269,7 @@ function clampPlayerResources(actor, sharedPlayer = null) {
   if (!actor) return;
   if ((actor.maxHp || 0) > MAX_RED_HP) actor.maxHp = MAX_RED_HP;
   if ((actor.hp || 0) > (actor.maxHp || 0)) actor.hp = actor.maxHp || 0;
+  if ((actor.hp || 0) < 0) actor.hp = 0;
   const sCap = getMaxSoulHearts(actor);
   if ((actor.soulHearts || 0) > sCap) actor.soulHearts = sCap;
   if ((actor.soulHearts || 0) < 0) actor.soulHearts = 0;

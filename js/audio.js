@@ -3,9 +3,7 @@
 // ====================================================================
 // 2. ПРОЦЕДУРНЫЙ ЗВУК (WEB AUDIO API)
 // ====================================================================
-// Блокируем контекстное меню браузера (ПКМ и длинный тап) и перетаскивание
-document.addEventListener("contextmenu", (e) => e.preventDefault());
-document.addEventListener("dragstart", (e) => e.preventDefault());
+// Контекстное меню и перетаскивание блокируются централизованно в yandex-sdk.js
 
 // Настройки производительности, графики, камеры, звука и музыки
 const GFX_PRESETS = {
@@ -39,6 +37,7 @@ const DEFAULT_GAME_SETTINGS = {
   maxFps: 0,
   showFps: false,
   sfxVolume: 75,
+  sfxEnabled: true,
   musicVolume: 55,
   musicEnabled: true,
   screenShake: true,
@@ -69,10 +68,20 @@ function loadGameSettings() {
     );
     const fpsVal = Number(raw.maxFps);
     const maxFps = [0, 30, 60, 120].includes(fpsVal) ? fpsVal : 0;
-    const sfxVol = Number.isFinite(Number(raw.sfxVolume))
+    const hasSfxVol =
+      raw.sfxVolume !== undefined &&
+      raw.sfxVolume !== null &&
+      raw.sfxVolume !== "" &&
+      Number.isFinite(Number(raw.sfxVolume));
+    const sfxVol = hasSfxVol
       ? clamp(Math.round(Number(raw.sfxVolume)), 0, 100)
       : 75;
-    const musVol = Number.isFinite(Number(raw.musicVolume))
+    const hasMusVol =
+      raw.musicVolume !== undefined &&
+      raw.musicVolume !== null &&
+      raw.musicVolume !== "" &&
+      Number.isFinite(Number(raw.musicVolume));
+    const musVol = hasMusVol
       ? clamp(Math.round(Number(raw.musicVolume)), 0, 100)
       : 55;
     const scaleVal = Number(raw.gfxScale);
@@ -85,6 +94,7 @@ function loadGameSettings() {
       maxFps,
       showFps: !!raw.showFps,
       sfxVolume: sfxVol,
+      sfxEnabled: raw.sfxEnabled !== undefined ? !!raw.sfxEnabled : true,
       musicVolume: musVol,
       musicEnabled: raw.musicEnabled !== undefined ? !!raw.musicEnabled : true,
       screenShake: raw.screenShake !== undefined ? !!raw.screenShake : true,
@@ -690,6 +700,7 @@ function _playSample(
   basePitch = 1.0,
   throttleKey = null,
 ) {
+  if (gameSettings.sfxEnabled === false) return;
   const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
   if (vol <= 0.001) return;
   const tKey = throttleKey || name;
@@ -714,12 +725,20 @@ function _playSample(
     gDry.gain.value = gainVal * vol;
     src.connect(gDry);
     gDry.connect(audioDryBus);
+    let gDel = null;
     if (delaySend > 0 && audioDelayBus) {
-      const gDel = ac.createGain();
+      gDel = ac.createGain();
       gDel.gain.value = gainVal * vol * delaySend;
       src.connect(gDel);
       gDel.connect(audioDelayBus);
     }
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gDry.disconnect();
+        if (gDel) gDel.disconnect();
+      } catch (_) {}
+    };
     src.start(ac.currentTime);
   } catch (e) {}
 }
@@ -1297,6 +1316,7 @@ function _getAbilityBuffer(ac, abId) {
 }
 
 function _playAbilitySample(abId, volMul = 1.0, isPreview = false) {
+  if (gameSettings.sfxEnabled === false) return;
   const meta = ABILITY_SFX_META[abId];
   if (!meta) return;
   const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
@@ -1338,20 +1358,24 @@ function _playAbilitySample(abId, volMul = 1.0, isPreview = false) {
     gBus.gain.value = finalGain;
     src.connect(gBus);
     gBus.connect(audioDryBus);
+    let gDel = null;
     if (meta.delay > 0 && audioDelayBus) {
-      const gDel = ac.createGain();
+      gDel = ac.createGain();
       gDel.gain.value = meta.delay;
       gBus.connect(gDel);
       gDel.connect(audioDelayBus);
     }
 
-    if (isPreview) {
-      const voiceObj = { src, gain: gBus };
-      activePreviewVoice = voiceObj;
-      src.onended = () => {
-        if (activePreviewVoice === voiceObj) activePreviewVoice = null;
-      };
-    }
+    const voiceObj = isPreview ? { src, gain: gBus } : null;
+    if (voiceObj) activePreviewVoice = voiceObj;
+    src.onended = () => {
+      if (voiceObj && activePreviewVoice === voiceObj) activePreviewVoice = null;
+      try {
+        src.disconnect();
+        gBus.disconnect();
+        if (gDel) gDel.disconnect();
+      } catch (_) {}
+    };
     src.start(ac.currentTime);
   } catch (e) {}
 }
@@ -1623,6 +1647,7 @@ function _getBossBuffer(ac, cacheKey, family, ev) {
 }
 
 function _playBossSample(bossRef, ev = "attack") {
+  if (gameSettings.sfxEnabled === false) return;
   const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
   if (vol <= 0.001) return;
   const bKey = _getBossKey(bossRef);
@@ -1663,17 +1688,26 @@ function _playBossSample(bossRef, ev = "attack") {
     gBus.gain.value = baseGain * vol;
     src.connect(gBus);
     gBus.connect(audioDryBus);
+    let gDel = null;
     if (audioDelayBus && (ev === "phase2" || ev === "death" || ev === "blink" || ev === "summon" || ev === "void_rift")) {
-      const gDel = ac.createGain();
+      gDel = ac.createGain();
       gDel.gain.value = 0.22;
       gBus.connect(gDel);
       gDel.connect(audioDelayBus);
     }
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gBus.disconnect();
+        if (gDel) gDel.disconnect();
+      } catch (_) {}
+    };
     src.start(ac.currentTime);
   } catch (e) {}
 }
 
 function _playMobAbilitySample(kind, pitch = 1.0) {
+  if (gameSettings.sfxEnabled === false) return;
   const vol = clamp((gameSettings.sfxVolume ?? 100) / 100, 0, 1);
   if (vol <= 0.001) return;
   const nowMs = performance.now();
@@ -1695,6 +1729,12 @@ function _playMobAbilitySample(kind, pitch = 1.0) {
     gBus.gain.value = (kind === "enemy_dash_windup" ? 0.17 : 0.24) * vol;
     src.connect(gBus);
     gBus.connect(audioDryBus);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gBus.disconnect();
+      } catch (_) {}
+    };
     src.start(ac.currentTime);
   } catch (e) {}
 }
@@ -2026,6 +2066,12 @@ class MusicManager {
       g.gain.exponentialRampToValueAtTime(0.0006, start + dur);
       osc.connect(g);
       g.connect(this.bus);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch (_) {}
+      };
       osc.start(start);
       osc.stop(start + dur + 0.04);
     } catch (e) {}
@@ -2064,7 +2110,7 @@ function syncAudioSettingsUI() {
     btn.classList.toggle("is-muted", muted);
   });
   const sfxChk = document.getElementById("opt-sfx-enabled");
-  if (sfxChk) sfxChk.checked = !muted;
+  if (sfxChk) sfxChk.checked = gameSettings.sfxEnabled !== false;
   const sfxVol = document.getElementById("opt-sfx-volume");
   const sfxVolVal = document.getElementById("opt-sfx-volume-val");
   if (sfxVol && Number(sfxVol.value) !== gameSettings.sfxVolume) {

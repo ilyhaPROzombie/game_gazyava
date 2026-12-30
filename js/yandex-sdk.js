@@ -12,7 +12,7 @@ window.YANDEX_BUILD = true;
       return JSON.stringify(value);
     }
     if (Array.isArray(value)) {
-      return "[" + value.map((item) => stableStringify(item)).join(",") + "]";
+      return "[" + value.map((item) => (item === undefined ? "null" : stableStringify(item))).join(",") + "]";
     }
     const keys = Object.keys(value)
       .filter((k) => value[k] !== undefined)
@@ -46,6 +46,8 @@ window.YANDEX_BUILD = true;
     interstitialCooldownMs: 65000,
     _cloudTimer: null,
     _lastCloudJson: null,
+    _pendingCloudData: null,
+    _pendingDeviceRefresh: false,
     _applyingCloud: false,
     _adPausedGameplay: false,
     _platPausedGameplay: false,
@@ -64,6 +66,16 @@ window.YANDEX_BUILD = true;
 
     isYandexRuntime() {
       return !!this.ysdk;
+    },
+
+    canShowRewarded() {
+      if (this.ysdk?.adv?.showRewardedVideo) return true;
+      const host = (window.location && window.location.hostname) || "";
+      return (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        (window.location && window.location.protocol === "file:")
+      );
     },
 
     _applyBodyCompliance() {
@@ -307,6 +319,8 @@ window.YANDEX_BUILD = true;
         // Обновляем раскладку под точный deviceInfo от SDK
         if (typeof handleViewportChange === "function") {
           handleViewportChange();
+        } else {
+          this._pendingDeviceRefresh = true;
         }
 
         // Если игра уже прогрузилась к моменту резолва SDK — сразу отправляем LoadingAPI.ready()
@@ -329,6 +343,8 @@ window.YANDEX_BUILD = true;
               } finally {
                 this._applyingCloud = false;
               }
+            } else {
+              this._pendingCloudData = cloudData;
             }
           }
         } catch (e) {}
@@ -369,13 +385,27 @@ window.YANDEX_BUILD = true;
     ready() {
       this._applyBodyCompliance();
       this.readyCalled = true;
+      if (this._pendingCloudData && typeof applyYandexCloudData === "function") {
+        const pending = this._pendingCloudData;
+        this._pendingCloudData = null;
+        this._applyingCloud = true;
+        try {
+          applyYandexCloudData(pending);
+        } finally {
+          this._applyingCloud = false;
+        }
+      }
+      if (this._pendingDeviceRefresh && typeof handleViewportChange === "function") {
+        this._pendingDeviceRefresh = false;
+        handleViewportChange();
+      }
       if (this.ysdk) {
         this._sendReady();
       }
     },
 
     gameplayStart() {
-      if (this.gameplayActive || this.isAdBusy() || this.platformPaused) return;
+      if (this.gameplayActive || this.isAdBusy() || this.platformPaused || document.hidden) return;
       this.gameplayActive = true;
       try {
         this.ysdk?.features?.GameplayAPI?.start?.();
@@ -576,7 +606,9 @@ window.YANDEX_BUILD = true;
           const payload = { ...rawPayload };
           // Ограничение Яндекс Облака — 200 КБ; если снимок забега велик, сохраняем весь мета-прогресс без него
           let str = JSON.stringify(payload);
-          if (str.length > 150000 && payload.soloSave) {
+          const byteLen =
+            typeof Blob === "function" ? new Blob([str]).size : str.length * 2;
+          if (byteLen > 180000 && payload.soloSave) {
             delete payload.soloSave;
           }
           const canonical = stableStringify(payload);
@@ -588,7 +620,10 @@ window.YANDEX_BUILD = true;
           Promise.resolve(this.player.setData(payload, !!immediate)).catch(
             (err) => {
               const msg = String((err && err.message) || err || "");
-              if (msg.indexOf("does not differ") === -1) {
+              if (
+                msg.indexOf("does not differ") === -1 &&
+                this._lastCloudJson === canonical
+              ) {
                 this._lastCloudJson = prevJson;
               }
             },
@@ -622,9 +657,14 @@ window.YANDEX_BUILD = true;
         ta.style.left = "-9999px";
         ta.style.opacity = "0";
         document.body.appendChild(ta);
+        const prevFocus = document.activeElement;
         ta.select();
         const ok = document.execCommand("copy");
+        ta.blur();
         ta.remove();
+        if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === "function") {
+          try { prevFocus.focus(); } catch (_) {}
+        }
         return !!ok;
       } catch (e) {
         return false;

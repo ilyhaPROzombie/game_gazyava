@@ -80,6 +80,7 @@ function formatKeyCode(code) {
   if (!code) return "—";
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
+  if (/^Numpad\d$/.test(code)) return "NUM" + code.slice(6);
   const map = {
     Space: "SPC",
     ArrowUp: "↑",
@@ -92,7 +93,26 @@ function formatKeyCode(code) {
     ControlLeft: "L-CTRL",
     ControlRight: "R-CTRL",
     AltLeft: "L-ALT",
+    AltRight: "R-ALT",
     Enter: "ENTER",
+    NumpadEnter: "NUM↵",
+    NumpadAdd: "NUM+",
+    NumpadSubtract: "NUM-",
+    NumpadMultiply: "NUM*",
+    NumpadDivide: "NUM/",
+    NumpadDecimal: "NUM.",
+    Backspace: "BKSP",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
   };
   return map[code] || code.toUpperCase();
 }
@@ -269,12 +289,26 @@ window.addEventListener("keydown", (e) => {
         "AltRight",
         "MetaLeft",
         "MetaRight",
+        "OSLeft",
+        "OSRight",
+        "CapsLock",
+        "ContextMenu",
+        "PrintScreen",
+        "ScrollLock",
+        "Pause",
+        "NumLock",
       ].includes(e.code)
     ) {
       if (typeof sfx !== "undefined" && sfx && sfx.hurt) sfx.hurt();
       return;
     }
     if (e.code !== "Escape") {
+      const prevCode = keybinds[listeningAction];
+      for (const act of Object.keys(keybinds)) {
+        if (act !== listeningAction && keybinds[act] === e.code) {
+          keybinds[act] = prevCode;
+        }
+      }
       keybinds[listeningAction] = e.code;
       saveKeybinds();
       updateAbilityKeyLabels();
@@ -316,6 +350,8 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
   }
   keys[e.code] = true;
+  if (e.repeat) return;
+
   const shootActions = ["shootUp", "shootDown", "shootLeft", "shootRight"];
   for (const act of shootActions) {
     if (e.code === keybinds[act]) {
@@ -325,9 +361,9 @@ window.addEventListener("keydown", (e) => {
     }
   }
 
-  if (e.repeat) return;
-
-  if (e.code === "KeyM") toggleMute();
+  if (e.code === "KeyM" && !Object.values(keybinds).includes("KeyM")) {
+    toggleMute();
+  }
 
   if (e.code === "Escape") {
     if (typeof hideUiTooltip === "function") hideUiTooltip();
@@ -339,12 +375,13 @@ window.addEventListener("keydown", (e) => {
       toggleTouchMap();
       return;
     }
-    if (
-      !document
-        .getElementById("controls-screen")
-        ?.classList.contains("hidden")
-    ) {
+    const ctrlEl = document.getElementById("controls-screen");
+    if (ctrlEl && !ctrlEl.classList.contains("hidden")) {
       closeControlsModal();
+      return;
+    }
+    const tutDoneEl = document.getElementById("tutorial-complete-screen");
+    if (tutDoneEl && !tutDoneEl.classList.contains("hidden")) {
       return;
     }
     if (gameState === STATE.MENU && activeMenuTab !== "play") {
@@ -362,9 +399,20 @@ window.addEventListener("keydown", (e) => {
         setGamePaused(false);
       }
     }
+    return;
   }
 
-  if (gameState === STATE.PLAYING && window.game) {
+  const clientLocalPaused =
+    window.game &&
+    window.game.netRole === "client" &&
+    typeof clientLocalPauseOpen !== "undefined" &&
+    clientLocalPauseOpen;
+  if (
+    gameState === STATE.PLAYING &&
+    window.game &&
+    !touchItemsOpen &&
+    !clientLocalPaused
+  ) {
     if (window.game.netRole === "client") {
       if (e.code === keybinds.roll) net.queueRoll();
       if (e.code === keybinds.estus) window.game.tryEstus();
@@ -415,7 +463,12 @@ function clearAllActiveInputs() {
   touchInput.sy = 0;
   touchInput.roll = false;
   touchInput.restartHold = false;
+  rHoldTimer = 0;
   rHoldLocked = false;
+  if (listeningAction) {
+    listeningAction = null;
+    renderControlsModal();
+  }
   document.getElementById("btn-coop-restart")?.classList.remove("is-holding");
   for (let i = 0; i < _inputResetHooks.length; i++) {
     try {
@@ -493,12 +546,14 @@ function handleAppResume() {
   if (typeof music !== "undefined" && music) music.syncVolume();
   if (autoPausedByVisibility) {
     autoPausedByVisibility = false;
-    const settingsHidden = document
-      .getElementById("controls-screen")
-      ?.classList.contains("hidden");
+    const ctrlEl = document.getElementById("controls-screen");
+    const settingsHidden = !ctrlEl || ctrlEl.classList.contains("hidden");
+    const tutEl = document.getElementById("tutorial-complete-screen");
+    const tutDoneHidden = !tutEl || tutEl.classList.contains("hidden");
     if (
       gameState === STATE.PAUSED &&
       settingsHidden &&
+      tutDoneHidden &&
       (!window.game || window.game.netRole !== "client")
     ) {
       setGamePaused(false);

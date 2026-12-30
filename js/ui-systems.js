@@ -41,7 +41,9 @@ function escapeTipText(s) {
   return String(s || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function getTooltipTrigger(node) {
@@ -239,6 +241,31 @@ function showUiTooltip(targetEl, pinned = false) {
         window.renderer3d.triggerMenuAbilityPreview(heroId, abId);
       }
     }
+  } else if (targetEl.dataset.tipMode === "usable") {
+    const uId = targetEl.dataset.usableId;
+    const u =
+      typeof USABLE_ITEMS_DB !== "undefined"
+        ? USABLE_ITEMS_DB.find((x) => x.id === uId)
+        : null;
+    if (!u) return;
+    const isMobTip = typeof isMobileLayout === "function" && isMobileLayout();
+    const uKeyLbl =
+      typeof formatKeyCode === "function" && typeof keybinds !== "undefined"
+        ? formatKeyCode(keybinds.usable)
+        : "F";
+    const hintTxt = isMobTip
+      ? "Нажатие — применить • Описание также доступно в паузе"
+      : `Клавиша [${uKeyLbl}] или клик — применить`;
+    tip.innerHTML =
+      `<div class="usable-tip-head">` +
+        `<svg class="usable-tip-ic" viewBox="0 0 24 24" aria-hidden="true">${u.svg}</svg>` +
+        `<div>` +
+          `<div class="ui-tip-title" style="color:${escapeTipText(u.color || "#f5c451")}">${escapeTipText(u.fullName)}</div>` +
+          `<div class="usable-tip-sub">Карманный предмет (1 заряд)</div>` +
+        `</div>` +
+      `</div>` +
+      `<div class="ui-tip-body">${escapeTipText(u.desc)}</div>` +
+      `<div class="usable-tip-hint">${escapeTipText(hintTxt)}</div>`;
   } else if (targetEl.dataset.tipMode === "pacts") {
     const activeSet =
       window.game && window.game.activePacts
@@ -584,10 +611,48 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
   let dragDir = null;
   let suppressClickUntil = 0;
   let wheelLockUntil = 0;
+  let animRaf = null;
+  let dragStartScroll = 0;
+  let currentScrollX = 0;
+
+  const stopAnim = () => {
+    if (animRaf !== null) {
+      cancelAnimationFrame(animRaf);
+      animRaf = null;
+    }
+  };
+
+  const getPageScrollX = (pIdx) => {
+    const s0 = slideEls[0];
+    const sp = slideEls[clamp(pIdx, 0, totalPages - 1)];
+    if (s0 && sp && vp.classList.contains("is-sliding")) {
+      const off = Math.round(sp.offsetLeft - s0.offsetLeft);
+      if (off >= 0) return off;
+    }
+    return Math.round(clamp(pIdx, 0, totalPages - 1) * vp.clientWidth);
+  };
+
+  const settleSlider = () => {
+    stopAnim();
+    if (dragActive || !vp.isConnected) return;
+    vp.classList.remove("is-sliding");
+    vp.scrollLeft = 0;
+    currentScrollX = 0;
+    vp.style.transition = "none";
+    vp.style.height = "";
+    if (typeof fitFluidMenuLayout === "function") {
+      requestAnimationFrame(fitFluidMenuLayout);
+    }
+  };
 
   const syncHeight = (animate = true) => {
     const activeSlide = slideEls[page];
     if (!activeSlide || !vp.isConnected) return;
+    if (!animate && !vp.classList.contains("is-sliding") && !dragActive) {
+      vp.style.transition = "none";
+      vp.style.height = "";
+      return;
+    }
     const h = Math.ceil(activeSlide.offsetHeight);
     if (h > 0) {
       vp.style.transition = animate
@@ -597,11 +662,40 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
     }
   };
 
-  const syncUi = (animate = true) => {
-    track.style.transition = animate
-      ? "transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)"
-      : "none";
-    track.style.transform = `translate3d(${-page * 100}%, 0, 0)`;
+  const animateScrollTo = (targetX, durMs = 240) => {
+    stopAnim();
+    const startXVal = currentScrollX;
+    const dist = targetX - startXVal;
+    if (Math.abs(dist) < 1) {
+      currentScrollX = targetX;
+      vp.scrollLeft = Math.round(targetX);
+      settleSlider();
+      return;
+    }
+    const t0 = performance.now();
+    const step = (ts) => {
+      if (dragActive || !vp.isConnected) {
+        animRaf = null;
+        return;
+      }
+      const u = clamp((ts - t0) / durMs, 0, 1);
+      const ease = 1 - Math.pow(1 - u, 3);
+      currentScrollX = startXVal + dist * ease;
+      vp.scrollLeft = Math.round(currentScrollX);
+      if (u >= 1) {
+        currentScrollX = targetX;
+        vp.scrollLeft = Math.round(targetX);
+        animRaf = null;
+        settleSlider();
+        return;
+      }
+      animRaf = requestAnimationFrame(step);
+    };
+    animRaf = requestAnimationFrame(step);
+  };
+
+  const syncUi = (animate = true, fromPage = page) => {
+    stopAnim();
     for (let i = 0; i < slideEls.length; i++) {
       slideEls[i].classList.toggle("is-active", i === page);
     }
@@ -612,21 +706,55 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
     }
     counterEl.textContent = `${page + 1} / ${totalPages}`;
     pagedSliderPages.set(key, page);
-    syncHeight(animate);
-    if (animate && typeof fitFluidMenuLayout === "function") {
+
+    if (!animate) {
+      vp.classList.remove("is-sliding");
+      vp.scrollLeft = 0;
+      currentScrollX = 0;
+      vp.style.transition = "none";
+      vp.style.height = "";
+      return;
+    }
+
+    const wasSliding = vp.classList.contains("is-sliding");
+    if (!wasSliding) {
+      if (fromPage === page) {
+        vp.scrollLeft = 0;
+        currentScrollX = 0;
+        vp.style.transition = "none";
+        vp.style.height = "";
+        return;
+      }
+      const startH = Math.ceil(vp.offsetHeight);
+      if (startH > 0) {
+        vp.style.transition = "none";
+        vp.style.height = `${startH}px`;
+      }
+      vp.classList.add("is-sliding");
+      currentScrollX = getPageScrollX(fromPage);
+      vp.scrollLeft = Math.round(currentScrollX);
+    } else {
+      currentScrollX = vp.scrollLeft;
+    }
+
+    const targetScrollX = getPageScrollX(page);
+    syncHeight(true);
+    animateScrollTo(targetScrollX, 240);
+    if (typeof fitFluidMenuLayout === "function") {
       requestAnimationFrame(fitFluidMenuLayout);
     }
   };
 
   const goTo = (nextPage, playSfx = false) => {
     const clamped = clamp(nextPage, 0, totalPages - 1);
+    const prevPage = page;
     const changed = clamped !== page;
     page = clamped;
     if (changed) {
       if (typeof hideUiTooltip === "function") hideUiTooltip();
       if (playSfx && typeof sfx !== "undefined" && sfx.coin) sfx.coin();
     }
-    syncUi(true);
+    syncUi(true, prevPage);
   };
 
   prevBtn.addEventListener("click", (ev) => {
@@ -653,7 +781,7 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
     { passive: false },
   );
 
-  // Плавный свайп пальцем / перетаскивание мышью с защитой от случайного клика
+  // Плавный свайп пальцем / перетаскивание мышью на нативном scrollLeft (без мыла)
   vp.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     dragActive = true;
@@ -674,6 +802,21 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
       if (Math.hypot(dx, dy) < 8) return;
       dragDir = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
       if (dragDir === "x") {
+        stopAnim();
+        if (!vp.classList.contains("is-sliding")) {
+          const lockH = Math.ceil(vp.offsetHeight);
+          if (lockH > 0) {
+            vp.style.transition = "none";
+            vp.style.height = `${lockH}px`;
+          }
+          vp.classList.add("is-sliding");
+          dragStartScroll = getPageScrollX(page);
+          currentScrollX = dragStartScroll;
+          vp.scrollLeft = Math.round(dragStartScroll);
+        } else {
+          dragStartScroll = vp.scrollLeft;
+          currentScrollX = dragStartScroll;
+        }
         vp.classList.add("is-dragging");
         vp.setPointerCapture?.(ev.pointerId);
         if (typeof hideUiTooltip === "function") hideUiTooltip();
@@ -689,10 +832,9 @@ function renderPagedSlider(containerEl, nodes, opts = {}) {
     velX = (ev.clientX - lastX) / dtMs;
     lastX = ev.clientX;
     lastTs = now;
-    const atEdge = (page === 0 && dx > 0) || (page === totalPages - 1 && dx < 0);
-    const effDx = atEdge ? dx * 0.3 : dx;
-    track.style.transition = "none";
-    track.style.transform = `translate3d(calc(${-page * 100}% + ${effDx.toFixed(1)}px), 0, 0)`;
+    const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
+    currentScrollX = clamp(dragStartScroll - dx, 0, maxScroll);
+    vp.scrollLeft = Math.round(currentScrollX);
   });
 
   const endDrag = (ev) => {
@@ -1018,16 +1160,28 @@ function renderLeaderboardView(res) {
             : "";
     const safeName = escapeTipText(entry.name || "Игрок");
     const initial = escapeTipText((entry.name || "И").trim().charAt(0).toUpperCase() || "И");
-    const avatarHtml = entry.avatar
-      ? `<span class="lb-avatar"><img src="${escapeTipText(entry.avatar)}" alt="" loading="lazy" onerror="this.remove()" /><span class="lb-avatar-fb">${initial}</span></span>`
-      : `<span class="lb-avatar"><span class="lb-avatar-fb">${initial}</span></span>`;
+    const validAvatar =
+      typeof entry.avatar === "string" && /^https?:\/\//i.test(entry.avatar.trim())
+        ? entry.avatar.trim()
+        : "";
     const rowEl = document.createElement("div");
     rowEl.className = `lb-row${topCls}${isMe ? " is-me" : ""}`;
     rowEl.innerHTML =
       `<span class="lb-rank">#${entry.rank}</span>` +
-      avatarHtml +
+      `<span class="lb-avatar"><span class="lb-avatar-fb">${initial}</span></span>` +
       `<span class="lb-name" title="${safeName}">${safeName}${isMe ? " <em>(ты)</em>" : ""}</span>` +
       `<span class="lb-score">${escapeTipText(formatScoreNum(entry.score))}</span>`;
+    if (validAvatar) {
+      const avWrap = rowEl.querySelector(".lb-avatar");
+      if (avWrap) {
+        const img = document.createElement("img");
+        img.src = validAvatar;
+        img.alt = "";
+        img.loading = "lazy";
+        img.addEventListener("error", () => img.remove());
+        avWrap.prepend(img);
+      }
+    }
     return rowEl;
   });
   const vsLb = typeof getViewSize === "function" ? getViewSize() : { w: window.innerWidth || 800, h: window.innerHeight || 600 };
@@ -1222,9 +1376,10 @@ function handleViewportChange() {
   if (gameState === STATE.MENU && activeMenuTab === "guide" && typeof renderGuideSectionBody === "function") {
     renderGuideSectionBody();
   }
+  const _ctrlScrEl = document.getElementById("controls-screen");
   if (
     ((gameState === STATE.MENU && activeMenuTab === "settings") ||
-      !document.getElementById("controls-screen")?.classList.contains("hidden")) &&
+      (_ctrlScrEl && !_ctrlScrEl.classList.contains("hidden"))) &&
     activeSettingsTab === "controls" &&
     typeof renderControlsModal === "function"
   ) {
@@ -1244,12 +1399,21 @@ function handleViewportChange() {
   }
 }
 
-window.addEventListener("resize", handleViewportChange);
+let _vpResizeRaf = null;
+function scheduleViewportChange() {
+  if (_vpResizeRaf !== null) return;
+  _vpResizeRaf = requestAnimationFrame(() => {
+    _vpResizeRaf = null;
+    handleViewportChange();
+  });
+}
+
+window.addEventListener("resize", scheduleViewportChange);
 window.addEventListener("orientationchange", () => {
-  setTimeout(handleViewportChange, 120);
+  setTimeout(scheduleViewportChange, 120);
 });
 if (window.visualViewport) {
-  window.visualViewport.addEventListener("resize", handleViewportChange);
+  window.visualViewport.addEventListener("resize", scheduleViewportChange);
 }
 
 
@@ -1273,12 +1437,14 @@ function startTutorialRun(startStep = 0, fromPlayBtn = false) {
   tutorialLaunchedFromPlay = !!fromPlayBtn;
   if (net.role !== "none") net.disconnect();
   if (document.activeElement) document.activeElement.blur();
+  if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
   ensureAudio(true);
   hideAllOverlays();
   document.body.classList.remove("in-menu");
   const tutHero = isCharUnlocked(menuPreviewCharId)
     ? menuPreviewCharId
     : "alchemist";
+  activeRunCharId = tutHero;
   if (fromMenu && window.renderer3d && typeof window.renderer3d.startMenuToGameTransition === "function") {
     window.renderer3d.startMenuToGameTransition(1.15);
   }
@@ -1339,8 +1505,11 @@ function skipTutorialRun(forceToMenu = false) {
 function completeTutorialRun() {
   tutorialProfile.seen = true;
   tutorialProfile.completed = true;
+  tutorialLaunchedFromPlay = false;
   saveTutorialState();
   syncGuideBadge();
+  if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+  hideUiTooltip();
   document.getElementById("tutorial-hud")?.classList.add("hidden");
   gameState = STATE.PAUSED;
   window.YaBridge?.gameplayStop();
@@ -1362,7 +1531,7 @@ function completeTutorialRun() {
           `<button type="button" class="btn btn-secondary" id="btn-tut-to-menu">В главное меню</button>` +
         `</div>` +
       `</div>`;
-    document.body.appendChild(modal);
+    (document.getElementById("game-shell") || document.body).appendChild(modal);
     modal.querySelector("#btn-tut-start-real")?.addEventListener("click", () => {
       modal.classList.add("hidden");
       startNewRun(true);
@@ -2127,6 +2296,7 @@ window.onload = function () {
   syncRunSaveUI();
   initTooltips();
   syncMobileLayout();
+  if (window.renderer3d) window.renderer3d.resize();
   syncFpsPosition();
   const startEl = document.getElementById("start-screen");
   if (startEl) startEl.dataset.activeTab = "play";

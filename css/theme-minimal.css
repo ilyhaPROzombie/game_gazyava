@@ -799,7 +799,7 @@
    ==================================================================== */
 @media (max-width: 960px), (pointer: coarse) {
   .overlay {
-    height: 100dvh;
+    height: 100vh;
     height: 100dvh;
     padding:
       max(4px, env(safe-area-inset-top))
@@ -819,7 +819,7 @@
   #victory-screen .parchment,
   #pause-screen .parchment,
   .dota-pause-card {
-    max-height: calc(100dvh - 10px);
+    max-height: calc(100vh - 10px);
     max-height: calc(100dvh - 10px);
     overflow: hidden;
     touch-action: none;
@@ -1332,7 +1332,7 @@
 
   /* 7. Окно собранных предметов */
   .items-modal {
-    height: 100dvh;
+    height: 100vh;
     height: 100dvh;
     padding:
       max(8px, env(safe-area-inset-top))
@@ -1342,7 +1342,7 @@
   }
 
   .items-modal-box {
-    max-height: calc(100dvh - 16px);
+    max-height: calc(100vh - 16px);
     max-height: calc(100dvh - 16px);
   }
 }

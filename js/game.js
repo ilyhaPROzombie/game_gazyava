@@ -180,6 +180,7 @@ class Game {
         : new Set(opts.activePacts || getActivePactSet());
     this.runUnlocks = [];
     this.runRecorded = false;
+    this.winRecorded = false;
     this.reviveUsed = false;
     this.inFinalArena = false;
     this.finalEndingId = null;
@@ -220,8 +221,14 @@ class Game {
     this.coopRestartTimer = 0;
     this.coopRestartHolders = 0;
     this.coopRestartTotal = 0;
-    this.renderer3d =
-      window.renderer3d || (window.renderer3d = new Renderer3D());
+    if (!window.renderer3d && !window._renderer3dFailed && typeof Renderer3D === "function") {
+      try {
+        window.renderer3d = new Renderer3D();
+      } catch (_) {
+        window._renderer3dFailed = true;
+      }
+    }
+    this.renderer3d = window.renderer3d || null;
     this.initPlayer();
 
     document
@@ -241,6 +248,28 @@ class Game {
       this.loadTutorialFloor(opts.tutorialStep || 0);
     } else if (opts.restoreSave) {
       this.restoreFromRunSave(opts.restoreSave, opts.roster || []);
+    } else if (this.netRole === "client") {
+      this.rooms = new Map();
+      this.currentRoomKey = "0,0";
+      this.rooms.set("0,0", {
+        gx: 0,
+        gy: 0,
+        type: "start",
+        visited: true,
+        cleared: true,
+        secretFound: true,
+        doors: { N: null, S: null, E: null, W: null },
+        obstacles: [],
+        enemies: [],
+        pickups: [],
+        pedestals: [],
+        decals: [],
+        bombs: [],
+        trapdoor: null,
+        endingPortals: [],
+        rerollMachine: null,
+        altar: null,
+      });
     } else {
       this.loadFloor(0);
     }
@@ -339,6 +368,7 @@ class Game {
         level: a.level || 0,
       })),
       skillPoints: actor.skillPoints || 0,
+      lastUpgradedSlot: actor.lastUpgradedSlot ?? -1,
       usableId: actor.usableItem ? actor.usableItem.id : null,
       ddTimer: Math.max(0, +(actor.ddTimer || 0).toFixed(1)),
       hasteTimer: Math.max(0, +(actor.hasteTimer || 0).toFixed(1)),
@@ -435,6 +465,7 @@ class Game {
       "nextLevelSouls",
       "cdMult",
       "skillPoints",
+      "lastUpgradedSlot",
       "ddTimer",
       "hasteTimer",
       "regenTimer",
@@ -485,6 +516,8 @@ class Game {
 
   serializeRunSave(mode = "solo") {
     if (!this.rooms || this.rooms.size === 0) return null;
+    const activeRm = this.currentRoom;
+    if (activeRm) activeRm.bombs = this.bombs;
     const roomsArr = [];
     for (const [k, rm] of this.rooms.entries()) {
       roomsArr.push([
@@ -497,6 +530,11 @@ class Game {
           cleared: !!rm.cleared,
           secretFound: !!rm.secretFound,
           shopPedestalSold: !!rm.shopPedestalSold,
+          shopUsableSold: Array.isArray(rm.shopUsableSold)
+            ? [!!rm.shopUsableSold[0], !!rm.shopUsableSold[1]]
+            : [false, false],
+          shopHeartSold: !!rm.shopHeartSold,
+          shopBombSold: !!rm.shopBombSold,
           cryptWavesLeft: rm.cryptWavesLeft || 0,
           doors: rm.doors,
           obstacles: (rm.obstacles || []).map((o) => ({
@@ -522,9 +560,17 @@ class Game {
             y: pk.popToY !== undefined ? pk.popToY : pk.y,
             price: pk.price || 0,
             usableId: pk.usable ? pk.usable.id : null,
+            ...(pk.shopSlotIdx !== undefined ? { shopSlotIdx: pk.shopSlotIdx } : {}),
             ...(pk.opened ? { opened: true } : {}),
           })),
           decals: (rm.decals || []).slice(-32),
+          bombs: (rm.bombs || []).map((b) => ({
+            x: Math.round(b.x),
+            y: Math.round(b.y),
+            fuse: +Math.max(0.1, Number(b.fuse) || 0.8).toFixed(2),
+            armTimer: +Math.max(0, Number(b.armTimer) || 0).toFixed(2),
+            ownerSlot: b.ownerSlot || 0,
+          })),
           trapdoor: rm.trapdoor
             ? {
                 x: rm.trapdoor.x,
@@ -550,7 +596,7 @@ class Game {
                   : undefined,
               }
             : null,
-          enemies: (rm.enemies || []).filter((e) => e && !e._isBossConstruct).map((e) => ({
+          enemies: (rm.enemies || []).filter((e) => e && !e._isBossConstruct && !(typeof e.kind === "string" && e.kind.startsWith("boss_"))).map((e) => ({
             kind: e.kind,
             x: Math.round(e.x),
             y: Math.round(e.y),
@@ -669,6 +715,11 @@ class Game {
         cleared: !!rmData.cleared,
         secretFound: rmData.secretFound !== false,
         shopPedestalSold: !!rmData.shopPedestalSold,
+        shopUsableSold: Array.isArray(rmData.shopUsableSold)
+          ? [!!rmData.shopUsableSold[0], !!rmData.shopUsableSold[1]]
+          : [false, false],
+        shopHeartSold: !!rmData.shopHeartSold,
+        shopBombSold: !!rmData.shopBombSold,
         cryptWavesLeft: rmData.cryptWavesLeft || 0,
         doors: rmData.doors || { N: null, S: null, E: null, W: null },
         obstacles: (rmData.obstacles || []).map((o) => ({ ...o })),
@@ -692,12 +743,20 @@ class Game {
           x: pk.x,
           y: pk.y,
           price: pk.price || 0,
+          ...(pk.shopSlotIdx !== undefined ? { shopSlotIdx: pk.shopSlotIdx } : {}),
           ...(pk.opened ? { opened: true, openAnim: 1, openGlow: 0 } : {}),
           ...(pk.usableId
             ? { usable: USABLE_ITEMS_DB.find((u) => u.id === pk.usableId) || null }
             : {}),
         })),
         decals: (rmData.decals || []).map((d) => ({ ...d })),
+        bombs: (rmData.bombs || []).map((b) => ({
+          x: Number(b.x) || CANVAS_W / 2,
+          y: Number(b.y) || CANVAS_H / 2,
+          fuse: Math.max(0.35, Number(b.fuse) || 0.8),
+          armTimer: Math.max(0, Number(b.armTimer) || 0),
+          ownerSlot: b.ownerSlot || 0,
+        })),
         trapdoor: rmData.trapdoor ? { ...rmData.trapdoor, readyTimer: 0.7 } : null,
         endingPortals: (rmData.endingPortals || []).map((pt) => ({
           ...pt,
@@ -717,6 +776,7 @@ class Game {
       };
 
       for (const se of rmData.enemies || []) {
+        if (!se || (typeof se.kind === "string" && se.kind.startsWith("boss_"))) continue;
         let ent;
         if (se.isFinalBoss) {
           ent = createFinalBoss(
@@ -725,9 +785,10 @@ class Game {
             totalItems,
             coopMult,
             this.activePacts,
+            this.floorModId,
           );
         } else if (se.isBoss) {
-          ent = createBoss(this.floorIndex, totalItems, coopMult, this.activePacts);
+          ent = createBoss(this.floorIndex, totalItems, coopMult, this.activePacts, this.floorModId);
         } else {
           ent = createEnemy(
             se.kind || "gaper",
@@ -793,11 +854,13 @@ class Game {
     this.tears = [];
     this.beams = [];
     this.enemyShots = [];
-    this.bombs = [];
+    if (curRoom && !Array.isArray(curRoom.bombs)) curRoom.bombs = [];
+    this.bombs = curRoom ? curRoom.bombs : [];
     this.shockwaves = [];
     this.abilityVfx = [];
     this.hazards = [];
     this.dyingEnemies = [];
+    if (this._flowCache) this._flowCache.clear();
     this.roomTransition = 0.25;
     this.roomGraceTimer = curRoom && curRoom.enemies.length > 0 ? 0.85 : 0;
     this.timeFreezeTimer = 0;
@@ -925,6 +988,7 @@ class Game {
       cdMult: c.cdMult || 1,
       abilities: startSlots,
       skillPoints: 0,
+      lastUpgradedSlot: startSlots.findIndex((s) => s.level > 0),
       usableItem: null,
       shootCd: 0,
       shootAnim: 0,
@@ -1072,6 +1136,7 @@ class Game {
       frostNovaOnHit: false,
       soulMult: 1,
       synergies: new Set(),
+      coinBonus: c.coinBonus || 0,
       evasion: c.evasion || 0,
       stamina: c.stamina,
       maxStamina: c.stamina,
@@ -1087,6 +1152,7 @@ class Game {
       cdMult: c.cdMult || 1,
       abilities: startSlots,
       skillPoints: 0,
+      lastUpgradedSlot: startSlots.findIndex((s) => s.level > 0),
       usableItem: null,
       isGhost: false,
       flying: !!c.flying,
@@ -1675,11 +1741,15 @@ class Game {
             rp.attackFaceY = rp.brimDirY;
             rp.faceX = rp.brimDirX;
             rp.faceY = rp.brimDirY;
+            rp.attackCombo = (rp.attackComboTimer || 0) > 0 ? ((rp.attackCombo || 0) + 1) % 3 : 0;
+            rp.attackComboTimer = 0.92;
+            rp.attackCounter = (rp.attackCounter || 0) + 1;
             rp.brimFireMax = bDur;
             rp.brimFireTimer = bDur;
             rp.shootMaxAnim = 0.28;
             rp.shootAnim = 0.28;
             rp.shootHand = 1;
+            this.triggerPostAttackSynergies(rp, rp.brimDirX, rp.brimDirY, room, false);
             sfx.brimstone(isVoltHero ? "volt" : null);
           }
           rp.brimCharging = false;
@@ -1698,7 +1768,7 @@ class Game {
         const anchorFrR = rp.anchorStance && Math.hypot(rp.vx, rp.vy) < 18 ? 1.35 : 1;
         const flyFrR = rp.flywheel ? 1 + (rp.flywheelSpin || 0) * 0.65 : 1;
         const burnFrR = (rp.burnTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.85 : 1;
-        rp.shootCd = 1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR * burnFrR);
+        rp.shootCd = (1 / (rp.fireRate * comboFrR * anchorFrR * flyFrR * burnFrR)) * (rp.hasteTimer > 0 ? 0.8 : 1);
         if (rp.melee) {
           const wallHitR = this.getMeleeWallBlock(rp, dx, dy, room);
           if (wallHitR) {
@@ -1847,10 +1917,13 @@ class Game {
           vx: Math.cos(a) * 440,
           vy: Math.sin(a) * 440,
           r: 8,
+          baseR: 8,
           life: 0.9,
+          maxLife: 0.9,
           bounces: 0,
           hitSet: new Set(),
           poison: true,
+          shape: "thorn",
           color: "#80ed99",
           bonusDmg: (12 + rp.damage * 1.8) * (rp.synergies && rp.synergies.has("thorn_juggernaut") ? 2 : 1),
           useBonusDmg: true,
@@ -1922,7 +1995,7 @@ class Game {
     const pUsable = this.player.usableItem ? this.player.usableItem.id : "";
     const altSig = room.altar ? `${room.altar.kind}:${room.altar.state}` : "0";
     const barrelSig = room.obstacles.filter((o) => o && o.kind === "barrel").map((o) => o.hp ?? 2).join("");
-    const spSig = `${this.player.skillPoints || 0}:${this.remotePlayers.map((rp) => rp.skillPoints || 0).join(",")}`;
+    const spSig = `${this.player.level || 1}:${this.player.skillPoints || 0}:${this.player.lastUpgradedSlot ?? -1}:${this.remotePlayers.map((rp) => `${rp.skillPoints || 0}_${rp.lastUpgradedSlot ?? -1}`).join(",")}`;
     return `${this.floorIndex}|${this.currentRoomKey}|${room.obstacles.length}:${barrelSig}|${doorsSig}|${visCount}|${this.secretsFound}|${pedSig}|${rerollSig}|${altSig}|${room.trapdoor ? (room.trapdoor.closed ? "c" : "o") : "0"}|${room.endingPortals.length}|${getTotalItemStacks(this.itemStacks, this.ownedItems)}|${pUsable}|${rpItems}|${spSig}`;
   }
 
@@ -1935,6 +2008,12 @@ class Game {
     this._netSeq = (this._netSeq || 0) + 1;
 
     const roomOut = {
+      ...(room.trapdoor && !room.trapdoor.closed && (room.trapdoor.openAnim ?? 1) < 1
+        ? { trapOpen: r2(room.trapdoor.openAnim || 0) }
+        : {}),
+      ...(room.altar && room.altar.kind === "challenge" && room.altar.state === "ready" && (room.altar.holdTimer || 0) > 0
+        ? { altarHold: r2(room.altar.holdTimer) }
+        : {}),
       pickups: room.pickups
         .filter((pk) => !((pk.popDelay || 0) > 0))
         .map((pk) => ({
@@ -2053,82 +2132,112 @@ class Game {
       coopRestartHolders: this.coopRestartHolders || 0,
       coopRestartTotal: this.coopRestartTotal || 0,
       gameState,
-      player: {
-        x: r1(p.x),
-        y: r1(p.y),
-        vx: ri(p.vx),
-        vy: ri(p.vy),
-        hp: p.hp,
-        maxHp: p.maxHp,
-        soulHearts: p.soulHearts,
-        stamina: ri(p.stamina),
-        maxStamina: p.maxStamina,
-        mana: ri(p.mana),
-        maxMana: p.maxMana,
-        estus: p.estus,
-        maxEstus: p.maxEstus,
-        coins: p.coins,
-        bombs: p.bombs,
-        souls: p.souls,
-        level: p.level,
-        nextLevelSouls: p.nextLevelSouls,
-        damage: r1(p.damage),
-        fireRate: r1(p.fireRate),
-        speed: p.speed,
-        critChance: p.critChance,
-        isGhost: !!p.isGhost,
-        flying: p.flying,
-        aegis: p.aegis,
-        mantleActive: !!p.mantleActive,
-        runeArmorActive: !!p.runeArmorActive,
-        bkbTimer: r1(p.bkbTimer),
-        refractTimer: r1(p.refractTimer || 0),
-        counterTimer: r1(p.counterTimer),
-        invuln: r2(p.invuln),
-        hurtBlink: r2(p.hurtBlink || 0),
-        hurtAnim: r2(p.hurtAnim || 0),
-        rollTimer: r2(p.rollTimer),
-        rollDx: r1(p.rollDx || 0),
-        rollDy: r1(p.rollDy || 0),
-        drinkTimer: r1(p.drinkTimer || 0),
-        shootAnim: r2(p.shootAnim || 0),
-        shootMaxAnim: r2(p.shootMaxAnim || 0.24),
-        shootHand: p.shootHand || 1,
-        shootStance: r2(p.shootStance || 0),
-        attackCombo: p.attackCombo || 0,
-        brimFireTimer: r2(p.brimFireTimer || 0),
-        brimFireMax: r2(p.brimFireMax || 0.48),
-        castAnim: r2(p.castAnim || 0),
-        castMaxAnim: r2(p.castMaxAnim || 0.48),
-        castAbilityId: p.castAnim > 0 ? p.castAbilityId || null : null,
-        faceX: r1(p.faceX),
-        faceY: r1(p.faceY),
-        attackFaceX: r1(p.attackFaceX ?? p.faceX ?? 0),
-        attackFaceY: r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY)),
-        melee: p.melee || null,
-        brimstone: p.brimstone || null,
-        brimCharging: p.brimCharging,
-        brimCharge: r1(p.brimCharge),
-        homing: p.homing,
-        skadi: p.skadi,
-        pyro: p.pyro,
-        poison: !!p.poison,
-        explosive: !!p.explosive,
-        bloodOath: !!p.bloodOath,
-        mantleActive: !!p.mantleActive,
-        orbitals: p.orbitals || 0,
-        orbitAngle: r1(p.orbitAngle),
-        ddTimer: r1(p.ddTimer),
-        hasteTimer: r1(p.hasteTimer),
-        regenTimer: r1(p.regenTimer),
-        slowTimer: r1(p.slowTimer || 0),
-        burnTimer: r1(p.burnTimer || 0),
-        poisonTimer: r1(p.poisonTimer || 0),
-        skillPoints: p.skillPoints || 0,
-        manaCostMult: p.manaCostMult || 1,
-        usableItemId: p.usableItem ? p.usableItem.id : null,
-        restartHold: !!p.restartHold,
-      },
+      player: (() => {
+        const po = {
+          x: r1(p.x),
+          y: r1(p.y),
+          vx: ri(p.vx),
+          vy: ri(p.vy),
+          hp: p.hp,
+          maxHp: p.maxHp,
+          soulHearts: p.soulHearts,
+          stamina: ri(p.stamina),
+          mana: ri(p.mana),
+          estus: p.estus,
+          coins: p.coins,
+          bombs: p.bombs,
+          souls: p.souls,
+          level: p.level,
+          nextLevelSouls: p.nextLevelSouls,
+          faceX: r1(p.faceX),
+          faceY: r1(p.faceY),
+        };
+        if (p.isGhost) po.isGhost = true;
+        if (p.aegis) po.aegis = true;
+        if (p.mantleActive) po.mantleActive = true;
+        if (p.runeArmorActive) po.runeArmorActive = true;
+        if (p.restartHold) po.restartHold = true;
+        if ((p.bkbTimer || 0) > 0) po.bkbTimer = r1(p.bkbTimer);
+        if ((p.refractTimer || 0) > 0) po.refractTimer = r1(p.refractTimer);
+        if ((p.counterTimer || 0) > 0) po.counterTimer = r1(p.counterTimer);
+        if ((p.invuln || 0) > 0) po.invuln = r2(p.invuln);
+        if ((p.hurtBlink || 0) > 0) po.hurtBlink = r2(p.hurtBlink);
+        if ((p.hurtAnim || 0) > 0) po.hurtAnim = r2(p.hurtAnim);
+        if ((p.rollTimer || 0) > 0) {
+          po.rollTimer = r2(p.rollTimer);
+          po.rollDx = r1(p.rollDx || 0);
+          po.rollDy = r1(p.rollDy || 0);
+        }
+        if ((p.drinkTimer || 0) > 0) po.drinkTimer = r1(p.drinkTimer);
+        if ((p.shootAnim || 0) > 0) {
+          po.shootAnim = r2(p.shootAnim);
+          po.shootMaxAnim = r2(p.shootMaxAnim || 0.24);
+          po.shootHand = p.shootHand || 1;
+          po.attackCombo = p.attackCombo || 0;
+          po.attackFaceX = r1(p.attackFaceX ?? p.faceX ?? 0);
+          po.attackFaceY = r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY));
+        }
+        if ((p.shootStance || 0) > 0.01) po.shootStance = r2(p.shootStance);
+        if ((p.brimFireTimer || 0) > 0) {
+          po.brimFireTimer = r2(p.brimFireTimer);
+          po.brimFireMax = r2(p.brimFireMax || 0.48);
+          po.attackFaceX = r1(p.attackFaceX ?? p.faceX ?? 0);
+          po.attackFaceY = r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY));
+        }
+        if ((p.castAnim || 0) > 0) {
+          po.castAnim = r2(p.castAnim);
+          po.castMaxAnim = r2(p.castMaxAnim || 0.48);
+          if (p.castAbilityId) po.castAbilityId = p.castAbilityId;
+          po.attackFaceX = r1(p.attackFaceX ?? p.faceX ?? 0);
+          po.attackFaceY = r1(p.attackFaceY ?? (p.faceY === undefined ? 1 : p.faceY));
+        }
+        if (p.brimCharging) {
+          po.brimCharging = true;
+          po.brimCharge = r1(p.brimCharge);
+        }
+        if ((p.orbitals || 0) > 0) {
+          po.orbitals = p.orbitals;
+          po.orbitAngle = r1(p.orbitAngle);
+        }
+        if ((p.ddTimer || 0) > 0) po.ddTimer = r1(p.ddTimer);
+        if ((p.hasteTimer || 0) > 0) po.hasteTimer = r1(p.hasteTimer);
+        if ((p.regenTimer || 0) > 0) po.regenTimer = r1(p.regenTimer);
+        if ((p.slowTimer || 0) > 0) po.slowTimer = r1(p.slowTimer);
+        if ((p.burnTimer || 0) > 0) po.burnTimer = r1(p.burnTimer);
+        if ((p.poisonTimer || 0) > 0) po.poisonTimer = r1(p.poisonTimer);
+        if (includeStatic) {
+          po.maxStamina = p.maxStamina;
+          po.maxMana = p.maxMana;
+          po.maxEstus = p.maxEstus;
+          po.r = p.r || 16;
+          po.damage = r2(p.damage);
+          po.fireRate = r2(p.fireRate);
+          po.speed = p.speed;
+          po.critChance = p.critChance;
+          po.evasion = p.evasion || 0;
+          po.cdMult = r2(p.cdMult || 1);
+          po.flying = !!p.flying;
+          po.melee = p.melee || null;
+          po.brimstone = p.brimstone || null;
+          po.homing = !!p.homing;
+          po.skadi = !!p.skadi;
+          po.pyro = !!p.pyro;
+          po.poison = !!p.poison;
+          po.explosive = !!p.explosive;
+          po.bloodOath = !!p.bloodOath;
+          po.coinDamage = !!p.coinDamage;
+          po.anchorStance = !!p.anchorStance;
+          po.manaOvercharge = !!p.manaOvercharge;
+          po.shrinkDmgPenalty = !!p.shrinkDmgPenalty;
+          po.doubleDmgTaken = !!p.doubleDmgTaken;
+          po.dudChance = p.dudChance || 0;
+          po.skillPoints = p.skillPoints || 0;
+          po.lastUpgradedSlot = p.lastUpgradedSlot ?? -1;
+          po.manaCostMult = p.manaCostMult || 1;
+          po.usableItemId = p.usableItem ? p.usableItem.id : null;
+        }
+        return po;
+      })(),
       remotePlayers: this.remotePlayers.map((rp) => {
         const ro = {
           slot: rp.slot,
@@ -2141,75 +2250,100 @@ class Game {
           maxHp: rp.maxHp,
           soulHearts: rp.soulHearts,
           stamina: ri(rp.stamina),
-          maxStamina: rp.maxStamina,
           mana: ri(rp.mana),
-          maxMana: rp.maxMana,
           estus: rp.estus,
-          maxEstus: rp.maxEstus,
-          rollCd: r1(rp.rollCd),
-          damage: r1(rp.damage),
-          fireRate: r1(rp.fireRate),
-          speed: rp.speed,
-          critChance: rp.critChance,
-          evasion: rp.evasion || 0,
-          isGhost: !!rp.isGhost,
-          flying: rp.flying,
-          aegis: !!rp.aegis,
-          mantleActive: !!rp.mantleActive,
-          runeArmorActive: !!rp.runeArmorActive,
-          bkbTimer: r1(rp.bkbTimer),
-          refractTimer: r1(rp.refractTimer || 0),
-          counterTimer: r1(rp.counterTimer),
-          ddTimer: r1(rp.ddTimer),
-          hasteTimer: r1(rp.hasteTimer),
-          regenTimer: r1(rp.regenTimer),
-          slowTimer: r1(rp.slowTimer || 0),
-          burnTimer: r1(rp.burnTimer || 0),
-          poisonTimer: r1(rp.poisonTimer || 0),
-          abilities: (rp.abilities || [null, null, null]).map((ab) =>
-            ab ? { id: ab.id, level: ab.level, cd: r1(ab.cd) } : null,
-          ),
-          invuln: r2(rp.invuln),
-          hurtBlink: r2(rp.hurtBlink || 0),
-          hurtAnim: r2(rp.hurtAnim || 0),
-          rollTimer: r2(rp.rollTimer),
-          rollDx: r1(rp.rollDx || 0),
-          rollDy: r1(rp.rollDy || 0),
-          drinkTimer: r1(rp.drinkTimer || 0),
-          shootAnim: r2(rp.shootAnim || 0),
-          shootMaxAnim: r2(rp.shootMaxAnim || 0.24),
-          shootHand: rp.shootHand || 1,
-          shootStance: r2(rp.shootStance || 0),
-          attackCombo: rp.attackCombo || 0,
-          brimFireTimer: r2(rp.brimFireTimer || 0),
-          brimFireMax: r2(rp.brimFireMax || 0.48),
-          castAnim: r2(rp.castAnim || 0),
-          castMaxAnim: r2(rp.castMaxAnim || 0.48),
-          castAbilityId: rp.castAnim > 0 ? rp.castAbilityId || null : null,
           faceX: r1(rp.faceX),
           faceY: r1(rp.faceY),
-          attackFaceX: r1(rp.attackFaceX ?? rp.faceX ?? 0),
-          attackFaceY: r1(rp.attackFaceY ?? (rp.faceY === undefined ? 1 : rp.faceY)),
-          melee: rp.melee || null,
-          brimstone: rp.brimstone || null,
-          brimCharging: rp.brimCharging,
-          brimCharge: r1(rp.brimCharge),
-          homing: !!rp.homing,
-          skadi: !!rp.skadi,
-          pyro: !!rp.pyro,
-          poison: !!rp.poison,
-          explosive: !!rp.explosive,
-          bloodOath: !!rp.bloodOath,
-          orbitals: rp.orbitals || 0,
-          orbitAngle: r1(rp.orbitAngle),
-          skillPoints: rp.skillPoints || 0,
-          manaCostMult: rp.manaCostMult || 1,
-          usableItemId: rp.usableItem ? rp.usableItem.id : null,
           alive: rp.alive,
-          restartHold: !!rp.restartHold,
-          ...(rp.disconnected ? { disconnected: true } : {}),
+          abilities: (rp.abilities || [null, null, null]).map((ab) =>
+            ab ? (ab.cd > 0.05 ? { id: ab.id, level: ab.level, cd: r1(ab.cd) } : { id: ab.id, level: ab.level, cd: 0 }) : null,
+          ),
         };
+        if ((rp.rollCd || 0) > 0.05) ro.rollCd = r1(rp.rollCd);
+        if (rp.isGhost) ro.isGhost = true;
+        if (rp.aegis) ro.aegis = true;
+        if (rp.mantleActive) ro.mantleActive = true;
+        if (rp.runeArmorActive) ro.runeArmorActive = true;
+        if (rp.restartHold) ro.restartHold = true;
+        if (rp.disconnected) ro.disconnected = true;
+        if ((rp.bkbTimer || 0) > 0) ro.bkbTimer = r1(rp.bkbTimer);
+        if ((rp.refractTimer || 0) > 0) ro.refractTimer = r1(rp.refractTimer);
+        if ((rp.counterTimer || 0) > 0) ro.counterTimer = r1(rp.counterTimer);
+        if ((rp.ddTimer || 0) > 0) ro.ddTimer = r1(rp.ddTimer);
+        if ((rp.hasteTimer || 0) > 0) ro.hasteTimer = r1(rp.hasteTimer);
+        if ((rp.regenTimer || 0) > 0) ro.regenTimer = r1(rp.regenTimer);
+        if ((rp.slowTimer || 0) > 0) ro.slowTimer = r1(rp.slowTimer);
+        if ((rp.burnTimer || 0) > 0) ro.burnTimer = r1(rp.burnTimer);
+        if ((rp.poisonTimer || 0) > 0) ro.poisonTimer = r1(rp.poisonTimer);
+        if ((rp.invuln || 0) > 0) ro.invuln = r2(rp.invuln);
+        if ((rp.hurtBlink || 0) > 0) ro.hurtBlink = r2(rp.hurtBlink);
+        if ((rp.hurtAnim || 0) > 0) ro.hurtAnim = r2(rp.hurtAnim);
+        if ((rp.rollTimer || 0) > 0) {
+          ro.rollTimer = r2(rp.rollTimer);
+          ro.rollDx = r1(rp.rollDx || 0);
+          ro.rollDy = r1(rp.rollDy || 0);
+        }
+        if ((rp.drinkTimer || 0) > 0) ro.drinkTimer = r1(rp.drinkTimer);
+        if ((rp.shootAnim || 0) > 0) {
+          ro.shootAnim = r2(rp.shootAnim);
+          ro.shootMaxAnim = r2(rp.shootMaxAnim || 0.24);
+          ro.shootHand = rp.shootHand || 1;
+          ro.attackCombo = rp.attackCombo || 0;
+          ro.attackFaceX = r1(rp.attackFaceX ?? rp.faceX ?? 0);
+          ro.attackFaceY = r1(rp.attackFaceY ?? (rp.faceY === undefined ? 1 : rp.faceY));
+        }
+        if ((rp.shootStance || 0) > 0.01) ro.shootStance = r2(rp.shootStance);
+        if ((rp.brimFireTimer || 0) > 0) {
+          ro.brimFireTimer = r2(rp.brimFireTimer);
+          ro.brimFireMax = r2(rp.brimFireMax || 0.48);
+          ro.attackFaceX = r1(rp.attackFaceX ?? rp.faceX ?? 0);
+          ro.attackFaceY = r1(rp.attackFaceY ?? (rp.faceY === undefined ? 1 : rp.faceY));
+        }
+        if ((rp.castAnim || 0) > 0) {
+          ro.castAnim = r2(rp.castAnim);
+          ro.castMaxAnim = r2(rp.castMaxAnim || 0.48);
+          if (rp.castAbilityId) ro.castAbilityId = rp.castAbilityId;
+          ro.attackFaceX = r1(rp.attackFaceX ?? rp.faceX ?? 0);
+          ro.attackFaceY = r1(rp.attackFaceY ?? (rp.faceY === undefined ? 1 : rp.faceY));
+        }
+        if (rp.brimCharging) {
+          ro.brimCharging = true;
+          ro.brimCharge = r1(rp.brimCharge);
+        }
+        if ((rp.orbitals || 0) > 0) {
+          ro.orbitals = rp.orbitals;
+          ro.orbitAngle = r1(rp.orbitAngle);
+        }
         if (includeStatic) {
+          ro.maxStamina = rp.maxStamina;
+          ro.maxMana = rp.maxMana;
+          ro.maxEstus = rp.maxEstus;
+          ro.r = rp.r || 16;
+          ro.damage = r2(rp.damage);
+          ro.fireRate = r2(rp.fireRate);
+          ro.speed = rp.speed;
+          ro.critChance = rp.critChance;
+          ro.evasion = rp.evasion || 0;
+          ro.cdMult = r2(rp.cdMult || 1);
+          ro.flying = !!rp.flying;
+          ro.melee = rp.melee || null;
+          ro.brimstone = rp.brimstone || null;
+          ro.homing = !!rp.homing;
+          ro.skadi = !!rp.skadi;
+          ro.pyro = !!rp.pyro;
+          ro.poison = !!rp.poison;
+          ro.explosive = !!rp.explosive;
+          ro.bloodOath = !!rp.bloodOath;
+          ro.coinDamage = !!rp.coinDamage;
+          ro.anchorStance = !!rp.anchorStance;
+          ro.manaOvercharge = !!rp.manaOvercharge;
+          ro.shrinkDmgPenalty = !!rp.shrinkDmgPenalty;
+          ro.doubleDmgTaken = !!rp.doubleDmgTaken;
+          ro.dudChance = rp.dudChance || 0;
+          ro.skillPoints = rp.skillPoints || 0;
+          ro.lastUpgradedSlot = rp.lastUpgradedSlot ?? -1;
+          ro.manaCostMult = rp.manaCostMult || 1;
+          ro.usableItemId = rp.usableItem ? rp.usableItem.id : null;
           ro.ownedItems = Array.from(rp.ownedItems || []);
           ro.itemStacks = { ...(rp.itemStacks || {}) };
         }
@@ -2219,30 +2353,23 @@ class Game {
     };
 
     if (this.tears.length > 0) {
-      out.tears = this.tears.map((tr) => ({
-        ownerSlot: tr.ownerSlot || 0,
-        x: ri(tr.x),
-        y: ri(tr.y),
-        vx: ri(tr.vx),
-        vy: ri(tr.vy),
-        r: tr.r,
-        isGhostTear: !!tr.isGhostTear,
-        isSoulSpear: !!tr.isSoulSpear,
-        color: tr.color || null,
-        shape: tr.shape || null,
-      }));
+      out.tears = this.tears.map((tr) => {
+        const to = { x: ri(tr.x), y: ri(tr.y), vx: ri(tr.vx), vy: ri(tr.vy), r: r1(tr.r) };
+        if (tr.ownerSlot) to.ownerSlot = tr.ownerSlot;
+        if (tr.isGhostTear) to.isGhostTear = true;
+        if (tr.isSoulSpear) to.isSoulSpear = true;
+        if (tr.color) to.color = tr.color;
+        if (tr.shape) to.shape = tr.shape;
+        return to;
+      });
     }
     if (this.enemyShots.length > 0) {
-      out.enemyShots = this.enemyShots.map((s) => ({
-        x: ri(s.x),
-        y: ri(s.y),
-        vx: ri(s.vx),
-        vy: ri(s.vy),
-        r: s.r,
-        color: s.color,
-        shape: s.shape || null,
-        ...(s.overRocks ? { overRocks: true } : {}),
-      }));
+      out.enemyShots = this.enemyShots.map((s) => {
+        const so = { x: ri(s.x), y: ri(s.y), vx: ri(s.vx), vy: ri(s.vy), r: r1(s.r), color: s.color };
+        if (s.shape) so.shape = s.shape;
+        if (s.overRocks) so.overRocks = true;
+        return so;
+      });
     }
     if (this.bombs.length > 0) {
       out.bombs = this.bombs.map((b) => ({
@@ -2254,11 +2381,11 @@ class Game {
     if (this.beams.length > 0) {
       out.beams = this.beams.map((b) => ({
         ownerSlot: b.ownerSlot || 0,
-        points: b.points,
-        width: b.width,
+        points: (b.points || []).map((pt) => ({ x: ri(pt.x), y: ri(pt.y) })),
+        width: ri(b.width),
         life: r1(b.life),
-        maxLife: b.maxLife,
-        style: b.style || null,
+        maxLife: r2(b.maxLife),
+        ...(b.style ? { style: b.style } : {}),
       }));
     }
     if (this.shockwaves.length > 0) {
@@ -2306,31 +2433,44 @@ class Game {
       });
     }
     if (this.hazards.length > 0) {
-      out.hazards = this.hazards.map((hz) => ({
-        kind: hz.kind,
-        x: ri(hz.x),
-        y: ri(hz.y),
-        r: ri(hz.r),
-        innerR: hz.innerR ? ri(hz.innerR) : 0,
-        angle: Math.round((hz.angle || 0) * 100) / 100,
-        arc: hz.arc ? Math.round(hz.arc * 100) / 100 : 0,
-        len: ri(hz.len),
-        w: ri(hz.w),
-        timer: r1(hz.timer),
-        maxTimer: hz.maxTimer || 0.8,
-        active: r1(hz.active),
-        maxActive: hz.maxActive || 0.4,
-        force: ri(hz.force),
-        puddle: !!hz.puddle,
-        slowOnly: !!hz.slowOnly,
-        hasteOnly: !!hz.hasteOnly,
-        ground: !!hz.ground,
-        blockedByIce: !!hz.blockedByIce,
-        beamY: hz.beamY || 0,
-        style: hz.style || null,
-        safes: hz.safes ? hz.safes.map((sf) => ({ x: ri(sf.x), y: ri(sf.y), r: ri(sf.r) })) : null,
-        color: hz.color,
-      }));
+      out.hazards = this.hazards.map((hz) => {
+        const ho = {
+          kind: hz.kind,
+          x: ri(hz.x),
+          y: ri(hz.y),
+          color: hz.color,
+        };
+        if (hz.r) ho.r = ri(hz.r);
+        if (hz.innerR) ho.innerR = ri(hz.innerR);
+        if (hz.angle) ho.angle = r2(hz.angle);
+        if (hz.arc) ho.arc = r2(hz.arc);
+        if (hz.len) ho.len = ri(hz.len);
+        if (hz.w) ho.w = ri(hz.w);
+        if ((hz.timer || 0) > 0) {
+          ho.timer = r2(hz.timer);
+          ho.maxTimer = r2(hz.maxTimer || 0.8);
+        }
+        if ((hz.active || 0) > 0) {
+          ho.active = r2(hz.active);
+          ho.maxActive = r2(hz.maxActive || 0.4);
+        }
+        if (hz.kind === "line_wave" && hz.speed) ho.speed = ri(hz.speed);
+        if (hz.kind === "orb_hazard") {
+          if (hz.vx) ho.vx = ri(hz.vx);
+          if (hz.vy) ho.vy = ri(hz.vy);
+          if (hz.rotSpeed) ho.rotSpeed = r1(hz.rotSpeed);
+        }
+        if (hz.force) ho.force = ri(hz.force);
+        if (hz.puddle) ho.puddle = true;
+        if (hz.slowOnly) ho.slowOnly = true;
+        if (hz.hasteOnly) ho.hasteOnly = true;
+        if (hz.ground) ho.ground = true;
+        if (hz.blockedByIce) ho.blockedByIce = true;
+        if (hz.beamY) ho.beamY = r2(hz.beamY);
+        if (hz.style) ho.style = hz.style;
+        if (hz.safes) ho.safes = hz.safes.map((sf) => ({ x: ri(sf.x), y: ri(sf.y), r: ri(sf.r) }));
+        return ho;
+      });
     }
     if (this.lightningArcs.length > 0) {
       out.lightningArcs = this.lightningArcs.map((arc) => ({
@@ -2381,6 +2521,17 @@ class Game {
     }
 
     return out;
+  }
+
+  clearEndAnimState() {
+    this.endAnimTimer = 0;
+    this.endAnimElapsed = 0;
+    this.endAnimKind = null;
+    for (const pl of this.getAllPlayers()) {
+      if (!pl) continue;
+      pl.animState = null;
+      pl.deathFall = 0;
+    }
   }
 
   applyNetState(s) {
@@ -2482,6 +2633,37 @@ class Game {
     this.coopRestartHolders = s.coopRestartHolders || 0;
     this.coopRestartTotal = s.coopRestartTotal || 0;
 
+    const resetTransientActor = (act) => {
+      act.isGhost = false;
+      act.aegis = false;
+      act.mantleActive = false;
+      act.runeArmorActive = false;
+      act.restartHold = false;
+      act.disconnected = false;
+      act.rollCd = 0;
+      act.bkbTimer = 0;
+      act.refractTimer = 0;
+      act.counterTimer = 0;
+      act.invuln = 0;
+      act.hurtBlink = 0;
+      act.hurtAnim = 0;
+      act.rollTimer = 0;
+      act.drinkTimer = 0;
+      act.shootAnim = 0;
+      act.shootStance = 0;
+      act.brimFireTimer = 0;
+      act.castAnim = 0;
+      act.castAbilityId = null;
+      act.brimCharging = false;
+      act.brimCharge = 0;
+      act.ddTimer = 0;
+      act.hasteTimer = 0;
+      act.regenTimer = 0;
+      act.slowTimer = 0;
+      act.burnTimer = 0;
+      act.poisonTimer = 0;
+    };
+    resetTransientActor(this.player);
     Object.assign(this.player, s.player);
     if (s.player && s.player.usableItemId !== undefined) {
       this.player.usableItem = s.player.usableItemId
@@ -2513,6 +2695,7 @@ class Game {
       let rp = this.remotePlayers.find((x) => x.slot === srp.slot);
       if (!rp) rp = this.createRemotePlayer(srp.slot, srp.charId);
       const prev = prevRemotes.get(srp.slot);
+      resetTransientActor(rp);
       Object.assign(rp, srp);
       if (srp.usableItemId !== undefined) {
         rp.usableItem = srp.usableItemId
@@ -2521,17 +2704,24 @@ class Game {
       }
       if (srp.ownedItems !== undefined) {
         rp.ownedItems = new Set(srp.ownedItems || []);
+        rp.synergies = new Set(
+          getActiveSynergies(rp.ownedItems).map((syn) => syn.id),
+        );
       } else if (prev && prev.ownedItems) {
         rp.ownedItems = prev.ownedItems;
+        if (!rp.synergies) {
+          rp.synergies = new Set(
+            getActiveSynergies(rp.ownedItems).map((syn) => syn.id),
+          );
+        }
+      } else if (!rp.synergies) {
+        rp.synergies = new Set();
       }
       if (srp.itemStacks !== undefined) {
         rp.itemStacks = { ...srp.itemStacks };
       } else if (prev && prev.itemStacks) {
         rp.itemStacks = prev.itemStacks;
       }
-      rp.synergies = new Set(
-        getActiveSynergies(rp.ownedItems || new Set()).map((syn) => syn.id),
-      );
       rp._tx = srp.x;
       rp._ty = srp.y;
       rp._snapAge = 0;
@@ -2611,6 +2801,7 @@ class Game {
     }));
 
     if (s.full || s.roomsMeta) {
+      const prevCurRm = !roomChanged ? this.rooms.get(s.currentRoomKey) : null;
       this._appliedStaticSig = s.sv || "";
       this.rooms.clear();
       for (const m of s.roomsMeta || []) {
@@ -2631,6 +2822,19 @@ class Game {
           rerollMachine: null,
         });
       }
+      let syncedTrap = rm.trapdoor ? { ...rm.trapdoor } : null;
+      if (
+        syncedTrap &&
+        !syncedTrap.closed &&
+        prevCurRm &&
+        prevCurRm.trapdoor &&
+        !prevCurRm.trapdoor.closed
+      ) {
+        syncedTrap.openAnim = Math.max(
+          syncedTrap.openAnim ?? 0,
+          prevCurRm.trapdoor.openAnim ?? 0,
+        );
+      }
       this.rooms.set(s.currentRoomKey, {
         gx: rm.gx,
         gy: rm.gy,
@@ -2640,10 +2844,10 @@ class Game {
         doors: rm.doors,
         obstacles: rm.obstacles || [],
         enemies: syncedEnemies,
-        trapdoor: rm.trapdoor || null,
+        trapdoor: syncedTrap,
         endingPortals: rm.endingPortals || [],
         rerollMachine: rm.rerollMachine || null,
-        altar: rm.altar || null,
+        altar: rm.altar ? { ...rm.altar } : null,
         decals: [],
         pedestals: (rm.pedestals || []).map((ped) => ({
           ...ped,
@@ -2656,6 +2860,23 @@ class Game {
       if (existingRoom) {
         existingRoom.enemies = syncedEnemies;
         existingRoom.pickups = syncedPickups;
+        if (existingRoom.trapdoor && !existingRoom.trapdoor.closed) {
+          if (rm.trapOpen !== undefined) {
+            existingRoom.trapdoor.openAnim = Math.max(
+              existingRoom.trapdoor.openAnim || 0,
+              rm.trapOpen,
+            );
+          } else {
+            existingRoom.trapdoor.openAnim = 1;
+          }
+        }
+        if (
+          existingRoom.altar &&
+          existingRoom.altar.kind === "challenge" &&
+          existingRoom.altar.state === "ready"
+        ) {
+          existingRoom.altar.holdTimer = rm.altarHold || 0;
+        }
       }
       if (s.sv && s.sv !== this._appliedStaticSig) {
         net.requestFullSync();
@@ -2670,8 +2891,14 @@ class Game {
     this.abilityVfx = s.abilityVfx || [];
     this.lightningArcs = s.lightningArcs || [];
     this.hazards = s.hazards || [];
-    if (s.gameState === STATE.PLAYING && gameState === STATE.PAUSED && this.netRole === "client") {
+    if (s.gameState === STATE.PLAYING && this.endAnimKind) {
+      this.clearEndAnimState();
+    }
+    if (s.gameState === STATE.PLAYING && gameState === STATE.PAUSED && this.netRole === "client" && performance.now() - (net._pauseSyncTs || 0) > 350) {
+      clientLocalPauseOpen = false;
+      document.getElementById("pause-screen")?.classList.add("hidden");
       document.getElementById("client-pause-screen")?.classList.add("hidden");
+      music.setDuck(1.0);
       gameState = STATE.PLAYING;
       if (!document.hidden && !window.YaBridge?.isAudioBlocked()) {
         window.YaBridge?.gameplayStart();
@@ -2728,6 +2955,9 @@ class Game {
       this.player.hurtAnim = Math.max(0, this.player.hurtAnim - dt);
 
     const room = this.currentRoom;
+    if (room && room.trapdoor && !room.trapdoor.closed && (room.trapdoor.openAnim ?? 1) < 1) {
+      room.trapdoor.openAnim = Math.min(1, (room.trapdoor.openAnim || 0) + dt / 0.85);
+    }
     for (const rp of this.remotePlayers) {
       if (rp.rollTimer > 0)
         rp.rollTimer = Math.max(0, rp.rollTimer - dt);
@@ -2745,8 +2975,10 @@ class Game {
         rp.castAnim = Math.max(0, rp.castAnim - dt);
       if (this.netRole === "client" && rp.slot === this.mySlot && room) {
         // Клиентское предсказание движения своего героя — 0 мс задержки отклика на управление
-        const { mx, my } = getMoveInput();
-        const { sx, sy } = getShootInput();
+        const clLocalPaused =
+          typeof clientLocalPauseOpen !== "undefined" && clientLocalPauseOpen;
+        const { mx, my } = clLocalPaused ? { mx: 0, my: 0 } : getMoveInput();
+        const { sx, sy } = clLocalPaused ? { sx: 0, sy: 0 } : getShootInput();
         const mlen = Math.hypot(mx, my);
 
         if (rp.rollTimer <= 0 && (rp.drinkTimer || 0) <= 0) {
@@ -2854,6 +3086,23 @@ class Game {
         s.x = clamp(s.x + (s.vx || 0) * dt, WALL_X, CANVAS_W - WALL_X);
         s.y = clamp(s.y + (s.vy || 0) * dt, WALL_Y, CANVAS_H - WALL_Y);
       }
+      for (const hz of this.hazards || []) {
+        if (!hz) continue;
+        if ((hz.timer || 0) > 0) {
+          hz.timer = Math.max(0, hz.timer - dt);
+        } else if ((hz.active || 0) > 0) {
+          hz.active = Math.max(0, hz.active - dt);
+          if (hz.kind === "line_wave") {
+            const spd = hz.speed || 360;
+            hz.x = clamp(hz.x + Math.cos(hz.angle || 0) * spd * dt, WALL_X - 12, CANVAS_W - WALL_X + 12);
+            hz.y = clamp(hz.y + Math.sin(hz.angle || 0) * spd * dt, WALL_Y - 12, CANVAS_H - WALL_Y + 12);
+          } else if (hz.kind === "orb_hazard") {
+            hz.angle = (hz.angle || 0) + (hz.rotSpeed || 8.5) * dt;
+            hz.x = clamp(hz.x + (hz.vx || 0) * dt, WALL_X + 16, CANVAS_W - WALL_X - 16);
+            hz.y = clamp(hz.y + (hz.vy || 0) * dt, WALL_Y + 16, CANVAS_H - WALL_Y - 16);
+          }
+        }
+      }
     }
     for (const b of this.bombs) b.fuse = Math.max(0, b.fuse - dt);
     for (const sw of this.shockwaves) {
@@ -2946,6 +3195,7 @@ class Game {
         },
       ],
       decals: [],
+      bombs: [],
       trapdoor: { x: CANVAS_W / 2, y: CANVAS_H / 2 + 102, readyTimer: 0.4 },
       endingPortals: [],
       rerollMachine: null,
@@ -2957,10 +3207,11 @@ class Game {
       ["1,0", secretRoom],
     ]);
     this.currentRoomKey = "0,0";
+    if (!Array.isArray(mainRoom.bombs)) mainRoom.bombs = [];
     this.tears = [];
     this.beams = [];
     this.enemyShots = [];
-    this.bombs = [];
+    this.bombs = mainRoom.bombs;
     this.particles = [];
     this.dyingEnemies = [];
     this.lightningArcs = [];
@@ -3007,15 +3258,16 @@ class Game {
     tut.hintTimer = 0;
     tut.hudSig = "";
 
+    const mainRoom = this.rooms.get("0,0");
+    const secretRoom = this.rooms.get("1,0");
+    if (mainRoom) mainRoom.bombs = [];
+    if (secretRoom) secretRoom.bombs = [];
     this.tears = [];
     this.beams = [];
     this.enemyShots = [];
-    this.bombs = [];
+    this.bombs = (stepIdx < 6 ? mainRoom : this.currentRoom)?.bombs || [];
     this.hazards = [];
     this.abilityVfx = [];
-
-    const mainRoom = this.rooms.get("0,0");
-    const secretRoom = this.rooms.get("1,0");
     const addRock = (room, c, r) => {
       const wp = tileToWorld(c, r);
       room.obstacles.push({
@@ -3454,13 +3706,12 @@ class Game {
     this.player.runeArmorActive = !!this.player.runeArmor;
     this.player._mirageRoomHeals = 0;
     this.reviveGhosts();
+    if (this._flowCache) this._flowCache.clear();
 
     for (const rp of this.remotePlayers) {
       if (!rp.alive) continue;
       const [ox, oy] = offsets[rp.slot % offsets.length];
       rp.isGhost = false;
-      rp.hp = rp.maxHp > 0 ? Math.max(2, rp.maxHp) : 0;
-      rp.soulHearts = Math.max(rp.soulHearts, rp.maxHp === 0 ? 4 : 0);
       if (index === 0 || !fragile) {
         rp.estus = rp.maxEstus;
       }
@@ -3476,7 +3727,9 @@ class Game {
     this.tears = [];
     this.beams = [];
     this.enemyShots = [];
-    this.bombs = [];
+    const startRmBombs = this.currentRoom;
+    if (startRmBombs) startRmBombs.bombs = [];
+    this.bombs = startRmBombs ? startRmBombs.bombs : [];
     this.shockwaves = [];
     this.abilityVfx = [];
     this.dyingEnemies = [];
@@ -3557,6 +3810,7 @@ class Game {
       pickups: [],
       pedestals: [],
       decals: [],
+      bombs: [],
       trapdoor: null,
       endingPortals: [],
       rerollMachine: null,
@@ -3594,7 +3848,7 @@ class Game {
     this.tears = [];
     this.beams = [];
     this.enemyShots = [];
-    this.bombs = [];
+    this.bombs = arenaRoom.bombs;
     this.shockwaves = [];
     this.abilityVfx = [];
     this.dyingEnemies = [];
@@ -3795,11 +4049,26 @@ class Game {
     }
   }
 
+  canUpgradeAbilitySlot(actor, slotIdx) {
+    if (!actor || actor.alive === false || actor.isGhost) return false;
+    if ((actor.skillPoints || 0) <= 0) return false;
+    const slots = actor.abilities || [];
+    const slot = slots[slotIdx];
+    if (!slot || slot.level >= 5) return false;
+    const lastSlot = actor.lastUpgradedSlot;
+    if (lastSlot !== undefined && lastSlot !== null && lastSlot === slotIdx) {
+      const otherAvailable = slots.some(
+        (s, idx) => idx !== slotIdx && s && s.level < 5,
+      );
+      if (otherAvailable) return false;
+    }
+    return true;
+  }
+
   handleAbilityKey(slotIdx) {
     const me = this.getLocalPlayer();
     if (!me || me.isGhost) return;
-    const slot = (me.abilities || [])[slotIdx];
-    if ((me.skillPoints || 0) > 0 && slot && slot.level < 5) {
+    if (this.canUpgradeAbilitySlot(me, slotIdx)) {
       this.upgradeAbilitySlot(slotIdx);
       return;
     }
@@ -3810,7 +4079,7 @@ class Game {
     const me = this.getLocalPlayer();
     if (!me || me.isGhost) return;
     const slot = (me.abilities || [])[slotIdx];
-    if (slot && slot.level === 0 && (me.skillPoints || 0) > 0) {
+    if (slot && slot.level === 0 && this.canUpgradeAbilitySlot(me, slotIdx)) {
       this.upgradeAbilitySlot(slotIdx);
       return;
     }
@@ -3820,9 +4089,7 @@ class Game {
   upgradeAbilitySlot(slotIdx) {
     if (this.netRole === "client") {
       const me = this.getLocalPlayer();
-      if (!me || me.isGhost || (me.skillPoints || 0) <= 0) return;
-      const slot = (me.abilities || [])[slotIdx];
-      if (!slot || slot.level >= 5) return;
+      if (!this.canUpgradeAbilitySlot(me, slotIdx)) return;
       net.sendAction("upgrade", slotIdx);
       sfx.item();
       return;
@@ -3831,15 +4098,14 @@ class Game {
   }
 
   upgradeAbilityFor(actor, slotIdx) {
-    if (!actor || actor.alive === false || actor.isGhost) return;
-    if ((actor.skillPoints || 0) <= 0) return;
+    if (!this.canUpgradeAbilitySlot(actor, slotIdx)) return;
     const slot = (actor.abilities || [])[slotIdx];
-    if (!slot || slot.level >= 5) return;
     const def = ABILITIES_DB[slot.id];
     if (!def) return;
 
     actor.skillPoints--;
     slot.level = Math.min(5, slot.level + 1);
+    actor.lastUpgradedSlot = slotIdx;
     if (this.isTutorial && this.tutorial && actor.slot === 0) {
       this.tutorial.upgradedSkill = true;
     }
@@ -3990,7 +4256,11 @@ class Game {
     if (!actor || !actor.alive || actor.isGhost || (actor.drinkTimer || 0) > 0) return;
     if (this.player.bombs <= 0) return;
     this.player.bombs--;
-    this.bombs.push({ x: actor.x, y: actor.y, fuse: 1.55, armTimer: 0.22 });
+    if (this.currentRoom && this.currentRoom.bombs !== this.bombs) {
+      if (!Array.isArray(this.currentRoom.bombs)) this.currentRoom.bombs = this.bombs;
+      else this.bombs = this.currentRoom.bombs;
+    }
+    this.bombs.push({ x: actor.x, y: actor.y, fuse: 1.55, armTimer: 0.22, ownerSlot: actor.slot || 0 });
     sfx.bombPlace();
   }
 
@@ -4775,7 +5045,9 @@ class Game {
             vx: Math.cos(a) * 430,
             vy: Math.sin(a) * 430,
             r: 8,
+            baseR: 8,
             life: 0.85,
+            maxLife: 0.85,
             bounces: 0,
             hitSet: new Set(),
             poison: true,
@@ -5760,6 +6032,14 @@ class Game {
     const u = actor.usableItem;
     const room = this.currentRoom;
     actor.usableItem = null;
+    if (
+      typeof uiTipTarget !== "undefined" &&
+      uiTipTarget &&
+      uiTipTarget.id === "btn-ab-usable" &&
+      typeof hideUiTooltip === "function"
+    ) {
+      hideUiTooltip();
+    }
 
     if (u.id === "reset_seal") {
       for (const ab of actor.abilities || []) if (ab) ab.cd = 0;
@@ -5768,7 +6048,7 @@ class Game {
       this.spawnParticles(actor.x, actor.y, "#80ed99", 24, 170);
       this.addFloatText(actor.x, actor.y - 26, "ОБНУЛЕНИЕ КД!", "#80ed99");
     } else if (u.id === "ash_grimoire") {
-      const bonusSouls = Math.max(20, Math.round(this.player.nextLevelSouls * 0.45));
+      const bonusSouls = Math.max(20, Math.round(this.player.nextLevelSouls * 0.35));
       this.gainSouls(bonusSouls);
       sfx.item();
       this.spawnParticles(actor.x, actor.y, "#ffd166", 22, 160);
@@ -5782,7 +6062,7 @@ class Game {
       this.addFloatText(actor.x, actor.y - 26, "+ЗДОРОВЬЕ И ФЛЯГА", "#80ed99");
     } else if (u.id === "gold_stamp") {
       const nonBoss = room.enemies
-        .filter((e) => e && !e.isBoss && e.hp > 0)
+        .filter((e) => e && !e.isBoss && !e._isBossConstruct && e.hp > 0)
         .sort(
           (a, b) =>
             Math.hypot(a.x - actor.x, a.y - actor.y) -
@@ -5791,7 +6071,7 @@ class Game {
       if (nonBoss.length > 0) {
         const target = nonBoss[0];
         this.spawnParticles(target.x, target.y, "#ffd166", 24, 170);
-        this.damageEnemy(target, 9999, "#ffd166", true);
+        this.damageEnemy(target, 9999, "#ffd166", true, actor);
         const cg = addCoins(this.player, 5);
         this.gainSouls(30);
         sfx.coin();
@@ -5821,18 +6101,18 @@ class Game {
       sfx.finger();
       for (let i = room.enemies.length - 1; i >= 0; i--) {
         if (room.enemies[i])
-          this.damageEnemy(room.enemies[i], 45, "#c77dff", true);
+          this.damageEnemy(room.enemies[i], 40, "#c77dff", true, actor);
       }
       this.addFloatText(actor.x, actor.y - 26, "ВОЛНА РАЗЛОМА!", "#c77dff");
     } else if (u.id === "prism_ward") {
-      actor.invuln = Math.max(actor.invuln, 6.0);
-      actor.hasteTimer = Math.max(actor.hasteTimer, 6.0);
+      actor.invuln = Math.max(actor.invuln, 4.5);
+      actor.hasteTimer = Math.max(actor.hasteTimer, 4.5);
       sfx.bkb();
       this.spawnParticles(actor.x, actor.y, "#4cc9f0", 22, 160);
-      this.addFloatText(actor.x, actor.y - 26, "ПРИЗМЕННЫЙ БАРЬЕР 6с!", "#4cc9f0");
+      this.addFloatText(actor.x, actor.y - 26, "ПРИЗМЕННЫЙ БАРЬЕР 4.5с!", "#4cc9f0");
     } else if (u.id === "stasis_flask") {
-      this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 4.0);
-      for (const e of room.enemies) e.slowTimer = Math.max(e.slowTimer, 6.0);
+      this.timeFreezeTimer = Math.max(this.timeFreezeTimer, 3.5);
+      for (const e of room.enemies) e.slowTimer = Math.max(e.slowTimer, 5.0);
       this.shockwaves.push({
         x: actor.x,
         y: actor.y,
@@ -5843,10 +6123,10 @@ class Game {
         maxLife: 0.45,
       });
       sfx.bkb();
-      this.addFloatText(actor.x, actor.y - 26, "КОЛБА СТАЗИСА: 4с!", "#90e0ef");
+      this.addFloatText(actor.x, actor.y - 26, "КОЛБА СТАЗИСА: 3.5с!", "#90e0ef");
     } else if (u.id === "crimson_chalice") {
       addSoulHearts(actor, 2);
-      actor.ddTimer = Math.max(actor.ddTimer, 10.0);
+      actor.ddTimer = Math.max(actor.ddTimer, 8.0);
       sfx.item();
       this.spawnParticles(actor.x, actor.y, "#e63946", 20, 150);
       this.addFloatText(actor.x, actor.y - 26, "+1 ДУША И УРОН x2", "#ff4d6d");
@@ -5872,6 +6152,16 @@ class Game {
     }
     if (!room || room.type !== "shop" || !room.rerollMachine) return;
     const rm = room.rerollMachine;
+    const hasUnsold =
+      !room.shopPedestalSold ||
+      !(room.shopUsableSold && room.shopUsableSold[0]) ||
+      !(room.shopUsableSold && room.shopUsableSold[1]) ||
+      !room.shopHeartSold ||
+      !room.shopBombSold;
+    if (!hasUnsold) {
+      this.addFloatText(rm.x, rm.y - 16, "Всё раскуплено!", "#cbd5e1");
+      return;
+    }
     const p = this.player;
     if (!free) {
       if (p.coins < rm.cost) {
@@ -6612,7 +6902,7 @@ class Game {
     }
     if (actor.coinDamage) {
       const coins = this.player ? this.player.coins || 0 : 0;
-      dmg += Math.min(5.6, coins * 0.16);
+      dmg += Math.min(4.2, coins * 0.12);
     }
     if (
       actor.shrinkDmgPenalty &&
@@ -6646,7 +6936,8 @@ class Game {
     return dmg;
   }
 
-  explodeBarrel(bx, by, room) {
+  explodeBarrel(bx, by, room, attacker = null) {
+    const ownerAtk = attacker || this.player;
     const R = 115;
     const dmg = 38 + this.floorIndex * 14;
     sfx.bombExplode();
@@ -6722,7 +7013,7 @@ class Game {
       const e = barrelEnemies[i];
       if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
         e.burnTimer = Math.max(e.burnTimer || 0, 3.5);
-        this.damageEnemy(e, dmg, "#ff7b00", true, this.player);
+        this.damageEnemy(e, dmg, "#ff7b00", true, ownerAtk);
       }
     }
 
@@ -6745,14 +7036,15 @@ class Game {
       const ob = this.bombs[i];
       if (ob && Math.hypot(ob.x - bx, ob.y - by) < R + 16) {
         this.bombs.splice(i, 1);
-        chainBombs.push({ x: ob.x, y: ob.y });
+        chainBombs.push({ x: ob.x, y: ob.y, ownerSlot: ob.ownerSlot });
       }
     }
     for (const cPos of chain) {
-      this.explodeBarrel(cPos.x, cPos.y, room);
+      this.explodeBarrel(cPos.x, cPos.y, room, ownerAtk);
     }
     for (const cb of chainBombs) {
-      this.explodeBomb(cb.x, cb.y, room);
+      const bAtk = this.getPlayerBySlot(cb.ownerSlot) || ownerAtk;
+      this.explodeBomb(cb.x, cb.y, room, bAtk);
     }
   }
 
@@ -6790,6 +7082,7 @@ class Game {
     ];
     const waveCount = this.floorIndex >= 1 ? 4 : 3;
     const champTypes = ["crimson", "swift", "armored"];
+    const eOpts = { pacts: this.activePacts, modId: this.floorModId };
     for (let k = 0; k < waveCount; k++) {
       const [ex, ey] = corners[k % corners.length];
       const e = createEnemy(
@@ -6799,22 +7092,9 @@ class Game {
         this.floorIndex,
         coopMult,
         false,
+        eOpts,
       );
-      const ch = champTypes[k % champTypes.length];
-      e.champion = ch;
-      if (ch === "crimson") {
-        e.hp = e.maxHp = Math.round(e.maxHp * 1.45);
-        e.r = Math.round(e.r * 1.12);
-        e.name = `${e.name} [Алый]`;
-      } else if (ch === "swift") {
-        e.hp = e.maxHp = Math.round(e.maxHp * 1.15);
-        e.speed *= 1.28;
-        e.name = `${e.name} [Быстрый]`;
-      } else {
-        e.hp = e.maxHp = Math.round(e.maxHp * 1.65);
-        e.name = `${e.name} [Броня]`;
-      }
-      e.souls = Math.round(e.souls * 1.6);
+      applyChampionTrait(e, champTypes[k % champTypes.length]);
       room.enemies.push(e);
       this.spawnParticles(ex, ey, "#ff6b35", 14, 130);
     }
@@ -7451,7 +7731,7 @@ class Game {
   }
 
   // --- ПОЛНОЦЕННЫЙ БЛИЖНИЙ БОЙ СО СТАКОМ ВСЕХ ПРЕДМЕТОВ И СИНЕРГИЙ ---
-  performMeleeAttack(actor, dx, dy, room, isEcho = false) {
+  performMeleeAttack(actor, dx, dy, room, isEcho = false, echoMultOverride = null) {
     if (!actor || !actor.melee || !room) return;
     const isGhostSwing = !!actor.isGhost;
     const m = actor.melee;
@@ -7475,11 +7755,11 @@ class Game {
     const speedReach = clamp(1 + ((actor.tearSpeed || 430) - 430) / 430 * 0.18, 0.92, 1.2);
     const titanMult = hasAshTitan ? 1.18 : 1;
     const shortMult = actor.shortRange ? (hasPrismVolley ? 1.12 : 0.82) : 1;
-    const prismRangeMult = actor.growingTears ? 1.14 : 1;
-    const homingRangeMult = actor.homing ? 1.14 : 1;
-    const pierceRangeMult = actor.piercing ? 1.12 : 1;
-    const spectralRangeMult = actor.spectral ? 1.16 : 1;
-    const furnaceRangeMult = isFurnace ? 1.16 : 1;
+    const prismRangeMult = actor.growingTears ? 1.2 : 1;
+    const homingRangeMult = actor.homing ? 1.08 : 1;
+    const pierceRangeMult = actor.piercing ? 1.18 : 1;
+    const spectralRangeMult = actor.spectral ? 1.22 : 1;
+    const furnaceRangeMult = isFurnace ? 1.25 : 1;
     const echoRangeMult = isEcho ? 1.08 : 1;
 
     const range = Math.round(
@@ -7507,19 +7787,19 @@ class Game {
         : Math.min(Math.PI * 2, (m.arc || 2.2) + extraShots * 0.48 + (isFurnace ? 0.35 : 0));
     const halfArc = arc * 0.5;
 
-    // Магнитный Компас (homing): сильный доворот удара (до ±68°) на ближайшего врага впереди + магнитная стяжка!
+    // Магнитный Компас (homing): плавный доворот удара (до ±39°) на ближайшего врага впереди + умеренная стяжка
     if (!isGhostSwing && actor.homing && !isEcho && room.enemies.length > 0) {
       let bestTarget = null;
       let bestScore = Infinity;
       for (const e of room.enemies) {
         if (!e || e.hp <= 0 || e.jumpHeight > 22) continue;
         const d = Math.hypot(e.x - actor.x, e.y - actor.y);
-        if (d > range + e.r + 125) continue;
+        if (d > range + e.r + 75) continue;
         let diff = Math.atan2(e.y - actor.y, e.x - actor.x) - baseA;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) <= 1.25) {
-          const score = d + Math.abs(diff) * 75;
+        if (Math.abs(diff) <= 0.78) {
+          const score = d + Math.abs(diff) * 85;
           if (score < bestScore) {
             bestScore = score;
             bestTarget = e;
@@ -7530,7 +7810,7 @@ class Game {
         let diff = Math.atan2(bestTarget.y - actor.y, bestTarget.x - actor.x) - baseA;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        baseA += clamp(diff, -1.12, 1.12);
+        baseA += clamp(diff, -0.68, 0.68);
         actor.attackFaceX = Math.cos(baseA);
         actor.attackFaceY = Math.sin(baseA);
         actor.faceX = actor.attackFaceX;
@@ -7547,14 +7827,19 @@ class Game {
 
     const ddMult = actor.ddTimer > 0 ? 2 : 1;
     const effDmg = this.getEffectiveDamage(actor);
-    const echoDmgMult = isEcho ? (hasBloodWhirl ? 0.8 : 0.65) : 1;
-    // Стак урона от multiShot, piercing, spectral, prism_volley
+    const echoDmgMult = isEcho
+      ? echoMultOverride !== null
+        ? echoMultOverride
+        : hasBloodWhirl
+          ? 0.8
+          : 0.65
+      : 1;
+    // Стак урона от multiShot, piercing, spectral (бонус prism_volley +25% уже учтён в getEffectiveDamage)
     const stackDmgMult =
       (m.dmgMult || 1.1) *
       (1 + extraShots * 0.22) *
       (actor.piercing ? 1.16 : 1) *
       (actor.spectral ? 1.15 : 1) *
-      (actor.shortRange && hasPrismVolley ? 1.25 : 1) *
       (isFinisher ? 1.18 : 1) *
       echoDmgMult;
     const critMult =
@@ -7596,22 +7881,22 @@ class Game {
       }
     }
 
-    // 1.5. Магнитный Компас (homing): подтягивает врагов в переднем секторе (до +58px за краем дуги) прямо под удар!
+    // 1.5. Магнитный Компас (homing): умеренно подтягивает врагов в переднем секторе (до +34px за краем дуги)
     if (!isGhostSwing && actor.homing && !isEcho && this.timeFreezeTimer <= 0) {
-      const pullMaxR = range + 58;
+      const pullMaxR = range + 34;
       let pulledAny = false;
       for (const e of room.enemies) {
         if (!e || e.hp <= 0 || e.immobile || e.jumpHeight > 22 || (e.freezeTimer || 0) > 0) continue;
         const vx = e.x - actor.x;
         const vy = e.y - actor.y;
         const d = Math.hypot(vx, vy);
-        if (d <= range * 0.65 || d > pullMaxR + e.r) continue;
+        if (d <= range * 0.68 || d > pullMaxR + e.r) continue;
         let diff = Math.atan2(vy, vx) - baseA;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > Math.min(Math.PI, halfArc + 0.38)) continue;
+        if (Math.abs(diff) > Math.min(Math.PI, halfArc + 0.24)) continue;
         if (!actor.spectral && !actor.flying && !this.hasClearSight(room, actor.x, actor.y, e.x, e.y)) continue;
-        const stepP = e.isBoss ? 12 : Math.min(34, Math.max(16, (d - range * 0.68) * 0.65));
+        const stepP = e.isBoss ? 8 : Math.min(22, Math.max(12, (d - range * 0.72) * 0.5));
         e.x = clamp(e.x - (vx / d) * stepP, WALL_X + e.r, CANVAS_W - WALL_X - e.r);
         e.y = clamp(e.y - (vy / d) * stepP, WALL_Y + e.r, CANVAS_H - WALL_Y - e.r);
         if (!e.flying) pushOutOfObstacles(e, room);
@@ -7683,13 +7968,6 @@ class Game {
       if (actor.poison) e.poisonTimer = Math.max(e.poisonTimer || 0, 4.0);
 
       this.damageEnemy(e, dmg, prismSweet > 1.25 ? "#ffe066" : isCrit ? "#ffbe0b" : fxCol, isCrit, actor);
-      if (!isGhostSwing && isCrit && actor.mirrorSustain) {
-        actor._mirageCrits = (actor._mirageCrits || 0) + 1;
-        if (actor._mirageCrits >= 8) {
-          actor._mirageCrits = 0;
-          this.triggerMirageVeilHeal(actor);
-        }
-      }
       this.spawnParticles(e.x, e.y, prismSweet > 1.25 ? "#ffe066" : fxCol, prismSweet > 1.25 ? 10 : 7, 130);
 
       if (!e.immobile && this.timeFreezeTimer <= 0 && (e.freezeTimer || 0) <= 0) {
@@ -7962,11 +8240,15 @@ class Game {
     p.attackFaceY = dy;
     p.faceX = dx;
     p.faceY = dy;
+    p.attackCombo = (p.attackComboTimer || 0) > 0 ? ((p.attackCombo || 0) + 1) % 3 : 0;
+    p.attackComboTimer = 0.92;
+    p.attackCounter = (p.attackCounter || 0) + 1;
     p.brimFireMax = duration;
     p.brimFireTimer = duration;
     p.shootMaxAnim = 0.28;
     p.shootAnim = 0.28;
     p.shootHand = 1;
+    this.triggerPostAttackSynergies(p, dx, dy, this.currentRoom, false);
     sfx.brimstone(isVoltHero ? "volt" : null);
   }
 
@@ -8064,11 +8346,11 @@ class Game {
       dirA = angle;
     const step = 22;
     let traveled = 0;
-    let bounced = false;
+    let bouncesLeft = ricochet ? 2 : 0;
 
     while (traveled < maxLen) {
       let target = null,
-        bestD = 260;
+        bestD = 185;
       for (const e of room.enemies) {
         if (e.jumpHeight > 22) continue;
         const d = Math.hypot(e.x - cx, e.y - cy);
@@ -8082,7 +8364,7 @@ class Game {
         let diff = desA - dirA;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        dirA += clamp(diff, -0.34, 0.34);
+        dirA += clamp(diff, -0.2, 0.2);
       }
       const nx = cx + Math.cos(dirA) * step;
       const ny = cy + Math.sin(dirA) * step;
@@ -8097,8 +8379,8 @@ class Game {
         cx = clamp(nx, WALL_X, CANVAS_W - WALL_X);
         cy = clamp(ny, WALL_Y, CANVAS_H - WALL_Y);
         pts.push({ x: cx, y: cy });
-        if (ricochet && !bounced && maxLen - traveled > 60) {
-          bounced = true;
+        if (ricochet && bouncesLeft > 0 && maxLen - traveled > 60) {
+          bouncesLeft--;
           dirA = (hitX || hitRockAxis === "X") ? Math.PI - dirA : -dirA;
           traveled += step;
           continue;
@@ -8414,7 +8696,7 @@ class Game {
           sim.delay -= dt;
           if (!sim.done && sim.delay <= 0 && owner && owner.alive && !owner.isGhost && owner.melee) {
             sim.done = true;
-            this.performMeleeAttack(owner, sim.dx, sim.dy, room, true);
+            this.performMeleeAttack(owner, sim.dx, sim.dy, room, true, 0.85);
             for (const en of room.enemies) {
               if (en && Math.hypot(en.x - owner.x, en.y - owner.y) < 165 + en.r) {
                 en.slowTimer = Math.max(en.slowTimer || 0, 2.5);
@@ -8714,9 +8996,10 @@ class Game {
       const shooter = this.getPlayerBySlot(t.ownerSlot) || p;
 
       if (shooter.growingTears && !t.isSoulSpear && !t.isGhostTear) {
-        const maxL = t.maxLife || 0.95;
-        const prog = clamp(1 - t.life / maxL, 0, 1);
-        t.r = (t.baseR || t.r) * (1 + prog * 0.55);
+        if (!t.baseR) t.baseR = t.r || 7;
+        if (!t.maxLife) t.maxLife = Math.max(0.45, t.life + dt);
+        const prog = clamp(1 - t.life / t.maxLife, 0, 1);
+        t.r = Math.min(20, t.baseR * (1 + prog * 0.55));
         t.growMult = 1 + prog * 0.5;
       }
 
@@ -8726,7 +9009,7 @@ class Game {
         room.enemies.length > 0
       ) {
         let target = null,
-          bestD = 380;
+          bestD = t.spearHoming ? 360 : 255;
         for (const e of room.enemies) {
           if (t.hitSet.has(e) || e.jumpHeight > 22) continue;
           const d = Math.hypot(e.x - t.x, e.y - t.y);
@@ -8742,7 +9025,7 @@ class Game {
           let diff = desA - curA;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          const maxTurn = (t.spearHoming ? 10 : 12.5) * dt;
+          const maxTurn = (t.spearHoming ? 9.5 : 6.2) * dt;
           const newA = curA + clamp(diff, -maxTurn, maxTurn);
           t.vx = Math.cos(newA) * curSpeed;
           t.vy = Math.sin(newA) * curSpeed;
@@ -9130,8 +9413,9 @@ class Game {
     const roomCur = this.currentRoom;
     // Прерывание луча Инквизитора ударом в спину
     if (e.isBoss && e.backstabBreak && attacker && (attacker.x !== undefined)) {
-      const faceX = Math.sin(e._visFaceA ?? 0);
-      const faceY = Math.cos(e._visFaceA ?? 0);
+      const hasAtkA = Number.isFinite(e.atkAngle);
+      const faceX = hasAtkA ? Math.cos(e.atkAngle) : Math.sin(e._visFaceA ?? 0);
+      const faceY = hasAtkA ? Math.sin(e.atkAngle) : Math.cos(e._visFaceA ?? 0);
       const toAtkX = attacker.x - e.x;
       const toAtkY = attacker.y - e.y;
       const toAtkLen = Math.hypot(toAtkX, toAtkY) || 1;
@@ -9201,10 +9485,10 @@ class Game {
         execOwner.synergies && execOwner.synergies.has("fate_dice");
       const lim = e.isBoss
         ? hasFate
-          ? 0.16
-          : 0.12
+          ? 0.14
+          : 0.1
         : hasFate
-          ? 0.3
+          ? 0.24
           : execOwner.executeThresh;
       if (e.hp / (e.maxHp || 1) <= lim) {
         e.hp = 0;
@@ -9216,6 +9500,13 @@ class Game {
       }
     }
     if (isCrit) {
+      if (attacker && attacker.mirrorSustain && !attacker.isGhost) {
+        attacker._mirageCrits = (attacker._mirageCrits || 0) + 1;
+        if (attacker._mirageCrits >= 8) {
+          attacker._mirageCrits = 0;
+          this.triggerMirageVeilHeal(attacker);
+        }
+      }
       sfx.crit();
       this.flashLight("#ffd166", 0.12);
       this.spawnParticles(e.x, e.y, "#ffd166", 7, 155);
@@ -9241,11 +9532,11 @@ class Game {
       const room = this.currentRoom;
       const idx = room.enemies.indexOf(e);
       if (idx !== -1) room.enemies.splice(idx, 1);
-      this.onEnemyKilled(e, room);
+      this.onEnemyKilled(e, room, attacker);
     }
   }
 
-  onEnemyKilled(e, room) {
+  onEnemyKilled(e, room, attacker = null) {
     if (e._isBossConstruct) {
       const colC = e.nodeColor || "#ffd166";
       this.spawnParticles(e.x, e.y, colC, 18, 165);
@@ -9314,12 +9605,13 @@ class Game {
     }
 
     // Синергия «Чумной рой»: ядовитый взрыв при смерти отравленного врага
-    if (
-      e.poisonTimer > 0 &&
-      this.getLivingPlayers().some(
-        (pl) => pl.synergies && pl.synergies.has("plague_swarm"),
-      )
-    ) {
+    const plagueOwner =
+      e.poisonTimer > 0
+        ? this.getLivingPlayers().find(
+            (pl) => pl.synergies && pl.synergies.has("plague_swarm"),
+          )
+        : null;
+    if (plagueOwner) {
       const rad = 115;
       this.shockwaves.push({
         x: e.x,
@@ -9336,7 +9628,7 @@ class Game {
         const other = plagueSnap[i];
         if (other && other.hp > 0 && room.enemies.includes(other) && Math.hypot(other.x - e.x, other.y - e.y) < rad + other.r) {
           other.poisonTimer = 4.5;
-          this.damageEnemy(other, 14, "#70e000", false);
+          this.damageEnemy(other, 14, "#70e000", false, plagueOwner);
         }
       }
     }
@@ -9615,7 +9907,7 @@ class Game {
         if (!this.roomDamageTaken) {
           trialsProfile.flawlessBosses =
             (trialsProfile.flawlessBosses || 0) + 1;
-          unlockFeat("flawless_boss", this.runUnlocks);
+          unlockFeat("flawless_boss", this.runUnlocks, true);
           addCoins(this.player, 2);
           this.gainSouls(16);
           addSafePickup(room, { kind: "soul_heart", x: CANVAS_W / 2, y: CANVAS_H / 2 - 58 });
@@ -9644,7 +9936,7 @@ class Game {
       } else if (room.type === "crypt") {
         sfx.item();
         trialsProfile.cryptsCleared = (trialsProfile.cryptsCleared || 0) + 1;
-        unlockFeat("crypt_1", this.runUnlocks);
+        unlockFeat("crypt_1", this.runUnlocks, true);
         const reward = pickRandomItem(this, "crypt");
         const cPedPos = findNonOverlappingLootPos(room, CANVAS_W / 2 - 60, CANVAS_H / 2 + 10, { isBig: true });
         room.pedestals.push({
@@ -9797,6 +10089,9 @@ class Game {
   }
 
   updateEnemyShots(dt, room) {
+    if (this.enemyShots.length > 140) {
+      this.enemyShots.splice(0, this.enemyShots.length - 140);
+    }
     const living = this.getLivingPlayers();
     const slowFactor = living.some((pl) => pl.slowShots) ? 0.75 : 1.0;
     const furySpd =
@@ -10030,6 +10325,20 @@ class Game {
 
   updateHazards(dt, room) {
     if (!this.hazards || this.hazards.length === 0) return;
+    if (this.hazards.length > 36) {
+      let dropNeed = this.hazards.length - 36;
+      for (let hi = 0; hi < this.hazards.length && dropNeed > 0; hi++) {
+        const h0 = this.hazards[hi];
+        if (h0 && h0.kind === "zone" && (h0.puddle || h0.slowOnly || h0.hasteOnly)) {
+          this.hazards.splice(hi, 1);
+          hi--;
+          dropNeed--;
+        }
+      }
+      if (this.hazards.length > 44) {
+        this.hazards.splice(0, this.hazards.length - 44);
+      }
+    }
     // Во время стазиса все бегущие волны, пилы, валуны, лучи и таймеры атак боссов тоже замирают на месте,
     // а после выхода из стазиса продолжают лететь и вращаться в своём прежнем направлении!
     if ((this.timeFreezeTimer || 0) > 0) {
@@ -10536,12 +10845,14 @@ class Game {
       if (b.fuse <= 0) {
         const curIdx = this.bombs.indexOf(b);
         if (curIdx !== -1) this.bombs.splice(curIdx, 1);
-        this.explodeBomb(b.x, b.y, room);
+        const bombOwner = this.getPlayerBySlot(b.ownerSlot) || this.player;
+        this.explodeBomb(b.x, b.y, room, bombOwner);
       }
     }
   }
 
-  explodeBomb(bx, by, room) {
+  explodeBomb(bx, by, room, attacker = null) {
+    const ownerAtk = attacker || this.player;
     const R = 105;
     sfx.bombExplode();
     this.shake(5.5, 0.2);
@@ -10638,7 +10949,7 @@ class Game {
     for (let i = bombEnemies.length - 1; i >= 0; i--) {
       const e = bombEnemies[i];
       if (e && e.hp > 0 && Math.hypot(e.x - bx, e.y - by) < R + e.r) {
-        this.damageEnemy(e, bombDmg, "#ff7b00", true, this.player);
+        this.damageEnemy(e, bombDmg, "#ff7b00", true, ownerAtk);
       }
     }
 
@@ -10762,7 +11073,7 @@ class Game {
     if (room.enemies.length > 0) {
       for (const pl of living) {
         const tile = worldToTile(pl.x, pl.y);
-        const fKey = `${this.currentRoomKey}_${room.obstacles.length}_${tile.c}_${tile.r}`;
+        const fKey = `${this.floorIndex}_${this.currentRoomKey}_${room.obstacles.length}_${tile.c}_${tile.r}`;
         let cached = this._flowCache.get(pl.slot);
         if (!cached || cached.key !== fKey) {
           cached = { key: fKey, field: computeFlowField(room, pl.x, pl.y) };
@@ -16018,12 +16329,14 @@ class Game {
       } else if (pk.kind === "bomb" || pk.kind === "shop_bomb") {
         if (p.bombs < MAX_BOMBS) {
           addBombs(p, 1);
+          if (pk.kind === "shop_bomb" && room.type === "shop") room.shopBombSold = true;
           sfx.coin();
           this.addFloatText(pk.x, pk.y - 12, "+1 Бомба", "#cbd5e1");
         } else taken = false;
       } else if (pk.kind === "heart" || pk.kind === "shop_heart") {
         if (actor.maxHp > 0 && actor.hp < actor.maxHp) {
           actor.hp = Math.min(actor.maxHp, actor.hp + 2);
+          if (pk.kind === "shop_heart" && room.type === "shop") room.shopHeartSold = true;
           sfx.heart();
           this.addFloatText(pk.x, pk.y - 12, "+1 Сердце", "#ff595e");
         } else taken = false;
@@ -16034,18 +16347,32 @@ class Game {
           this.addFloatText(pk.x, pk.y - 12, "+1 Душа", "#4cc9f0");
         } else taken = false;
       } else if (pk.kind === "shop_usable" && pk.usable) {
-        actor.usableItem = pk.usable;
-        sfx.item();
-        const usableKeyHint = isMobileLayout()
-          ? ""
-          : ` (Нажми ${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"})`;
-        this.showBanner(
-          pk.usable.fullName.toUpperCase(),
-          `${whoPk}${pk.usable.desc}${usableKeyHint}`,
-          pk.usable.color,
-        );
+        if (actor.usableItem) {
+          taken = false;
+          const nowW = performance.now();
+          if (!pk._fullWarnMs || nowW - pk._fullWarnMs > 1200) {
+            pk._fullWarnMs = nowW;
+            this.addFloatText(pk.x, pk.y - 16, "Карман занят!", "#ff595e");
+          }
+        } else {
+          actor.usableItem = pk.usable;
+          if (room.type === "shop") {
+            if (!Array.isArray(room.shopUsableSold)) room.shopUsableSold = [false, false];
+            const sIdx = pk.shopSlotIdx !== undefined ? pk.shopSlotIdx : (pk.x < CANVAS_W / 2 - 40 ? 0 : 1);
+            room.shopUsableSold[sIdx] = true;
+          }
+          sfx.item();
+          const usableKeyHint = isMobileLayout()
+            ? ""
+            : ` (Нажми ${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"})`;
+          this.showBanner(
+            pk.usable.fullName.toUpperCase(),
+            `${whoPk}${pk.usable.desc}${usableKeyHint}`,
+            pk.usable.color,
+          );
+        }
       } else if (pk.kind === "rune_dd") {
-        actor.ddTimer = 14;
+        actor.ddTimer = Math.max(actor.ddTimer || 0, 14);
         sfx.item();
         this.showBanner(
           "РУНА ДВОЙНОГО УРОНА",
@@ -16053,7 +16380,7 @@ class Game {
           "#4cc9f0",
         );
       } else if (pk.kind === "rune_haste") {
-        actor.hasteTimer = 12;
+        actor.hasteTimer = Math.max(actor.hasteTimer || 0, 12);
         sfx.item();
         this.showBanner(
           "РУНА УСКОРЕНИЯ",
@@ -16061,7 +16388,7 @@ class Game {
           "#ff4d6d",
         );
       } else if (pk.kind === "rune_regen") {
-        actor.regenTimer = 10;
+        actor.regenTimer = Math.max(actor.regenTimer || 0, 10);
         sfx.item();
         this.showBanner(
           "РУНА РЕГЕНЕРАЦИИ",
@@ -16293,6 +16620,7 @@ class Game {
       const d = room.doors[dir];
       if (!d || !d.opened) return false;
       if (!actors.some(pred)) return false;
+      room.bombs = this.bombs;
       this.currentRoomKey = d.targetKey;
       const nextRoom = this.currentRoom;
       const wasVisited = nextRoom.visited;
@@ -16331,6 +16659,7 @@ class Game {
         const [ox, oy] = offsets[pl.slot % offsets.length];
         pl.x = clamp(nx + ox, WALL_X + 20, CANVAS_W - WALL_X - 20);
         pl.y = clamp(ny + oy, WALL_Y + 20, CANVAS_H - WALL_Y - 20);
+        if (!pl.flying && !pl.isGhost) pushOutOfObstacles(pl, nextRoom);
         pl.vx = 0;
         pl.vy = 0;
         pl.rollTimer = 0;
@@ -16338,22 +16667,27 @@ class Game {
         pl.mantleActive = !!pl.holyMantle;
         pl.runeArmorActive = !!pl.runeArmor;
         pl._mirageRoomHeals = 0;
-        if (
-          !wasVisited &&
-          !pl.isGhost &&
-          pl.tarrasque &&
-          pl.maxHp > 0 &&
-          pl.hp < pl.maxHp
-        ) {
-          pl.hp++;
-          this.addFloatText(pl.x, pl.y - 26, "+0.5♥ ЖИВОЕ СЕРДЦЕ", "#ff4d6d");
+        if (!wasVisited && !pl.isGhost && pl.tarrasque) {
+          if (pl.maxHp > 0 && pl.hp < pl.maxHp) {
+            pl.hp++;
+            this.addFloatText(pl.x, pl.y - 26, "+0.5♥ ЖИВОЕ СЕРДЦЕ", "#ff4d6d");
+          } else if (pl.maxHp === 0 && addSoulHearts(pl, 1) > 0) {
+            this.addFloatText(pl.x, pl.y - 26, "+0.5 ДУШИ ЖИВОЕ СЕРДЦЕ", "#4cc9f0");
+          }
         }
       }
 
       this.tears = [];
       this.beams = [];
       this.enemyShots = [];
-      this.bombs = [];
+      if (!Array.isArray(nextRoom.bombs)) nextRoom.bombs = [];
+      for (const bm of nextRoom.bombs) {
+        if (bm && bm.fuse < 0.35) bm.fuse = 0.35;
+      }
+      this.bombs = nextRoom.bombs;
+      this.shockwaves = [];
+      this.lightningArcs = [];
+      this.particles = [];
       this.abilityVfx = [];
       this.hazards = [];
       this.dyingEnemies = [];
@@ -16516,10 +16850,13 @@ class Game {
           vx: Math.cos(a) * 440,
           vy: Math.sin(a) * 440,
           r: 8,
+          baseR: 8,
           life: 0.9,
+          maxLife: 0.9,
           bounces: 0,
           hitSet: new Set(),
           poison: true,
+          shape: "thorn",
           color: "#80ed99",
           bonusDmg: (12 + p.damage * 1.8) * (p.synergies && p.synergies.has("thorn_juggernaut") ? 2 : 1),
           useBonusDmg: true,
@@ -16534,8 +16871,16 @@ class Game {
     }
     if (dmg > 0) p.hp = Math.max(0, p.hp - dmg);
 
-    if (this.isTutorial && p.hp <= 1 && p.soulHearts <= 0) {
-      p.hp = Math.max(2, Math.min(p.maxHp || 6, 4));
+    if (
+      this.isTutorial &&
+      ((p.maxHp > 0 && p.hp <= 1 && p.soulHearts <= 0) ||
+        (p.maxHp === 0 && (p.soulHearts || 0) <= 1))
+    ) {
+      if (p.maxHp > 0) {
+        p.hp = Math.min(p.maxHp, Math.max(2, Math.min(p.maxHp, 4)));
+      } else {
+        p.soulHearts = Math.max(4, p.soulHearts || 0);
+      }
       p.invuln = 1.5;
       if ((p.estus || 0) <= 0) p.estus = 1;
       this.addFloatText(p.x, p.y - 30, "УЧЕБНАЯ ЗАЩИТА!", "#80ed99");
@@ -16656,11 +17001,12 @@ class Game {
     p.animState = null;
     p.deathFall = 0;
     if (p.maxHp > 0) {
-      p.hp = Math.max(4, Math.ceil(p.maxHp * 0.5));
+      p.hp = Math.min(p.maxHp, Math.max(4, Math.ceil(p.maxHp * 0.5)));
       p.soulHearts = Math.max(p.soulHearts || 0, 2);
     } else {
       p.soulHearts = Math.max(4, p.soulHearts || 0);
     }
+    clampPlayerResources(p);
     p.invuln = 3.0;
     p.hurtBlink = 0;
     p.mana = p.maxMana;
@@ -16701,6 +17047,7 @@ class Game {
     const canRevive =
       !!window.YANDEX_BUILD &&
       !!window.YaBridge &&
+      (!window.YaBridge.canShowRewarded || window.YaBridge.canShowRewarded()) &&
       !this.reviveUsed &&
       !this.isTutorial &&
       this.netRole === "none";
@@ -16890,10 +17237,6 @@ class Game {
     window.YaBridge?.gameplayStop();
     const victoryRunScore = (this.floorIndex + 2) * 1500 + (this.kills || 0);
     this.applyEndScreenScore("victory", victoryRunScore);
-    window.YaBridge?.scheduleCloudSave(true);
-    if (!this.isTutorial) {
-      window.YaBridge?.submitScore(victoryRunScore);
-    }
     if (this.netRole !== "client") {
       clearRunSave(this.netRole === "host" ? "coop" : "solo");
     }
@@ -16955,6 +17298,9 @@ class Game {
     if (!this.runRecorded) {
       this.runRecorded = true;
       trialsProfile.runs = (trialsProfile.runs || 0) + 1;
+    }
+    if (!this.winRecorded) {
+      this.winRecorded = true;
       trialsProfile.wins = (trialsProfile.wins || 0) + 1;
       const heat = getHeatLevel(this.activePacts);
       if (heat > (trialsProfile.bestHeatWin || 0)) {
@@ -16965,6 +17311,10 @@ class Game {
       if (heat >= 3) unlockFeat("heat_3_win", this.runUnlocks);
       if (heat >= 5) unlockFeat("heat_5_win", this.runUnlocks);
       saveTrialsProfile();
+    }
+    window.YaBridge?.scheduleCloudSave(true);
+    if (!this.isTutorial) {
+      window.YaBridge?.submitScore(victoryRunScore);
     }
     const vRew = document.getElementById("victory-meta-reward");
     if (vRew) {
@@ -17618,15 +17968,17 @@ class Game {
       const d = Math.hypot(p.x - pk.x, p.y - pk.y);
       if (d < bestDist) {
         bestDist = d;
+        const pocketBusy = !!p.usableItem;
+        const baseTag = isMobileLayout()
+          ? "КАРМАННЫЙ ПРЕДМЕТ"
+          : `КАРМАН [${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"}]`;
         preview = {
-          name: "",
+          name: pk.usable.fullName,
           desc: pk.usable.desc,
           color: pk.usable.color,
           icon: `usable_${pk.usable.id}`,
           price: pk.price || 0,
-          tag: isMobileLayout()
-            ? "КАРМАННЫЙ ПРЕДМЕТ"
-            : `КАРМАН [${typeof formatKeyCode === "function" ? formatKeyCode(keybinds.usable) : "F"}]`,
+          tag: pocketBusy ? `${baseTag} • КАРМАН ЗАНЯТ` : baseTag,
         };
       }
     }
@@ -18503,8 +18855,10 @@ class Game {
       if ((pl.bkbTimer || 0) > 0) pBadges.push("bkb");
       if ((pl.ddTimer || 0) > 0) pBadges.push("dd");
       if ((pl.hasteTimer || 0) > 0) pBadges.push("haste");
+      if ((pl.regenTimer || 0) > 0) pBadges.push("regen");
       if ((pl.refractTimer || 0) > 0) pBadges.push("refract");
       if ((pl.counterTimer || 0) > 0) pBadges.push("counter");
+      if (pl.runeArmorActive) pBadges.push("rune_armor");
       if (pBadges.length === 0) continue;
       const pos = this.renderer3d
         ? this.renderer3d.projectTo2D(pl.x, pl.y, 68)
@@ -18928,10 +19282,12 @@ class Game {
     // Единая наглядная панель ВСЕХ баффов и дебаффов локального героя с векторными иконками и таймерами
     const myEffects = getActorStatusList(me, true, this);
     const myEffKey = myEffects
-      .map((ef) => `${ef.id}:${ef.label || ""}:${ef.timer ? ef.timer.toFixed(1) : ""}`)
+      .map((ef) => `${ef.id}:${ef.label || ""}:${ef.timer ? (Math.ceil(ef.timer * 5) / 5).toFixed(1) : ""}`)
       .join("|");
     if (prev.myEffKey !== myEffKey) {
       prev.myEffKey = myEffKey;
+      const myEffLayoutChanged = prev.myEffCount !== myEffects.length;
+      prev.myEffCount = myEffects.length;
       let barEl = document.getElementById("hud-status-bar");
       if (!barEl) {
         barEl = document.createElement("div");
@@ -18948,7 +19304,7 @@ class Game {
           .map((ef) => renderStatusPillHtml(ef.id, ef.timer, ef.label))
           .join("");
       }
-      if (typeof syncBottomHudOffsets === "function") {
+      if (myEffLayoutChanged && typeof syncBottomHudOffsets === "function") {
         syncBottomHudOffsets();
       }
     }
@@ -19030,7 +19386,7 @@ class Game {
     for (let i = 0; i < 3; i++) {
       const slot = slots[i];
       const ui = h.slots[i];
-      const canUp = !!(slot && sp > 0 && slot.level < 5);
+      const canUp = this.canUpgradeAbilitySlot(me, i);
       if (canUp) anyUpgradable = true;
       const manaMult = me.manaCostMult || 1;
       const metaKey = slot ? `${slot.id}|${slot.level}|${canUp ? 1 : 0}|${Math.round(manaMult * 100)}` : "empty";
@@ -19121,19 +19477,38 @@ class Game {
       }
     }
 
-    const usableId = me.usableItem ? me.usableItem.id : "";
-    if (prev.usableId !== usableId) {
-      prev.usableId = usableId;
+    const usableKeyLbl = typeof formatKeyCode === "function" && typeof keybinds !== "undefined" ? formatKeyCode(keybinds.usable) : "F";
+    const usableStateKey = `${me.usableItem ? me.usableItem.id : "empty"}|${isMobileLayout() ? "m" : usableKeyLbl}`;
+    if (prev.usableId !== usableStateKey) {
+      prev.usableId = usableStateKey;
+      h.usableBtn.removeAttribute("title");
       if (me.usableItem) {
         h.usableBtn.classList.remove("empty");
         h.usableBtn.classList.add("has-usable");
         h.usableIcon.innerHTML = me.usableItem.svg;
         h.usableName.textContent = me.usableItem.name;
+        h.usableBtn.dataset.tipMode = "usable";
+        h.usableBtn.dataset.usableId = me.usableItem.id;
+        h.usableBtn.dataset.tipTitle = me.usableItem.fullName;
+        h.usableBtn.dataset.tip = me.usableItem.desc;
       } else {
         h.usableBtn.classList.add("empty");
         h.usableBtn.classList.remove("has-usable");
         h.usableIcon.innerHTML = "";
         h.usableName.textContent = "Карман";
+        delete h.usableBtn.dataset.tipMode;
+        delete h.usableBtn.dataset.usableId;
+        h.usableBtn.dataset.tipTitle = "Карманный слот";
+        delete h.usableBtn.dataset.tipSub;
+        h.usableBtn.dataset.tip = "Пусто — купите расходуемый предмет в магазине (1 слот).";
+        delete h.usableBtn.dataset.tipMobile;
+        if (
+          typeof uiTipTarget !== "undefined" &&
+          uiTipTarget === h.usableBtn &&
+          typeof hideUiTooltip === "function"
+        ) {
+          hideUiTooltip();
+        }
       }
     }
 
@@ -19194,9 +19569,11 @@ class Game {
       if ((boss.poisonTimer || 0) > 0.05) bDebs.push({ id: "poison", timer: boss.poisonTimer });
       if ((boss.slowTimer || 0) > 0.05) bDebs.push({ id: "slow", timer: boss.slowTimer });
       if (boss.armorBroken) bDebs.push({ id: "armor", timer: null });
-      const bDebKey = bDebs.map((d) => `${d.id}:${d.timer ? d.timer.toFixed(1) : ""}`).join("|");
+      const bDebKey = bDebs.map((d) => `${d.id}:${d.timer ? (Math.ceil(d.timer * 5) / 5).toFixed(1) : ""}`).join("|");
       if (prev.bossDebKey !== bDebKey) {
         prev.bossDebKey = bDebKey;
+        const bDebLayoutChanged = prev.bossDebCount !== bDebs.length;
+        prev.bossDebCount = bDebs.length;
         let bDebEl = document.getElementById("boss-debuffs");
         if (!bDebEl && h.bossWrap) {
           bDebEl = document.createElement("div");
@@ -19214,9 +19591,8 @@ class Game {
               .map((d) => renderStatusPillHtml(d.id, d.timer))
               .join("");
           }
-          if (typeof syncBottomHudOffsets === "function") {
+          if (bDebLayoutChanged && typeof syncBottomHudOffsets === "function") {
             syncBottomHudOffsets();
-            requestAnimationFrame(syncBottomHudOffsets);
           }
         }
       }
@@ -19225,6 +19601,7 @@ class Game {
       prev.bossName = "";
       prev.bossPct = -1;
       prev.bossDebKey = "";
+      prev.bossDebCount = 0;
       h.bossWrap.classList.remove("show");
       h.bossFill.style.width = "0%";
       const bDebEl = document.getElementById("boss-debuffs");

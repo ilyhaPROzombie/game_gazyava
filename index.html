@@ -6,13 +6,12 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="theme-color" content="#120c10" />
     <title>Подземелье Пепла</title>
     <link
       rel="icon"
       href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><path d=%22M32 6c9 11 18 19 18 33a18 18 0 1 1-36 0c0-9 5-16 10-22 0 6 3 9 6 10-1-7 0-14 2-21z%22 fill=%22%23ff9f1c%22 stroke=%22%237a2e00%22 stroke-width=%223.5%22/></svg>"
     />
-    <script src="/sdk.js"></script>
-    <script src="libs/three.min.js"></script>
     <link rel="stylesheet" href="css/fonts.css" />
     <link rel="stylesheet" href="css/base-hud.css" />
     <link rel="stylesheet" href="css/mobile-controls.css" />
@@ -21,6 +20,7 @@
     <link rel="stylesheet" href="css/menu-3d.css" />
     <link rel="stylesheet" href="css/effects-tutorial.css" />
     <link rel="stylesheet" href="css/responsive-polish.css" />
+    <script src="/sdk.js"></script>
   </head>
   <body>
     <div id="game-shell">
@@ -65,7 +65,7 @@
             data-tip-mobile="Нектар Пепла — восстанавливает здоровье"
             data-tip-tap="1"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
                 fill="#ffb703"
@@ -81,7 +81,7 @@
             data-tip="Монеты — покупки и реролл в магазине"
             data-tip-tap="1"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle
                 cx="12"
                 cy="12"
@@ -117,7 +117,7 @@
             data-tip-mobile="Бомбы — взрывают камни, врагов и секретные стены"
             data-tip-tap="1"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle
                 cx="11"
                 cy="14"
@@ -141,7 +141,7 @@
             data-tip="Уровень душ — даёт очки для прокачки навыков (+)"
             data-tip-tap="1"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M12 2.2C8.2 2.2 5.4 5.2 5.4 9.2c0 3.6 1.5 6.5 2.4 9.5.3 1 1.4 1.3 2.1.6l1.3-1.4c.5-.5 1.1-.5 1.6 0l1.3 1.4c.7.7 1.8.4 2.1-.6.9-3 2.4-5.9 2.4-9.5C18.6 5.2 15.8 2.2 12 2.2z"
                 fill="rgba(114, 239, 221, 0.34)"
@@ -171,7 +171,7 @@
             data-tip-mode="pacts"
             data-tip-tap="1"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M12 2l7 4v6c0 5-3.2 8.2-7 10-3.8-1.8-7-5-7-10V6l7-4z"
                 fill="rgba(239, 68, 68, 0.32)"
@@ -228,92 +228,106 @@
         <div class="ability-bar">
           <div class="ability-slot-wrap" id="ab-wrap-0">
             <button
+              type="button"
               class="ability-upgrade-btn hidden"
               id="btn-ab-up-0"
-              title="Улучшить способность 1 (Клавиша 1)"
+              data-tip="Улучшить способность 1 (Клавиша 1)"
+              data-tip-mobile="Улучшить способность 1"
             >
               +
             </button>
             <button
+              type="button"
               class="ability-btn"
               id="btn-ab-slot-0"
-              title="Способность 1 (Клавиша 1)"
+              data-tip="Способность 1 (Клавиша 1)"
+              data-tip-mobile="Способность 1"
             >
               <span class="ability-key">1</span>
               <span class="ability-cost" id="cost-slot-0"></span>
-              <svg class="svg-icon" id="icon-slot-0" viewBox="0 0 24 24"></svg>
+              <svg class="svg-icon" id="icon-slot-0" viewBox="0 0 24 24" aria-hidden="true"></svg>
               <span class="ability-name" id="name-slot-0">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-0"></span>
-              <div class="ability-pips" id="pips-slot-0">
+              <span class="ability-pips" id="pips-slot-0">
                 <span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="ability-cd" id="cd-slot-0"></div>
+              </span>
+              <span class="ability-cd" id="cd-slot-0"></span>
             </button>
           </div>
           <div class="ability-slot-wrap" id="ab-wrap-1">
             <button
+              type="button"
               class="ability-upgrade-btn hidden"
               id="btn-ab-up-1"
-              title="Улучшить способность 2 (Клавиша 2)"
+              data-tip="Улучшить способность 2 (Клавиша 2)"
+              data-tip-mobile="Улучшить способность 2"
             >
               +
             </button>
             <button
+              type="button"
               class="ability-btn"
               id="btn-ab-slot-1"
-              title="Способность 2 (Клавиша 2)"
+              data-tip="Способность 2 (Клавиша 2)"
+              data-tip-mobile="Способность 2"
             >
               <span class="ability-key">2</span>
               <span class="ability-cost" id="cost-slot-1"></span>
-              <svg class="svg-icon" id="icon-slot-1" viewBox="0 0 24 24"></svg>
+              <svg class="svg-icon" id="icon-slot-1" viewBox="0 0 24 24" aria-hidden="true"></svg>
               <span class="ability-name" id="name-slot-1">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-1"></span>
-              <div class="ability-pips" id="pips-slot-1">
+              <span class="ability-pips" id="pips-slot-1">
                 <span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="ability-cd" id="cd-slot-1"></div>
+              </span>
+              <span class="ability-cd" id="cd-slot-1"></span>
             </button>
           </div>
           <div class="ability-slot-wrap" id="ab-wrap-2">
             <button
+              type="button"
               class="ability-upgrade-btn hidden"
               id="btn-ab-up-2"
-              title="Улучшить способность 3 (Клавиша 3)"
+              data-tip="Улучшить способность 3 (Клавиша 3)"
+              data-tip-mobile="Улучшить способность 3"
             >
               +
             </button>
             <button
+              type="button"
               class="ability-btn"
               id="btn-ab-slot-2"
-              title="Способность 3 (Клавиша 3)"
+              data-tip="Способность 3 (Клавиша 3)"
+              data-tip-mobile="Способность 3"
             >
               <span class="ability-key">3</span>
               <span class="ability-cost" id="cost-slot-2"></span>
-              <svg class="svg-icon" id="icon-slot-2" viewBox="0 0 24 24"></svg>
+              <svg class="svg-icon" id="icon-slot-2" viewBox="0 0 24 24" aria-hidden="true"></svg>
               <span class="ability-name" id="name-slot-2">Пусто</span>
               <span class="ability-lvl" id="lvl-slot-2"></span>
-              <div class="ability-pips" id="pips-slot-2">
+              <span class="ability-pips" id="pips-slot-2">
                 <span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="ability-cd" id="cd-slot-2"></div>
+              </span>
+              <span class="ability-cd" id="cd-slot-2"></span>
             </button>
           </div>
           <button
+            type="button"
             class="ability-btn usable-slot empty"
             id="btn-ab-usable"
-            title="Карманный предмет из магазина (F)"
           >
             <span class="ability-key">F</span>
-            <svg class="svg-icon" id="icon-usable" viewBox="0 0 24 24"></svg>
+            <svg class="svg-icon" id="icon-usable" viewBox="0 0 24 24" aria-hidden="true"></svg>
             <span class="ability-name" id="name-usable">Карман</span>
           </button>
           <button
+            type="button"
             class="ability-btn"
             id="btn-ab-estus"
-            title="Нектар Пепла — лечение (Q)"
+            data-tip="Нектар Пепла — лечение (Q)"
+            data-tip-mobile="Нектар Пепла — лечение"
           >
             <span class="ability-key">Q</span>
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M9 3h6v3l3 4v8a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-8l3-4V3z"
                 fill="#ffb703"
@@ -324,12 +338,14 @@
             <span class="ability-name">Нектар</span>
           </button>
           <button
+            type="button"
             class="ability-btn"
             id="btn-ab-roll"
-            title="Перекат с неуязвимостью (Space)"
+            data-tip="Перекат с неуязвимостью (Space)"
+            data-tip-mobile="Перекат с неуязвимостью"
           >
             <span class="ability-key">SPC</span>
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M4 12a8 8 0 1 1 3 6.3"
                 fill="none"
@@ -347,11 +363,11 @@
               />
             </svg>
             <span class="ability-name">Перекат</span>
-            <div class="ability-cd" id="cd-roll"></div>
+            <span class="ability-cd" id="cd-roll"></span>
           </button>
-          <button class="ability-btn" id="btn-ab-bomb" title="Бомба (E)">
+          <button type="button" class="ability-btn" id="btn-ab-bomb" data-tip="Бомба (E)" data-tip-mobile="Бомба">
             <span class="ability-key">E</span>
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle
                 cx="11"
                 cy="14"
@@ -405,12 +421,14 @@
             </svg>
           </button>
           <button
+            type="button"
             class="mini-btn icon-btn"
             id="btn-mute"
-            title="Звук: ВКЛ"
+            data-tip="Звук и музыка: ВКЛ (M)"
+            data-tip-mobile="Звук и музыка: ВКЛ"
             aria-label="Переключить звук"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6" />
               <path
                 d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
@@ -422,12 +440,14 @@
             </svg>
           </button>
           <button
+            type="button"
             class="mini-btn icon-btn"
             id="btn-pause"
-            title="Пауза и инвентарь (Esc)"
+            data-tip="Пауза и инвентарь (Esc)"
+            data-tip-mobile="Пауза и инвентарь"
             aria-label="Пауза"
           >
-            <svg class="svg-icon" viewBox="0 0 24 24">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
               <rect x="6" y="4" width="4" height="16" rx="1.2" fill="#f3e7d6" />
               <rect
                 x="14"
@@ -440,9 +460,10 @@
             </svg>
           </button>
           <button
+            type="button"
             class="mini-btn icon-btn"
             id="btn-fullscreen"
-            title="Полный экран"
+            data-tip="Полный экран"
             aria-label="Во весь экран"
           >
             <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -520,7 +541,7 @@
               id="nav-tab-achievements"
               data-menu-tab="achievements"
             >
-              Достижения <span id="menu-ach-pill" class="ach-pill">0/10</span>
+              Достижения <span id="menu-ach-pill" class="ach-pill">0/12</span>
             </button>
             <button
               type="button"
@@ -540,7 +561,7 @@
               aria-label="Таблица лидеров"
               data-tip="Таблица лидеров"
             >
-              <svg class="svg-icon" viewBox="0 0 24 24">
+              <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path
                   d="M7 4h10v5a5 5 0 0 1-10 0V4z"
                   fill="none"
@@ -572,7 +593,7 @@
               data-tip="Звук и музыка (M)"
               data-tip-mobile="Звук и музыка"
             >
-              <svg class="svg-icon" viewBox="0 0 24 24">
+              <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M11 5L6 9H2v6h4l5 4V5z" fill="#f3e7d6" />
                 <path
                   d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
@@ -625,7 +646,7 @@
               <div class="menu-section-head">
                 <span class="menu-section-title">Выберите героя</span>
                 <span class="menu-section-hint" id="menu-hero-count"
-                  >8 из 8</span
+                  >12 из 12</span
                 >
               </div>
 
@@ -653,7 +674,7 @@
               <div class="hero-slider-dots" id="hero-slider-dots"></div>
 
               <div class="menu-play-footer">
-                <button id="btn-start" class="btn btn-start-primary">
+                <button type="button" id="btn-start" class="btn btn-start-primary">
                   Начать забег
                 </button>
               </div>
@@ -671,6 +692,7 @@
                   </div>
                 </div>
                 <button
+                  type="button"
                   id="btn-mp-close"
                   class="btn btn-secondary btn-inline-sm hidden"
                 >
@@ -686,24 +708,31 @@
                   <div id="mp-code-row" class="mp-code-row hidden">
                     <div id="mp-room-code" class="mp-code"></div>
                     <button
+                      type="button"
                       id="btn-mp-copy"
                       class="btn btn-secondary mp-copy-btn hidden"
                     >
                       Копировать
                     </button>
                   </div>
-                  <button id="btn-mp-host" class="btn">Создать комнату</button>
+                  <button type="button" id="btn-mp-host" class="btn">Создать комнату</button>
                 </div>
 
                 <div id="mp-join-box" class="mp-box">
                   <div class="mp-box-title">Подключиться к комнате</div>
                   <input
+                    type="text"
                     id="mp-room-input"
                     class="mp-input"
                     placeholder="Код комнаты (ASH-4821)"
+                    aria-label="Код комнаты"
                     maxlength="24"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    inputmode="text"
                   />
-                  <button id="btn-mp-join" class="btn btn-secondary">
+                  <button type="button" id="btn-mp-join" class="btn btn-secondary">
                     Подключиться
                   </button>
                 </div>
@@ -751,7 +780,7 @@
                 </div>
 
                 <div class="mp-lobby-actions">
-                  <button id="btn-mp-lobby-ready" class="btn btn-ready">
+                  <button type="button" id="btn-mp-lobby-ready" class="btn btn-ready">
                     Готов
                   </button>
                 </div>
@@ -776,6 +805,7 @@
                     Уровень: <b id="trials-heat-val">0</b>
                   </span>
                   <button
+                    type="button"
                     id="btn-trials-clear-pacts"
                     class="btn btn-secondary btn-inline-sm"
                   >
@@ -798,12 +828,13 @@
                     id="ach-progress-badge"
                     class="trials-heat-badge ach-badge"
                   >
-                    <b id="ach-progress-val">0 / 10</b>
+                    <b id="ach-progress-val">0 / 12</b>
                   </span>
                 </div>
 
                 <div class="settings-tabs ach-subtabs" role="tablist">
                   <button
+                    type="button"
                     class="settings-tab-btn active"
                     id="ach-tab-feats"
                     data-ach-tab="feats"
@@ -813,6 +844,7 @@
                     Подвиги
                   </button>
                   <button
+                    type="button"
                     class="settings-tab-btn"
                     id="ach-tab-endings"
                     data-ach-tab="endings"
@@ -822,6 +854,7 @@
                     Концовки (<span id="ach-endings-count">0/4</span>)
                   </button>
                   <button
+                    type="button"
                     class="settings-tab-btn"
                     id="ach-tab-leaderboard"
                     data-ach-tab="leaderboard"
@@ -887,6 +920,7 @@
                     role="tablist"
                   >
                     <button
+                      type="button"
                       class="settings-tab-btn active"
                       id="tab-btn-general"
                       data-tab="general"
@@ -896,6 +930,7 @@
                       Основные
                     </button>
                     <button
+                      type="button"
                       class="settings-tab-btn"
                       id="tab-btn-controls"
                       data-tab="controls"
@@ -915,12 +950,12 @@
                       <div class="fps-selector-wrap">
                         <span class="settings-lbl">Ограничение кадров/сек</span>
                         <div class="fps-btn-group" id="fps-btn-group">
-                          <button class="fps-opt-btn" data-fps="30">30</button>
-                          <button class="fps-opt-btn" data-fps="60">60</button>
-                          <button class="fps-opt-btn" data-fps="120">
+                          <button type="button" class="fps-opt-btn" data-fps="30">30</button>
+                          <button type="button" class="fps-opt-btn" data-fps="60">60</button>
+                          <button type="button" class="fps-opt-btn" data-fps="120">
                             120
                           </button>
-                          <button class="fps-opt-btn active" data-fps="0">
+                          <button type="button" class="fps-opt-btn active" data-fps="0">
                             Макс
                           </button>
                         </div>
@@ -991,10 +1026,10 @@
                 </div>
 
                 <div class="settings-footer-btns">
-                  <button id="btn-controls-reset" class="btn btn-secondary">
+                  <button type="button" id="btn-controls-reset" class="btn btn-secondary">
                     Сбросить по умолчанию
                   </button>
-                  <button id="btn-controls-close" class="btn hidden">
+                  <button type="button" id="btn-controls-close" class="btn hidden">
                     Готово
                   </button>
                 </div>
@@ -1006,7 +1041,7 @@
     </div>
 
     <!-- Экран паузы с полным инвентарём забега -->
-    <div id="pause-screen" class="overlay hidden">
+    <div id="pause-screen" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Пауза">
       <div class="parchment pause-parchment">
         <div class="pause-layout">
           <div class="pause-actions-col">
@@ -1015,6 +1050,7 @@
             <div class="pause-hero-card" id="pause-inv-hero"></div>
             <div class="pause-btn-stack">
               <button
+                type="button"
                 id="btn-resume"
                 class="btn"
                 data-tip="Продолжить игру (Esc)"
@@ -1022,10 +1058,11 @@
               >
                 Продолжить
               </button>
-              <button id="btn-pause-controls" class="btn btn-secondary">
+              <button type="button" id="btn-pause-controls" class="btn btn-secondary">
                 Настройки
               </button>
               <button
+                type="button"
                 id="btn-pause-restart"
                 class="btn btn-secondary"
                 data-tip="Также можно удерживать R во время игры"
@@ -1033,7 +1070,7 @@
               >
                 Начать заново
               </button>
-              <button id="btn-pause-menu" class="btn btn-secondary">
+              <button type="button" id="btn-pause-menu" class="btn btn-secondary">
                 В главное меню
               </button>
             </div>
@@ -1078,7 +1115,7 @@
     </div>
 
     <!-- Экран паузы для гостей (когда хост поставил паузу) -->
-    <div id="client-pause-screen" class="overlay hidden">
+    <div id="client-pause-screen" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Сетевая пауза">
       <div class="dota-pause-card">
         <div class="dota-pause-icon"><span></span><span></span></div>
         <div class="dota-pause-badge">СЕТЕВАЯ ПАУЗА</div>
@@ -1089,13 +1126,14 @@
         <div class="dota-pause-timer" id="client-pause-timer">00:00</div>
         <div class="dota-pause-hint">Ожидание хоста</div>
         <div class="dota-pause-actions">
-          <button id="btn-client-pause-items" class="btn btn-secondary">
+          <button type="button" id="btn-client-pause-items" class="btn btn-secondary">
             Инвентарь
           </button>
-          <button id="btn-client-pause-controls" class="btn btn-secondary">
+          <button type="button" id="btn-client-pause-controls" class="btn btn-secondary">
             Настройки
           </button>
           <button
+            type="button"
             id="btn-client-pause-menu"
             class="btn btn-secondary"
             data-tip="Отключиться от комнаты и вернуться в меню"
@@ -1107,7 +1145,7 @@
     </div>
 
     <!-- Полноэкранное окно собранных предметов (без скролла, с пагинацией) -->
-    <div id="items-modal" class="items-modal hidden">
+    <div id="items-modal" class="items-modal hidden" role="dialog" aria-modal="true" aria-labelledby="items-modal-title">
       <div class="items-modal-box">
         <div class="items-modal-header">
           <div class="items-modal-title" id="items-modal-title">
@@ -1115,6 +1153,7 @@
           </div>
           <div class="items-modal-nav">
             <button
+              type="button"
               id="btn-items-prev"
               class="items-nav-btn hidden"
               aria-label="Назад"
@@ -1125,6 +1164,7 @@
               >1 / 1</span
             >
             <button
+              type="button"
               id="btn-items-next"
               class="items-nav-btn hidden"
               aria-label="Вперёд"
@@ -1132,6 +1172,7 @@
               ▶
             </button>
             <button
+              type="button"
               id="btn-items-close"
               class="items-modal-close"
               aria-label="Закрыть"
@@ -1146,7 +1187,7 @@
     </div>
 
     <!-- Модальный контейнер настроек (используется только из внутриигровой паузы) -->
-    <div id="controls-screen" class="overlay hidden">
+    <div id="controls-screen" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Настройки">
       <div
         class="parchment menu-wide settings-parchment"
         id="pause-settings-mount"
@@ -1154,7 +1195,7 @@
     </div>
 
     <!-- Экран смерти -->
-    <div id="death-screen" class="overlay hidden">
+    <div id="death-screen" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Вы погибли">
       <div class="parchment">
         <h2 class="ds-died-title">ВЫ ПОГИБЛИ</h2>
         <div class="subtitle" id="death-cause">Персонаж погиб</div>
@@ -1182,10 +1223,10 @@
         <div id="mp-death-panel" class="mp-death-panel hidden">
           <div id="mp-ready-list" class="mp-ready-list"></div>
 
-          <button id="btn-mp-ready" class="btn btn-ready">
+          <button type="button" id="btn-mp-ready" class="btn btn-ready">
             Готов к новому забегу
           </button>
-          <button id="btn-mp-change-hero" class="btn btn-secondary">
+          <button type="button" id="btn-mp-change-hero" class="btn btn-secondary">
             Сменить героя
           </button>
           <div id="mp-death-chars" class="mp-death-chars-slider hidden">
@@ -1218,6 +1259,7 @@
         </div>
 
         <button
+          type="button"
           id="btn-restart"
           class="btn"
           data-tip="Также можно удерживать R"
@@ -1225,14 +1267,14 @@
         >
           Попробовать снова
         </button>
-        <button id="btn-death-menu" class="btn btn-secondary">
+        <button type="button" id="btn-death-menu" class="btn btn-secondary">
           Выбрать другого героя
         </button>
       </div>
     </div>
 
     <!-- Экран победы -->
-    <div id="victory-screen" class="overlay hidden">
+    <div id="victory-screen" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="victory-title">
       <div class="parchment">
         <div id="victory-badge" class="ending-badge">КОНЦОВКА I</div>
         <h2 id="victory-title" class="victory-title">ПОБЕДА</h2>
@@ -1260,10 +1302,11 @@
         <div id="mp-victory-panel" class="mp-death-panel hidden">
           <div class="mp-mode-title">Режим следующего забега:</div>
           <div class="mp-mode-row">
-            <button id="btn-mp-mode-new" class="mp-mode-btn" data-mode="new">
+            <button type="button" id="btn-mp-mode-new" class="mp-mode-btn" data-mode="new">
               Новый забег
             </button>
             <button
+              type="button"
               id="btn-mp-mode-ngplus"
               class="mp-mode-btn active"
               data-mode="ngplus"
@@ -1273,8 +1316,9 @@
             </button>
           </div>
           <div id="mp-victory-ready-list" class="mp-ready-list"></div>
-          <button id="btn-mp-victory-ready" class="btn btn-ready">Готов</button>
+          <button type="button" id="btn-mp-victory-ready" class="btn btn-ready">Готов</button>
           <button
+            type="button"
             id="btn-mp-victory-change-hero"
             class="btn btn-secondary hidden"
           >
@@ -1309,15 +1353,16 @@
           </div>
         </div>
 
-        <button id="btn-victory-restart" class="btn">Новый забег</button>
+        <button type="button" id="btn-victory-restart" class="btn">Новый забег</button>
         <button
+          type="button"
           id="btn-ng-plus"
           class="btn btn-secondary"
           data-tip="Продолжить с текущими предметами на следующем этаже"
         >
           Новая игра+
         </button>
-        <button id="btn-victory-menu" class="btn btn-secondary">
+        <button type="button" id="btn-victory-menu" class="btn btn-secondary">
           В главное меню
         </button>
       </div>
@@ -1327,7 +1372,7 @@
     <div id="rotate-screen" class="rotate-overlay" aria-live="polite">
       <div class="rotate-card">
         <div class="rotate-phone-icon" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="68" height="68">
+          <svg viewBox="0 0 64 64" width="68" height="68" aria-hidden="true">
             <rect
               x="20"
               y="8"
@@ -1378,6 +1423,7 @@
     </div>
 
     <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
+    <script src="libs/three.min.js"></script>
     <script src="js/yandex-sdk.js"></script>
     <script src="js/core.js"></script>
     <script src="js/audio.js"></script>

@@ -4,6 +4,7 @@
 // 7. ОТРИСОВКА ГЕРОЕВ (1-В-1 С 3D-МОДЕЛЯМИ buildHero3D) И ИКОНОК ПРЕДМЕТОВ
 // ====================================================================
 function drawHeroSprite(c, charId, r = 16, flying = false) {
+  if (!c || !(r > 0)) return;
   if (
     typeof window !== "undefined" &&
     window.renderer3d &&
@@ -1231,6 +1232,7 @@ function drawHeroSprite(c, charId, r = 16, flying = false) {
 }
 
 function drawItemIcon(context, icon, color, x, y, size) {
+  if (!context || !(size > 0)) return;
   const c = context;
   c.save();
   c.translate(x, y);

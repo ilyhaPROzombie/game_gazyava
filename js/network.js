@@ -39,6 +39,8 @@ class WorkerRelayClient {
     this.pingTimer = null;
     this.topics = new Set();
     this.connectMs = 0;
+    this._chunks = new Map();
+    this._chunkSeq = 0;
     this.onMessage = null;
     this.onClose = null;
   }
@@ -116,9 +118,55 @@ class WorkerRelayClient {
         }
         if (!frame || frame._ping || frame._pong) return;
         if (frame.t && typeof frame.p === "string") {
-          if (this.topics.has(frame.t) && this.onMessage) {
-            this.onMessage(frame.t, frame.p, "W");
+          if (!this.topics.has(frame.t) || !this.onMessage) return;
+          if (frame.p.startsWith('{"_chk":')) {
+            let chk;
+            try {
+              chk = JSON.parse(frame.p);
+            } catch (e) {
+              return;
+            }
+            if (
+              !chk ||
+              typeof chk._chk !== "string" ||
+              !chk._chk ||
+              !Number.isInteger(chk.n) ||
+              chk.n <= 0 ||
+              chk.n > 32 ||
+              !Number.isInteger(chk.i) ||
+              chk.i < 0 ||
+              chk.i >= chk.n ||
+              typeof chk.d !== "string"
+            ) {
+              return;
+            }
+            const now = performance.now();
+            if (this._chunks.size > 16) {
+              for (const [k, v] of this._chunks.entries()) {
+                if (now - v.ts > 10000) this._chunks.delete(k);
+              }
+              while (this._chunks.size >= 32) {
+                const oldestKey = this._chunks.keys().next().value;
+                this._chunks.delete(oldestKey);
+              }
+            }
+            const cKey = `${frame.t}|${chk._chk}`;
+            let entry = this._chunks.get(cKey);
+            if (!entry || entry.n !== chk.n) {
+              entry = { n: chk.n, parts: new Array(chk.n), got: 0, ts: now };
+              this._chunks.set(cKey, entry);
+            }
+            if (entry.parts[chk.i] === undefined) {
+              entry.parts[chk.i] = chk.d;
+              entry.got++;
+            }
+            if (entry.got >= entry.n) {
+              this._chunks.delete(cKey);
+              this.onMessage(frame.t, entry.parts.join(""), "W");
+            }
+            return;
           }
+          this.onMessage(frame.t, frame.p, "W");
         }
       };
 
@@ -152,9 +200,28 @@ class WorkerRelayClient {
   publishRaw(topic, strPayload) {
     if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     const frame = JSON.stringify({ t: topic, p: strPayload });
-    if (frame.length > RELAY_MAX_FRAME_LEN) return false;
+    if (frame.length <= RELAY_MAX_FRAME_LEN) {
+      try {
+        this.ws.send(frame);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    const CHUNK_CHARS = 18000;
+    const total = Math.ceil(strPayload.length / CHUNK_CHARS);
+    if (total > 32) return false;
+    const cid = `${(this._chunkSeq = (this._chunkSeq + 1) % 100000)}_${Math.random().toString(36).slice(2, 6)}`;
     try {
-      this.ws.send(frame);
+      for (let i = 0; i < total; i++) {
+        const part = strPayload.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS);
+        const cFrame = JSON.stringify({
+          t: topic,
+          p: JSON.stringify({ _chk: cid, i, n: total, d: part }),
+        });
+        if (cFrame.length > RELAY_MAX_FRAME_LEN) return false;
+        this.ws.send(cFrame);
+      }
       return true;
     } catch (e) {
       return false;
@@ -175,6 +242,7 @@ class WorkerRelayClient {
       this.ws = null;
     }
     this.topics.clear();
+    this._chunks.clear();
   }
 }
 
@@ -185,6 +253,7 @@ class NetManager {
     this.clientId = "";
     this.topicHost = "";
     this.topicSelf = "";
+    this.topicRoom = "";
     this.conn = null;
     this.conns = new Map();
     this.clientJoined = false;
@@ -196,6 +265,8 @@ class NetManager {
     this.sendTimer = 0;
     this.inputSeq = 0;
     this.runEpoch = 0;
+    this._joinInitTimer = null;
+    this._pauseSyncTs = 0;
     this.pendingRoll = false;
     this.lastInputSent = null;
     this.lastInputSendTs = 0;
@@ -217,19 +288,31 @@ class NetManager {
     this.pauseStartTs = 0;
     this.pausedBy = "";
 
-    window.addEventListener("beforeunload", () => {
+    this._unloadSentGen = -1;
+    const notifyUnload = () => {
       if (window.game && window.game.netRole !== "client") {
         saveRunSnapshot(window.game, "unload");
       }
+      if (this._unloadSentGen === this.sessionGen) return;
+      this._unloadSentGen = this.sessionGen;
       if (this.role === "client" && this.mqtt && this.mqtt.connected && this.topicHost) {
         this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
       } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
-        for (const entry of this.conns.values()) {
-          if (entry.clientTopic) {
-            this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
+        if (this.topicRoom) {
+          this.mqtt.publish(this.topicRoom, { _sig: "host_closed" });
+        } else {
+          for (const entry of this.conns.values()) {
+            if (entry.clientTopic) {
+              this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
+            }
           }
         }
       }
+    };
+    window.addEventListener("beforeunload", notifyUnload);
+    window.addEventListener("pagehide", (ev) => {
+      if (ev && ev.persisted) return;
+      notifyUnload();
     });
   }
 
@@ -304,10 +387,16 @@ class NetManager {
     );
   }
 
+  _hostBroadcastRaw(mqttStr, checkBuffer = false) {
+    if (this.role !== "host" || !this.mqtt || !this.mqtt.connected || !this.topicRoom) return false;
+    if (checkBuffer && this.mqtt.bufferedAmount > 32768) return false;
+    return !!this.mqtt.publishRaw(this.topicRoom, mqttStr);
+  }
+
   _hostSendRaw(entry, jsonStr, mqttStr, fast = false, checkBuffer = false) {
     if (!entry || entry.closed) return false;
     if (this.mqtt && this.mqtt.connected && entry.clientTopic) {
-      if (checkBuffer && this.mqtt.bufferedAmount > 8192) return false;
+      if (checkBuffer && this.mqtt.bufferedAmount > 32768) return false;
       return !!this.mqtt.publishRaw(
         entry.clientTopic,
         mqttStr || `{"_app":${jsonStr}}`,
@@ -324,7 +413,7 @@ class NetManager {
 
   _clientSend(payload, checkBuffer = false, fast = false) {
     if (this.mqtt && this.mqtt.connected && this.topicHost) {
-      if (checkBuffer && this.mqtt.bufferedAmount > 8192) return;
+      if (checkBuffer && this.mqtt.bufferedAmount > 16384) return;
       const jsonStr = JSON.stringify(payload);
       this.mqtt.publishRaw(
         this.topicHost,
@@ -334,12 +423,17 @@ class NetManager {
   }
 
   broadcast(payload, checkBuffer = false, fast = false) {
-    if (this.role !== "host") return;
+    if (this.role !== "host" || this.conns.size === 0) return false;
     const jsonStr = JSON.stringify(payload);
     const mqttStr = `{"_app":${jsonStr}}`;
-    for (const entry of this.conns.values()) {
-      this._hostSendRaw(entry, jsonStr, mqttStr, fast, checkBuffer);
+    if (this.topicRoom) {
+      return this._hostBroadcastRaw(mqttStr, checkBuffer);
     }
+    let anyOk = false;
+    for (const entry of this.conns.values()) {
+      if (this._hostSendRaw(entry, jsonStr, mqttStr, fast, checkBuffer)) anyOk = true;
+    }
+    return anyOk;
   }
 
   sendToSlot(slot, payload, fast = false) {
@@ -363,6 +457,10 @@ class NetManager {
       clearInterval(this.joinRetryTimer);
       this.joinRetryTimer = null;
     }
+    if (this._joinInitTimer) {
+      clearTimeout(this._joinInitTimer);
+      this._joinInitTimer = null;
+    }
     if (this._bgPingInterval) {
       clearInterval(this._bgPingInterval);
       this._bgPingInterval = null;
@@ -373,11 +471,17 @@ class NetManager {
         this.mqtt.publish(this.topicHost, { _sig: "leave", from: this.clientId });
       } catch (e) {}
     } else if (this.role === "host" && this.mqtt && this.mqtt.connected) {
-      for (const entry of this.conns.values()) {
-        if (entry.clientTopic) {
-          try {
-            this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
-          } catch (e) {}
+      if (this.topicRoom) {
+        try {
+          this.mqtt.publish(this.topicRoom, { _sig: "host_closed" });
+        } catch (e) {}
+      } else {
+        for (const entry of this.conns.values()) {
+          if (entry.clientTopic) {
+            try {
+              this.mqtt.publish(entry.clientTopic, { _sig: "host_closed" });
+            } catch (e) {}
+          }
         }
       }
     }
@@ -399,6 +503,7 @@ class NetManager {
     this.clientJoined = false;
     this.topicHost = "";
     this.topicSelf = "";
+    this.topicRoom = "";
     this.role = "none";
     this.mySlot = 0;
     this.roomId = "";
@@ -480,6 +585,7 @@ class NetManager {
     this.mqtt = bus;
     this.broker = { name: bus.activeNames.join(" + ") };
     this.topicHost = `tears_gazyava/${this.roomId}/to_host`;
+    this.topicRoom = `tears_gazyava/${this.roomId}/from_host`;
 
     bus.onMessage = (topic, raw, relayCode) => {
       this._onHostMqtt(raw, relayCode);
@@ -718,9 +824,7 @@ class NetManager {
 
       // Если живых игроков не осталось (например, хост был призраком, а последний гость вышел) — конец игры в любом активном состоянии!
       if (
-        (gameState === STATE.PLAYING ||
-          gameState === STATE.PAUSED ||
-          gameState === STATE.LEVELUP) &&
+        (gameState === STATE.PLAYING || gameState === STATE.PAUSED) &&
         window.game.getLivingPlayers().length === 0
       ) {
         hideAllOverlays();
@@ -792,6 +896,7 @@ class NetManager {
     this.broker = { name: bus.activeNames.join(" + ") };
     this.topicHost = `tears_gazyava/${cleanId}/to_host`;
     this.topicSelf = `tears_gazyava/${cleanId}/to_client/${this.clientId}`;
+    this.topicRoom = `tears_gazyava/${cleanId}/from_host`;
 
     const self = this;
     this.conn = {
@@ -824,7 +929,10 @@ class NetManager {
 
     bus.subscribe(this.topicSelf);
 
-    setTimeout(sendJoin, 120);
+    this._joinInitTimer = setTimeout(() => {
+      this._joinInitTimer = null;
+      sendJoin();
+    }, 120);
     this.joinRetryTimer = setInterval(sendJoin, 900);
 
     this.connectTimeout = setTimeout(() => {
@@ -845,6 +953,7 @@ class NetManager {
         this.roomId = "";
         this.topicHost = "";
         this.topicSelf = "";
+        this.topicRoom = "";
         this.setStatus(
           `Комната ${cleanId} не найдена или уже закрыта.`,
           true,
@@ -861,6 +970,10 @@ class NetManager {
     if (this.joinRetryTimer) {
       clearInterval(this.joinRetryTimer);
       this.joinRetryTimer = null;
+    }
+    if (this._joinInitTimer) {
+      clearTimeout(this._joinInitTimer);
+      this._joinInitTimer = null;
     }
     if (this._bgPingInterval) {
       clearInterval(this._bgPingInterval);
@@ -915,6 +1028,7 @@ class NetManager {
     if (!msg) return;
 
     if (msg._sig === "joined") {
+      if (this.topicRoom) this.mqtt?.subscribe(this.topicRoom);
       if (!this.clientJoined) {
         this.clientJoined = true;
         if (this.connectTimeout) {
@@ -1218,9 +1332,9 @@ class NetManager {
     rHoldLocked = isActionDown("restart");
     if (!coopSave) clearRunSave("coop");
     startOnlineGame("host", roster, 0, coopSave);
-    const initState = coopSave && window.game ? window.game.serializeNetState(true) : null;
-    this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
-    if (initState) {
+    const initState = window.game ? window.game.serializeNetState(true) : null;
+    const sentStart = this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
+    if (initState && sentStart) {
       const curSig = window.game.getNetStaticSig();
       for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
     }
@@ -1294,10 +1408,21 @@ class NetManager {
       else if (msg.action === "reroll") {
         if (rp.alive !== false && !rp.isGhost) window.game.tryShopReroll();
       }
-      else if (msg.action === "upgrade")
+      else if (
+        msg.action === "upgrade" &&
+        Number.isInteger(msg.slotIdx) &&
+        msg.slotIdx >= 0 &&
+        msg.slotIdx < 3
+      ) {
         window.game.upgradeAbilityFor(rp, msg.slotIdx);
-      else if (msg.action === "cast")
+      } else if (
+        msg.action === "cast" &&
+        Number.isInteger(msg.slotIdx) &&
+        msg.slotIdx >= 0 &&
+        msg.slotIdx < 3
+      ) {
         window.game.castAbilityFor(rp, msg.slotIdx);
+      }
 
     } else if (msg.type === "rematch_sync_req") {
       if (gameState === STATE.DEAD) this.sendRematchSync();
@@ -1347,6 +1472,7 @@ class NetManager {
       this.setStatus(rejectReason, true);
     } else if (msg.type === "welcome") {
       this.clientJoined = true;
+      if (this.topicRoom) this.mqtt?.subscribe(this.topicRoom);
       this.mySlot = msg.slot || 1;
       document.getElementById("mp-host-box")?.classList.add("hidden");
       document.getElementById("mp-join-box")?.classList.add("hidden");
@@ -1368,7 +1494,9 @@ class NetManager {
     } else if (msg.type === "ng_plus" && window.game) {
       this.clientJoined = true;
       hideAllOverlays();
+      window.game.clearEndAnimState?.();
       if (msg.state) window.game.applyNetState(msg.state);
+      else this.requestFullSync();
       gameState = STATE.PLAYING;
       music.setDuck(1.0);
       music.play(
@@ -1378,9 +1506,14 @@ class NetManager {
       );
       window.YaBridge?.gameplayStart();
     } else if (msg.type === "pause_sync") {
+      this._pauseSyncTs = performance.now();
       this.clientJoined = true;
       if (msg.paused) {
+        if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+        clientLocalPauseOpen = false;
+        document.getElementById("pause-screen")?.classList.add("hidden");
         gameState = STATE.PAUSED;
+        music.setDuck(0.45);
         window.YaBridge?.gameplayStop();
         this.pauseStartTs = performance.now();
         this.pausedBy = msg.by || "Хост";
@@ -1400,9 +1533,12 @@ class NetManager {
           ?.classList.remove("hidden");
         if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
       } else {
+        clientLocalPauseOpen = false;
+        document.getElementById("pause-screen")?.classList.add("hidden");
         document
           .getElementById("client-pause-screen")
           ?.classList.add("hidden");
+        music.setDuck(1.0);
         if (gameState === STATE.PAUSED) {
           gameState = STATE.PLAYING;
           window.YaBridge?.gameplayStart();
@@ -1510,21 +1646,6 @@ class NetManager {
       players: this.getVictoryPlayers(),
       state: game.serializeNetState(true),
     });
-  }
-
-  sendLevelUpToSlot(slot, level, choices, abilities) {
-    this.sendToSlot(slot, {
-      type: "levelup",
-      level,
-      choices,
-      abilities,
-    });
-  }
-
-  sendLevelUpPick(pick) {
-    if (this.role === "client" && this.conn && this.conn.open) {
-      this._clientSend({ type: "levelup_pick", pick }, false, false);
-    }
   }
 
   sendAction(action, slotIdx = 0) {
@@ -1737,7 +1858,12 @@ class NetManager {
     rHoldLocked = isActionDown("restart");
     clearRunSave("coop");
     startOnlineGame("host", roster, 0);
-    this.broadcast({ type: "start", epoch: this.runEpoch, roster });
+    const initState = window.game ? window.game.serializeNetState(true) : null;
+    const sentRematch = this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
+    if (initState && sentRematch) {
+      const curSig = window.game.getNetStaticSig();
+      for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
+    }
   }
 
   renderRematchUI() {
@@ -1958,7 +2084,12 @@ class NetManager {
       rHoldLocked = isActionDown("restart");
       clearRunSave("coop");
       startOnlineGame("host", roster, 0);
-      this.broadcast({ type: "start", epoch: this.runEpoch, roster });
+      const initState = window.game ? window.game.serializeNetState(true) : null;
+      const sentVicNew = this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
+      if (initState && sentVicNew) {
+        const curSig = window.game.getNetStaticSig();
+        for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
+      }
     } else {
       this.rematch.hostReady = false;
       for (const entry of this.conns.values()) {
@@ -1969,11 +2100,16 @@ class NetManager {
       gameState = STATE.PLAYING;
       window.YaBridge?.gameplayStart();
       window.game.loadFloor(window.game.floorIndex + 1);
-      this.broadcast({
+      const ngState = window.game.serializeNetState(true);
+      const sentNg = this.broadcast({
         type: "ng_plus",
         floorIndex: window.game.floorIndex,
-        state: window.game.serializeNetState(true),
+        state: ngState,
       });
+      if (sentNg) {
+        const curSig = window.game.getNetStaticSig();
+        for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
+      }
     }
   }
 
@@ -2067,14 +2203,19 @@ class NetManager {
     if (this.role !== "client" || !this.conn || !this.conn.open) return;
 
     const q = (v) => Math.round((v || 0) * 20) / 20;
-    const mv = getMoveInput();
-    const sh = getShootInput();
+    const localPaused =
+      typeof clientLocalPauseOpen !== "undefined" && clientLocalPauseOpen;
+    const mv = localPaused ? { mx: 0, my: 0 } : getMoveInput();
+    const sh = localPaused ? { sx: 0, sy: 0 } : getShootInput();
     const mx = q(mv.mx);
     const my = q(mv.my);
     const sx = q(sh.sx);
     const sy = q(sh.sy);
-    const rollNow = this.pendingRoll || isActionDown("roll") || touchInput.roll;
+    const rollNow = localPaused
+      ? false
+      : this.pendingRoll || isActionDown("roll") || touchInput.roll;
     const restartNow =
+      !localPaused &&
       gameState === STATE.PLAYING &&
       !window.YaBridge?.isAudioBlocked() &&
       isActionDown("restart") &&
@@ -2136,29 +2277,41 @@ class NetManager {
     }
     this.sendTimer = 0.033;
 
-    // Полный снимок комнаты/карты отправляется только при смене комнаты, взрыве камня или подборе предмета
+    // Один общий пакет в комнату (this.topicRoom): в 3x меньше трафика и JSON.parse у всех игроков!
     if (needFull.length > 0) {
       const fullStr = JSON.stringify({
         type: "state",
         state: game.serializeNetState(true),
       });
       const fullMqtt = `{"_app":${fullStr}}`;
-      for (const entry of needFull) {
-        if (this._hostSendRaw(entry, fullStr, fullMqtt, false, false)) {
-          entry.lastStaticSig = curSig;
+      if (this.topicRoom) {
+        if (this._hostBroadcastRaw(fullMqtt, false)) {
+          for (const entry of this.conns.values()) {
+            entry.lastStaticSig = curSig;
+          }
+        }
+      } else {
+        for (const entry of needFull) {
+          if (this._hostSendRaw(entry, fullStr, fullMqtt, false, false)) {
+            entry.lastStaticSig = curSig;
+          }
         }
       }
+      return;
     }
 
-    // Лёгкий дельта-снимок (в 4-6 раз меньше) летит по быстрому каналу без очередей
     if (deltaList.length > 0) {
       const deltaStr = JSON.stringify({
         type: "state",
         state: game.serializeNetState(false),
       });
       const deltaMqtt = `{"_app":${deltaStr}}`;
-      for (const entry of deltaList) {
-        this._hostSendRaw(entry, deltaStr, deltaMqtt, true, true);
+      if (this.topicRoom) {
+        this._hostBroadcastRaw(deltaMqtt, true);
+      } else {
+        for (const entry of deltaList) {
+          this._hostSendRaw(entry, deltaStr, deltaMqtt, true, true);
+        }
       }
     }
   }

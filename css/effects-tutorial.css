@@ -1046,7 +1046,7 @@ body.in-tutorial #banner {
 }
 
 @media (max-width: 920px), (max-height: 540px) {
-  .tutorial-hud {
+  body.mobile-layout .tutorial-hud {
     top: auto;
     bottom: 8px;
     width: min(50vw, 310px);

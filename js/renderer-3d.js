@@ -76,6 +76,38 @@ class Renderer3D {
           this._portraitRT = null;
         }
         this.initPostShader();
+        const seenObjs = new Set();
+        const markRes = (obj) => {
+          if (!obj || typeof obj !== "object" || seenObjs.has(obj)) return;
+          seenObjs.add(obj);
+          if (obj.isTexture) { obj.needsUpdate = true; return; }
+          if (obj.isMaterial) {
+            obj.needsUpdate = true;
+            if (obj.map) obj.map.needsUpdate = true;
+            if (obj.bumpMap) obj.bumpMap.needsUpdate = true;
+            if (obj.emissiveMap) obj.emissiveMap.needsUpdate = true;
+            if (obj.alphaMap) obj.alphaMap.needsUpdate = true;
+            return;
+          }
+          if (Array.isArray(obj)) { for (let i = 0; i < obj.length; i++) markRes(obj[i]); return; }
+          if (obj instanceof Map) { for (const v of obj.values()) markRes(v); return; }
+          for (const v of Object.values(obj)) {
+            if (v && typeof v === "object") markRes(v);
+          }
+        };
+        for (const cache of [
+          this.matCache, this.floorMatCache, this.wallMatCache,
+          this.propMatCache, this.vfxMatCache, this.crackMatCache,
+          this.vfxTexCache, this.itemTexCache, this.labelCache,
+        ]) markRes(cache);
+        markRes([
+          this.diceMat, this.grainTex, this.grainBumpTex,
+          this.metalGrainTex, this.metalBumpTex, this.heroClothTex,
+          this.heroClothBumpTex, this.heroMetalTex, this.heroMetalBumpTex,
+          this.mobTex, this.abyssFogMats,
+        ]);
+        this._wallCutCache = new WeakMap();
+        if (this.heroPortraitCache) this.heroPortraitCache.clear();
         this.resize();
       },
       false,
@@ -614,7 +646,7 @@ class Renderer3D {
             const b = a + 1;
             const c = a + stride;
             const d = c + 1;
-            indices.push(a, c, b, b, c, d);
+            indices.push(a, b, c, b, d, c);
           }
         }
         const geo = new THREE.BufferGeometry();
@@ -2849,6 +2881,7 @@ class Renderer3D {
           uHitPulse: { value: 0 },
           uMenuMode: { value: 0 },
           uTransitionFog: { value: 0 },
+          uFogTime: { value: 0 },
         },
         vertexShader: `
           varying vec2 vUv;
@@ -2869,6 +2902,7 @@ class Renderer3D {
           uniform float uHitPulse;
           uniform float uMenuMode;
           uniform float uTransitionFog;
+          uniform float uFogTime;
           varying vec2 vUv;
 
           float lumaOf(vec3 c) {
@@ -2994,7 +3028,7 @@ class Renderer3D {
 
             // 8. Глубокая готическая виньетка по краям + алый пульс при 1 HP
             float vig = smoothstep(0.84, 0.18, edgeDist);
-            float vigFloor = mix(0.22, 0.42, uMenuMode);
+            float vigFloor = mix(0.22, 0.38, uMenuMode);
             col *= mix(vigFloor, 1.06, vig);
             if (uLowHp > 0.01) {
               float edgeRed = smoothstep(0.28, 0.84, length(toCenter));
@@ -3002,18 +3036,25 @@ class Renderer3D {
               col += vec3(0.42, 0.025, 0.055) * edgeRed * uLowHp * pulse;
             }
 
-            // 9. Клубящийся туман Бездны при переходе Меню -> Подземелье (строго возрастающий smoothstep, единый цвет!)
-            if (uTransitionFog > 0.002) {
-              float tf = clamp(uTransitionFog, 0.0, 1.0);
-              float sw1 = mistLayer(vUv * 1.55 + vec2(uTime * 0.09, -uTime * 0.06), uTime * 1.65);
-              float sw2 = mistLayer(vUv * 2.45 - vec2(uTime * 0.08, uTime * 0.11), uTime * 1.25 + 3.7);
+            // 9. Единый клубящийся туман Бездны: живое кольцо в лобби -> схлопывание при старте/продолжении -> раскрытие на уровне!
+            float tfRaw = clamp(uTransitionFog, 0.0, 1.0);
+            float tfEff = clamp(mix(tfRaw, mix(0.38, 1.0, tfRaw), uMenuMode), 0.0, 1.0);
+            if (tfEff > 0.002) {
+              float ft = uFogTime;
+              float sw1 = mistLayer(vUv * 1.55 + vec2(ft * 0.09, -ft * 0.06), ft * 1.65);
+              float sw2 = mistLayer(vUv * 2.45 - vec2(ft * 0.08, ft * 0.11), ft * 1.25 + 3.7);
               float swirl = clamp(sw1 * 0.58 + sw2 * 0.42, 0.0, 1.0);
-              // Строго возрастающий фронт (edge0 < edge1 всегда!): туман наплывает от краёв к центру и плавно расступается обратно
-              float field = edgeDist + (swirl - 0.5) * 0.36;
-              float front = mix(1.08, -0.78, tf);
-              float radialWave = smoothstep(front, front + 0.54, field);
-              float fogAlpha = clamp(max(radialWave, smoothstep(0.76, 0.96, tf)) * smoothstep(0.0, 0.14, tf), 0.0, 1.0);
-              // Единая палитра тумана Бездны Подвала (не зависит от uBiomeTint — 0 скачка цвета на кадре подмены сцены!)
+              // Центр окна плавно сдвигается с (0.5, 0.62) в лобби к (0.5, 0.5) при полном схлопывании и на уровне
+              float cBlend = (1.0 - tfRaw) * uMenuMode;
+              vec2 fogCenter = vec2(0.5, mix(0.5, 0.62, cBlend));
+              vec2 fogDiff = abs((vUv - fogCenter) * vec2(1.48, 0.80));
+              // Безопасный pow для WebGL1 / мобильных GPU (строго положительный аргумент)
+              float fogDist = pow(pow(max(fogDiff.x, 0.0001), 2.8) + pow(max(fogDiff.y, 0.0001), 2.8), 1.0 / 2.8);
+              float field = fogDist + (swirl - 0.5) * 0.24;
+              float front = mix(1.08, -0.78, tfEff);
+              float radialWave = smoothstep(front, front + 0.36, field);
+              float fogAlpha = clamp(max(radialWave, smoothstep(0.78, 0.96, tfEff)) * smoothstep(0.0, 0.14, tfEff), 0.0, 1.0);
+              // Единая палитра тумана Бездны Подвала (0 скачка цвета между лобби, схлопыванием и любым этажом!)
               vec3 fogDeep = vec3(0.085, 0.062, 0.068);
               vec3 fogMid = vec3(0.245, 0.175, 0.165);
               vec3 fogFinal = mix(fogDeep, fogMid, swirl * 0.78);
@@ -3065,6 +3106,10 @@ class Renderer3D {
           }
         });
       }
+    }
+
+    if (gameSettings.gfxPostFx && !this.rt && !this.contextLost) {
+      this.initPostShader();
     }
 
     if (this.abyssFogGroup) {
@@ -3159,10 +3204,12 @@ class Renderer3D {
   }
 
   getFloorMat(colA, colB, roomType = "normal", tier = 0) {
-    const key = `${colA}_${colB}_${roomType}_${tier}`;
+    const vwFloor =
+      typeof getViewSize === "function" ? getViewSize().w : window.innerWidth;
+    const tileSz = vwFloor <= 920 ? 96 : 128;
+    const key = `${colA}_${colB}_${roomType}_${tier}_${tileSz}`;
     let mat = this.floorMatCache.get(key);
     if (!mat) {
-      const tileSz = window.innerWidth <= 920 ? 96 : 128;
       const W = GRID_COLS * tileSz;
       const H = GRID_ROWS * tileSz;
       const c = document.createElement("canvas");
@@ -8034,10 +8081,10 @@ class Renderer3D {
       const gorgetG = this.addPart(g, this.geo.torus, gold, 0.44, 0.44, 0.44, 0, 0.18, 0, false);
       gorgetG.rotation.x = Math.PI / 2;
 
-      // Базальтовый купольный шлем-монолит с рунным гребнем, визором и глазами
+      // Базальтовый купольный шлем-монолит с симметричным сводом, рунным гребнем, визором и глазами
       this.addPart(g, this.geo.cylBand, stone, 0.4, 0.38, 0.39, 0, 0.4, 0);
-      this.addPart(g, this.geo.mobRock, stone, 0.41, 0.25, 0.4, 0, 0.58, 0);
-      const browBand = this.addPart(g, this.geo.torusThin, bronze, 0.435, 0.435, 0.435, 0, 0.56, 0, false);
+      this.addPart(g, this.geo.sphere, stone, 0.4, 0.2, 0.39, 0, 0.56, 0);
+      const browBand = this.addPart(g, this.geo.torusThin, bronze, 0.425, 0.425, 0.425, 0, 0.56, 0, false);
       browBand.rotation.x = Math.PI / 2;
       this.addPart(g, this.geo.box, gold, 0.075, 0.22, 0.06, 0, 0.61, 0.422, false);
       this.addPart(g, this.geo.box, visor, 0.5, 0.13, 0.13, 0, 0.42, 0.36, false);
@@ -8061,12 +8108,12 @@ class Renderer3D {
                 : 0;
         const rPose = applyHeroArmAnim(armG, s, rSwing, 0.04 + (isMenu ? Math.sin(t * 1.3 + s) * 0.018 : 0));
 
-        const py = 0.14 + hov * s;
-        const pauldron = this.addPart(armG, this.geo.mobRock, stone, 0.21, 0.23, 0.21, s * 0.09, py, 0);
-        pauldron.rotation.y = t * 1.1 * s;
-        const pRing = this.addPart(armG, this.geo.torusThin, gold, 0.255, 0.255, 0.255, s * 0.09, py, 0, false);
+        const py = 0.12 + hov * s;
+        const pauldron = this.addPart(armG, this.geo.heroPauldron, stone, 0.92, 0.96, 0.96, s * 0.02, py + 0.04, 0);
+        pauldron.rotation.y = s < 0 ? Math.PI : 0;
+        const pRing = this.addPart(armG, this.geo.torusThin, gold, 0.215, 0.215, 0.215, s * 0.09, py - 0.02, 0, false);
         pRing.rotation.x = Math.PI / 2;
-        this.addPart(armG, this.geo.mobCrystal, runeGlow, 0.088, 0.14, 0.075, s * 0.09, py, 0.245, false);
+        this.addPart(armG, this.geo.mobCrystal, runeGlow, 0.082, 0.135, 0.07, s * 0.25, py + 0.04, 0.06, false);
 
         const hand = addHeroArm(armG, s, darkStone, bronze, stone, {
           rArm: 0.118,
@@ -9423,8 +9470,8 @@ class Renderer3D {
           collar.rotation.x = Math.PI / 2;
 
           // Голова королевы, золотая полумаска, 5 глаз и 7-зубцовая корона
-          this.addPart(g, this.geo.mobBlob, chitin, rad * 0.38, rad * 0.42, rad * 0.38, 0, cy + rad * 1.5, 0.06);
-          this.addPart(g, this.geo.octa, gold, rad * 0.23, rad * 0.29, 0.11, 0, cy + rad * 1.48, rad * 0.38, false);
+          this.addPart(g, this.geo.sphere, chitin, rad * 0.38, rad * 0.42, rad * 0.38, 0, cy + rad * 1.5, 0.06);
+          this.addPart(g, this.geo.octa, gold, rad * 0.23, rad * 0.29, 0.11, 0, cy + rad * 1.48, 0.06 + rad * 0.35, false);
           const crownBase = this.addPart(g, this.geo.torusThin, gold, rad * 0.42, rad * 0.42, rad * 0.42, 0, cy + rad * 1.74, 0.05, false);
           crownBase.rotation.x = Math.PI / 2;
           for (let k = 0; k < 7; k++) {
@@ -9444,7 +9491,7 @@ class Renderer3D {
             sp.rotation.z = -ca * 0.28;
           }
           for (const [ex, ey, er] of [[-0.23, 0.04, 0.11], [0.23, 0.04, 0.11], [0, 0.19, 0.14], [-0.13, -0.1, 0.075], [0.13, -0.1, 0.075]]) {
-            this.addPart(g, this.geo.octa, eyeM, er, er * 0.72, 0.09, ex, cy + rad * 1.5 + ey, rad * 0.46, false);
+            this.addPart(g, this.geo.octa, eyeM, er, er * 0.72, 0.09, ex, cy + rad * 1.5 + ey, 0.06 + rad * 0.4, false);
           }
 
           // Готическая тронная арка (z=-0.68) + ореол-паутина (z=-0.76) строго за головой (-0.523) + крылья + руки + 6 лап
@@ -9920,11 +9967,11 @@ class Renderer3D {
           g.add(abdG);
 
           // Бронированная голова, 6 кислотных глаз, жвалы-клешни, педипальпы и 6 сочленённых лап
-          this.addPart(g, this.geo.mobBlob, plate, rad * 0.43, rad * 0.37, rad * 0.44, 0, rad * 0.72, rad * 0.86);
-          this.addPart(g, this.geo.sphere, acidBright, 0.12, 0.12, 0.09, 0, rad * 0.9, rad * 1.22, false);
+          this.addPart(g, this.geo.sphere, plate, rad * 0.43, rad * 0.37, rad * 0.44, 0, rad * 0.72, rad * 0.86);
+          this.addPart(g, this.geo.sphere, acidBright, 0.12, 0.12, 0.09, 0, rad * 0.9, rad * 1.26, false);
           for (const s of [-1, 1]) {
-            this.addPart(g, this.geo.sphere, acidBright, 0.15, 0.15, 0.1, s * 0.21, rad * 0.79, rad * 1.18, false);
-            this.addPart(g, this.geo.sphere, acidBright, 0.085, 0.085, 0.075, s * 0.35, rad * 0.72, rad * 1.08, false);
+            this.addPart(g, this.geo.sphere, acidBright, 0.15, 0.15, 0.1, s * 0.21, rad * 0.79, rad * 1.22, false);
+            this.addPart(g, this.geo.sphere, acidBright, 0.085, 0.085, 0.075, s * 0.35, rad * 0.72, rad * 1.12, false);
 
             // Симметричные клешни-жвалы: раскрываются на замахе и резко смыкаются при атаке!
             const jawG = this.allocGroup();
@@ -10576,7 +10623,7 @@ class Renderer3D {
           addPhase2Aura("#f72585", 0.09, "#4cc9f0");
 
           // Органический купол тела, обсидиановый панцирь, спинной гребень из 5 клыков obsidianFang и 6 рогов короны
-          this.addPart(g, this.geo.mobBlob, abyss, rad * 0.98, rad * 0.88, rad * 1.08, 0, cy, 0);
+          this.addPart(g, this.geo.sphere, abyss, rad * 0.98, rad * 0.88, rad * 1.08, 0, cy, 0);
           this.addPart(g, this.geo.mobRock, carapace, rad * 0.9, rad * 0.56, rad * 0.96, 0, cy + rad * 0.46, -0.08);
           for (let d = 0; d < 4; d++) {
             const sp = this.addPart(g, this.geo.mobHorn, d % 2 === 0 ? carapace : rift, 0.3, 0.76 - d * 0.1, 0.26, 0, cy + rad * (0.68 - d * 0.12), -0.06 - d * 0.28, false);
@@ -10615,16 +10662,16 @@ class Renderer3D {
 
           // Центральное всевидящее око с золотой оправой и вертикальным зрачком + 4 боковых ока (вынесены чисто вперёд от mobBlob!)
           const eyeSc = 1 + bWind * 0.22 + bStr * 0.28 + bCast * 0.16;
-          this.addPart(g, this.geo.torus, gold, 0.38 * eyeSc, 0.38 * eyeSc, 0.38 * eyeSc, 0, cy + 0.14, rad * 1.06, false);
-          this.addPart(g, this.geo.sphere, crimsonE, 0.32 * eyeSc, 0.32 * eyeSc, 0.16, 0, cy + 0.14, rad * 1.08, false);
-          this.addPart(g, this.geo.box, eyeDark, 0.085 * (1 - bWind * 0.35), 0.38 * eyeSc, 0.09, 0, cy + 0.14, rad * 1.2, false);
+          this.addPart(g, this.geo.torus, gold, 0.38 * eyeSc, 0.38 * eyeSc, 0.38 * eyeSc, 0, cy + 0.14, rad * 1.07, false);
+          this.addPart(g, this.geo.sphere, crimsonE, 0.32 * eyeSc, 0.32 * eyeSc, 0.16, 0, cy + 0.14, rad * 1.1, false);
+          this.addPart(g, this.geo.box, eyeDark, 0.085 * (1 - bWind * 0.35), 0.38 * eyeSc, 0.09, 0, cy + 0.14, rad * 1.22, false);
           if (bWind > 0.12 || bStr > 0.12) {
             const cR = (0.65 - bWind * 0.28) + bStr * 0.45;
-            this.addPart(g, this.geo.torusThin, this.getMat(bStr > 0.12 ? "#ff2a5f" : "#c77dff", { unlit: true, opacity: 0.85 }), cR, cR, cR, 0, cy + 0.14, rad * 1.24, false).rotation.z = t * 8;
+            this.addPart(g, this.geo.torusThin, this.getMat(bStr > 0.12 ? "#ff2a5f" : "#c77dff", { unlit: true, opacity: 0.85 }), cR, cR, cR, 0, cy + 0.14, rad * 1.26, false).rotation.z = t * 8;
           }
-          for (const [ox, oy, colE] of [[-0.6, 0.28, cyanE], [0.6, 0.28, cyanE], [-0.46, -0.16, crimsonE], [0.46, -0.16, crimsonE]]) {
-            this.addPart(g, this.geo.torusThin, gold, 0.2, 0.2, 0.2, ox, cy + oy, rad * 0.94, false);
-            this.addPart(g, this.geo.sphere, colE, 0.14, 0.14, 0.11, ox, cy + oy, rad * 0.97, false);
+          for (const [ox, oy, ozF, colE] of [[-0.6, 0.28, 0.92, cyanE], [0.6, 0.28, 0.92, cyanE], [-0.46, -0.16, 1.0, crimsonE], [0.46, -0.16, 1.0, crimsonE]]) {
+            this.addPart(g, this.geo.torusThin, gold, 0.2, 0.2, 0.2, ox, cy + oy, rad * ozF, false);
+            this.addPart(g, this.geo.sphere, colE, 0.14, 0.14, 0.11, ox, cy + oy, rad * ozF + 0.03, false);
           }
 
           // Золотая дуга челюсти mobArch + 6 изогнутых клыков пасти, вросших в нижний край тела
@@ -10843,12 +10890,15 @@ class Renderer3D {
         // Головогрудь с жёсткой щетиной, загнутые хелицеры с клыками и 6 сочленённых лап
         this.addPart(g, this.geo.mobBlob, fuzz, rad * 0.64, rad * 0.52, rad * 0.64, 0, rad * 0.58, rad * 0.6);
         for (const s of [-1, 1]) {
-          const chel = this.addPart(g, this.geo.mobHorn, darkShell, 0.26, 0.44, 0.26, s * (0.24 + jumpF * 0.05), rad * 0.46, rad * (1.02 + jumpF * 0.06));
-          chel.rotation.set(Math.PI * 0.68 - jumpF * 0.22, s > 0 ? Math.PI : 0, -0.32 - jumpF * 0.2, "XYZ");
-          const fng = this.addPart(g, this.geo.mobHorn, boneFix, 0.14, 0.22, 0.14, s * 0.16, rad * 0.36, rad * 1.24, false);
-          fng.rotation.set(Math.PI * 0.86, s > 0 ? Math.PI : 0, -0.18, "XYZ");
+          const chelG = this.allocGroup();
+          chelG.position.set(s * (0.24 + jumpF * 0.05), rad * 0.46, rad * (1.0 + jumpF * 0.06));
+          chelG.rotation.set(Math.PI * 0.68 - jumpF * 0.22, s > 0 ? Math.PI : 0, -0.32 - jumpF * 0.2, "XYZ");
+          this.addPart(chelG, this.geo.mobHorn, darkShell, 0.26, 0.42, 0.26, 0, 0, 0);
+          const fng = this.addPart(chelG, this.geo.mobHorn, boneFix, 0.14, 0.2, 0.14, 0.42 * 0.26, 0.9 * 0.42, 0, false);
+          fng.rotation.set(0.18, 0, -0.45, "XYZ");
+          g.add(chelG);
           for (let l = -1; l <= 1; l++) {
-            const lift = wig * l + jumpF * 0.14;
+            const lift = wig * l * 0.5 + jumpF * 0.14;
             const jx = s * rad * 0.68;
             const jy = rad * 0.62;
             const jz = l * 0.32 + 0.04;
@@ -10859,7 +10909,7 @@ class Renderer3D {
             const fem = this.addPart(g, this.geo.cyl, legM, 0.068, Math.hypot(dxF, dyF), 0.068, (jx + kx) * 0.5, (jy + ky) * 0.5, jz);
             fem.rotation.z = -Math.atan2(dxF, dyF);
             this.addPart(g, this.geo.sphere, jointM, 0.095, 0.095, 0.095, kx, ky, jz);
-            const tib = this.addPart(g, this.geo.mobHorn, legM, 0.16, 0.68, 0.16, kx, ky, jz);
+            const tib = this.addPart(g, this.geo.mobHorn, legM, 0.16, 0.44, 0.16, kx, ky, jz);
             tib.rotation.set(0, s < 0 ? Math.PI : 0, -2.85 + jumpF * 0.55, "XYZ");
           }
         }
@@ -10891,10 +10941,10 @@ class Renderer3D {
         const belly = mMat("#859c64", "amphibian", { rough: 0.52 });
         const sac = mGlow("#ccff33", "#70e000", 0.9 + wind * 1.15);
 
-        // Бугристый приземистый корпус жабы + горбатый спинной гребень + зоб
-        this.addPart(bodyG, this.geo.mobBlob, skin, rad * 1.02, rad * 0.72, rad * 1.08, 0, rad * 0.68, 0);
-        this.addPart(bodyG, this.geo.mobBlob, darkSkin, rad * 0.76, rad * 0.32, rad * 0.84, 0, rad * 1.02, -0.1);
-        this.addPart(bodyG, this.geo.mobBlob, belly, rad * 0.68, rad * 0.42, rad * 0.68, 0, rad * 0.36, 0.26);
+        // Симметричный приземистый корпус жабы + спинной гребень + поджатый зоб (не перекрывает пасть)
+        this.addPart(bodyG, this.geo.sphere, skin, rad * 1.02, rad * 0.72, rad * 1.08, 0, rad * 0.68, 0);
+        this.addPart(bodyG, this.geo.sphere, darkSkin, rad * 0.76, rad * 0.32, rad * 0.84, 0, rad * 1.02, -0.1);
+        this.addPart(bodyG, this.geo.sphere, belly, rad * 0.62, rad * 0.34, rad * 0.58, 0, rad * 0.3, 0.16);
         // 4 кратера кислотных желез на спине (масштабируются вместе со всем телом)
         for (const [px, py, pz, pr] of [[-0.38, 1.04, -0.14, 0.16], [0.38, 1.02, -0.18, 0.15], [0, 1.24, -0.34, 0.19], [0, 1.14, 0.12, 0.12]]) {
           this.addPart(bodyG, this.geo.torusThin, darkSkin, pr * 1.08, pr * 1.08, pr, px, rad * py - 0.03, pz, false).rotation.x = Math.PI / 2;
@@ -10908,13 +10958,13 @@ class Renderer3D {
           this.addPart(bodyG, this.geo.mobBlob, darkSkin, 0.21, 0.19, 0.2, s * 0.28, rad * 1.12, rad * 0.6);
           this.addPart(bodyG, this.geo.sphere, mGlow("#ffbe0b", "#ff9f1c", 1.45), 0.13, 0.13, 0.1, s * 0.28, rad * 1.12, rad * 0.74, false);
           this.addPart(bodyG, this.geo.box, eyeDark, 0.038, 0.15, 0.05, s * 0.28, rad * 1.12, rad * 0.83, false);
-          this.addPart(bodyG, this.geo.mobHorn, boneFix, 0.12, 0.18, 0.12, s * 0.18, rad * 0.56, rad * 0.94, false);
-          this.addPart(bodyG, this.geo.mobHorn, boneFix, 0.09, 0.14, 0.09, s * 0.07, rad * 0.54, rad * 0.96, false);
+          this.addPart(bodyG, this.geo.mobHorn, boneFix, 0.12, 0.18, 0.12, s * 0.18, rad * 0.52, rad * 1.04, false).rotation.set(-0.18, s < 0 ? Math.PI : 0, -0.14, "XYZ");
+          this.addPart(bodyG, this.geo.mobHorn, boneFix, 0.09, 0.14, 0.09, s * 0.07, rad * 0.5, rad * 1.06, false).rotation.set(-0.15, s < 0 ? Math.PI : 0, -0.1, "XYZ");
         }
-        this.addPart(bodyG, this.geo.box, eyeDark, 0.52, 0.16 + (wind + recoil) * 0.2, 0.15, 0, rad * 0.54, rad * 0.92, false);
+        this.addPart(bodyG, this.geo.box, eyeDark, 0.52, 0.16 + (wind + recoil) * 0.2, 0.15, 0, rad * 0.54, rad * 0.98, false);
         if (wind > 0.12 || recoil > 0.1) {
           const orbR = 0.14 + wind * 0.15 + recoil * 0.12;
-          this.addPart(bodyG, this.geo.mobBlob, mGlow("#9ef01a", "#70e000", 1.75), orbR, orbR, orbR, 0, rad * 0.54, rad * 1.08, false);
+          this.addPart(bodyG, this.geo.mobBlob, mGlow("#9ef01a", "#70e000", 1.75), orbR, orbR, orbR, 0, rad * 0.54, rad * 1.14, false);
         }
         g.add(bodyG);
       } else if (e.kind === "clotty") {
@@ -10933,7 +10983,7 @@ class Renderer3D {
         bodyG.position.set(jx, 0, 0);
         bodyG.scale.set(swellXZ, swellY, swellXZ);
 
-        this.addPart(bodyG, this.geo.mobBlob, flesh, rad, rad * 0.84, rad, 0, rad * 0.76, 0);
+        this.addPart(bodyG, this.geo.sphere, flesh, rad, rad * 0.84, rad, 0, rad * 0.76, 0);
         this.addPart(bodyG, this.geo.mobBlob, darkFlesh, rad * 0.62, rad * 0.52, rad * 0.6, -0.34, rad * 0.56, 0.22);
         this.addPart(bodyG, this.geo.mobBlob, flesh, rad * 0.56, rad * 0.48, rad * 0.54, 0.34, rad * 0.64, -0.2);
         this.addPart(bodyG, this.geo.mobBlob, darkFlesh, rad * 0.48, rad * 0.44, rad * 0.48, 0, rad * 1.2, -0.12);
@@ -10954,7 +11004,7 @@ class Renderer3D {
           this.addPart(bodyG, this.geo.sphere, eyeDark, 0.15, 0.14, 0.08, s * 0.21, rad * 0.96, rad * 0.92, false);
           this.addPart(bodyG, this.geo.sphere, vein, 0.075, 0.075, 0.06, s * 0.21, rad * 0.96, rad * 0.99, false);
         }
-        this.addPart(bodyG, this.geo.box, eyeDark, 0.34, 0.14, 0.1, 0, rad * 0.68, rad * 0.95, false);
+        this.addPart(bodyG, this.geo.box, eyeDark, 0.34, 0.14, 0.1, 0, rad * 0.68, rad * 1.01, false);
         g.add(bodyG);
         if (recoil > 0.12) {
           const burst = this.addPart(g, this.geo.ring, vein, rad * (1.2 + (1 - recoil) * 0.85), rad * (1.2 + (1 - recoil) * 0.85), 1, 0, rad * 0.78, 0, false);
@@ -11195,7 +11245,7 @@ class Renderer3D {
         const sonic = mGlow("#c77dff", "#9d4edd", 1.55);
 
         this.addPart(g, this.geo.mobBlob, fur, rad * 0.68, rad * 0.58, rad * 0.84, 0, hov, -0.04);
-        this.addPart(g, this.geo.mobBlob, darkFur, rad * 0.48, rad * 0.44, rad * 0.5, 0, hov + 0.08, rad * 0.52);
+        this.addPart(g, this.geo.sphere, darkFur, rad * 0.48, rad * 0.44, rad * 0.5, 0, hov + 0.08, rad * 0.52);
         this.addPart(g, this.geo.box, darkFur, 0.2, 0.14, 0.2, 0, hov + 0.02, rad * 0.86);
         for (const s of [-1, 1]) {
           const ear = this.addPart(g, this.geo.mobHorn, fur, 0.24, 0.44, 0.16, s * 0.18, hov + 0.3, 0.22);
@@ -11208,9 +11258,9 @@ class Renderer3D {
           const wMesh = this.addPart(wg, this.geo.mobBatWing, wingMem, s * rad * 2.15, rad * 1.45, rad * 1.2, 0, 0, 0);
           wMesh.rotation.x = Math.PI / 2 - 0.15;
           g.add(wg);
-          this.addPart(g, this.geo.octa, sonic, 0.095, 0.065, 0.06, s * 0.14, hov + 0.14, rad * 0.88, false);
-          this.addPart(g, this.geo.mobHorn, boneFix, 0.09, 0.16, 0.09, s * 0.075, hov - 0.06, rad * 0.94, false).rotation.x = Math.PI;
-          this.addPart(g, this.geo.mobHorn, darkBoneFix, 0.09, 0.18, 0.09, s * 0.16, hov - 0.28, -0.18, false).rotation.x = Math.PI;
+          this.addPart(g, this.geo.octa, sonic, 0.095, 0.065, 0.06, s * 0.14, hov + 0.14, rad * 0.93, false);
+          this.addPart(g, this.geo.mobHorn, boneFix, 0.09, 0.16, 0.09, s * 0.075, hov - 0.06, rad * 0.94, false).rotation.set(Math.PI, s < 0 ? Math.PI : 0, 0, "XYZ");
+          this.addPart(g, this.geo.mobHorn, darkBoneFix, 0.09, 0.18, 0.09, s * 0.16, hov - 0.28, -0.18, false).rotation.set(Math.PI, s < 0 ? Math.PI : 0, 0, "XYZ");
         }
         if (batR > 0.08) {
           const sR = 0.22 + (1 - batR) * 0.56;
@@ -11246,9 +11296,10 @@ class Renderer3D {
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.octa, seamM, 0.11, 0.06, 0.06, s * 0.26, rad * 0.74, rad * 1.12, false);
           for (let l = -1; l <= 1; l++) {
-            const lg = this.addPart(g, this.geo.mobRock, rockM, 0.24, 0.11, 0.13, s * rad * 0.96, 0.22 + wig * l, l * 0.36);
+            const lgY = 0.24 + wig * l * 0.45;
+            const lg = this.addPart(g, this.geo.mobRock, rockM, 0.24, 0.11, 0.13, s * rad * 0.96, lgY, l * 0.36);
             lg.rotation.z = -s * 0.38;
-            this.addPart(g, this.geo.mobHorn, ironFix, 0.14, 0.24, 0.14, s * (rad * 1.08), 0.18 + wig * l, l * 0.36, false).rotation.set(0, s < 0 ? Math.PI : 0, -2.75, "XYZ");
+            this.addPart(g, this.geo.mobHorn, ironFix, 0.14, 0.19, 0.14, s * (rad * 1.08), lgY - 0.02, l * 0.36, false).rotation.set(0, s < 0 ? Math.PI : 0, -2.75, "XYZ");
           }
         }
       } else if (e.kind === "spore_shroom") {
@@ -11268,9 +11319,9 @@ class Renderer3D {
         // 5 изогнутых корневых лап
         for (let k = 0; k < 5; k++) {
           const a = (k * Math.PI * 2) / 5 + 0.3;
-          const rt = this.addPart(bodyG, this.geo.mobHorn, mossM, 0.22, 0.42, 0.22, Math.cos(a) * rad * 0.42, 0.16, Math.sin(a) * rad * 0.42);
+          const rt = this.addPart(bodyG, this.geo.mobHorn, mossM, 0.22, 0.42, 0.22, Math.cos(a) * rad * 0.42, 0.14, Math.sin(a) * rad * 0.42);
           rt.rotation.y = -a;
-          rt.rotation.z = -1.25;
+          rt.rotation.z = -1.68;
         }
         // Волокнистая ножка + моховая юбочка-воротник
         this.addPart(bodyG, this.geo.cyl, stemM, rad * 0.5, 0.76, rad * 0.5, 0, 0.4, 0);
@@ -11331,20 +11382,28 @@ class Renderer3D {
           this.addPart(g, this.geo.sphere, eyeDark, 0.082, 0.082, 0.06, s * 0.1, 1.17, 0.28, false);
           this.addPart(g, this.geo.sphere, arrowGlow, 0.048, 0.048, 0.048, s * 0.1, 1.17, 0.31, false);
         }
-        // Костяные руки лучника: правая держит лук, левая тянет тетиву!
-        const bArmR = this.addPart(g, this.geo.cyl, bone, 0.048, 0.38, 0.048, 0.31, 0.8, 0.17);
-        bArmR.rotation.set(Math.atan2(Math.hypot(0.14, 0.3), -0.04), Math.atan2(0.14, 0.3), 0, "YXZ");
-        this.addPart(g, this.geo.sphere, bone, 0.062, 0.062, 0.062, 0.38, 0.78, 0.34, false);
-        const bArmL = this.addPart(g, this.geo.cyl, bone, 0.048, 0.44, 0.048, -0.02, 0.8, 0.18 - wind * 0.1);
-        bArmL.rotation.set(Math.atan2(Math.hypot(0.46, 0.26 - wind * 0.2), -0.04), Math.atan2(0.46, 0.26 - wind * 0.2), 0, "YXZ");
         // Скульптурный рекурсивный лук + натянутая тетива + светящаяся стрела
+        const pullZ = -wind * 0.26;
+        const bowY = 0.78 + bowRec * 0.08;
+        const bowZ = 0.32 - bowRec * 0.12;
+        const nockX = 0.38;
+        const nockY = bowY;
+        const nockZ = bowZ + 0.06 + pullZ;
+        // Костяные руки лучника: правая держит рукоять лука, левая тянет точку наложения тетивы!
+        const rDx = 0.38 - 0.24, rDy = bowY - 0.82, rDz = bowZ - 0.02;
+        const bArmR = this.addPart(g, this.geo.cyl, bone, 0.048, Math.hypot(rDx, rDy, rDz), 0.048, (0.24 + 0.38) * 0.5, (0.82 + bowY) * 0.5, (0.02 + bowZ) * 0.5);
+        bArmR.rotation.set(Math.atan2(Math.hypot(rDx, rDz), rDy), Math.atan2(rDx, rDz), 0, "YXZ");
+        this.addPart(g, this.geo.sphere, bone, 0.062, 0.062, 0.062, 0.38, bowY, bowZ + 0.02, false);
+        const lDx = nockX - (-0.22), lDy = nockY - 0.82, lDz = nockZ - 0.04;
+        const bArmL = this.addPart(g, this.geo.cyl, bone, 0.048, Math.hypot(lDx, lDy, lDz), 0.048, (-0.22 + nockX) * 0.5, (0.82 + nockY) * 0.5, (0.04 + nockZ) * 0.5);
+        bArmL.rotation.set(Math.atan2(Math.hypot(lDx, lDz), lDy), Math.atan2(lDx, lDz), 0, "YXZ");
+        this.addPart(g, this.geo.sphere, bone, 0.056, 0.056, 0.056, nockX, nockY, nockZ, false);
         const bowG = this.allocGroup();
-        bowG.position.set(0.38, 0.78 + bowRec * 0.08, 0.32 - bowRec * 0.12);
+        bowG.position.set(0.38, bowY, bowZ);
         bowG.rotation.x = -bowRec * 0.34;
         const bowWood = mFix("#5c3a21", "bone", { rough: 0.86 });
         this.addPart(bowG, this.geo.mobBow, bowWood, 0.95, 1.02, 0.95, 0, 0, 0.06);
         // Натянутая тетива (оттягивается назад при wind)
-        const pullZ = -wind * 0.26;
         const strU = this.addPart(bowG, this.geo.cyl, boneFix, 0.014, 0.52, 0.014, 0, 0.24, 0.06 + pullZ * 0.5, false);
         strU.rotation.x = -wind * 0.45;
         const strD = this.addPart(bowG, this.geo.cyl, boneFix, 0.014, 0.52, 0.014, 0, -0.24, 0.06 + pullZ * 0.5, false);
@@ -11432,10 +11491,11 @@ class Renderer3D {
           // Оптические циановые глазки в латунных оправах
           this.addPart(g, this.geo.torusThin, darkBrassFix, 0.11, 0.11, 0.11, s * 0.2, 0.5, rad * 0.84, false);
           this.addPart(g, this.geo.sphere, cyan, 0.085, 0.085, 0.06, s * 0.2, 0.5, rad * 0.86, false);
-          // 4 шарнирные механические лапки (обе стороны симметрично наружу и вниз!)
+          // 4 шарнирные механические лапки (обе стороны симметрично наружу и вниз, ровно по полу!)
           for (const lz of [-0.28, 0.26]) {
-            this.addPart(g, this.geo.sphere, brass, 0.085, 0.085, 0.085, s * rad * 0.82, 0.36 + wig * s, lz);
-            const leg = this.addPart(g, this.geo.mobHorn, ironFix, 0.16, 0.52, 0.16, s * rad * 0.88, 0.36 + wig * s, lz);
+            const ctLy = 0.38 + wig * s * 0.3;
+            this.addPart(g, this.geo.sphere, brass, 0.085, 0.085, 0.085, s * rad * 0.82, ctLy, lz);
+            const leg = this.addPart(g, this.geo.mobHorn, ironFix, 0.16, 0.42, 0.16, s * rad * 0.88, ctLy, lz);
             leg.rotation.z = -2.55;
             leg.rotation.y = s < 0 ? Math.PI : 0;
           }
@@ -11473,9 +11533,12 @@ class Renderer3D {
         }
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI * 2) / 8;
-          const tooth = this.addPart(g, this.geo.mobHorn, boneFix, 0.11, 0.18, 0.11, Math.cos(a) * rad * 0.36, headY + Math.sin(a) * rad * 0.36, rad * 0.7, false);
-          tooth.rotation.x = Math.PI * 0.5;
-          tooth.rotation.z = a + Math.PI / 2;
+          const toothG = this.allocGroup();
+          toothG.position.set(0, headY, rad * 0.68);
+          toothG.rotation.z = a;
+          const tooth = this.addPart(toothG, this.geo.mobHorn, boneFix, 0.11, 0.18, 0.11, rad * 0.36, 0, 0, false);
+          tooth.rotation.set(Math.PI * 0.5, 0, 1.22, "XYZ");
+          g.add(toothG);
         }
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.sphere, acidM, 0.085, 0.085, 0.06, s * 0.22, headY + rad * 0.24, rad * 0.56, false);
@@ -11586,7 +11649,7 @@ class Renderer3D {
         this.addPart(g, this.geo.mobBlob, maneM, rad * 0.64, 0.38, rad * 0.44, 0, 0.55, 0.36);
         this.addPart(g, this.geo.mobBlob, furShade, rad * 0.48, 0.28, rad * 0.68, 0, 0.44, -0.26);
         // Хищная вытянутая волчья голова с мордой, кожаным носом и острыми клыками
-        this.addPart(g, this.geo.mobBlob, fur, 0.28, 0.25, 0.29, 0, 0.65, rad * 0.58);
+        this.addPart(g, this.geo.sphere, fur, 0.28, 0.25, 0.29, 0, 0.65, rad * 0.58);
         this.addPart(g, this.geo.box, fur, 0.19, 0.14, 0.26, 0, 0.59, rad * 0.88);
         this.addPart(g, this.geo.sphere, noseM, 0.055, 0.045, 0.045, 0, 0.61, rad * 1.02, false);
         // 4 ледяных кристалла по хребту + косматый хвост
@@ -11602,8 +11665,8 @@ class Renderer3D {
           const ear = this.addPart(g, this.geo.mobHorn, maneM, 0.18, 0.3, 0.16, s * 0.15, 0.84, rad * 0.52);
           ear.rotation.z = -0.2;
           ear.rotation.y = s < 0 ? Math.PI : 0;
-          this.addPart(g, this.geo.octa, mGlow("#38bdf8", "#00b4d8", 1.65), 0.065, 0.045, 0.045, s * 0.13, 0.69, rad * 0.82, false);
-          this.addPart(g, this.geo.mobHorn, boneFix, 0.08, 0.14, 0.08, s * 0.07, 0.52, rad * 0.92, false).rotation.x = Math.PI;
+          this.addPart(g, this.geo.octa, mGlow("#38bdf8", "#00b4d8", 1.65), 0.065, 0.045, 0.045, s * 0.13, 0.69, rad * 1.06, false);
+          this.addPart(g, this.geo.mobHorn, boneFix, 0.08, 0.14, 0.08, s * 0.07, 0.52, rad * 0.92, false).rotation.set(Math.PI, s < 0 ? Math.PI : 0, 0, "XYZ");
           this.addPart(g, this.geo.cyl, fur, 0.078, 0.34, 0.078, s * 0.24, 0.19, 0.3 + wig * s);
           this.addPart(g, this.geo.box, pawM, 0.12, 0.07, 0.16, s * 0.24, 0.04, 0.35 + wig * s);
           this.addPart(g, this.geo.cyl, furShade, 0.078, 0.34, 0.078, s * 0.22, 0.19, -0.32 - wig * s);
@@ -11627,7 +11690,7 @@ class Renderer3D {
 
         this.addPart(impG, this.geo.mobBlob, bodyM, rad * 0.56, 0.36, rad * 0.5, 0, 0.54, 0);
         this.addPart(impG, this.geo.torusThin, brassFix, rad * 0.54, rad * 0.54, rad * 0.54, 0, 0.82, 0, false).rotation.x = Math.PI / 2;
-        this.addPart(impG, this.geo.mobBlob, bodyM, rad * 0.58, rad * 0.56, rad * 0.58, 0, 1.08, 0.04);
+        this.addPart(impG, this.geo.sphere, bodyM, rad * 0.58, rad * 0.56, rad * 0.58, 0, 1.08, 0.04);
         for (const s of [-1, 1]) {
           // Изогнутые дьявольские рога (строго симметрично!)
           const horn = this.addPart(impG, this.geo.mobHorn, charM, 0.24, 0.48, 0.24, s * 0.2, 1.3, -0.02);
@@ -11640,7 +11703,7 @@ class Renderer3D {
           wg.rotation.z = s * (0.24 + wingBeat + impWind * 0.32);
           this.addPart(wg, this.geo.mobBatWing, wingM, s * 0.62, 0.5, 0.5, 0, 0, 0);
           impG.add(wg);
-          this.addPart(impG, this.geo.octa, fireM, 0.1, 0.055, 0.06, s * 0.14, 1.1, rad * 0.56, false).rotation.z = -s * 0.28;
+          this.addPart(impG, this.geo.octa, fireM, 0.1, 0.055, 0.06, s * 0.14, 1.1, rad * 0.63, false).rotation.z = -s * 0.28;
           this.addPart(impG, this.geo.cyl, charM, 0.075, 0.28, 0.075, s * 0.14, 0.18, 0.04).rotation.x = 0.25;
           const handScale = 1 + impWind * 0.4 + impCast * 0.5;
           const ihX = s * (0.38 - impCast * 0.12);
@@ -11750,7 +11813,7 @@ class Renderer3D {
 
         for (let k = 0; k < 3; k++) {
           const a = (k * Math.PI * 2) / 3;
-          const leg = this.addPart(g, this.geo.cyl, iron, 0.1, 1.12, 0.1, Math.cos(a) * 0.38, 0.5, Math.sin(a) * 0.38);
+          const leg = this.addPart(g, this.geo.cyl, iron, 0.1, 1.12, 0.1, Math.cos(a) * 0.38, 0.54, Math.sin(a) * 0.38);
           leg.rotation.z = Math.cos(a) * 0.26;
           leg.rotation.x = -Math.sin(a) * 0.26;
           this.addPart(g, this.geo.mobRock, iron, 0.15, 0.08, 0.15, Math.cos(a) * 0.5, 0.05, Math.sin(a) * 0.5);
@@ -11927,15 +11990,15 @@ class Renderer3D {
         const lidM = mMat("#130a20", "obsidian");
         const iris = mGlow("#ff4d6d", "#ff2a5f", 1.65);
 
-        this.addPart(g, this.geo.mobBlob, orbM, rad * 0.94, rad * 0.94, rad * 0.94, 0, hov, 0);
+        this.addPart(g, this.geo.sphere, orbM, rad * 0.94, rad * 0.94, rad * 0.94, 0, hov, 0);
         // Бронированные обсидиановые веки: широко распахиваются на заряде и выстреле
         const lidOpen = (veW + veR) * 0.16;
         this.addPart(g, this.geo.sphere, lidM, rad * 0.96, rad * 0.44, rad * 0.96, 0, hov + rad * (0.56 + lidOpen), 0);
         this.addPart(g, this.geo.sphere, lidM, rad * 0.96, rad * 0.36, rad * 0.96, 0, hov - rad * (0.62 + lidOpen), 0);
         const irisSc = 1 + veW * 0.24 + veR * 0.3;
-        this.addPart(g, this.geo.torusThin, brassFix, rad * 0.56 * irisSc, rad * 0.56 * irisSc, rad * 0.56, 0, hov, rad * 0.8, false);
-        this.addPart(g, this.geo.sphere, iris, rad * 0.48 * irisSc, rad * 0.48 * irisSc, 0.18, 0, hov, rad * 0.82, false);
-        this.addPart(g, this.geo.box, eyeDark, rad * 0.15 * (1 - veW * 0.4), rad * 0.52 * irisSc, 0.12, 0, hov, rad * 0.96, false);
+        this.addPart(g, this.geo.torusThin, brassFix, rad * 0.56 * irisSc, rad * 0.56 * irisSc, rad * 0.56, 0, hov, rad * 0.86, false);
+        this.addPart(g, this.geo.sphere, iris, rad * 0.48 * irisSc, rad * 0.48 * irisSc, 0.14, 0, hov, rad * 0.87, false);
+        this.addPart(g, this.geo.box, eyeDark, rad * 0.15 * (1 - veW * 0.4), rad * 0.52 * irisSc, 0.12, 0, hov, rad * 1.02, false);
         if (veR > 0.1) {
           const er = rad * (0.5 + (1 - veR) * 0.85);
           this.addPart(g, this.geo.torusThin, this.getMat("#ff4d6d", { unlit: true, opacity: veR * 0.92 }), er, er, er, 0, hov, rad * 1.08, false);
@@ -11967,7 +12030,7 @@ class Renderer3D {
         this.addPart(g, this.geo.box, hide, 0.18, 0.12, 0.22, 0, 0.6, rad * 0.98);
         for (const s of [-1, 1]) {
           const horn = this.addPart(g, this.geo.mobHorn, hide, 0.2, 0.46, 0.2, s * 0.18, 0.8, rad * 0.58);
-          horn.rotation.set(-0.56, s < 0 ? Math.PI : 0, -0.25, "YXZ");
+          horn.rotation.set(-0.56, s < 0 ? Math.PI : 0, -0.25, "XYZ");
           this.addPart(g, this.geo.octa, crimson, 0.08, 0.045, 0.05, s * 0.12, 0.7, rad * 0.96, false);
           this.addPart(g, this.geo.cyl, hide, 0.075, 0.4, 0.075, s * 0.26, 0.21, 0.32 + wig * s);
           this.addPart(g, this.geo.torusThin, brassFix, 0.095, 0.095, 0.095, s * 0.26, 0.08, 0.32 + wig * s, false).rotation.x = Math.PI / 2;
@@ -12053,21 +12116,21 @@ class Renderer3D {
         this.addPart(g, this.geo.mobRobe, rag, 0.78, 0.68, 0.68, 0, 0.4, -0.02);
         this.addPart(g, this.geo.torusThin, bandage, 0.31, 0.31, 0.31, 0, 0.42, 0, false).rotation.x = Math.PI / 2;
         this.addPart(g, this.geo.mobBlob, skinDark, 0.3, 0.24, 0.28, 0, 0.7, 0.04);
-        // Бугристая бледно-пепельная голова с намотанной повязкой, нахмуренными бровями и впалой пастью
-        this.addPart(g, this.geo.mobBlob, skin, 0.44, 0.43, 0.43, 0, 0.98 + bob * 0.25, 0.07);
-        this.addPart(g, this.geo.torusThin, bandage, 0.43, 0.43, 0.43, 0, 1.14 + bob * 0.25, 0.04, false).rotation.x = Math.PI / 2 + 0.22;
-        this.addPart(g, this.geo.box, bandage, 0.09, 0.24, 0.05, 0.18, 0.96 + bob * 0.25, -0.34, false).rotation.z = -0.3;
-        this.addPart(g, this.geo.box, skinDark, 0.42, 0.08, 0.12, 0, 1.08 + bob * 0.25, 0.44, false);
+        // Симметричная бледно-пепельная голова с повязкой выше бровей, впалой пастью и ровными глазницами
+        this.addPart(g, this.geo.sphere, skin, 0.44, 0.43, 0.43, 0, 0.98 + bob * 0.25, 0.07);
+        this.addPart(g, this.geo.torusThin, bandage, 0.43, 0.43, 0.43, 0, 1.16 + bob * 0.25, 0.06, false).rotation.x = Math.PI / 2 - 0.1;
+        this.addPart(g, this.geo.box, bandage, 0.09, 0.24, 0.05, 0.18, 0.97 + bob * 0.25, -0.34, false).rotation.z = -0.3;
+        this.addPart(g, this.geo.box, skinDark, 0.42, 0.08, 0.1, 0, 1.08 + bob * 0.25, 0.47, false);
         this.addPart(g, this.geo.sphere, eyeDark, 0.15, 0.13, 0.07, 0, 0.79 + bob * 0.25, 0.46, false);
         for (const s of [-1, 1]) {
           this.addPart(g, this.geo.cyl, rag, 0.095, 0.24, 0.095, s * 0.14, 0.12, s * walk);
           this.addPart(g, this.geo.box, leatherFix, 0.13, 0.08, 0.2, s * 0.14, 0.04, 0.04 + s * walk);
           this.addPart(g, this.geo.cyl, skin, 0.085, 0.5, 0.085, s * 0.37, 0.58 + s * bob, 0.28).rotation.x = Math.PI / 2 + 0.15;
           this.addPart(g, this.geo.box, bandage, 0.11, 0.1, 0.13, s * 0.37, 0.6 + s * bob, 0.4, false);
-          this.addPart(g, this.geo.mobHorn, darkBoneFix, 0.12, 0.2, 0.12, s * 0.37, 0.56 + s * bob, 0.52, false).rotation.x = Math.PI * 0.55;
-          this.addPart(g, this.geo.sphere, eyeDark, 0.12, 0.12, 0.07, s * 0.17, 0.99 + bob * 0.25, 0.44, false);
-          this.addPart(g, this.geo.sphere, mGlow("#ff4d6d", "#c1121f", 1.15), 0.045, 0.045, 0.04, s * 0.17, 0.99 + bob * 0.25, 0.49, false);
-          this.addPart(g, this.geo.box, scarM, 0.04, 0.16, 0.04, s * 0.17, 0.86 + bob * 0.25, 0.45, false);
+          this.addPart(g, this.geo.mobHorn, darkBoneFix, 0.12, 0.2, 0.12, s * 0.37, 0.56 + s * bob, 0.52, false).rotation.set(Math.PI * 0.55, s < 0 ? Math.PI : 0, 0, "XYZ");
+          this.addPart(g, this.geo.sphere, eyeDark, 0.12, 0.12, 0.07, s * 0.17, 0.99 + bob * 0.25, 0.455, false);
+          this.addPart(g, this.geo.sphere, mGlow("#ff4d6d", "#c1121f", 1.15), 0.045, 0.045, 0.04, s * 0.17, 0.99 + bob * 0.25, 0.505, false);
+          this.addPart(g, this.geo.box, scarM, 0.04, 0.16, 0.04, s * 0.17, 0.86 + bob * 0.25, 0.468, false);
         }
         // Ржавый кандал на левом запястье бродяги (синхронно с фазой левой руки!)
         this.addPart(g, this.geo.torusThin, rustFix, 0.12, 0.12, 0.12, -0.37, 0.58 - bob, 0.44, false);
@@ -15124,6 +15187,17 @@ class Renderer3D {
       }
     }
   }
+  advanceFogTime(transFog = 0) {
+    const nowMs = performance.now();
+    const dt = this._fogLastMs
+      ? clamp((nowMs - this._fogLastMs) * 0.001, 0.001, 0.06)
+      : 0.016;
+    this._fogLastMs = nowMs;
+    const speed = 0.38 + clamp(transFog, 0, 1) * 1.15;
+    this._fogTime = (this._fogTime || 0) + dt * speed;
+    return this._fogTime;
+  }
+
   getTransitionFogStrength() {
     const ci = this._camIntro;
     if (!ci) return 0;
@@ -15740,7 +15814,10 @@ class Renderer3D {
 
       // Яркий индикатор уязвимой спины Инквизитора во время Луча Суда (бей в спину для прерывания и оглушения!)
       if (e.isBoss && e.backstabBreak) {
-        const backA = (e._visFaceA || 0) + Math.PI;
+        const faceA = Number.isFinite(e.atkAngle)
+          ? Math.atan2(Math.cos(e.atkAngle), Math.sin(e.atkAngle))
+          : (e._visFaceA || 0);
+        const backA = faceA + Math.PI;
         const bx = ep.x + Math.sin(backA) * 1.55;
         const bz = ep.z + Math.cos(backA) * 1.55;
         const bDec = this.addPart(
@@ -16845,7 +16922,7 @@ class Renderer3D {
     // 7. Энергетические снаряды героев (вылетают строго из навершия посоха/оружия с сохранением направления!)
     for (const tr of game.tears) {
       const tp = this.to3D(tr.x, tr.y, 0);
-      const rad = tr.r * this.scale;
+      const rad = Math.min(22, tr.r || 7) * this.scale;
       const trOwner = game.getPlayerBySlot(tr.ownerSlot) || p;
       const ownerBoltCol = getActorBoltColor(trOwner, game);
       const ownerCid = getActorCharId(trOwner, game);
@@ -17653,7 +17730,7 @@ class Renderer3D {
         this.getFlatRingGeo(rad, 0.075),
         this.getMat(sw.color, {
           unlit: true,
-          opacity: clamp(sw.life / sw.maxLife, 0, 1) * 0.44,
+          opacity: clamp(sw.life / Math.max(0.05, sw.maxLife || 0.25), 0, 1) * 0.44,
           side: THREE.DoubleSide,
           depthWrite: false,
           maskPits: true,
@@ -19005,6 +19082,7 @@ class Renderer3D {
       u.uMenuMode.value = 0.0;
       const transFogNow = this.getTransitionFogStrength();
       if (u.uTransitionFog) u.uTransitionFog.value = transFogNow;
+      if (u.uFogTime) u.uFogTime.value = this.advanceFogTime(transFogNow);
 
       const labels = this._frameLabels;
       const hasLabels = labels && labels.length > 0 && transFogNow < 0.65;
@@ -19063,16 +19141,18 @@ class Renderer3D {
     this._camBaseZ = sz;
   }
 
-  // Процедурный бесшовный пол Подвала I (из тех же каменных плит, трещин и мха, что и FLOOR_THEMES[0])
+  // Актуальный бесшовный пол Подвала I (полное соответствие getFloorMat(): зернистость, рельефные ямки, трещины, мох и bumpScale 0.14)
   getMenuBasementFloorMat() {
-    const key = "menu_basement_floor_v5";
+    const key = "menu_basement_floor_v6";
     const cached = this.propMatCache.get(key);
     if (cached) return cached;
 
     const theme = FLOOR_THEMES[0];
     const colA = theme.floorA || "#7a5c47";
     const colB = theme.floorB || "#715440";
-    const S = 512;
+    const tiles = 4;
+    const tileSz = 128;
+    const S = tiles * tileSz;
     const c = document.createElement("canvas");
     c.width = S;
     c.height = S;
@@ -19088,18 +19168,17 @@ class Renderer3D {
     bg.fillStyle = "#1a1a1a";
     bg.fillRect(0, 0, S, S);
 
-    const tiles = 4;
-    const tileSz = S / tiles;
+    const spScale = tileSz / 64;
     for (let r = 0; r < tiles; r++) {
       for (let col = 0; col < tiles; col++) {
         const tx = col * tileSz;
         const ty = r * tileSz;
-        const rnd = this._hash2D(col, r, 103);
+        const rnd = this._hash2D(col, r, 3);
         const baseCol = (r + col) % 2 === 1 ? colB : colA;
         const toneShift = Math.round((rnd - 0.5) * 18) - 10;
 
-        const splitH = rnd > 0.74;
-        const splitV = !splitH && rnd < 0.22;
+        const splitH = rnd > 0.72;
+        const splitV = !splitH && rnd < 0.24;
         const subRects = splitH
           ? [
               [tx + 3, ty + 3, tileSz - 6, tileSz * 0.5 - 4],
@@ -19129,24 +19208,44 @@ class Renderer3D {
           bg.fillRect(rx, ry, rw, rh);
         });
 
-        // Пятна сырости и выветривания камня
+        // Пятна сырости, сажи и выветривания камня (как в getFloorMat!)
         for (let m = 0; m < 4; m++) {
           const mx0 = tx + 6 + this._hash2D(col * 11 + m, r * 13, 71) * (tileSz - 12);
           const my0 = ty + 6 + this._hash2D(col * 13, r * 11 + m, 79) * (tileSz - 12);
-          const mr = 7 + this._hash2D(col + m, r + m, 83) * 14;
+          const mr = 6 + this._hash2D(col + m, r + m, 83) * 14;
           const isDark = this._hash2D(m, col * 5 + r, 89) > 0.35;
-          g.fillStyle = isDark ? "rgba(0,0,0,0.09)" : "rgba(255,240,220,0.045)";
+          g.fillStyle = isDark ? "rgba(0,0,0,0.085)" : "rgba(255,240,220,0.045)";
           g.beginPath();
           g.arc(mx0, my0, mr, 0, Math.PI * 2);
           g.fill();
+          bg.fillStyle = isDark ? "rgba(40,40,40,0.18)" : "rgba(210,210,210,0.15)";
+          bg.beginPath();
+          bg.arc(mx0, my0, mr * 0.7, 0, Math.PI * 2);
+          bg.fill();
+        }
+
+        // Характерная минеральная зернистость и рельефные ямки новых плит (как в getFloorMat!)
+        for (let s = 0; s < 24; s++) {
+          const sx = tx + 5 * spScale + this._hash2D(col * 19 + s, r * 7, 11) * (tileSz - 10 * spScale);
+          const sy = ty + 5 * spScale + this._hash2D(col * 7, r * 23 + s, 19) * (tileSz - 10 * spScale);
+          const sr = (1.2 + this._hash2D(col + s, r + s, 29) * 2.6) * spScale;
+          const bright = this._hash2D(s, col * 3 + r, 37) > 0.62;
+          g.fillStyle = bright ? "rgba(255,245,230,0.045)" : "rgba(0,0,0,0.095)";
+          g.beginPath();
+          g.arc(sx, sy, sr, 0, Math.PI * 2);
+          g.fill();
+          bg.fillStyle = bright ? "rgba(220,220,220,0.18)" : "rgba(35,35,35,0.24)";
+          bg.beginPath();
+          bg.arc(sx, sy, sr, 0, Math.PI * 2);
+          bg.fill();
         }
 
         // Трещины камня
-        if (rnd > 0.54) {
-          const cx0 = tx + 10 + this._hash2D(col, r, 41) * (tileSz - 20);
-          const cy0 = ty + 10 + this._hash2D(col, r, 43) * (tileSz - 20);
-          const cx1 = cx0 + (this._hash2D(col, r, 47) - 0.5) * 32;
-          const cy1 = cy0 + (this._hash2D(col, r, 53) - 0.5) * 32;
+        if (rnd > 0.56) {
+          const cx0 = tx + 8 + this._hash2D(col, r, 41) * (tileSz - 16);
+          const cy0 = ty + 8 + this._hash2D(col, r, 43) * (tileSz - 16);
+          const cx1 = cx0 + (this._hash2D(col, r, 47) - 0.5) * 30;
+          const cy1 = cy0 + (this._hash2D(col, r, 53) - 0.5) * 30;
           const cx2 = cx1 + (this._hash2D(col, r, 59) - 0.5) * 20;
           const cy2 = cy1 + (this._hash2D(col, r, 61) - 0.5) * 20;
           g.strokeStyle = "rgba(10,6,10,0.38)";
@@ -19166,8 +19265,8 @@ class Renderer3D {
         }
 
         // Мох Подвала I в швах между плитами
-        if (rnd < 0.32) {
-          g.fillStyle = "rgba(74, 126, 62, 0.25)";
+        if (rnd < 0.3) {
+          g.fillStyle = "rgba(74, 126, 62, 0.24)";
           g.beginPath();
           g.arc(tx + 5, ty + 5, 5 + rnd * 15, 0, Math.PI * 2);
           g.fill();
@@ -19175,24 +19274,24 @@ class Renderer3D {
       }
     }
 
-    const map = this._prepTex(c, true, 6.2, 4.2);
-    const bump = this._prepTex(bc, true, 6.2, 4.2);
+    const map = this._prepTex(c, true, 5.5, 3.6);
+    const bump = this._prepTex(bc, true, 5.5, 3.6);
     const mat = new THREE.MeshStandardMaterial({
       map,
       bumpMap: bump,
-      bumpScale: 0.085,
-      roughness: 0.86,
-      metalness: 0.06,
+      bumpScale: 0.14,
+      roughness: 0.94,
+      metalness: 0.02,
     });
     this.propMatCache.set(key, mat);
     return mat;
   }
 
-  // Живая 3D-комната реального Подвала I (FLOOR_THEMES[0]) на фоне главного меню:
-  // настоящие стены, контрфорсы, ниши с факелами, 3 реальные двери (обычная, Сокровищница, Босс),
-  // пьедестал артефакта, люк вниз с лестницей, пороховые бочки, мшистые камни и щебень!
+  // Готовая 3D-сцена после босса Подвала I (FLOOR_THEMES[0]) на фоне главного меню:
+  // одна обычная дверь по центру, контрфорсы, ниши с факелами, пьедестал артефакта,
+  // открытый люк вниз с лестницей, пороховые бочки, мшистые камни и щебень.
   syncMenuRoom() {
-    const sig = "menu_basement_v5";
+    const sig = "menu_basement_v7";
     if (this.lastRoomSig === sig) return;
     this.lastRoomSig = sig;
 
@@ -19240,12 +19339,10 @@ class Renderer3D {
     this.addTiledBox(this.roomGroup, wallMat, hallW, wallH, wallT, 0, wallH * 0.5, backZ - wallT * 0.5, 3.8, 2.2, true, true);
     this.addTiledBox(this.roomGroup, capMat, hallW, 0.2, wallT + 0.14, 0, wallH + 0.1, backZ - wallT * 0.5, 2.6, 2.6, false, true);
 
-    // Плинтус вдоль задней стены с прорезами под 3 двери (x = -6.7, 0, +6.7)
+    // Плинтус вдоль задней стены с единственным прорезом под центральную дверь (x = 0)
     const plinthSegs = [
-      [-22.5, -8.2],
-      [-5.2, -1.5],
-      [1.5, 5.2],
-      [8.2, 22.5],
+      [-22.5, -1.5],
+      [1.5, 22.5],
     ];
     for (const [a0, a1] of plinthSegs) {
       const segLen = a1 - a0;
@@ -19253,8 +19350,8 @@ class Renderer3D {
     }
     this.addPart(this.roomGroup, this.geo.box, trimStoneMat, hallW - 1, 0.12, 0.12, 0, wallH - 0.12, backZ + 0.06, false);
 
-    // Контрфорсы с железными стяжками (как в боевых комнатах Подвала I)
-    for (const bx of [-13.2, -8.8, -4.6, -2.05, 2.05, 4.6, 8.8, 13.2]) {
+    // Контрфорсы с железными стяжками, симметрично обрамляющие центральную дверь и ниши
+    for (const bx of [-11.0, -5.8, -1.9, 1.9, 5.8, 11.0]) {
       this.addTiledBox(this.roomGroup, capMat, 0.58, 0.36, 0.3, bx, 0.18, backZ + 0.12, 1.6, 1.6, false, true);
       this.addTiledBox(this.roomGroup, capMat, 0.44, wallH, 0.24, bx, wallH * 0.5, backZ + 0.11, 1.6, 1.6, false, true);
       this.addPart(this.roomGroup, this.geo.box, ironMat, 0.49, 0.09, 0.27, bx, 1.68, backZ + 0.11, false);
@@ -19273,7 +19370,7 @@ class Renderer3D {
       emissiveInt: 1.5,
       unlit: true,
     });
-    for (const nx of [-11.0, -3.32, 3.32, 11.0]) {
+    for (const nx of [-8.4, -3.85, 3.85, 8.4]) {
       const ng = new THREE.Group();
       ng.position.set(nx, 0, backZ);
       this.addPart(ng, this.geo.box, nicheBackMat, 1.38, 1.85, 0.06, 0, 1.25, 0.03, false);
@@ -19367,9 +19464,7 @@ class Renderer3D {
       this.roomGroup.add(doorG);
     };
 
-    addRealDungeonDoor(-6.7, "treasure");
     addRealDungeonDoor(0, "normal");
-    addRealDungeonDoor(6.7, "boss");
 
     // 5. Настоящий 3-ярусный каменный пьедестал Сокровищницы слева (-3.85, -2.55)
     //    (сам 3D-артефакт buildItem3D парит над ним в renderMenuBackdrop!)
@@ -19389,14 +19484,21 @@ class Renderer3D {
         this.addPart(this.roomGroup, this.geo.box, pedTrim, 0.11, 0.15, 0.11, pxP + cx, 0.59, pzP + cz, false);
       }
     }
-    const rarGold = this.getMat("#f5c451", { emissive: "#f5c451", emissiveInt: 0.48, rough: 0.42, opacity: 0.78 });
+    const menuItemRar = (typeof ITEM_RARITY_MAP !== "undefined" && ITEM_RARITY_MAP.obsidian_fang) || "rare";
+    const menuRarDef = (typeof ITEM_RARITIES !== "undefined" && ITEM_RARITIES[menuItemRar]) || { color: "#38bdf8" };
+    const rarFrameMat = this.getMat(menuRarDef.color, {
+      emissive: menuRarDef.color,
+      emissiveInt: menuItemRar === "legendary" ? 0.62 : 0.44,
+      rough: 0.42,
+      opacity: 0.78,
+    });
     for (const [fx, fz, fsx, fsz] of [
       [0, -0.81, 1.68, 0.068],
       [0, 0.81, 1.68, 0.068],
       [-0.81, 0, 0.068, 1.54],
       [0.81, 0, 0.068, 1.54],
     ]) {
-      this.addPart(this.roomGroup, this.geo.box, rarGold, fsx, 0.032, fsz, pxP + fx, 0.022, pzP + fz, false);
+      this.addPart(this.roomGroup, this.geo.box, rarFrameMat, fsx, 0.032, fsz, pxP + fx, 0.022, pzP + fz, false);
     }
 
     // 6. Настоящий открытый люк вниз с деревянной лестницей справа (+2.85, -3.1) — точная копия люка босса!
@@ -22630,11 +22732,44 @@ class Renderer3D {
     }
 
     // Настоящие живые 3D-объекты Подвала I вокруг героя (из тех же buildItem3D / buildPickup3D, что и в забеге!)
-    // 1. Вращающийся 3D-артефакт на 3-ярусном пьедестале слева (-3.85, -2.55)
-    const menuItem3D = this.buildItem3D("crown", "#ffd166", t);
+    // 1. Обсидиановый Клык ("crossbow", редкость "rare") на 3-ярусном пьедестале слева (-3.85, -2.55)
+    const menuFangRar = (typeof ITEM_RARITY_MAP !== "undefined" && ITEM_RARITY_MAP.obsidian_fang) || "rare";
+    const menuFangCol = ((typeof ITEM_RARITIES !== "undefined" && ITEM_RARITIES[menuFangRar]) || { color: "#38bdf8" }).color;
+    const menuItem3D = this.buildItem3D("crossbow", "#e63946", t);
     menuItem3D.position.x = -3.85;
+    menuItem3D.position.y += 0.28;
     menuItem3D.position.z = -2.55;
+    menuItem3D.scale.multiplyScalar(1.18);
     this.dynamicGroup.add(menuItem3D);
+
+    const fangRune = this.addPart(
+      this.dynamicGroup,
+      this.geo.plane,
+      this.getVfxTexMat("void_rift_sigil", menuFangCol, { opacity: 0.22 + Math.sin(t * 1.4) * 0.05, additive: true }),
+      2.35,
+      2.35,
+      1,
+      -3.85,
+      0.045,
+      -2.55,
+      false,
+    );
+    fangRune.rotation.set(-Math.PI / 2, 0, t * 0.35, "XYZ");
+    fangRune.renderOrder = 3;
+    const fangGlow = this.addPart(
+      this.dynamicGroup,
+      this.geo.plane,
+      this.getVfxTexMat("soft_glow", menuFangCol, { opacity: 0.24 + Math.sin(t * 1.8) * 0.04, additive: true }),
+      2.1,
+      2.1,
+      1,
+      -3.85,
+      menuItem3D.position.y,
+      -2.55,
+      false,
+    );
+    fangGlow.rotation.set(-0.42, 0, 0);
+    fangGlow.renderOrder = 6;
 
     // 2. Золотой сундук слева-сзади и деревянный сундук справа-сзади (реальная 3D-модель сундуков игры!)
     const goldChest = this.buildPickup3D({ kind: "chest_gold", opened: false, x: -50, y: -40 }, t);
@@ -22660,15 +22795,49 @@ class Renderer3D {
     mHeart.position.set(2.55, 0, -1.45);
     this.dynamicGroup.add(mHeart);
 
+    // Атмосфера дарк-фэнтези в лобби: мягкие ореолы факелов, боковые клубы дымки (сгущаются при переходе!) и тёплые искры
+    const transFogAmt = camOverride ? clamp(camOverride.fogStrength || 0, 0, 1) : 0;
+    for (const [ti, tx] of [-8.4, -3.85, 3.85, 8.4].entries()) {
+      const tGlow = this.addPart(
+        this.dynamicGroup,
+        this.geo.plane,
+        this.getVfxTexMat("soft_glow", "#ff9f1c", { opacity: 0.24 + Math.sin(t * 2.9 + ti * 1.7) * 0.04, additive: true }),
+        3.1,
+        3.1,
+        1,
+        tx,
+        2.15,
+        -6.32,
+        false,
+      );
+      tGlow.renderOrder = 5;
+    }
+    if (!gameSettings.gfxPostFx || !this.rt || !this.postMat) {
+      const sideMistMat = this.getVfxTexMat("smoke_puff", "#423030", { opacity: clamp(0.24 + transFogAmt * 0.38, 0.2, 0.65), additive: false });
+      for (const side of [-1, 1]) {
+        for (let wi = 0; wi < 3; wi++) {
+          const drift = Math.sin(t * 0.22 + wi * 2.1 + side * 0.9) * 0.85;
+          const mx = side * (8.6 - wi * 1.15 - transFogAmt * 2.4) + drift;
+          const my = 1.05 + wi * 0.45 + Math.cos(t * 0.18 + wi * 1.4) * 0.2;
+          const mz = -5.2 + wi * 2.35;
+          const mSz = 5.4 + wi * 0.9 + transFogAmt * 1.8;
+          const mpPl = this.addPart(this.dynamicGroup, this.geo.plane, sideMistMat, mSz, mSz * 0.72, 1, mx, my, mz, false);
+          mpPl.rotation.set(-0.34, side * -0.18, Math.sin(t * 0.12 + wi) * 0.22, "YXZ");
+          mpPl.renderOrder = 7;
+        }
+      }
+    }
+
     // Тёплые пепельные искры от факелов Подвала I
     const emberMat = this.getMat("#ffbe5c", { unlit: true, opacity: 0.84 });
-    for (let i = 0; i < 10; i++) {
-      const phase = t * 0.28 + i * 1.19;
-      const ex = Math.sin(phase * 0.75 + i * 1.6) * 6.4;
-      const ez = -5.8 + ((i * 1.15) % 6.2);
-      const ey = 0.4 + ((phase * 0.58 + i * 0.46) % 3.4);
-      const sz = i % 2 === 0 ? 0.044 : 0.03;
-      this.addPart(this.dynamicGroup, this.geo.mobCrystal, emberMat, sz, sz * 1.5, sz, ex, ey, ez, false).rotation.y = phase * 3.0;
+    const emberDimMat = this.getMat("#ff7b3b", { unlit: true, opacity: 0.62 });
+    for (let i = 0; i < 14; i++) {
+      const phase = t * 0.28 + i * 1.07;
+      const ex = Math.sin(phase * 0.72 + i * 1.6) * 7.8;
+      const ez = -6.0 + ((i * 1.05) % 6.6);
+      const ey = 0.35 + ((phase * 0.56 + i * 0.42) % 3.6);
+      const sz = i % 3 === 0 ? 0.048 : 0.032;
+      this.addPart(this.dynamicGroup, this.geo.mobCrystal, i % 3 === 0 ? emberMat : emberDimMat, sz, sz * 1.5, sz, ex, ey, ez, false).rotation.y = phase * 3.0;
     }
 
     // Живое мерцание пламени настоящих настенных факелов Подвала I (как в render(game)!)
@@ -22792,7 +22961,9 @@ class Renderer3D {
       u.uLowHp.value = 0.0;
       u.uHitPulse.value = 0.0;
       u.uMenuMode.value = 1.0;
-      if (u.uTransitionFog) u.uTransitionFog.value = camOverride ? (camOverride.fogStrength || 0) : 0.0;
+      const menuTf = camOverride ? (camOverride.fogStrength || 0) : 0.0;
+      if (u.uTransitionFog) u.uTransitionFog.value = menuTf;
+      if (u.uFogTime) u.uFogTime.value = this.advanceFogTime(menuTf);
 
       this.renderer.setRenderTarget(this.rt);
       this.renderer.render(this.scene, this.camera);

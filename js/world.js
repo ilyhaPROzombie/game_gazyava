@@ -270,8 +270,12 @@ function getSmartDirection(room, flow, ent, targetX, targetY) {
       }
     }
   } else if (next1.c === cur.c && next1.r === cur.r) {
-    // Если мы уже на ближайшей достижимой клетке (например, герой летит над камнем) — идём к центру цели
-    wp = { x: targetX, y: targetY };
+    const tgtTile = worldToTile(targetX, targetY);
+    if (flow.blocked[tgtTile.r] && flow.blocked[tgtTile.r][tgtTile.c]) {
+      wp = tileToWorld(cur.c, cur.r);
+    } else {
+      wp = { x: targetX, y: targetY };
+    }
   }
 
   const dx = wp.x - ent.x;
@@ -624,30 +628,35 @@ function createEnemy(
     const champChance = Math.min(0.82, (0.14 + floorIndex * 0.045) * champMult);
     if (Math.random() < champChance) {
       const types = ["crimson", "swift", "armored"];
-      const ch = types[randInt(0, types.length - 1)];
-      base.champion = ch;
-      if (ch === "crimson") {
-        base.hp = base.maxHp = Math.round(base.maxHp * 1.55);
-        base.r = Math.round(base.r * 1.15);
-        base.souls = Math.round(base.souls * 1.6);
-        base.name = `${base.name} [Алый]`;
-      } else if (ch === "swift") {
-        base.hp = base.maxHp = Math.round(base.maxHp * 1.2);
-        base.speed *= 1.32;
-        base.cdRate = 1.35;
-        base.souls = Math.round(base.souls * 1.5);
-        base.name = `${base.name} [Быстрый]`;
-      } else if (ch === "armored") {
-        base.hp = base.maxHp = Math.round(base.maxHp * 1.8);
-        base.souls = Math.round(base.souls * 1.7);
-        base.name = `${base.name} [Броня]`;
-      }
+      applyChampionTrait(base, types[randInt(0, types.length - 1)]);
     }
   }
   return base;
 }
 
-function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null) {
+function applyChampionTrait(en, ch) {
+  if (!en || !ch || en.champion) return en;
+  en.champion = ch;
+  if (ch === "crimson") {
+    en.hp = en.maxHp = Math.round(en.maxHp * 1.55);
+    en.r = Math.round(en.r * 1.15);
+    en.souls = Math.round((en.souls || 5) * 1.6);
+    en.name = `${en.name} [Алый]`;
+  } else if (ch === "swift") {
+    en.hp = en.maxHp = Math.round(en.maxHp * 1.2);
+    en.speed *= 1.32;
+    en.cdRate = (en.cdRate || 1) * 1.35;
+    en.souls = Math.round((en.souls || 5) * 1.5);
+    en.name = `${en.name} [Быстрый]`;
+  } else if (ch === "armored") {
+    en.hp = en.maxHp = Math.round(en.maxHp * 1.8);
+    en.souls = Math.round((en.souls || 5) * 1.7);
+    en.name = `${en.name} [Броня]`;
+  }
+  return en;
+}
+
+function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null, modId = null) {
   const theme = FLOOR_THEMES[floorIndex % FLOOR_THEMES.length];
   const tier = floorIndex % FLOOR_THEMES.length;
   const titanMult = pacts && pacts.has("titan") ? 1.65 : 1;
@@ -658,7 +667,7 @@ function createBoss(floorIndex, itemCount = 0, coopMult = 1, pacts = null) {
     (1 + Math.min(0.48, floorIndex * 0.055)) *
     (pacts && pacts.has("fury") ? 1.18 : 1) *
     titanSpd;
-  const soulMult = Math.pow(1.11, floorIndex);
+  const soulMult = Math.pow(1.11, floorIndex) * (modId === "abyss_fog" ? 1.18 : 1);
   const flyingBoss = tier === 2 || tier === 6 || tier === 7;
   return {
     kind: "boss",
@@ -722,6 +731,7 @@ function createFinalBoss(
   itemCount = 0,
   coopMult = 1,
   pacts = null,
+  modId = null,
 ) {
   const end = ENDINGS[endingId] || ENDINGS.mother;
   const titanMult = pacts && pacts.has("titan") ? 1.65 : 1;
@@ -779,10 +789,10 @@ function createFinalBoss(
     poisonTimer: 0,
     _shockCd: 0,
     armorBroken: false,
-    souls: 80,
+    souls: Math.round(80 * (modId === "abyss_fog" ? 1.18 : 1)),
     isBoss: true,
     isFinalBoss: true,
-    floorTier: 4,
+    floorTier: Math.abs(floorIndex || 0) % FLOOR_THEMES.length,
   };
 }
 
@@ -860,8 +870,12 @@ function pickRandomUsable(excludeId = null) {
 }
 
 function populateShopRoom(room, gameInstance) {
-  room.pedestals = [];
-  room.pickups = [];
+  room.pedestals = (room.pedestals || []).filter(
+    (ped) => ped && !(ped.price > 0 && !ped.taken),
+  );
+  room.pickups = (room.pickups || []).filter(
+    (pk) => pk && !String(pk.kind || "").startsWith("shop_"),
+  );
   const pacts = gameInstance ? gameInstance.activePacts : null;
   const modId = gameInstance ? gameInstance.floorModId : null;
   const priceMult =
@@ -869,6 +883,7 @@ function populateShopRoom(room, gameInstance) {
     (modId === "gold_rush" ? 0.85 : 1);
   const pVal = (base) => Math.max(2, Math.round(base * priceMult));
 
+  if (!Array.isArray(room.shopUsableSold)) room.shopUsableSold = [false, false];
   const u1 = pickRandomUsable();
   const u2 = pickRandomUsable(u1.id);
   if (!room.shopPedestalSold) {
@@ -882,36 +897,46 @@ function populateShopRoom(room, gameInstance) {
       taken: false,
     });
   }
-  room.pickups.push({
-    kind: "shop_usable",
-    usable: u1,
-    x: CANVAS_W / 2 - 100,
-    y: CANVAS_H / 2 + 14,
-    price: pVal(u1.price),
-  });
-  room.pickups.push({
-    kind: "shop_usable",
-    usable: u2,
-    x: CANVAS_W / 2 + 15,
-    y: CANVAS_H / 2 + 14,
-    price: pVal(u2.price),
-  });
-  room.pickups.push({
-    kind: "shop_heart",
-    x: CANVAS_W / 2 + 125,
-    y: CANVAS_H / 2 + 14,
-    price: pVal(5),
-  });
-  room.pickups.push({
-    kind: "shop_bomb",
-    x: CANVAS_W / 2 + 220,
-    y: CANVAS_H / 2 + 14,
-    price: pVal(6),
-  });
+  if (!room.shopUsableSold[0]) {
+    room.pickups.push({
+      kind: "shop_usable",
+      usable: u1,
+      shopSlotIdx: 0,
+      x: CANVAS_W / 2 - 100,
+      y: CANVAS_H / 2 + 14,
+      price: pVal(u1.price),
+    });
+  }
+  if (!room.shopUsableSold[1]) {
+    room.pickups.push({
+      kind: "shop_usable",
+      usable: u2,
+      shopSlotIdx: 1,
+      x: CANVAS_W / 2 + 15,
+      y: CANVAS_H / 2 + 14,
+      price: pVal(u2.price),
+    });
+  }
+  if (!room.shopHeartSold) {
+    room.pickups.push({
+      kind: "shop_heart",
+      x: CANVAS_W / 2 + 125,
+      y: CANVAS_H / 2 + 14,
+      price: pVal(5),
+    });
+  }
+  if (!room.shopBombSold) {
+    room.pickups.push({
+      kind: "shop_bomb",
+      x: CANVAS_W / 2 + 220,
+      y: CANVAS_H / 2 + 14,
+      price: pVal(6),
+    });
+  }
   if (!room.rerollMachine) {
     room.rerollMachine = {
       x: CANVAS_W / 2,
-      y: WALL_Y + 68,
+      y: WALL_Y + 116,
       cost: 4 + (pacts && pacts.has("greed") ? 4 : 0),
       uses: 0,
     };
@@ -1240,8 +1265,10 @@ const FORGE_BLESSINGS = [
     desc: "+25% урона и +8% крита, но -10 скорости",
     apply: (actor) => {
       actor.damage = +(actor.damage * 1.25).toFixed(2);
-      actor.critChance = Math.min(0.75, actor.critChance + 0.08);
-      actor.speed = Math.max(175, actor.speed - 10);
+      const curCrit = actor.critChance || 0;
+      actor.critChance = Math.min(Math.max(0.75, curCrit), curCrit + 0.08);
+      const curSpd = actor.speed || 200;
+      actor.speed = Math.max(Math.min(175, curSpd), curSpd - 10);
     },
   },
   {
@@ -1311,6 +1338,7 @@ function createRoomData(
     pickups: [],
     pedestals: [],
     decals: [],
+    bombs: [],
     trapdoor: null,
     endingPortals: [],
     rerollMachine: null,
@@ -1353,15 +1381,23 @@ function createRoomData(
             circleRectCollide(bwp.x, bwp.y, 26, o.x, o.y, o.w, o.h),
           );
           if (!occupied) {
-            room.obstacles.push({
+            const barrelObj = {
               kind: "barrel",
               hp: 2,
               x: bwp.x - TILE_W * 0.36,
               y: bwp.y - TILE_H * 0.36,
               w: TILE_W * 0.72,
               h: TILE_H * 0.72,
-            });
-            break;
+            };
+            room.obstacles.push(barrelObj);
+            const testGrid = computeReachableTiles(room);
+            const allDoorsOk =
+              testGrid[0][6] &&
+              testGrid[GRID_ROWS - 1][6] &&
+              testGrid[3][0] &&
+              testGrid[3][GRID_COLS - 1];
+            if (allDoorsOk) break;
+            room.obstacles.pop();
           }
         }
       }
@@ -1621,7 +1657,14 @@ function createRoomData(
       room.enemies.push(en);
     }
   } else if (type === "boss") {
-    const itemsCount = gameInstance ? gameInstance.ownedItems.size : 0;
+    let itemsCount = gameInstance ? gameInstance.ownedItems.size : 0;
+    if (gameInstance && gameInstance.remotePlayers) {
+      for (const rp of gameInstance.remotePlayers) {
+        if (rp && rp.alive !== false && rp.ownedItems) {
+          itemsCount += rp.ownedItems.size;
+        }
+      }
+    }
     const pCnt = gameInstance ? gameInstance.getAllPlayers().length : 1;
     const coopMult = 1 + (pCnt - 1) * 0.45;
     room.enemies.push(
