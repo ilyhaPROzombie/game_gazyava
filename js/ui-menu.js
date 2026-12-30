@@ -444,7 +444,10 @@ function syncMenuBodyClass() {
     const bn = document.getElementById("banner");
     const sp = document.getElementById("skill-points-pill");
     if (sb) sb.style.top = "";
-    if (bn) bn.style.top = "";
+    if (bn) {
+    bn.classList.remove("show");
+    bn.style.top = "";
+  }
     if (sp) sp.style.bottom = "";
   }
 }
@@ -1983,7 +1986,10 @@ function hideAllOverlays() {
   const bn = document.getElementById("banner");
   const sp = document.getElementById("skill-points-pill");
   if (sb) sb.style.top = "";
-  if (bn) bn.style.top = "";
+  if (bn) {
+    bn.classList.remove("show");
+    bn.style.top = "";
+  }
   if (sp) sp.style.bottom = "";
 }
 
@@ -2278,7 +2284,7 @@ function continueSoloRun() {
   );
 }
 
-function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNetState = null) {
+function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNetState = null, isResumed = false) {
   const fromMenu = gameState === STATE.MENU;
   if (document.activeElement) document.activeElement.blur();
   if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
@@ -2310,6 +2316,14 @@ function startOnlineGame(role, roster, mySlot = 0, restoreSave = null, initialNe
   });
   if (role === "client" && initialNetState) {
     window.game.applyNetState(initialNetState);
+    if (isResumed) {
+      window.game.showBanner(
+        "ЗАБЕГ ПРОДОЛЖЕН",
+        `${window.game.getFloorTitle()} • Ур. ${window.game.player.level || 1}`,
+        "#80ed99",
+        true,
+      );
+    }
   }
   gameState = STATE.PLAYING;
   syncMenuBodyClass();

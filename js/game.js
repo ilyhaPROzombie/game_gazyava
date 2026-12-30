@@ -616,7 +616,7 @@ class Game {
     }
 
     const activeRemotes = (this.remotePlayers || []).filter(
-      (rp) => rp && rp.alive !== false,
+      (rp) => rp && (rp.alive !== false || rp.disconnected),
     );
     let totalItems = getTotalItemStacks(this.itemStacks, this.ownedItems);
     for (const rp of activeRemotes) {
@@ -645,9 +645,19 @@ class Game {
         this.ownedItems,
         this.itemStacks,
       ),
-      remotePlayers: activeRemotes.map((rp) =>
-        this.serializeActorSave(rp, rp.ownedItems, rp.itemStacks),
-      ),
+      remotePlayers: activeRemotes.map((rp) => {
+        if (rp.disconnected && rp._preDisconnectState) {
+          const snapActor = {
+            ...rp,
+            hp: rp._preDisconnectState.hp,
+            soulHearts: rp._preDisconnectState.soulHearts,
+            isGhost: rp._preDisconnectState.isGhost,
+            alive: rp._preDisconnectState.alive,
+          };
+          return this.serializeActorSave(snapActor, rp.ownedItems, rp.itemStacks);
+        }
+        return this.serializeActorSave(rp, rp.ownedItems, rp.itemStacks);
+      }),
       rooms: roomsArr,
     };
   }
@@ -877,6 +887,7 @@ class Game {
       "ЗАБЕГ ПРОДОЛЖЕН",
       `${this.getFloorTitle()} • Ур. ${this.player.level}`,
       "#80ed99",
+      this.netRole === "host",
     );
     this.updateHUD();
   }
@@ -2266,6 +2277,10 @@ class Game {
         if (rp.runeArmorActive) ro.runeArmorActive = true;
         if (rp.restartHold) ro.restartHold = true;
         if (rp.disconnected) ro.disconnected = true;
+        if (typeof net !== "undefined" && net && net.getAckSeq) {
+          const ackSeq = net.getAckSeq(rp.slot);
+          if (ackSeq > 0) ro.ackSeq = ackSeq;
+        }
         if ((rp.bkbTimer || 0) > 0) ro.bkbTimer = r1(rp.bkbTimer);
         if ((rp.refractTimer || 0) > 0) ro.refractTimer = r1(rp.refractTimer);
         if ((rp.counterTimer || 0) > 0) ro.counterTimer = r1(rp.counterTimer);
@@ -2557,6 +2572,7 @@ class Game {
       this.particles = [];
       this.dyingEnemies = [];
       this.roomTransition = 0.2;
+      if (typeof net !== "undefined" && net) net.pendingInputs = [];
     }
 
     const oldP1 = {
@@ -2570,6 +2586,9 @@ class Game {
       prevRemotes.set(rp.slot, {
         x: rp.x,
         y: rp.y,
+        vx: rp.vx || 0,
+        vy: rp.vy || 0,
+        isGhost: !!rp.isGhost,
         faceX: rp.faceX,
         faceY: rp.faceY,
         ownedItems: rp.ownedItems,
@@ -2722,19 +2741,78 @@ class Game {
       } else if (prev && prev.itemStacks) {
         rp.itemStacks = prev.itemStacks;
       }
-      rp._tx = srp.x;
-      rp._ty = srp.y;
-      rp._snapAge = 0;
       const isMe = this.netRole === "client" && srp.slot === this.mySlot;
-      const snapLimit = isMe ? 110 : 180;
+      let targetX = srp.x;
+      let targetY = srp.y;
+      const curRoomForRecon = this.rooms?.get(s.currentRoomKey) || this.currentRoom;
+      if (isMe && !roomChanged && typeof net !== "undefined" && net && Array.isArray(net.pendingInputs)) {
+        const ackSeq = srp.ackSeq || 0;
+        if (ackSeq > 0) {
+          let dropCount = 0;
+          while (dropCount < net.pendingInputs.length && net.pendingInputs[dropCount].seq <= ackSeq) {
+            dropCount++;
+          }
+          if (dropCount > 0) net.pendingInputs.splice(0, dropCount);
+        }
+        // Реконсиляция: проигрываем неподтверждённые вводы клиента поверх позиции хоста — 0 резиновых откатов даже при 600 мс!
+        if (
+          curRoomForRecon &&
+          net.pendingInputs.length > 0 &&
+          (srp.rollTimer || 0) <= 0 &&
+          (srp.drinkTimer || 0) <= 0
+        ) {
+          const sim = {
+            x: srp.x,
+            y: srp.y,
+            vx: srp.vx || 0,
+            vy: srp.vy || 0,
+            r: rp.r || 16,
+          };
+          const hasteSim =
+            (rp.hasteTimer > 0 ? 1.45 : 1) *
+            (rp.bkbTimer > 0 ? rp.bkbSpeedBonus || 1 : 1) *
+            ((rp.slowTimer || 0) > 0 && rp.bkbTimer <= 0 ? 0.76 : 1);
+          const flySim = !!(rp.flying || rp.isGhost);
+          const nowSim = performance.now();
+          let totalReplayed = 0;
+          const pList = net.pendingInputs;
+          for (let pi = 0; pi < pList.length; pi++) {
+            const curIn = pList[pi];
+            const nextTs = pi + 1 < pList.length ? pList[pi + 1].ts : nowSim;
+            let stepDt = clamp((nextTs - curIn.ts) / 1000, 0, 0.12);
+            if (totalReplayed + stepDt > 0.85) stepDt = Math.max(0, 0.85 - totalReplayed);
+            if (stepDt <= 0.001) continue;
+            totalReplayed += stepDt;
+            const ml = Math.hypot(curIn.mx, curIn.my);
+            if (ml > 0) {
+              sim.vx += ((curIn.mx / ml) * (rp.speed || 220) * hasteSim - sim.vx) * Math.min(1, stepDt * 13);
+              sim.vy += ((curIn.my / ml) * (rp.speed || 220) * hasteSim - sim.vy) * Math.min(1, stepDt * 13);
+            } else {
+              sim.vx *= Math.pow(0.002, stepDt);
+              sim.vy *= Math.pow(0.002, stepDt);
+            }
+            this.moveEntityWithObstacles(sim, stepDt, flySim, curRoomForRecon);
+            if (totalReplayed >= 0.85) break;
+          }
+          targetX = sim.x;
+          targetY = sim.y;
+        }
+      }
+      rp._tx = targetX;
+      rp._ty = targetY;
+      rp._snapAge = 0;
+      const snapLimit = isMe ? 220 : 180;
       if (
         !roomChanged &&
         prev &&
-        Math.hypot(srp.x - prev.x, srp.y - prev.y) < snapLimit
+        (!isMe || ((srp.rollTimer || 0) <= 0 && !!srp.isGhost === !!prev.isGhost)) &&
+        Math.hypot(targetX - prev.x, targetY - prev.y) < snapLimit
       ) {
         rp.x = prev.x;
         rp.y = prev.y;
         if (isMe) {
+          rp.vx = prev.vx;
+          rp.vy = prev.vy;
           const mv = getMoveInput();
           const sh = getShootInput();
           if (mv.mx !== 0 || mv.my !== 0 || sh.sx !== 0 || sh.sy !== 0) {
@@ -3021,12 +3099,13 @@ class Game {
 
         if (rp._tx !== undefined) {
           const err = Math.hypot(rp._tx - rp.x, rp._ty - rp.y);
-          if (err > 100 || rp.rollTimer > 0) {
+          if (err > 220 || rp.rollTimer > 0) {
             const kSnap = rp.rollTimer > 0 ? kOther : 1;
             rp.x += (rp._tx - rp.x) * kSnap;
             rp.y += (rp._ty - rp.y) * kSnap;
-          } else if (err > 2) {
-            const kPull = 1 - Math.exp(-(mlen > 0 ? 7 : 16) * dt);
+          } else if (err > 3) {
+            const pullRate = mlen > 0 ? (err > 70 ? 8 : 4.5) : 14;
+            const kPull = 1 - Math.exp(-pullRate * dt);
             rp.x += (rp._tx - rp.x) * kPull;
             rp.y += (rp._ty - rp.y) * kPull;
           }
@@ -3901,7 +3980,7 @@ class Game {
     );
   }
 
-  showBanner(title, sub = "", color = "#ffd166") {
+  showBanner(title, sub = "", color = "#ffd166", localOnly = false) {
     const el = document.getElementById("banner");
     const t = document.getElementById("banner-title");
     t.textContent = title;
@@ -3909,7 +3988,9 @@ class Game {
     document.getElementById("banner-sub").textContent = sub;
     el.classList.add("show");
     this.bannerTimer = 2.6;
-    net.sendBanner(title, sub, color);
+    if (!localOnly && this.netRole === "host") {
+      net.sendBanner(title, sub, color);
+    }
   }
 
   shake(mag, dur) {

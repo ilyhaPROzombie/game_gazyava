@@ -267,6 +267,8 @@ class NetManager {
     this.runEpoch = 0;
     this._joinInitTimer = null;
     this._pauseSyncTs = 0;
+    this.pendingInputs = [];
+    this._lastHostMsgTs = 0;
     this.pendingRoll = false;
     this.lastInputSent = null;
     this.lastInputSendTs = 0;
@@ -385,6 +387,10 @@ class NetManager {
         restartHold: false,
       }
     );
+  }
+
+  getAckSeq(slot) {
+    return this.conns.get(slot)?.lastInputSeq || 0;
   }
 
   _hostBroadcastRaw(mqttStr, checkBuffer = false) {
@@ -511,6 +517,8 @@ class NetManager {
     this.runEpoch = 0;
     this.pendingRoll = false;
     this.lastInputSent = null;
+    this.pendingInputs = [];
+    this._lastHostMsgTs = 0;
     this.pingMs = 0;
     this.pingSamples = [];
     this.lobbyPlayers = [];
@@ -529,7 +537,19 @@ class NetManager {
     document.getElementById("btn-mp-copy")?.classList.add("hidden");
     document.getElementById("mp-lobby-wrap")?.classList.add("hidden");
     document.getElementById("mp-join-box")?.classList.remove("hidden");
-    document.getElementById("client-pause-screen")?.classList.add("hidden");
+    const _cpReset = document.getElementById("client-pause-screen");
+    if (_cpReset) {
+      _cpReset.classList.add("hidden");
+      _cpReset.classList.remove("is-disconnected");
+      document.getElementById("btn-client-pause-items")?.classList.remove("hidden");
+      document.getElementById("btn-client-pause-controls")?.classList.remove("hidden");
+      document.getElementById("client-pause-timer")?.classList.remove("hidden");
+      const _cpMenuBtn = document.getElementById("btn-client-pause-menu");
+      if (_cpMenuBtn) {
+        _cpMenuBtn.classList.add("btn-secondary");
+        _cpMenuBtn.textContent = "Выйти в меню";
+      }
+    }
     document.getElementById("btn-pause")?.classList.remove("hidden");
     const hostTitle = document.getElementById("mp-host-title");
     if (hostTitle) hostTitle.textContent = "Новая комната";
@@ -750,6 +770,10 @@ class NetManager {
 
       slot = freeSlot;
       const self = this;
+      const _joinSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      const _savedJoinSlot = _joinSave
+        ? (_joinSave.remotePlayers || []).find((rp) => rp && rp.slot === freeSlot)
+        : null;
       const entry = {
         peerId: fromId,
         clientTopic,
@@ -757,7 +781,9 @@ class NetManager {
         lastStaticSig: "",
         lastInputSeq: 0,
         lastInputEpoch: -1,
-        charId: this._pickFreeHero(msg.charId || "warden", freeSlot, "lobby"),
+        charId: _savedJoinSlot
+          ? _savedJoinSlot.charId
+          : this._pickFreeHero(msg.charId || "alchemist", freeSlot, "lobby"),
         input: { mx: 0, my: 0, sx: 0, sy: 0, roll: false, restartHold: false },
         pingMs: 0,
         ready: false,
@@ -814,6 +840,14 @@ class NetManager {
       );
       const rp = window.game.getPlayerBySlot(slot);
       if (rp) {
+        if (!rp._preDisconnectState) {
+          rp._preDisconnectState = {
+            hp: rp.hp,
+            soulHearts: rp.soulHearts,
+            isGhost: !!rp.isGhost,
+            alive: rp.alive !== false,
+          };
+        }
         rp.alive = false;
         rp.isGhost = true;
         rp.disconnected = true;
@@ -993,25 +1027,47 @@ class NetManager {
     }
     if ((gameState === STATE.PLAYING || gameState === STATE.PAUSED) && window.game) {
       if (typeof clearAllActiveInputs === "function") clearAllActiveInputs();
+      if (typeof hideUiTooltip === "function") hideUiTooltip();
+      if (typeof closeItemsModal === "function") closeItemsModal();
+      clientLocalPauseOpen = false;
+      document.getElementById("pause-screen")?.classList.add("hidden");
+      document.getElementById("controls-screen")?.classList.add("hidden");
+      document.getElementById("banner")?.classList.remove("show");
+      window.game.bannerTimer = 0;
       gameState = STATE.PAUSED;
       window.YaBridge?.gameplayStop();
       this.pauseStartTs = 0;
+      this.pendingInputs = [];
+      this._lastHostMsgTs = 0;
       const cp = document.getElementById("client-pause-screen");
       if (cp) {
+        cp.classList.add("is-disconnected");
         const badge = cp.querySelector(".dota-pause-badge");
         const title = cp.querySelector(".dota-pause-title");
         const byEl = document.getElementById("client-pause-by");
         const tEl = document.getElementById("client-pause-timer");
         const hintEl = cp.querySelector(".dota-pause-hint");
-        if (badge) badge.textContent = "ПОТЕРЯ СВЯЗИ";
+        const itemsBtn = document.getElementById("btn-client-pause-items");
+        const ctrlBtn = document.getElementById("btn-client-pause-controls");
+        const menuBtn = document.getElementById("btn-client-pause-menu");
+        if (badge) badge.textContent = "СОЕДИНЕНИЕ ПРЕРВАНО";
         if (title) title.textContent = "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА";
-        if (byEl) byEl.textContent = "Хост вышел из комнаты или соединение прервалось";
-        if (tEl) tEl.textContent = "—";
-        if (hintEl) hintEl.textContent = "Вернитесь в главное меню, чтобы начать новый забег";
+        if (byEl) byEl.textContent = "Хост вышел из комнаты или соединение оборвалось";
+        if (tEl) {
+          tEl.textContent = "";
+          tEl.classList.add("hidden");
+        }
+        if (hintEl) hintEl.textContent = "Вернитесь в главное меню, чтобы подключиться снова";
+        if (itemsBtn) itemsBtn.classList.add("hidden");
+        if (ctrlBtn) ctrlBtn.classList.add("hidden");
+        if (menuBtn) {
+          menuBtn.classList.remove("btn-secondary");
+          menuBtn.textContent = "Выйти в главное меню";
+        }
         cp.classList.remove("hidden");
         if (typeof fitFluidMenuLayout === "function") requestAnimationFrame(fitFluidMenuLayout);
       } else {
-        window.game.showBanner("СВЯЗЬ С ХОСТОМ ПОТЕРЯНА", "Вернись в меню", "#ff595e");
+        window.game.showBanner("СВЯЗЬ С ХОСТОМ ПОТЕРЯНА", "Вернись в меню", "#ff595e", true);
       }
     }
     if (gameState === STATE.DEAD) this.prepareDeathLobby(null);
@@ -1333,7 +1389,7 @@ class NetManager {
     if (!coopSave) clearRunSave("coop");
     startOnlineGame("host", roster, 0, coopSave);
     const initState = window.game ? window.game.serializeNetState(true) : null;
-    const sentStart = this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState });
+    const sentStart = this.broadcast({ type: "start", epoch: this.runEpoch, roster, state: initState, resumed: !!coopSave });
     if (initState && sentStart) {
       const curSig = window.game.getNetStaticSig();
       for (const entry of this.conns.values()) entry.lastStaticSig = curSig;
@@ -1347,13 +1403,26 @@ class NetManager {
     entry.lastSeen = performance.now();
 
     if (msg.type === "hello") {
-      entry.charId = this._pickFreeHero(msg.charId || "warden", slot, "lobby");
+      const _hSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      const _hSavedSlot = _hSave
+        ? (_hSave.remotePlayers || []).find((rp) => rp && rp.slot === slot)
+        : null;
+      entry.charId = _hSavedSlot
+        ? _hSavedSlot.charId
+        : this._pickFreeHero(msg.charId || "alchemist", slot, "lobby");
       entry.ready = false;
       this.sendToSlot(slot, { type: "welcome", slot });
       this.syncLobby();
       this.setStatus(`В лобби: ${this.conns.size + 1}/4`);
     } else if (msg.type === "lobby_update") {
-      if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
+      if (gameState !== STATE.MENU) return;
+      const _uSave = this.lobbyUseSave ? loadRunSave("coop") : null;
+      const _uSavedSlot = _uSave
+        ? (_uSave.remotePlayers || []).find((rp) => rp && rp.slot === slot)
+        : null;
+      if (_uSavedSlot) {
+        entry.charId = _uSavedSlot.charId;
+      } else if (msg.charId && CHARACTERS.some((c) => c.id === msg.charId)) {
         const taken = this._getTakenHeroes(slot, "lobby");
         if (!taken.has(msg.charId)) entry.charId = msg.charId;
       }
@@ -1466,6 +1535,7 @@ class NetManager {
 
   onClientData(msg) {
     if (!msg || typeof msg !== "object") return;
+    this._lastHostMsgTs = performance.now();
     if (msg.type === "rejected") {
       const rejectReason = msg.reason || "Вход отклонён хостом";
       this.disconnect();
@@ -1486,11 +1556,12 @@ class NetManager {
       this.clientJoined = true;
       this.runEpoch = Number.isFinite(msg.epoch) ? msg.epoch : (this.runEpoch || 0) + 1;
       this.lastInputSent = null;
+      this.pendingInputs = [];
       this.pendingRoll = false;
       touchInput.roll = false;
       rHoldTimer = 0;
       rHoldLocked = isActionDown("restart");
-      startOnlineGame("client", msg.roster || [], this.mySlot, null, msg.state || null);
+      startOnlineGame("client", msg.roster || [], this.mySlot, null, msg.state || null, !!msg.resumed);
     } else if (msg.type === "ng_plus" && window.game) {
       this.clientJoined = true;
       hideAllOverlays();
@@ -1518,6 +1589,14 @@ class NetManager {
         this.pauseStartTs = performance.now();
         this.pausedBy = msg.by || "Хост";
         const cpEl = document.getElementById("client-pause-screen");
+        if (cpEl) cpEl.classList.remove("is-disconnected");
+        document.getElementById("btn-client-pause-items")?.classList.remove("hidden");
+        document.getElementById("btn-client-pause-controls")?.classList.remove("hidden");
+        const _pMenuBtn = document.getElementById("btn-client-pause-menu");
+        if (_pMenuBtn) {
+          _pMenuBtn.classList.add("btn-secondary");
+          _pMenuBtn.textContent = "Выйти в меню";
+        }
         const badgeEl = cpEl ? cpEl.querySelector(".dota-pause-badge") : null;
         const titleEl = cpEl ? cpEl.querySelector(".dota-pause-title") : null;
         const hintEl = cpEl ? cpEl.querySelector(".dota-pause-hint") : null;
@@ -1527,7 +1606,10 @@ class NetManager {
         const byEl = document.getElementById("client-pause-by");
         if (byEl) byEl.textContent = `${this.pausedBy} поставил игру на паузу`;
         const tEl = document.getElementById("client-pause-timer");
-        if (tEl) tEl.textContent = "00:00";
+        if (tEl) {
+          tEl.classList.remove("hidden");
+          tEl.textContent = "00:00";
+        }
         document
           .getElementById("client-pause-screen")
           ?.classList.remove("hidden");
@@ -1548,8 +1630,8 @@ class NetManager {
     } else if (msg.type === "state" && window.game) {
       this.clientJoined = true;
       window.game.applyNetState(msg.state);
-    } else if (msg.type === "banner" && window.game) {
-      window.game.showBanner(msg.title, msg.sub, msg.color);
+    } else if (msg.type === "banner" && window.game && gameState !== STATE.MENU) {
+      window.game.showBanner(msg.title, msg.sub, msg.color, true);
     } else if (msg.type === "death" && window.game) {
       this.clientJoined = true;
       if (
@@ -2170,13 +2252,23 @@ class NetManager {
   // Пульс соединения в любых состояниях (даже в паузе и при выборе способностей)
   tickHeartbeat(dt) {
     if (this.role === "client" && this.conn && this.conn.open) {
+      const nowC = performance.now();
+      if (
+        gameState === STATE.PLAYING &&
+        !document.hidden &&
+        this._lastHostMsgTs > 0 &&
+        nowC - this._lastHostMsgTs > 9500
+      ) {
+        this._onHostLost();
+        return;
+      }
       this.pingTimer -= dt;
       if (this.pingTimer <= 0) {
         this.pingTimer = 1.0;
         this._clientSend(
           {
             type: "ping",
-            ts: performance.now(),
+            ts: nowC,
             pingMs: this.pingMs,
           },
           false,
@@ -2234,22 +2326,40 @@ class NetManager {
 
     const now = performance.now();
     const elapsed = now - this.lastInputSendTs;
-    const keepaliveMs = mx !== 0 || my !== 0 || sx !== 0 || sy !== 0 || restartNow ? 33 : 90;
-    const minGapMs = rollNow || restartChanged ? 0 : 12;
+    const isMoving = mx !== 0 || my !== 0;
+    const isStop = !isMoving && prev && (prev.mx !== 0 || prev.my !== 0);
+    const highPing = (this.pingMs || 0) >= 220;
+    const keepaliveMs = isMoving || sx !== 0 || sy !== 0 || restartNow ? (highPing ? 48 : 33) : 110;
+    const minGapMs = rollNow || restartChanged || isStop ? 0 : (highPing ? 20 : 12);
 
     if (!changed && elapsed < keepaliveMs) return;
     if (changed && elapsed < minGapMs) return;
 
     this.pendingRoll = false;
     touchInput.roll = false;
+    const prevTs = this.lastInputSendTs || now;
     this.lastInputSendTs = now;
     this.lastInputSent = { mx, my, sx, sy, restartHold: restartNow };
+    const nextSeq = ++this.inputSeq;
+
+    if (gameState === STATE.PLAYING) {
+      this.pendingInputs.push({
+        seq: nextSeq,
+        mx,
+        my,
+        ts: now,
+        dt: clamp((now - prevTs) / 1000, 0.012, 0.08),
+      });
+      if (this.pendingInputs.length > 90) {
+        this.pendingInputs.splice(0, this.pendingInputs.length - 90);
+      }
+    }
 
     this._clientSend(
       {
         type: "input",
         epoch: this.runEpoch || 0,
-        seq: ++this.inputSeq,
+        seq: nextSeq,
         mx,
         my,
         sx,
@@ -2257,7 +2367,7 @@ class NetManager {
         roll: rollNow,
         restartHold: restartNow,
       },
-      !(rollNow || restartChanged),
+      !(rollNow || restartChanged || isStop),
       true,
     );
   }
@@ -2275,7 +2385,7 @@ class NetManager {
       if (entry.lastStaticSig !== curSig) needFull.push(entry);
       else deltaList.push(entry);
     }
-    this.sendTimer = 0.033;
+    this.sendTimer = (this.pingMs || 0) >= 280 ? 0.05 : (this.pingMs || 0) >= 180 ? 0.04 : 0.033;
 
     // Один общий пакет в комнату (this.topicRoom): в 3x меньше трафика и JSON.parse у всех игроков!
     if (needFull.length > 0) {

@@ -267,6 +267,33 @@
   margin-bottom: 12px;
 }
 
+#client-pause-screen.is-disconnected .dota-pause-card {
+  border-color: rgba(255, 89, 94, 0.72);
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.9),
+    inset 0 0 28px rgba(255, 89, 94, 0.1);
+}
+
+#client-pause-screen.is-disconnected .dota-pause-icon,
+#client-pause-screen.is-disconnected #client-pause-timer,
+#client-pause-screen.is-disconnected #btn-client-pause-items,
+#client-pause-screen.is-disconnected #btn-client-pause-controls {
+  display: none;
+}
+
+#client-pause-screen.is-disconnected .dota-pause-badge {
+  color: #ff6b6b;
+}
+
+#client-pause-screen.is-disconnected .dota-pause-actions {
+  justify-content: center;
+}
+
+#client-pause-screen.is-disconnected #btn-client-pause-menu {
+  width: 100%;
+  max-width: 280px;
+}
+
 .dota-pause-actions {
   display: flex;
   flex-direction: column;
